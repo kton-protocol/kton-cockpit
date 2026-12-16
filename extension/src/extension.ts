@@ -3,7 +3,9 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { endIfMarked, startOf } from "./sessions/end-process.js";
+import { endAttachTerminal, endIfMarked, startOf, untilGone } from "./sessions/end-process.js";
+/** How long a start waits for an orphaned conversation it ended to be gone before handing it back. */
+const ORPHAN_WAIT_MS = 5000;
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
@@ -40,7 +42,7 @@ import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { runStatus, statusArgv, statusText } from "./sessions/status-command.js";
+import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
@@ -817,7 +819,7 @@ class VsHost implements UiHost {
       const exit = { code, by: t.exitStatus?.reason === vscode.TerminalExitReason.Process ? ("process" as const) : ("closed" as const), ...(error ? { error } : {}) };
       for (const f of closed) f(exit);
     });
-    return { show: () => term.show(), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
+    return { pid: Promise.resolve(term.processId), show: () => term.show(), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
   }
   /**
    * The agent extension's chat in a second window (a new browser tab) on the lane's folder: the hand-off file tells that window
@@ -901,6 +903,21 @@ class VsHost implements UiHost {
   tabProcessStart(pid: number): string | undefined {
     return startOf(pid);
   }
+  /** End a session's attach terminal a closed window left (its client with it): only while it still runs that session's attach line. */
+  endAttachTerminal(pid: number, session: string, start?: string): import("./sessions/open-tabs.js").Ended {
+    return endAttachTerminal(pid, session, undefined, start);
+  }
+  /** Wait up to ORPHAN_WAIT_MS until an ended process is gone. */
+  untilProcessGone(pid: number, start?: string): Promise<boolean> {
+    return untilGone(pid, ORPHAN_WAIT_MS, undefined, start);
+  }
+  /** This activation: a terminal recorded by another one was left by a closed window. */
+  readonly windowMark = randomBytes(6).toString("hex");
+  /** The attach terminals' processes, in this window's workspace state (never a registry). */
+  readonly attachRecords = {
+    get: (): import("./sessions/attach.js").AttachRecords => (this.ctx.workspaceState.get("kton.sessionTerminals") as import("./sessions/attach.js").AttachRecords | undefined) ?? {},
+    set: (v: import("./sessions/attach.js").AttachRecords): void => void this.ctx.workspaceState.update("kton.sessionTerminals", v),
+  };
   /** The session tabs' processes, in this window's workspace state (never a registry). */
   readonly tabRecords = {
     get: (): import("./sessions/open-tabs.js").TabRecords => (this.ctx.workspaceState.get("kton.sessionTabs") as import("./sessions/open-tabs.js").TabRecords | undefined) ?? {},
@@ -948,6 +965,8 @@ async function build(host: VsHost): Promise<void> {
   const timeout = Math.max(1, cfg.get<number>("cockpit.timeoutSeconds") ?? 120);
   // the command line (default), or the frontend protocol: cockpit serve --stdio (SPEC §12.5, cockpit v0.5.6)
   const opts = { executable, cwd: folder, timeoutMs: timeout * 1000 };
+  // the Status button's bare `cockpit` is this one
+  statusCockpit = { executable, cwd: folder };
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
   const gate = new AskGate();
   // change events (SPEC §12.5) on the frontend protocol only; kton.poll.events: false keeps the poll
@@ -1161,6 +1180,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
  * The Sessions view's Status button: kton.sessions.statusCommand (an argv) run in the window's folder, its output read-only in an editor
  * tab titled Status, whose Refresh runs it again (src/sessions/status-command.ts). An empty setting hides the button.
  */
+/** The window's cockpit as the last build set it up (kton.cockpit.path): a bare `cockpit` in kton.sessions.statusCommand runs it. */
+let statusCockpit: StatusCockpit | undefined;
 function statusTab(log: (line: string) => void): vscode.Disposable[] {
   const uri = vscode.Uri.from({ scheme: STATUS_SCHEME, path: "Status" });
   const changed = new vscode.EventEmitter<vscode.Uri>();
@@ -1174,10 +1195,11 @@ function statusTab(log: (line: string) => void): vscode.Disposable[] {
     if (!argv || !folder) return;
     text = `$ ${argv.join(" ")}    (running…)\n`;
     changed.fire(uri);
-    const r = await runStatus(argv, folder);
-    text = statusText(argv, r, new Date());
+    const line = statusRun(argv, folder, statusCockpit);
+    const r = await runStatus(line.argv, line.cwd, undefined, line.env);
+    text = statusText(line.argv, r, new Date());
     changed.fire(uri);
-    log(`status: ${argv.join(" ")}: ${r.why ?? `exit ${r.code ?? "?"}`}${r.cut ? " (output cut at 1 MB)" : ""}`);
+    log(`status: ${line.argv.join(" ")} (in ${line.cwd}): ${r.why ?? `exit ${r.code ?? "?"}`}${r.cut ? " (output cut at 1 MB)" : ""}`);
   };
   return [
     changed,

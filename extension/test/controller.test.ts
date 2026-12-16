@@ -3,7 +3,7 @@
 import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Workbench, DEFAULT_CONFIG, claimSubject, laneMessages } from "../src/ui/controller.js";
+import { Workbench, DEFAULT_CONFIG, claimSubject } from "../src/ui/controller.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
@@ -4549,9 +4549,4 @@ test("a click that ends without a dialog or a refusal leaves no sticky 'Preparin
   release();
   await out;
   assert.notEqual(h.statusNow, "Preparing the sign dialog…");
-});
-
-test("the open messages by lane: a message's to column, else its lane column; one without either counts for no lane", () => {
-  const m = laneMessages([{ msg: "1", to: "core-1" }, { msg: "2", lane: "core-1" }, { msg: "3", to: "ops-1", lane: "x" }, { msg: "4" }]);
-  assert.deepEqual([...m].map(([k, v]) => [k, v.map((r) => r["msg"])]), [["core-1", ["1", "2"]], ["ops-1", ["3"]]]);
 });

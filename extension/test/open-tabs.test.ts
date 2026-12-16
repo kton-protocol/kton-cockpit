@@ -9,7 +9,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws" }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; gone: boolean }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -44,6 +44,8 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     endProcess: (pid, mark, start) => (ended.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.ends?.[pid] ?? "ended"),
     startOf: (pid) => (pid === 4242 ? "9001" : undefined),
     records: { get: () => records, set: (v) => void (records = v) },
+    ...(over.window !== undefined ? { window: over.window } : {}),
+    ...(over.gone !== undefined ? { untilGone: async (pid: number) => (calls.push(`until gone ${pid}`), over.gone as boolean) } : {}),
     dirs: { get: (session) => dirs[session], set: (session, dir) => void (dirs[session] = dir) },
     ...(over.info ? { info: (x: string) => void infos.push(x) } : {}),
     ...(over.web !== undefined ? { web: () => over.web as boolean } : {}),
@@ -399,7 +401,7 @@ test("on start, a process a reload left is ended (still its conversation), hande
   assert.deepEqual(f.ended, ["777 c0ffee"]);
   assert.deepEqual(f.calls, ["handover s-left --wait-pid 777", "release s-left"]);
   assert.deepEqual(f.records(), {});
-  assert.ok(f.logs.includes("session s-left: the tab process 777 a reload left was ended"));
+  assert.ok(f.logs.includes("session s-left: ended an orphaned conversation of s-left left by a closed window (process 777)"));
   assert.ok(f.changes() > 0, "the rows are read again");
 });
 
@@ -417,7 +419,7 @@ test("on start, a remembered process whose take is gone already (the closing win
   await f.ct.releaseStale(new Map());
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.records(), {});
-  assert.ok(f.logs.includes("session s-done: the tab process 779 a reload left was gone already"));
+  assert.ok(f.logs.includes("session s-done: the conversation process 779 a closed window left was gone already"));
 });
 
 test("on start, a remembered process whose take is no longer this window's is ended but not handed back or released", async () => {
@@ -426,6 +428,23 @@ test("on start, a remembered process whose take is no longer this window's is en
   assert.deepEqual(f.ended, ["778 c0ffee"]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.records(), {});
+});
+
+test("orphaned conversations: each record names the window that opened it; at the next start another window's is ended, waited for, then handed back and released; this window's own is left", async () => {
+  const f = fake({ window: "w-now" });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.deepEqual(f.records(), { "s-a": { pid: 4242, mark: "c0ffee", start: "9001", window: "w-now" } });
+  const g = fake({ window: "w-new", gone: true, records: { "s-left": { pid: 777, mark: "c0ffee", window: "w-old" }, "s-mine": { pid: 778, mark: "beef", window: "w-new" } } });
+  await g.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(g.ended, ["777 c0ffee"], "this window's own record is not an orphan");
+  assert.deepEqual(g.calls, ["until gone 777", "handover s-left --wait-pid 777", "release s-left"], "ended, waited for, then handed back as a tab close does");
+  assert.deepEqual(Object.keys(g.records()), ["s-mine"]);
+  assert.ok(g.logs.includes("session s-left: ended an orphaned conversation of s-left left by a closed window (process 777)"));
+  const h = fake({ window: "w-new", gone: false, records: { "s-left": { pid: 777, mark: "c0ffee", window: "w-old" } } });
+  await h.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  assert.ok(h.logs.includes("session s-left: process 777 still runs after it was ended: the hand back waits for it"));
+  assert.deepEqual(h.calls.slice(1), ["handover s-left --wait-pid 777", "release s-left"]);
 });
 
 test("a window closing ends its open tabs' processes and closes the tabs", async () => {

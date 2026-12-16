@@ -25,10 +25,26 @@ export function statusArgv(v: unknown): string[] | undefined {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string") && v[0] !== "" ? (v as string[]) : undefined;
 }
 
-/** Run the command in the folder (no shell). */
-export function runStatus(argv: readonly string[], cwd: string, timeoutMs = STATUS_TIMEOUT_MS): Promise<StatusRun> {
+/** The cockpit the window's other calls run (kton.cockpit.path, their folder and environment). */
+export interface StatusCockpit {
+  readonly executable: string;
+  readonly cwd: string;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+/**
+ * What runs: a bare `cockpit` as the program is the window's configured cockpit, in its folder and with its environment, like every
+ * other cockpit call; any other program runs as written, in the window's folder.
+ */
+export function statusRun(argv: readonly string[], folder: string, cockpit?: StatusCockpit): { argv: string[]; cwd: string; env?: Readonly<Record<string, string>> } {
+  if (cockpit && argv[0] === "cockpit") return { argv: [cockpit.executable, ...argv.slice(1)], cwd: cockpit.cwd, ...(cockpit.env ? { env: cockpit.env } : {}) };
+  return { argv: [...argv], cwd: folder };
+}
+
+/** Run the command in the folder (no shell), with the process' environment and `env` over it. */
+export function runStatus(argv: readonly string[], cwd: string, timeoutMs = STATUS_TIMEOUT_MS, env?: Readonly<Record<string, string>>): Promise<StatusRun> {
   return new Promise((resolve) => {
-    execFileGrouped(argv[0] as string, argv.slice(1), { cwd, timeout: timeoutMs, maxBuffer: STATUS_MAX_BYTES, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) => {
+    execFileGrouped(argv[0] as string, argv.slice(1), { cwd, env: { ...process.env, ...(env ?? {}) }, timeout: timeoutMs, maxBuffer: STATUS_MAX_BYTES, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) => {
       const out = String(stdout);
       const errText = String(stderr);
       if (!err) return resolve({ stdout: out, stderr: errText, code: 0 });

@@ -167,6 +167,14 @@ export interface UiHost {
   adoptChat?(id: string, pid: number, start?: string): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
   readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
+  /** The attach terminals' processes, in the window's own state: the next start ends those a closed window left. */
+  readonly attachRecords?: { get(): import("../sessions/attach.js").AttachRecords; set(v: import("../sessions/attach.js").AttachRecords): void };
+  /** End a session's attach terminal process (its client with it) while it still runs that session's attach line. */
+  endAttachTerminal?(pid: number, session: string, start?: string): import("../sessions/open-tabs.js").Ended;
+  /** Wait (a few seconds at most) until a process ended: false when it still runs. */
+  untilProcessGone?(pid: number, start?: string): Promise<boolean>;
+  /** This activation of the window: a recorded terminal of another one is a closed window's. */
+  readonly windowMark?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }

@@ -1,5 +1,5 @@
 // Told when a lane gets a message (the workgroup view's point 7): a message that was not there at the previous read of the inbox's
-// queries, for a lane (its `to` column, else its `lane` column), shows a toast `<lane>: <title> (from <x>)` with Open, which opens that
+// queries, for a lane (its area routes to it: lane-routes.ts), shows a toast `<lane>: <title> (from <x>)` with Open, which opens that
 // lane's terminal as a click on its row does. A lane named in kton.sessions.bringForward opens its terminal at once instead. The window's
 // first read is the baseline: nothing is told for what was already there. One toast per message at most; more than BURST at once
 // become one toast `N new messages` with Open Inbox. Which messages count is the caller's: those the window shows (its areas).
@@ -33,17 +33,20 @@ export class LaneNotices {
 
   /**
    * A read of the inbox: the open messages by lane, all of them (so a surface switch never makes old ones new), and which the window
-   * hears (its surface's areas). Returns how many were new.
+   * hears (its surface's areas). `open`: every open message, a lane's or not: all are seen from now on, so a message that becomes a
+   * lane's later (its area's route came after it) is never told as new. Returns how many were new.
    */
-  update(byLane: ReadonlyMap<string, readonly Row[]>, hears: (m: Row) => boolean = () => true): number {
+  update(byLane: ReadonlyMap<string, readonly Row[]>, hears: (m: Row) => boolean = () => true, open: readonly Row[] = []): number {
     const all = [...byLane].flatMap(([lane, ms]) => ms.map((m) => ({ lane, m, id: m["msg"] ?? "" }))).filter((x) => x.id !== "");
+    const others = open.map((m) => m["msg"] ?? "").filter((id) => id !== "");
     if (!this.seen) {
-      this.seen = new Set(all.map((x) => x.id));
+      this.seen = new Set([...all.map((x) => x.id), ...others]);
       this.host.log(`lane messages: ${this.seen.size} open at the first read (no toast for them)`);
       return 0;
     }
     const fresh = all.filter((x) => !this.seen?.has(x.id));
     for (const x of fresh) this.seen.add(x.id);
+    for (const id of others) this.seen.add(id);
     const heard = fresh.filter((x) => hears(x.m));
     if (heard.length < fresh.length) this.host.log(`lane messages: ${fresh.length - heard.length} new outside this window's surface (not told)`);
     if (!heard.length) return fresh.length;

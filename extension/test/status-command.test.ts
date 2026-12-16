@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { STATUS_MAX_BYTES, runStatus, statusArgv, statusText } from "../src/sessions/status-command.js";
+import { STATUS_MAX_BYTES, runStatus, statusArgv, statusRun, statusText } from "../src/sessions/status-command.js";
 
 const at = new Date(2026, 11, 16, 9, 5, 7);
 
@@ -45,4 +45,14 @@ test("package.json: the Status button is in session trees' view titles while a c
   assert.ok(pj.contributes.menus["editor/title"]?.some((m) => m.command === "ktonWorkbench.sessionsStatusRefresh" && m.when === "resourceScheme == kton-status"));
   assert.deepEqual(pj.contributes.configuration.properties["kton.sessions.statusCommand"]?.default, []);
   assert.deepEqual(pj.contributes.configuration.properties["kton.sessions.bringForward"]?.default, []);
+});
+
+test("status: a bare cockpit runs the window's configured cockpit in its folder with its environment; other programs run as written", async () => {
+  const cockpit = { executable: "/opt/k/bin/cockpit", cwd: "/w/repo", env: { K: "1" } };
+  assert.deepEqual(statusRun(["cockpit", "session", "list"], "/w/folder", cockpit), { argv: ["/opt/k/bin/cockpit", "session", "list"], cwd: "/w/repo", env: { K: "1" } });
+  assert.deepEqual(statusRun(["git", "status"], "/w/folder", cockpit), { argv: ["git", "status"], cwd: "/w/folder" });
+  assert.deepEqual(statusRun(["cockpit", "x"], "/w/folder"), { argv: ["cockpit", "x"], cwd: "/w/folder" }, "no cockpit set up yet: as written");
+  assert.deepEqual(statusRun(["/usr/bin/cockpit"], "/w/folder", cockpit).argv, ["/usr/bin/cockpit"], "only the bare name");
+  const r = await runStatus(["/bin/sh", "-c", "echo $K_STATUS_TEST"], tmpdir(), undefined, { K_STATUS_TEST: "seen" });
+  assert.equal(r.stdout.trim(), "seen", "the environment is passed");
 });

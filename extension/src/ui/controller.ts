@@ -4,6 +4,7 @@
 import { OpenTabs } from "../sessions/open-tabs.js";
 import { SessionTerminals } from "../sessions/attach.js";
 import { LaneNotices } from "../sessions/lane-notices.js";
+import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { EventsSource, KeptAnswer, Outcome, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
@@ -222,7 +223,7 @@ export class Workbench {
   private proposals: Row[] = [];
   private decides: Row[] = [];
   private messages: Row[] = [];
-  /** the open messages per lane (to or lane column), as the last render saw them */
+  /** the open messages per lane (their area's route), as the last render saw them */
   private openByLane: ReadonlyMap<string, readonly Row[]> = new Map();
   private openByLaneKey = "[]";
   /** told when a lane gets a message (a toast, or its terminal for a lane brought forward) */
@@ -232,6 +233,14 @@ export class Workbench {
     openInbox: () => this.host.openInbox?.(),
     bringForward: () => this.cfg.bringForward ?? [],
     log: (l) => this.host.log(l),
+  });
+  /** which lane an area routes to (the lane package's routes query) */
+  private readonly laneRoutes = new LaneRoutes({
+    available: () => this.packages.hasQuery("lane", "routes"),
+    routes: (area) => this.packages.askQuery("lane", "routes", { AREA: { type: "literal", value: area } }, 20),
+    changed: () => this.render(),
+    log: (l) => this.host.log(l),
+    now: () => Date.now(),
   });
   private answers: Row[] = [];
   private templates: TemplateInfo[] = [];
@@ -341,6 +350,8 @@ export class Workbench {
           ...(host.endTabProcess ? { endProcess: host.endTabProcess.bind(host) } : {}),
           ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
+          ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
+          ...(host.untilProcessGone ? { untilGone: host.untilProcessGone.bind(host) } : {}),
           ...(host.sessionChat ? { chat: host.sessionChat.bind(host) } : {}),
           // a session's folder: the session tree's (it is there before any take), else the one its last session open answered
           dirs: {
@@ -368,7 +379,15 @@ export class Workbench {
     const cockpit = cfg.cockpit;
     if (host.sessionTerminal && this.t.sessionAttachAvailable && cockpit) {
       const open = host.sessionTerminal.bind(host);
-      this.terminals = new SessionTerminals(() => this.t, (name) => ({ argv: [cockpit.executable, "session", "attach", name], env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd }), { openTerminal: (o) => open(o), status: (x) => host.statusMessage?.(x), log: (l) => host.log(l) }, () => this.sideBar?.rescope());
+      this.terminals = new SessionTerminals(() => this.t, (name) => ({ argv: [cockpit.executable, "session", "attach", name], env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd }), {
+        openTerminal: (o) => open(o),
+        status: (x) => host.statusMessage?.(x),
+        log: (l) => host.log(l),
+        ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
+        ...(host.attachRecords ? { records: host.attachRecords } : {}),
+        ...(host.endAttachTerminal ? { endTerminal: host.endAttachTerminal.bind(host) } : {}),
+        ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
+      }, () => this.sideBar?.rescope());
       void this.terminals.init().then((ok) => (ok ? this.sideBar?.rescope() : undefined), () => undefined);
     }
     const terminals = this.terminals;
@@ -523,6 +542,8 @@ export class Workbench {
   stop(): void {
     // a window closing hands every open tab back, silently (ui-design 11.12.)
     this.tabs?.dispose();
+    // and ends its attach terminals' clients (a closed window's pty may keep them running)
+    this.terminals?.dispose();
     this.stopped = true;
     this.scheduler.stop();
   }
@@ -1203,8 +1224,10 @@ export class Workbench {
     const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
-    // the open messages by lane (their to or lane column): the Sessions rows count them; drawn again when that changes
-    const byLane = laneMessages(open);
+    // the open messages by lane (their area's route: the lane package's routes query; none without it): the Sessions rows count
+    // them; drawn again when that changes
+    const routedTo = (area: string) => this.laneRoutes.routedTo(area);
+    const byLane = laneMessages(open, routedTo);
     const key = JSON.stringify([...byLane].map(([k, v]) => [k, v.map((m) => m["msg"])]));
     if (key !== this.openByLaneKey) {
       this.openByLaneKey = key;
@@ -1215,8 +1238,12 @@ export class Workbench {
     // window hears its surface's areas only)
     if (this.goodAt !== undefined) {
       const openAll = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
-      this.laneNotices.update(laneMessages(openAll), (m) => inSurface(m["area"]));
-    }
+      const areas = openAll.map((m) => (m["area"] ?? "").trim()).filter(Boolean);
+      this.laneRoutes.want(areas);
+      // told once every area's route is known (a message whose route comes later would otherwise be new then); without the routes
+      // query no message is a lane's, and all are seen
+      if (!this.laneRoutes.available() || this.laneRoutes.knows(areas)) this.laneNotices.update(laneMessages(openAll, routedTo), (m) => inSurface(m["area"]), openAll);
+    } else this.laneRoutes.want(open.map((m) => (m["area"] ?? "").trim()).filter(Boolean));
     // an empty Inbox says so: a blank pane cannot be told from a broken one
     const inbox = this.inboxNodes(open);
     this.host.setTree("inbox", inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
@@ -1364,7 +1391,7 @@ export class Workbench {
     if (!(await this.sideBar?.openLane(lane))) this.host.log(`lane ${lane}: no Sessions row names it here: no terminal opened`);
   }
 
-  /** A lane's open messages: those whose to or lane column names its session or its row's label. */
+  /** A lane's open messages: those whose area routes to its session or its row's label. */
   openFor(session: string, label: string): readonly Row[] {
     const a = this.openByLane.get(session) ?? [];
     const b = label !== session ? (this.openByLane.get(label) ?? []) : [];
@@ -3056,12 +3083,3 @@ export function chooseDecideControl(
   return { control: { ...fallback, why }, fields, why };
 }
 
-/** The open messages by the lane they are for: a message's `to` column, else its `lane` column (the window's message query decides whether it has one). */
-export function laneMessages(open: readonly Row[]): Map<string, Row[]> {
-  const out = new Map<string, Row[]>();
-  for (const m of open) {
-    const lane = (m["to"] || m["lane"] || "").trim();
-    if (lane) out.set(lane, [...(out.get(lane) ?? []), m]);
-  }
-  return out;
-}

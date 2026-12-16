@@ -3,7 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BURST, LaneNotices, noticeText } from "../src/sessions/lane-notices.js";
-import { laneMessages } from "../src/ui/controller.js";
+
+/** the messages by the lane each names in `to` (here a stand-in for its area's route) */
+function laneMessages(ms: ReadonlyArray<Record<string, string>>): Map<string, Array<Record<string, string>>> {
+  const out = new Map<string, Array<Record<string, string>>>();
+  for (const m of ms) out.set(m["to"] ?? "", [...(out.get(m["to"] ?? "") ?? []), m]);
+  return out;
+}
 
 function harness(forward: string[] = []) {
   const toasts: Array<{ text: string; button: string; run: () => void }> = [];
@@ -60,4 +66,17 @@ test("lane messages: a window hears only its surface's areas; a message it did n
   assert.ok(h.logs.some((l) => /1 new outside this window's surface/.test(l)));
   h.n.update(all, () => true);
   assert.equal(h.toasts.length, 1);
+});
+
+test("lane messages: every open message is seen, a lane's or not: one whose route comes later is never told as new", () => {
+  const h = harness();
+  const late = { msg: "9", title: "t9", from: "x", area: "new-area" };
+  h.n.update(laneMessages([msg("1", "core-1")]), () => true, [msg("1", "core-1"), late]);
+  assert.equal(h.n.update(laneMessages([msg("1", "core-1"), { ...late, to: "ops-1" }]), () => true, [msg("1", "core-1"), late]), 0);
+  assert.equal(h.toasts.length, 0, "known at the first read: no toast when its area routes later");
+  const g = harness();
+  g.n.update(new Map(), () => true, []);
+  g.n.update(new Map(), () => true, [late]);
+  g.n.update(laneMessages([{ ...late, to: "ops-1" }]), () => true, [late]);
+  assert.equal(g.toasts.length, 0, "seen while it was no lane's: not told when its route comes");
 });
