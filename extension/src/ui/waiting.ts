@@ -34,17 +34,38 @@ export interface WindowKeys {
   readonly person: { readonly keyId: string; readonly keyName: string };
   readonly agent: { readonly keyId: string; readonly keyName: string };
   readonly hintName: string;
+  /**
+   * Further key ids (16 hex) of this window's person (kton.identity.alsoMine): a proposal naming one as its decider waits for
+   * this window too. Never used to sign, never to count a decision.
+   */
+  readonly alsoMine?: readonly string[];
 }
 
 /**
  * A proposal's named `decider` (an optional column of the proposals query: a key id, a signer IRI or a key name, several
  * separated by spaces or commas). One that names someone else is not for this window: not shown, not counted. No decider:
- * anyone with a person key may decide, as before.
+ * anyone with a person key may decide, as before. Every key of this window's person counts as the person here (isMyKey):
+ * the decision is still signed with the window's person key.
  */
 export function namedForMe(proposal: Row, k: WindowKeys): boolean {
   const d = (proposal["decider"] ?? "").split(/[,\s]+(?![^(]*\))/).filter(Boolean);
   if (d.length === 0) return true;
-  return d.some((x) => isThisWindow(x, k));
+  return d.some((x) => isMyKey(x, k));
+}
+
+/**
+ * Whether a decider names one of this window's person's keys: the person (isThisWindow), the window's agent key (its key id,
+ * its signer IRI, its key name or signer label), or a key id in kton.identity.alsoMine (as an id or a signer IRI). Only for
+ * what waits for this window, never for who signs.
+ */
+export function isMyKey(x: string, k: WindowKeys): boolean {
+  if (isThisWindow(x, k)) return true;
+  const norm = (v: string) => v.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+  const ids = new Set([k.agent.keyId, ...(k.alsoMine ?? [])].map(norm).filter((v) => /^[0-9a-f]{16}$/.test(v)));
+  const names = new Set([k.agent.keyName, k.agent.keyName ? `${k.agent.keyName}-claims` : ""].filter(Boolean).map(norm));
+  const v = norm(x);
+  const id = signerKeyId(v) ?? v;
+  return ids.has(id) || names.has(v);
 }
 
 /**

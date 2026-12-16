@@ -146,10 +146,10 @@ const settle = async () => {
 };
 
 /** a window; `rows`: the sessions the side bar has a row for (Open the lane's session needs one) */
-async function window(o: Parameters<typeof cockpit>[0] = {}, rows: string[] = []) {
+async function window(o: Parameters<typeof cockpit>[0] = {}, rows: string[] = [], cfg: Partial<typeof DEFAULT_CONFIG> = {}) {
   const c = cockpit(o);
   const { h, ui } = host(() => c.state.says.length);
-  const wb = new Workbench(c.t, ui, new Map(), identity, { ...DEFAULT_CONFIG, lockRetry: { attempts: 1, delayMs: 1 } }, new Scheduler(manualClock));
+  const wb = new Workbench(c.t, ui, new Map(), identity, { ...DEFAULT_CONFIG, lockRetry: { attempts: 1, delayMs: 1 }, ...cfg }, new Scheduler(manualClock));
   const opened: string[] = [];
   const stub: Record<string, unknown> = { hasLane: (l: string) => rows.includes(l), openLane: async (l: string) => (opened.push(l), rows.includes(l)) };
   (wb as unknown as { sideBar: unknown }).sideBar = new Proxy(stub, { get: (t, k) => t[k as string] ?? (() => undefined) });
@@ -383,4 +383,49 @@ test("Reject and Answer differently only when the decide template takes that out
     vals.splice(0, vals.length, ...saved);
     (dec.fields as Record<string, unknown>)["text"] = text;
   }
+});
+
+// All of a person's keys are that person for what waits for them: a proposal naming another key of the same person as its
+// decider (kton.identity.alsoMine, or this window's agent key) waits here; a key of someone else does not. Signing is unchanged.
+const LEAD = "eeee111122223333"; // another key of this window's person
+const OTHER = "ffff444455556666"; // a key of someone else
+const forKeys = () => [
+  { ...PROPOSALS[0], decider: LEAD } as Record<string, string>,
+  { ...PROPOSALS[1], decider: OTHER } as Record<string, string>,
+  { msg: iri("3"), thread: iri("7"), area: "qa", title: "Agent key asked", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", s: `https://kton.dev/agent/${K1}`, when: "2026-12-15T12:00:00Z", decider: `https://kton.dev/agent/${AKID}` },
+  { msg: iri("4"), thread: iri("a"), area: "qa", title: "Person key asked", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", s: `https://kton.dev/agent/${K1}`, when: "2026-12-15T13:00:00Z", decider: PKID },
+];
+const homeDecisions = (h: { trees: Record<string, readonly TreeNode[]> }) => (h.trees["home"] ?? []).find((n) => n.id === "decisions");
+
+test("Decisions for all of a person's keys: a decider that is another key of this person (alsoMine) or the window's agent key waits for you in the view, on Home and in the badge; a key of someone else does not", async () => {
+  const { h } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"], "the other person's proposal is not listed");
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 3, tooltip: "3 decisions waiting for you" });
+  assert.deepEqual(homeDecisions(h)?.children?.map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
+  assert.equal(homeDecisions(h)?.description, "3 unread decisions");
+  // the key may be written in capitals or as its signer IRI
+  const iriForm = await window({ proposals: [{ ...PROPOSALS[0], decider: `https://kton.dev/agent/${LEAD}` }] }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(iriForm.h).map((n) => n.label), ["Which build?"]);
+  const upper = await window({ proposals: [{ ...PROPOSALS[0], decider: LEAD.toUpperCase() }] }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(upper.h).map((n) => n.label), ["Which build?"]);
+});
+
+test("Decisions for all of a person's keys: a proposal named for another key of this person is signed with the window's person key through the sign dialog", async () => {
+  const { c, h, wb } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+  h.answer = true;
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.equal(h.dialogs.length, 1, "the person dialog");
+  assert.equal(h.dialogs[0]?.saysBefore, 0, "nothing signed before the dialog answered");
+  assert.equal(c.state.says.length, 1);
+  assert.equal(c.state.says[0]?.template, "decides");
+  assert.equal(c.state.says[0]?.as, "qa-decider", "the person key, never the decider's key");
+});
+
+test("Decisions for all of a person's keys: with no further keys configured, a proposal for another key is not for this window, as before", async () => {
+  const { h } = await window({ proposals: forKeys() });
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"], "only the window's own keys");
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 2, tooltip: "2 decisions waiting for you" });
+  // no decider: anyone with a person key may decide, as before
+  const plain = await window();
+  assert.deepEqual(decisionsTree(plain.h).map((n) => n.label), ["Which build?", "What next?"]);
 });

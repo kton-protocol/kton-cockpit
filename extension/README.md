@@ -67,6 +67,11 @@ A window has a **person key** (setting `kton.identity.personKey`) and an **agent
     `cockpit doctor --json` answers for the same key, its `nektonKeyId` must agree.
   - **Labels**: a signer's label (a key file name, unique only within a tier) is shown, never
     compared.
+- **Waiting for you**: a proposal that names a `decider` waits in this window when the decider is
+  one of the person's keys: the person key, this window's agent key, or a key id listed in
+  `kton.identity.alsoMine` (for example a lead key the person also holds). It shows in the
+  Decisions view, under Home's "Decisions waiting", in the badge and in the status item. These
+  extra keys never sign: the decision is signed with the person key through the sign dialog.
 
 ### Identity is "unverified"
 

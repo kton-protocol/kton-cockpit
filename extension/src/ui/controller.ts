@@ -129,6 +129,12 @@ export interface WorkbenchConfig {
    * shown as it is, prefix included, under its real signer.
    */
   readonly relayKeys?: readonly string[];
+  /**
+   * kton.identity.alsoMine: further key ids (16 hex) of this window's person. A proposal whose decider names one waits for
+   * this window (Decisions view, Home, badge, status item), as one naming the window's person or agent key does. Never a
+   * signing key: decisions are signed with the window's person key; never used to count a decision as a person's.
+   */
+  readonly alsoMine?: readonly string[];
   /** kton.identity.testKeys: the window's keys are test keys (status "TEST MODE"; the keys are shown as "test"). */
   readonly testKeys?: boolean;
   /**
@@ -1294,7 +1300,7 @@ export class Workbench {
   }
 
   private keys() {
-    return { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName };
+    return { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName, alsoMine: this.cfg.alsoMine ?? [] };
   }
 
   /** Answers to requests this window's keys signed that nothing has ended (src/ui/waiting.ts), in the surface. */
