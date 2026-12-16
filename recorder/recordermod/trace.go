@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -257,7 +258,7 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		switch e.Op {
 		case "exec":
 			if e.PID == s.rootPID && s.Command == "" {
-				s.Command, s.Agent = command(e.Extra, s.Agent)
+				s.Command, s.Agent = command(e.Extra, s.Agent, e.Path, roots)
 				if c, ok := rel(e.Path); ok {
 					s.Cwd = c
 				}
@@ -327,14 +328,20 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 }
 
 // command is the command the person ran, from the root process's command line: the shell's -c string
-// rather than the shell, without a leading KTON_AGENT=… (the recorder's own mark, which also names the agent).
-func command(cmdline, agent string) (string, string) {
+// rather than the shell, a script as the person named it rather than the interpreter its #! line started
+// (typed), without a leading KTON_AGENT=… (the recorder's own mark, which also names the agent). cwd is
+// where the process started, roots the checkout (and its real path).
+func command(cmdline, agent, cwd string, roots []string) (string, string) {
 	f := toolcall.SplitCmdline(cmdline)
+	unwrapped := false
 	if len(f) >= 3 && f[1] == "-c" {
 		switch filepath.Base(f[0]) {
 		case "sh", "bash", "dash", "zsh":
-			cmdline = strings.TrimSpace(f[2])
+			cmdline, unwrapped = strings.TrimSpace(f[2]), true
 		}
+	}
+	if !unwrapped {
+		cmdline = typed(f, cmdline, cwd, roots)
 	}
 	for {
 		w, rest, _ := strings.Cut(cmdline, " ")
@@ -348,6 +355,69 @@ func command(cmdline, agent string) (string, string) {
 		cmdline = strings.TrimSpace(rest)
 	}
 	return cmdline, agent
+}
+
+// shebangRunners are the interpreters a #! line names: the kernel starts a script as <interpreter> [<its
+// option>] <the script's path> <args>, so the log has the interpreter where the person typed the script.
+var shebangRunners = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true, "env": true,
+	"perl": true, "python": true, "python3": true, "Rscript": true, "ruby": true}
+
+// typed is the command line f (cmdline) as the person typed it when its program is an interpreter by its
+// absolute path, as a #! line names it, followed by a script's path: the script's name when it is the program
+// PATH finds by that name (nmfe75, as improve's nmfe75 shim names it too), a path from cwd when it lies in the
+// checkout (./fit.sh), else its name; never an absolute path of the machine. A script named without a path
+// (sh fit.sh: the interpreter was typed) and any other command line stay as they are.
+func typed(f []string, cmdline, cwd string, roots []string) string {
+	if len(f) < 2 || !filepath.IsAbs(f[0]) || !shebangRunners[filepath.Base(f[0])] {
+		return cmdline
+	}
+	i := 1
+	if filepath.Base(f[0]) == "env" { // #!/usr/bin/env python3: env, its options, the interpreter
+		for i < len(f) && strings.HasPrefix(f[i], "-") {
+			i++
+		}
+		i++
+	}
+	for i < len(f) && strings.HasPrefix(f[i], "-") { // the #! line's option (#!/bin/bash -e)
+		i++
+	}
+	if i >= len(f) || !strings.Contains(f[i], "/") {
+		return cmdline
+	}
+	return toolcall.ShellJoin(append([]string{scriptAsTyped(f[i], cwd, roots)}, f[i+1:]...))
+}
+
+// scriptAsTyped is how a person names the script at path p: as it is when relative, by its name when PATH finds
+// it, from cwd (the step's working folder) when it lies in the checkout, else by its name.
+func scriptAsTyped(p, cwd string, roots []string) string {
+	if !filepath.IsAbs(p) {
+		return p
+	}
+	name := filepath.Base(p)
+	if lp, err := exec.LookPath(name); err == nil && sameFile(lp, p) {
+		return name
+	}
+	for _, r := range roots {
+		if q, ok := strings.CutPrefix(p, r+"/"); ok {
+			if cwd != "" {
+				if rel, err := filepath.Rel(cwd, p); err == nil { // where the command ran: ../bin/fit.sh too
+					q = rel
+				}
+			}
+			if !strings.Contains(q, "/") {
+				q = "./" + q
+			}
+			return q
+		}
+	}
+	return name
+}
+
+// sameFile says whether a and b are the same file.
+func sameFile(a, b string) bool {
+	fa, err1 := os.Stat(a)
+	fb, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(fa, fb)
 }
 
 // names says whether the step's command line names path (relative to the checkout), as the script it runs
