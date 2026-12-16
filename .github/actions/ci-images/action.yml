@@ -1,0 +1,39 @@
+name: ci-images
+description: Restore a job's pinned images from the Actions cache; pull them, with retries, only on a miss.
+
+# Why this exists: anonymous pulls from docker.io fail under load (429, "authentication required", "failed to
+# fetch oauth token"), and failed required jobs on a pull alone. mirror.gcr.io, tried as a registry mirror, ran
+# into its own quota and docker does not fall back from it. Every image here is pinned by digest, so the bytes
+# can be kept: the first run on a list pulls (docker.io, then mirror.gcr.io for Docker Hub images, with
+# backoff) and saves them to the cache; every later run loads them and pulls nothing. No secret, no login, no
+# registry of our own: the cache is this repository's, and a digest reference resolves only to its own bytes.
+#
+# The list is .github/ci-images.txt; the key is the hash of the job's lines in it, so a new digest is a miss.
+
+inputs:
+  job:
+    description: the ci.yml job id, as .github/ci-images.txt names it
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - id: prepare
+      shell: bash
+      run: 'bash "$GITHUB_ACTION_PATH/images.sh" prepare "${{ inputs.job }}"'
+
+    - id: restore
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ runner.temp }}/ci-images/images.tar
+        key: ${{ steps.prepare.outputs.key }}
+
+    - id: load
+      shell: bash
+      run: 'bash "$GITHUB_ACTION_PATH/images.sh" load "${{ inputs.job }}"'
+
+    - if: steps.load.outputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ runner.temp }}/ci-images/images.tar
+        key: ${{ steps.prepare.outputs.key }}
