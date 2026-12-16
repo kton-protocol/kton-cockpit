@@ -14,6 +14,18 @@
   the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
   `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
   second folder, and the six things the tester is given.
+- **`cockpit index ls` and `cockpit index prune`** (SPEC §12.4, MH 16.12.). `ls [--json]` lists every
+  `kton-cockpit-index-*` container on the engine's host with its index directory (from its `/data` mount), whether
+  that directory, its `store.id` and its `daemon.json` still claim it, its last use (`busy.lock`), whether it is a
+  test's, and a verdict: `current`, `idle <N>h`, `stopped`, `starting`, `optimize`, `unknown`, or `leftover: dir
+  gone` / `store.id differs` / `daemon.json names another`. Read only. `prune [--idle <duration>] [--dry-run]`
+  removes (`rm -f` by name) only the leftovers and, with `--idle`, daemons unused that long, never this cockpit's own
+  idle one and never an index directory; each is printed first, and one whose daemon lock is held is left.
+- **At most 4 queries at once per index daemon** (SPEC §9.9, MH 16.12.), across processes, by lock slots in the
+  index directory (`query-slot-<i>`). A query that finds every slot held waits; the wait is not counted in its
+  timeout and is refused `index.busy` past the same bound as the wait for a flush or restart. A query the
+  cockpit gives up on answers its caller at once but keeps its slot until the engine has answered (at most 130 s):
+  the engine evaluates it either way.
 - **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
   file whose signature verified the record, never a keyid the record declares (that is not covered by the
   signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
