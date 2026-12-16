@@ -1,0 +1,274 @@
+package sessionmod
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Takes that end with their window: a window refreshes its take every 30 s (take --refresh); the host's sweep
+// releases a take not refreshed within its TTL, ends the window's process of each session below it in the
+// window's container, and hands those sessions back to host tmux. A take with no RefreshedAt (a window from
+// before) is never swept.
+
+// defaultTTL is a refreshed take's TTL in seconds when none is given: three missed refreshes.
+const defaultTTL = 90
+
+// stamp is a refresh's time: RFC 3339 with the zone offset, since a window container's zone need not be the host's.
+func stamp() string { return time.Now().Format(time.RFC3339) }
+
+// parseStamp reads a refresh's time: RFC 3339, or now()'s local form without a zone.
+func parseStamp(s string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	return time.ParseInLocation("2006-01-02T15:04:05", s, time.Local)
+}
+
+// RefreshTake says that the take of exactly node, held by by ("" = $USER, as TakeNode), is still wanted: it sets
+// RefreshedAt to now and TTL to ttl seconds (0 = keep the take's TTL, else defaultTTL).
+func (h *Host) RefreshTake(node, by string, ttl int) (Take, error) {
+	if by == "" {
+		by = os.Getenv("USER")
+	}
+	if ttl < 0 {
+		return Take{}, fmt.Errorf("session.ttl: %d is not a number of seconds", ttl)
+	}
+	t, err := h.takes()
+	if err != nil {
+		return Take{}, err
+	}
+	for i := range t {
+		if t[i].Node != node {
+			continue
+		}
+		if t[i].By != by {
+			return Take{}, fmt.Errorf("session.take-other: %q is held by %s (take %s), not by %s", node, t[i].By, t[i].ID, by)
+		}
+		switch {
+		case ttl > 0:
+			t[i].TTL = ttl
+		case t[i].TTL == 0:
+			t[i].TTL = defaultTTL
+		}
+		t[i].RefreshedAt = stamp()
+		if err := h.saveTakes(t); err != nil {
+			return Take{}, err
+		}
+		return t[i], nil
+	}
+	return Take{}, fmt.Errorf("session.not-held: %q has no take of its own to refresh", node)
+}
+
+// dockerFunc runs `docker <args>` and returns its combined output.
+type dockerFunc func(ctx context.Context, args ...string) (string, error)
+
+func (h *Host) runDocker(ctx context.Context, args ...string) (string, error) {
+	if h.docker != nil {
+		return h.docker(ctx, args...)
+	}
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// errGone: the process is not there, or its container is not (no such container, or not running).
+var errGone = errors.New("gone")
+
+// signal sends sig to pid in container (`docker exec <container> kill -<sig> <pid>`): nil when sent, errGone
+// when the process or the container is gone, otherwise what docker said.
+func (h *Host) signal(ctx context.Context, container string, pid int, sig string) error {
+	out, err := h.runDocker(ctx, "exec", container, "kill", "-"+sig, strconv.Itoa(pid))
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(out, "No such container") || strings.Contains(out, "is not running") ||
+		strings.Contains(out, "No such process") {
+		return errGone
+	}
+	if out == "" {
+		out = err.Error()
+	}
+	return fmt.Errorf("docker exec %s kill -%s %d: %s", container, sig, pid, out)
+}
+
+// endInContainer ends pid in container: TERM, up to 10 s for it to go, then KILL. how is "gone" (it was not
+// there), "term" or "kill".
+func (h *Host) endInContainer(ctx context.Context, container string, pid int) (string, error) {
+	gone := func(sig string) (bool, error) {
+		err := h.signal(ctx, container, pid, sig)
+		if errors.Is(err, errGone) {
+			return true, nil
+		}
+		return false, err
+	}
+	if g, err := gone("0"); g || err != nil {
+		return "gone", err
+	}
+	if g, err := gone("TERM"); g || err != nil {
+		return "gone", err
+	}
+	for i := 0; i < 20; i++ {
+		h.wait(0.5)
+		if g, err := gone("0"); g || err != nil {
+			return "term", err
+		}
+	}
+	if g, err := gone("KILL"); g || err != nil {
+		return "kill", err
+	}
+	for i := 0; i < 10; i++ {
+		h.wait(0.5)
+		if g, err := gone("0"); g || err != nil {
+			return "kill", err
+		}
+	}
+	return "", fmt.Errorf("session.sweep: pid %d in container %s still runs after KILL", pid, container)
+}
+
+// Ended is one window process the sweep ended: how is term, kill, or gone (it was not running any more).
+type Ended struct {
+	Session   string `json:"session"`
+	Container string `json:"container"`
+	PID       int    `json:"pid"`
+	How       string `json:"how"`
+}
+
+// Swept is one take the sweep released, as a line of state/sweep.log.
+type Swept struct {
+	At          string   `json:"at"`
+	Take        string   `json:"take"`
+	Node        string   `json:"node"`
+	By          string   `json:"by,omitempty"`
+	RefreshedAt string   `json:"refreshedAt"`
+	TTL         int      `json:"ttl"`
+	Ended       []Ended  `json:"ended"`
+	HandedBack  []string `json:"handedBack"`
+	Errors      []string `json:"errors"`
+}
+
+// SweepSkipped is an expired take the sweep left held, and why.
+type SweepSkipped struct {
+	Take   string `json:"take"`
+	Node   string `json:"node"`
+	Reason string `json:"reason"`
+}
+
+// SweepReport is one pass of the sweep: the takes released and the expired ones left held.
+type SweepReport struct {
+	At       string         `json:"at"`
+	Released []Swept        `json:"released"`
+	Skipped  []SweepSkipped `json:"skipped"`
+}
+
+func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sweep.log") }
+
+// Sweep is one pass over the takes: each refreshed one not refreshed within its TTL is released. The window
+// processes of its sessions are ended in their containers and their markers removed, the take is released (kept
+// wakes are flushed), and each session below is handed back to host tmux; one line per released take goes to
+// state/sweep.log. A take with a session open in a panel whose container is unknown (a window from before) is
+// left held. The sweep is the host's: in a window it is refused.
+func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
+	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}}
+	if NoStart() {
+		return rep, fmt.Errorf("session.sweep-window: this cockpit runs in a window (%s); the sweep is the host's", noStartEnv)
+	}
+	t, err := h.takes()
+	if err != nil {
+		return rep, err
+	}
+	for _, x := range t {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
+		if x.RefreshedAt == "" {
+			continue
+		}
+		at, err := parseStamp(x.RefreshedAt)
+		if err != nil {
+			rep.Skipped = append(rep.Skipped, SweepSkipped{Take: x.ID, Node: x.Node, Reason: "refreshedAt is not a time: " + x.RefreshedAt})
+			continue
+		}
+		ttl := x.TTL
+		if ttl <= 0 {
+			ttl = defaultTTL
+		}
+		if !at.Add(time.Duration(ttl) * time.Second).Before(time.Now()) {
+			continue
+		}
+		s, skip := h.sweepTake(ctx, x, ttl)
+		if skip != "" {
+			rep.Skipped = append(rep.Skipped, SweepSkipped{Take: x.ID, Node: x.Node, Reason: skip})
+			continue
+		}
+		rep.Released = append(rep.Released, s)
+		h.logSweep(s)
+	}
+	return rep, nil
+}
+
+// sweepTake releases one expired take; skip says why it was left held instead.
+func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
+	s := Swept{At: stamp(), Take: x.ID, Node: x.Node, By: x.By, RefreshedAt: x.RefreshedAt, TTL: ttl,
+		Ended: []Ended{}, HandedBack: []string{}, Errors: []string{}}
+	b := h.build()
+	var sessions []string
+	if b.nodes[x.Node] != nil { // a take of a node that left the tree holds nothing: release drops it
+		for _, n := range b.below(x.Node) {
+			if name := b.nodes[n].Session; name != "" {
+				sessions = append(sessions, name)
+			}
+		}
+	}
+	// a panel with no container is a window from before: its process can't be reached, so the take stays
+	for _, name := range sessions {
+		if m := h.marker(name); m != nil && m.Owner == "panel" && m.Container == "" {
+			return s, fmt.Sprintf("session %s is open in a panel with no container (pid %d): left held", name, m.PID)
+		}
+	}
+	for _, name := range sessions {
+		m := h.marker(name)
+		if m == nil || m.Owner != "panel" {
+			continue
+		}
+		how, err := h.endInContainer(ctx, m.Container, m.PID)
+		if err != nil {
+			return s, fmt.Sprintf("session %s: %v", name, err)
+		}
+		s.Ended = append(s.Ended, Ended{Session: name, Container: m.Container, PID: m.PID, How: how})
+		os.Remove(h.markerPath(name)) // stale now: its process is gone
+	}
+	if _, _, err := h.Release(x.Node); err != nil {
+		s.Errors = append(s.Errors, err.Error())
+		if strings.HasPrefix(err.Error(), "session.not-held") { // inside another take: it stays held there
+			return s, err.Error()
+		}
+	}
+	for _, name := range sessions {
+		if err := h.Handover(name, 0); err != nil {
+			s.Errors = append(s.Errors, name+": "+err.Error())
+			continue
+		}
+		s.HandedBack = append(s.HandedBack, name)
+	}
+	return s, ""
+}
+
+func (h *Host) logSweep(s Swept) {
+	if err := os.MkdirAll(filepath.Dir(h.sweepLogPath()), 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(h.sweepLogPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	b, _ := json.Marshal(s)
+	f.Write(append(b, '\n'))
+}

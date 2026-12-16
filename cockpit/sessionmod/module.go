@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,9 +20,11 @@ import (
 // --home (default DefaultHome) and runs Claude Code's adapter.
 func init() {
 	module.Register(module.Module{
-		Name:     "session",
-		OneShot:  true,                     // every command ends; none signs anything
-		Features: []string{"session.open"}, // session open answers the resuming command (ui-shell checks version --json)
+		Name:    "session",
+		OneShot: true, // every command ends; none signs anything
+		// session.open: session open answers the resuming command (ui-shell checks version --json);
+		// session.take-refresh: take --refresh keeps a window's take, and the host's sweep ends takes not refreshed
+		Features: []string{"session.open", "session.take-refresh"},
 		Commands: []module.Command{
 			{Name: "list", Usage: "[--json] [--home H]: every session, one line each: running, busy, waiting for you, held or not started, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending)", Run: cmdList},
 			{Name: "who", Usage: "<name> [--home H]: one session's state (JSON)", Run: cmdWho},
@@ -36,8 +39,9 @@ func init() {
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
-			{Name: "take", Usage: "<node> [--as WHO] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take)", Run: cmdTake},
+			{Name: "take", Usage: "<node> [--as WHO] [--refresh [--ttl S]] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take); --refresh: say the take of exactly this node, held by WHO, is still wanted (a window every 30 s); the sweep releases it once not refreshed for S seconds (default 90, or the TTL it has)", Run: cmdTake},
 			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})", Run: cmdRelease},
+			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers, its sessions handed back to tmux; one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
 		Methods: methods(),
@@ -57,6 +61,8 @@ type opts struct {
 	after   float64
 	as      string
 	json    bool
+	refresh bool
+	ttl     int
 }
 
 // parse splits flags from positional arguments wherever they stand.
@@ -72,6 +78,8 @@ func parse(name string, args []string) (*Host, *opts, []string, error) {
 	fs.Float64Var(&o.after, "after", 0, "")
 	fs.StringVar(&o.as, "as", "", "")
 	fs.BoolVar(&o.json, "json", false, "")
+	fs.BoolVar(&o.refresh, "refresh", false, "")
+	fs.IntVar(&o.ttl, "ttl", 0, "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -430,6 +438,13 @@ func cmdTake(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if o.refresh {
+		t, err := h.RefreshTake(pos[0], o.as, o.ttl)
+		if err != nil {
+			return err
+		}
+		return printJSON(t)
+	}
 	t, merged, err := h.TakeNode(pos[0], o.as)
 	if err != nil {
 		return err
@@ -460,4 +475,29 @@ func cmdRelease(_ context.Context, args []string) error {
 		return perr
 	}
 	return err
+}
+
+func cmdSweep(ctx context.Context, args []string) error {
+	h, o, _, err := parse("sweep", args)
+	if err != nil {
+		return err
+	}
+	r, err := h.Sweep(ctx)
+	if err != nil {
+		return err
+	}
+	if o.json {
+		return printJSON(r)
+	}
+	for _, s := range r.Released {
+		fmt.Printf("released %s (take %s, by %s, refreshed %s): ended %d, handed back %s", s.Node, s.Take, s.By, s.RefreshedAt, len(s.Ended), strings.Join(s.HandedBack, " "))
+		if len(s.Errors) > 0 {
+			fmt.Printf("; errors: %s", strings.Join(s.Errors, "; "))
+		}
+		fmt.Println()
+	}
+	for _, s := range r.Skipped {
+		fmt.Printf("left held %s (take %s): %s\n", s.Node, s.Take, s.Reason)
+	}
+	return nil
 }
