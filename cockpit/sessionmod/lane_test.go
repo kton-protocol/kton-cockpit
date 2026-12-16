@@ -228,6 +228,9 @@ func TestLane_BranchDisagrees(t *testing.T) {
 	if got, err := h.Wake("a", "look"); err != nil || !strings.Contains(got, "session.branch") {
 		t.Fatalf("wake: %q %v", got, err)
 	}
+	if _, err := h.Fresh("a", ""); err == nil || !strings.HasPrefix(err.Error(), "session.branch:") {
+		t.Fatalf("fresh: %v", err)
+	}
 }
 
 // A closed lane: start, wake, a rule's wake and fresh refuse with session.closed; nothing is kept; a running
@@ -280,6 +283,9 @@ func TestLane_UnreadableRefuses(t *testing.T) {
 	if p := h.pending("a"); len(p) != 0 {
 		t.Fatalf("a refused wake is kept: %+v", p)
 	}
+	if _, err := h.Fresh("a", ""); err == nil || !strings.HasPrefix(err.Error(), "session.lane:") {
+		t.Fatalf("fresh: %v", err)
+	}
 	r, err := h.Lanes()
 	if err != nil || len(r.Problems) != 1 || r.Problems[0].Node != "" || r.Sessions[0].From != "refused" {
 		t.Fatalf("lanes: %+v %v", r, err)
@@ -292,6 +298,12 @@ func TestLane_TwoClaimsRefuse(t *testing.T) {
 	h := laneHost(t, f, "repo")
 	if err := h.Start("a", false); err == nil || !strings.Contains(err.Error(), "does not pick") || !strings.Contains(err.Error(), "c1, c2") {
 		t.Fatalf("start: %v", err)
+	}
+	if got, err := h.Wake("a", "look"); err == nil || got != "" || !strings.Contains(err.Error(), "does not pick") {
+		t.Fatalf("wake: %q %v", got, err)
+	}
+	if _, err := h.Fresh("a", ""); err == nil || !strings.Contains(err.Error(), "does not pick") {
+		t.Fatalf("fresh: %v", err)
 	}
 	r, _ := h.Lanes()
 	if r.Sessions[0].From != "refused" || len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Reason, "2 current lane claims") {
@@ -405,6 +417,9 @@ func TestLane_MissingTierRefuses(t *testing.T) {
 	}
 	if got, err := h.Wake("a", "look"); err == nil || got != "" || !strings.Contains(err.Error(), `no "lanesTier"`) {
 		t.Fatalf("wake: %q %v", got, err)
+	}
+	if _, err := h.Fresh("a", ""); err == nil || !strings.Contains(err.Error(), `no "lanesTier"`) {
+		t.Fatalf("fresh: %v", err)
 	}
 	r, err := h.Lanes()
 	if err != nil || len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Reason, `no "lanesTier"`) || r.Sessions[0].From != "refused" {
