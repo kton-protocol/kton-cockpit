@@ -32,6 +32,17 @@ jobs:
     name: against the kernel go.mod requires
     runs-on: ubuntu-latest
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
@@ -140,6 +151,17 @@ jobs:
     # are the slow part (nix fetching R's closure on a cold runner).
     runs-on: ubuntu-latest
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
@@ -174,6 +196,17 @@ jobs:
     name: the container path
     runs-on: ubuntu-latest
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
@@ -194,6 +227,17 @@ jobs:
     # `cockpit` — the walkthrough a person at a shell follows. It pins and pulls a public image.
     runs-on: ubuntu-latest
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
@@ -216,6 +260,17 @@ jobs:
     # below.
     runs-on: ubuntu-latest
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
@@ -288,6 +343,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
@@ -361,6 +427,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
@@ -429,6 +506,17 @@ jobs:
     # this branch — and the job above, on the version go.mod requires, is what gates anything.
     continue-on-error: true
     steps:
+      - name: docker pulls Docker Hub images through mirror.gcr.io
+        # docker.io answers anonymous pulls with 429 under load (cockpit-runtime, 16.12.). mirror.gcr.io is a
+        # public read-only cache of Docker Hub; every image here is pinned by digest, so it cannot change a
+        # byte, and an image it lacks still comes from docker.io. No secret, no login.
+        run: |
+          set -euo pipefail
+          f=/etc/docker/daemon.json
+          if sudo test -s "$f"; then cur=$(sudo cat "$f"); else cur='{}'; fi
+          printf '%s' "$cur" | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee "$f" >/dev/null
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: cockpit
