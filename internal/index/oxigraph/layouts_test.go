@@ -86,8 +86,8 @@ func TestSparql_EveryPackageQueryGivesTheSameRowsInEveryLayout(t *testing.T) {
 			}
 		}
 	})
-	if len(names) != 9 || len(voc.Refused) > 0 {
-		t.Fatalf("the shipped package's seven queries and the fixture's two are allowed: %v, refused %v", names, voc.Refused)
+	if len(names) != 10 || len(voc.Refused) > 0 {
+		t.Fatalf("the shipped package's eight queries and the fixture's two are allowed: %v, refused %v", names, voc.Refused)
 	}
 
 	// Rows as a multiset: each row its terms in the query's variable order, with their type, datatype and language.
