@@ -4,13 +4,19 @@
 // words, and showed no words; the story of a run `cockpit improve nmfe75` published did not open at all).
 'use strict';
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+// hashNow: the sha256 of a file as it is now (hex), '' when it cannot be read.
+const hashNow = (f) => { try { return crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex'); } catch (e) { return ''; } };
+const bare = (h) => String(h || '').replace(/^sha256:/, '');
 
 const first = (v) => (Array.isArray(v) ? v.filter(Boolean)[0] : v) || '';
 const short = (id) => String(id || '').replace(/^sha256:/, '').slice(0, 12);
 
 // fromCheckIn: per story step (key session/task) whether the CLI counts it checked in, and what the story shows
 // under it (a plan entry of action "exists": the step and the person's words, as kton holds them).
-//   steps:    ktonwatch's story steps ({session, task, writes: project-relative paths})
+//   steps:    ktonwatch's story steps ({session, task, writes: project-relative paths, hashes: their sha256 as written})
 //   project:  the folder those paths are relative to; repo: the cockpit repository
 //   checkIn:  check-in --json ({checkedIn: [{id, command, path}], new: [...]})
 //   made:     per checked-in id, the CLI story's step that made its path ({id, cmd, description[], rationale[]})
@@ -22,10 +28,14 @@ function fromCheckIn(steps, project, repo, checkIn, made) {
   for (const s of steps || []) {
     if (s.hand) continue;
     const key = s.session + '/' + s.task;
-    for (const w of s.writes || []) {
+    for (const [i, w] of (s.writes || []).entries()) {
       const rel = path.relative(repo, path.resolve(project, w)).split(path.sep).join('/');
       const c = byPath.get(rel);
       if (!c) continue;
+      // check-in names the file as it is now: a step that wrote other bytes to that path (an earlier run) is not
+      // the checked-in one (ktonwatch's hashes[i] is the hash of writes[i]); unreadable or no hash: by the path
+      const h = hashNow(path.resolve(project, w));
+      if (h && s.hashes && s.hashes[i] && bare(s.hashes[i]) !== h) continue;
       done[key] = true;
       const m = (made && made[c.id]) || {};
       const d = first(m.description), r = first(m.rationale);

@@ -9,6 +9,8 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const ss = require('./storystate');
+const crypto = require('crypto');
+const sha = (t) => 'sha256:' + crypto.createHash('sha256').update(t).digest('hex');
 
 const ID = 'sha256:b4ac0384ce391989e6e18798678d9cfef79ade4659aedc02864b98ddd03599ba';
 const RUN = 'sha256:76448b5becb3ff32d0aed49a6877cee2f1528dde92155df815612b4ad023b539';
@@ -38,6 +40,16 @@ const WHY = "Pre-dose concentrations are kept and flagged, as the data order ask
   const p = { a: { action: 'exists', text: 'improve ST-1' } };
   assert.strictEqual(ss.mergePlan(p, { plan: { a: { action: 'exists', text: 'cli' } } }).a.text, 'improve ST-1', "improve's own entry stays");
   assert.strictEqual(ss.mergePlan(null, { plan: {} }), null);
+  // the bytes, not the name: qc.R ran twice, run 1 wrote v1, run 2 wrote v2 (the file now), only v2 is checked
+  // in: only run 2 is checked in, with its own record (kton-review F1 on #788)
+  const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'kton-storystate-bytes-'));
+  fs.writeFileSync(path.join(tdir, 'nm_data.csv'), 'v2\n');
+  const twice = [{ session: 's', task: 'qc-run1', writes: ['nm_data.csv'], hashes: [sha('v1\n')] },
+    { session: 's', task: 'qc-run2', writes: ['nm_data.csv'], hashes: [sha('v2\n')] }];
+  const v2 = ss.fromCheckIn(twice, tdir, tdir, { checkedIn: [{ id: RUN, command: 'Rscript qc.R', path: 'nm_data.csv' }] }, { [RUN]: { id: RUN, cmd: 'Rscript qc.R', description: ['v2'] } });
+  assert.deepStrictEqual(v2.done, { 's/qc-run2': true }, 'only the run that wrote the bytes checked in');
+  assert.deepStrictEqual(Object.keys(v2.plan), ['s/qc-run2']);
+  fs.rmSync(tdir, { recursive: true, force: true });
   const html = ss.cliStoryHtml({ path: 'run1.lst', hash: RUN, steps: [{ id: RUN, role: 'made', cmd: 'nmfe75 run1.mod run1.lst', description: ['<b>run1</b>'], rationale: [WHY], inputs: [{ path: 'nm_data.csv', hash: 'h', hereHash: 'h', used: ID }] }] }, 'no recording');
   assert.ok(html.includes('&lt;b&gt;run1&lt;/b&gt;') && !html.includes('<b>run1'), 'escaped');
   assert.ok(html.includes('it&#39;s &lt;documented&gt;') && html.includes('nm_data.csv') && html.includes('(same here)'), html);
@@ -77,7 +89,7 @@ const server = http.createServer((req, res) => {
   const send = (o) => res.end(JSON.stringify(o));
   if (u.pathname === '/api/config') return send({ web: '' });
   if (u.pathname === '/api/story' && u.searchParams.get('path').endsWith('nm_data.csv')) {
-    return send({ repo, target: { path: path.join(repo, 'nm_data.csv') }, gaps: [], steps: [{ session: 's1', task: 't1', where: 'terminal', sentence: 'Rscript qc.R', writes: ['nm_data.csv'], hashes: ['abc'], in_hashes: [], on_path: true }] });
+    return send({ repo, target: { path: path.join(repo, 'nm_data.csv') }, gaps: [], steps: [{ session: 's1', task: 't1', where: 'terminal', sentence: 'Rscript qc.R', writes: ['nm_data.csv'], hashes: [sha('nm_data.csv\n')], in_hashes: [], on_path: true }] });
   }
   if (u.pathname === '/api/draft') return send({ cmd: 'Rscript qc.R', inputs: [], outputs: [{ path: 'nm_data.csv', use: true }] });
   if (u.pathname === '/api/notes' || u.pathname === '/api/edits') return send({});
