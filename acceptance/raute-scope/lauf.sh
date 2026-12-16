@@ -4,7 +4,7 @@
 # nektons — das Paket ist das der Autorin, alles Weitere steht im nekton des Users.
 #
 # Am Ende liegen zwei unions für kton-web bereit: nur das Paket, und das Repo des Users nach der
-# Installation (KTON_WEB, Standard ../../../kton-web, unter data/raute-paket und data/raute-anwender).
+# Installation, unter $OUT/raute-paket und $OUT/raute-anwender (OUT, Standard out/ neben diesem Skript, nicht versioniert).
 #
 # Braucht docker, go, python3, das alte Raute-Paket aus dem improveGo-Workstream und ktonpkg.
 set -euo pipefail
@@ -15,7 +15,7 @@ source ../../examples/lib/common.sh
 
 IMPROVEGO_WS="${IMPROVEGO_WS:-/mnt/c/dev/workstreams/active/improveGo}"
 KTONPKG="${KTONPKG:-$(cd "$REPO/.." && pwd)/ktonpkg}"
-KTON_WEB="${KTON_WEB:-$(cd "$REPO/.." && pwd)/kton-web}"
+OUT="${OUT:-$HIER/out}"; mkdir -p "$OUT"
 RAUTE="$IMPROVEGO_WS/examples/raute/paket"
 IMAGE="scinteco/jam-r@sha256:dee2a8cfb95adf7eb63213da617a1ac538e0e328477ece0f07920bd9e513294a"
 INSTALLED="https://kton.dev/v/installed"
@@ -199,9 +199,9 @@ for who, repo in (("Autorin", autorin), ("User", anwender)):
 print(json.dumps(names, ensure_ascii=False, indent=1))
 PY
 schritt web web:paket ktonpkg "" "Nur das Paket" \
-  "$WORK/scope union $KTON_WEB/data/raute-paket/data $PAKET --names $WORK/names.json"
+  "$WORK/scope union $OUT/raute-paket/data $PAKET --names $WORK/names.json"
 schritt web web:anwender ktonpkg "" "Das Repo des Users nach Installation, Nachprüfung und eigenem Lauf" \
-  "$WORK/scope union $KTON_WEB/data/raute-anwender/data . --names $WORK/names.json"
+  "$WORK/scope union $OUT/raute-anwender/data . --names $WORK/names.json"
 
 python3 - "$LOG" <<'PY'
 import json, sys
