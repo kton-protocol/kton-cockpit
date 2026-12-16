@@ -1,6 +1,6 @@
-// core/compose.js - the composition renderer (C1.5 v3, VERTICLE-HOSTS.md §11-16). One renderer for every
-// host: the browser, the VS Code webview (userinterface vendors this file at a pinned kton-web commit) and
-// later the improve host. Taken over from userinterface's composition-proto renderer (round 5, 19.11.2026)
+// base/compose/compose.js - the composition renderer (C1.5 v3, VERTICLE-HOSTS.md §11-16). One renderer for every
+// host: the browser and the VS Code webview (userinterface vendors this file at a pinned kton-web commit).
+// Taken over from userinterface's composition-proto renderer (round 5, 19.11.2026)
 // with the same signature, so the prototype's frame swaps it in unchanged. Plain ES module, no build.
 //
 // - A viewer module (the plan's `module`, pinned by its folder's tree) exports mount(el, ctx). It imports
@@ -29,15 +29,15 @@
 // paths are relative to.
 
 import { kit } from "./compose-kit.js";
-import { bindVars, checkValue, varValuesOf, NEVER_WIRABLE, LAYOUT_TYPES, SIZE_RE } from "./ktonpkg-mirror/plan.js";
+import { bindVars, checkValue, varValuesOf, NEVER_WIRABLE, LAYOUT_TYPES, SIZE_RE } from "../plan/plan.js";
 
 export const DATA_CAPS = ["query@1", "product@1", "graph@1", "content@1"];
 
 /**
  * Load the viewer modules a plan names (once each). A module that does not load leaves its uses hidden.
- * `base`: what the plan's module paths are relative to (default: the directory above core/).
+ * `base`: what the plan's module paths are relative to (default: the repository root, two directories above base/compose/).
  */
-export async function loadModules(plan, base = new URL("../", import.meta.url).href) {
+export async function loadModules(plan, base = new URL("../../", import.meta.url).href) {
   const mods = {};
   for (const path of new Set(plan.uses.map((u) => u.module))) {
     try {

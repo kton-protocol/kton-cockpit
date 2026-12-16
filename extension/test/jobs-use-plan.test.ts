@@ -1,5 +1,5 @@
 // Form B of the job monitor's block (ktonpkg lane, 09.12.): {"use": {"package": "@workbench", "block": "jobs"}, "options": {…}} with NO source and no
-// query. Does the vendored kton-web plan mirror (media/kton-web/core/ktonpkg-mirror/plan.js) plan such a use? These plan it through the real mirror
+// query. Does the vendored kton-web plan mirror (media/kton-web/base/plan/plan.js) plan such a use? These plan it through the real mirror
 // against a stand-in built-in `jobs` viewer (the block itself is a later PR), in the built-in package and in an ordinary package.
 import { test } from "node:test";
 import assert from "node:assert/strict";

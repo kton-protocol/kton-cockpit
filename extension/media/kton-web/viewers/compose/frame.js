@@ -1,5 +1,5 @@
-// The composition frame: the page that holds core/compose.js, in a browser iframe or a VS Code webview.
-// It speaks the v3 bridge (core/host.js connect(), C1.5 v3). The host sends kton:set {state, plan, host}
+// The composition frame: the page that holds base/compose/compose.js, in a browser iframe or a VS Code webview.
+// It speaks the v3 bridge (base/compose/host.js connect(), C1.5 v3). The host sends kton:set {state, plan, host}
 // after every ready; the frame derives requires/optional from the plan (H2), loads the plan's viewer
 // modules and renders. Requests and unwired intents go to the host; wiring between blocks stays in here.
 //
@@ -7,8 +7,8 @@
 // ?base=<url> is what the plan's module paths are relative to (default: the kton-web root).
 // The frame also counts CSP violations (data-csp-violations, data-csp): evidence for the host CSP.
 
-import { connect } from "../../core/host.js";
-import { loadModules, render } from "../../core/compose.js";
+import { connect } from "../../base/compose/host.js";
+import { loadModules, render } from "../../base/compose/compose.js";
 
 const root = document.getElementById("kton-root");
 const violations = new Map();

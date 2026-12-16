@@ -1,5 +1,5 @@
 // Vendor kton-web's composition kit at a pinned commit into media/kton-web/ (C1.5 v3: every host vendors
-// core/compose.js and core/host.js; nothing is fetched at run time).
+// base/compose/compose.js and base/compose/host.js; nothing is fetched at run time).
 //
 //   node scripts/vendor-kton-web.mjs <kton-web checkout at the pinned commit>
 //   node scripts/vendor-kton-web.mjs --check      (what `npm test` does: the files match PIN.json)
@@ -15,25 +15,25 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = "https://github.com/gitmick/kton-web";
 export const BRANCH = "main";
-export const COMMIT = "a2fc2df";
-/** The tag COMMIT carries; PIN.json records it next to the branch. */
-export const TAG = "v0.1.1";
+export const COMMIT = "e1119d5";
+/** The tag COMMIT carries, or null for an untagged commit (e1119d5: git describe v0.2.0-9-ge1119d5); PIN.json records it next to the branch. */
+export const TAG = null;
 export const FILES = [
   // kton-web's licence (Apache-2.0 since f59275b, MH 19.11.)
   "LICENSE",
-  // the v3 bridge, the renderer and its kit
-  "core/host.js",
-  "core/origins.js",
-  "core/compose.js",
-  "core/compose-kit.js",
-  "core/compose.css",
-  "core/mermaid-client.js",
-  "core/leaf.js",
+  // the v3 bridge, the renderer and its kit (base/compose/, base/style/)
+  "base/compose/host.js",
+  "base/compose/origins.js",
+  "base/compose/compose.js",
+  "base/compose/compose-kit.js",
+  "base/style/compose.css",
+  "base/compose/mermaid-client.js",
+  "base/compose/leaf.js",
   // the ktonpkg JS mirror (compose → query → fill) until ktonpkg v0.10.0 ships the binding
-  "core/ktonpkg-mirror/plan.js",
-  "core/ktonpkg-mirror/sparql.js",
-  "core/ktonpkg-mirror/packages.js",
-  "core/ktonpkg-mirror/PIN.md",
+  "base/plan/plan.js",
+  "base/plan/sparql.js",
+  "base/plan/packages.js",
+  "base/plan/PIN.md",
   // the composition frame
   "viewers/compose/frame.js",
   "viewers/compose/index.html",
@@ -49,21 +49,21 @@ export const FILES = [
   "viewers/graph/index.html",
   "viewers/graph/app.js",
   "viewers/graph/viewer.json",
-  "core/kton.css",
-  "core/logo.png",
-  "core/annotate.js",
-  "core/grouping.js",
-  "core/join.js",
-  "core/layout.js",
-  "core/nav.js",
-  "core/path.js",
-  "core/profile.js",
-  "core/query.js",
-  "core/questions.js",
-  "core/registry.js",
-  "core/select.js",
-  "core/selection.js",
-  "core/viewstate.js",
+  "base/style/kton.css",
+  "base/style/logo.png",
+  "base/graph/annotate.js",
+  "base/graph/grouping.js",
+  "base/graph/join.js",
+  "base/graph/layout.js",
+  "base/graph/nav.js",
+  "base/graph/path.js",
+  "base/graph/profile.js",
+  "base/graph/query.js",
+  "base/graph/questions.js",
+  "base/source/registry.js",
+  "base/source/select.js",
+  "base/graph/selection.js",
+  "base/graph/viewstate.js",
   "runtime/kton.js",
   "runtime/wasm_exec.js",
   // built by kton-web's wasm/build.sh full (not in the repository): see WASM below
@@ -138,7 +138,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.error(bad.join("\n"));
       process.exit(1);
     }
-    console.log(`media/kton-web matches ${TAG} (${COMMIT})`);
+    console.log(`media/kton-web matches ${TAG ?? "untagged"} (${COMMIT})`);
   } else {
     const head = execFileSync("git", ["-C", arg, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     if (!head.startsWith(COMMIT)) throw new Error(`${arg} is at ${head}, not the pinned ${COMMIT}`);
@@ -149,6 +149,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       files[f] = sha(outOf(f));
     }
     writeFileSync(join(OUT, "PIN.json"), JSON.stringify({ repo: REPO, branch: BRANCH, tag: TAG, commit: head, license: "Apache-2.0 (LICENSE)", wasm: WASM, files }, null, 2) + "\n");
-    console.log(`vendored ${FILES.length} files of ${REPO}@${TAG} (${COMMIT})`);
+    console.log(`vendored ${FILES.length} files of ${REPO}@${TAG ?? "untagged"} (${COMMIT})`);
   }
 }

@@ -257,6 +257,9 @@
 - **`cockpit/defaults`** stays for one release with its import list unchanged, for embedders; the catalog is the
   source of what a build holds. Then it goes.
 
+- **`ask reproductions` says "distinct", as plankton does** (was "independent verified signer(s)"); the guide's
+  heading in `docs/sparql.md` and its example test say "two distinct signers". Wording only.
+
 - **asif** (MH 15.12., ADR-014, SPEC §10.4): the cockpit's tool shim is called asif. The dispatcher is
   `cockpit asif serve`, the binary `cockpit-asif` (`cmd/cockpit-asif`; no release or install script built
   `cmd/cockpit-shim`, so the directory moved with the name), the Go package `cockpit/asif` (was
@@ -404,6 +407,13 @@
   it do; SPEC §5.6 that anyone who can push can change the tiers; SPEC §8.6 that `when` is the signer's clock. `SECURITY.md`
   names the tier folders as trusted, the private keys outside the repository, the kernels as linked libraries,
   GitHub's private vulnerability reporting as the route, and that keys have no revocation or rotation.
+- **SPEC §12.9: the session module** (`cockpit/sessionmod`, ADR-033 section 1.4, planned there "after acceptance"):
+  what is built and tested, each statement naming its test: the instance and its files, adopt, start, wake, flush,
+  stop, the hook, open and hand-back, a cockpit in a window, the action `session.wake`, `session wakes`, the list and
+  its read-only reader, serve's three methods, the control tree, takes, refreshed takes, the sweep and the sweep
+  after a listener's pass. Reading lane@1's `lane` query (ADR-035 section 2) is not built and not in it.
+  `TestTheCoreDoesNotImportReferenceModules` now also refuses a core that imports `cockpit/sessionmod`.
+
 - **Cleanup of 15.12.:** ADR-007 and ADR-024 withdrawn (text kept); ADR-005 and ADR-032 accepted; ADR-016's
   `.kton/local/` tree and machine cache list match what is written; the SPEC intro and the configuration
   schema say no verb and no MCP tool writes the configuration, the operator commands do; SPEC §9.11 names

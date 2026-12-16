@@ -428,13 +428,13 @@ const run = (args, cwd, env) => new Promise((resolve) => {
 // Only what the recipe starts from goes into an empty directory, and the recipe runs there.
 // Same bytes: the recipe is complete. Different or missing: something was not recorded, or the
 // computation is not deterministic.
-// In containers when kton-repro and docker are there: each recorded call in a lean image of its
-// own, inputs from the CAS, NONMEM runs with a known key put in place instead of computed.
+// In containers when the cockpit has `recorder reproduce --unpublished` and docker is there: each recorded call in
+// a lean image of its own, inputs from the CAS, NONMEM runs with a known key put in place instead of computed.
 const dockerUp = () => new Promise((resolve) => execFile('docker', ['version', '--format', '{{.Server.Version}}'], { timeout: 8000 }, (err) => resolve(!err)));
 
 async function reproduceInContainers(project, target, sum) {
-  const exe = bin('kton-repro');
-  if (!fs.existsSync(exe) || !(await dockerUp())) return false;
+  const cockpit = bin('cockpit');
+  if (!(await verbs.has(cockpit, 'recorder.reproduce.unpublished')) || !(await dockerUp())) return false;
   // containers replay recorded tool calls (Rscript, nmfe, quarto …); a file a console command
   // made has none, and is reproduced from its recipe instead
   const q = `project=${encodeURIComponent(project)}&path=${encodeURIComponent(target)}&sha=${encodeURIComponent(sum)}`;
@@ -448,18 +448,12 @@ async function reproduceInContainers(project, target, sum) {
   }
   out.show(true);
   out.appendLine(`\n=== Reproduction in containers: ${path.relative(project, target)}`);
-  const lines = [];
-  const code = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)} in containers` }, () => new Promise((resolve) => {
-    const p = spawn(exe, ['-watch', viewerUrl().replace(/\/+$/, ''), '-project', project, '-path', target, '-sha', sum]); // the configured ktonwatch, not kton-repro's default
-    const take = (d) => { const t = d.toString(); out.append(t); lines.push(...t.split('\n')); };
-    p.stdout.on('data', take); p.stderr.on('data', take);
-    p.on('close', resolve);
-  }));
-  const dir = (lines.find((l) => l.startsWith('kton-repro: ') && l.includes(' in ')) || '').split(' in ').pop().trim();
-  const verdict = (lines.filter((l) => l.startsWith('= ')).pop() || lines.filter((l) => l.trim()).pop() || '').replace(/^= /, '');
-  const show = code === 0 ? vscode.window.showInformationMessage : vscode.window.showWarningMessage;
-  show(`kton: ${verdict}`, ...(dir ? ['Open folder'] : []), 'Log').then((pick) => {
-    if (pick === 'Open folder') vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(dir));
+  // the configured ktonwatch, not the verb's default
+  const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)} in containers` },
+    () => verbs.reproduceUnpublished(cockpit, { watch: viewerUrl().replace(/\/+$/, ''), project, target, sha: sum, env: process.env }, (t) => out.append(t)));
+  const show = r.code === 0 ? vscode.window.showInformationMessage : vscode.window.showWarningMessage;
+  show(`kton: ${r.verdict}`, ...(r.dir ? ['Open folder'] : []), 'Log').then((pick) => {
+    if (pick === 'Open folder') vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(r.dir));
     if (pick === 'Log') out.show();
   });
   return true;

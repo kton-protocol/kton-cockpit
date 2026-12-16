@@ -38,6 +38,11 @@ type plan struct {
 	fotons map[string]*cockpit.Foton // every foton the plan takes files from, by id
 	order  []string                  // fotons in the order they were reached: root first
 	files  map[string]*planned       // by repo-relative path
+	// doneAs and commitMsg, when set, replace what apply says and commits by its verb (select, restore of a file).
+	doneAs, commitMsg string
+	// carry: a path the manifest knows keeps what it was before the first check-out, and the check-outs resting
+	// on it, with the version it held before replaced by this one (select replaces a version, it is no new check-out).
+	carry bool
 }
 
 func cmdCheckout(ctx context.Context, args []string) error {
@@ -537,7 +542,7 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 	}
 	if len(order) == 0 {
 		for _, p := range plans {
-			fmt.Printf("%s %s: every file was already here\n", doneWord(verb), p.root.ID)
+			fmt.Printf("%s %s: every file was already here\n", doneWord(p, verb), p.root.ID)
 		}
 		return nil
 	}
@@ -639,13 +644,16 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 		}
 		old, err := readManifest(root)
 		if err == nil {
+			if p.carry {
+				manifest = carryOver(root, old, manifest)
+			}
 			err = writeManifest(root, append(old, manifest...))
 		}
 		if err != nil {
 			return broughtBefore(undoAct(err, verb, root, saved, fetched, pending), plans[:i])
 		}
 		if len(written) == 0 {
-			fmt.Printf("%s %s: every file was already here\n", doneWord(verb), p.root.ID)
+			fmt.Printf("%s %s: every file was already here\n", doneWord(p, verb), p.root.ID)
 			continue
 		}
 		msg := fmt.Sprintf("checkout: imported foton %s (%s)", p.root.ID, p.root.Cmd)
@@ -654,6 +662,9 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 			msg = fmt.Sprintf("restore: what foton %s (%s) read", p.root.ID, p.root.Cmd)
 		case "base-on":
 			msg = fmt.Sprintf("base-on: the inputs of foton %s (%s), to change and rerun", p.root.ID, p.root.Cmd)
+		}
+		if p.commitMsg != "" {
+			msg = p.commitMsg
 		}
 		if len(p.order) > 1 {
 			msg += "\n\nwith the steps it rests on:"
@@ -666,12 +677,16 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 			return broughtBefore(fmt.Errorf("recorder "+verb+": the files are written but not committed: %w", err), plans[:i])
 		}
 		pending = slices.DeleteFunc(pending, func(s string) bool { return contains(written, s) })
-		fmt.Printf("%s %s: %d file(s), commit %s\n", doneWord(verb), p.root.ID, len(written), short(rev.ID))
+		fmt.Printf("%s %s: %d file(s), commit %s\n", doneWord(p, verb), p.root.ID, len(written), short(rev.ID))
 	}
 	return nil
 }
 
-func doneWord(verb string) string {
+// doneWord is what bring says it did with p: p.doneAs when set (select, restore of a file), else by the verb.
+func doneWord(p *plan, verb string) string {
+	if p.doneAs != "" {
+		return p.doneAs
+	}
 	return map[string]string{"checkout": "checked out", "restore": "restored the inputs of", "base-on": "based on"}[verb]
 }
 

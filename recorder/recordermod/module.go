@@ -29,7 +29,7 @@ func commandList() []module.Command {
 		{Name: "set", Usage: "add <name> <foton>… [--with-story] | checkout <name> [--keep P]… [--take P]… [--dry-run] [--json] | list [--json]: working sets, named lists of steps; checking one out says clashes between its steps first and puts back the set checked out before", Run: cmdSet},
 		{Name: "base-on", Usage: "<foton> [--keep P]… [--take P]…: bring what a step read and the steps it rests on, not what it wrote, to change and rerun it; the rerun is based on it (like a child step in improve); checkout --remove puts it back", Run: cmdBaseOn},
 		{Name: "restore", Usage: "<foton|file> [--json] [--keep P]… [--take P]…: put back what a step read, each input missing or different here as the step read it (--json: what it would bring, writes nothing)", Run: cmdRestore},
-		{Name: "reproduce", Usage: "<foton> [--into DIR] [--sign] [--json]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; --sign reruns each step that ran as a run folder where cockpit run runs and signs a reproduces claim for what gives the same bytes there, and a differs claim for what gives other bytes where the project admits steps@1's differs (record on adds it)", Run: cmdReproduce},
+		{Name: "reproduce", Usage: "<foton> [--into DIR] [--sign] [--json] | --unpublished -project P -path F [-sha H]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; --sign reruns each step that ran as a run folder where cockpit run runs and signs a reproduces claim for what gives the same bytes there, and a differs claim for what gives other bytes where the project admits steps@1's differs (record on adds it); --unpublished makes one version of a file a recording never published again in containers, from ktonwatch's plan and the recorder's CAS, and writes kton-repro.json beside it", Run: cmdReproduce},
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
 		{Name: "record", Usage: "on|off [--json]: on turns the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed. off stops recording this folder (changes no shared file)", Run: cmdRecord},
 		{Name: "check-in", Usage: "<file> [--json] [--describe '<script>=<text>']… [--rationale '<script>=<text>']… [--confirm-drafts]: keep a result with its story: publish the unpublished steps that made it, one each, with their words; words naming a checked-in step without them are said about it (--json: the new steps, the checked-in ones it rests on, the words for them, the files not part of it; writes nothing)", Run: cmdCheckIn},
@@ -38,12 +38,14 @@ func commandList() []module.Command {
 		{Name: "note", Usage: "<foton> '<text>' [--edit] [--json] | <file|step> --draft --description '<text>' [--rationale '<text>'] [--json]: add a signed note on a published step; --edit replaces your own newest note until someone else has reviewed the step, then a note is only added (the earlier stays); --draft is an assistant's draft of a step's words, unsigned until the person checks it in", Run: cmdNote},
 		{Name: "review", Usage: "--hand-over <foton> [--to <user>]… [--comment T] | --approve <foton> [--comment T] | --refuse <foton> --comment T: the backend's own review of a step (improve); on git, refused with the git way (a review into main)", Run: cmdReview},
 		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
+		{Name: "select", Usage: "<foton> [--keep-as-is | --with-matching | --rerun]: bring back exactly that version of a step, its inputs and outputs and nothing else (one commit); stops first when a later step here read a file it changes", Run: cmdSelect},
+		{Name: "status", Usage: "[--json]: the steps here whose inputs are not here as they read them (changed, missing, or kept as is after a select), each missing file with the step that made it and the restore command; changes nothing", Run: cmdStatus},
 	}
 }
 
-// Features are the recorder's feature words: story, reproduce (with --sign), record on, base-on, note (signed),
+// Features are the recorder's feature words: story, reproduce (with --sign, and --unpublished), record on, base-on, note (signed),
 // install (the recording layer from the binary alone), check-in (--json says which steps of a result are checked in).
-var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install", "recorder.checkin"}
+var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.reproduce.unpublished", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install", "recorder.checkin"}
 
 func init() {
 	commands = commandList()
@@ -73,6 +75,8 @@ type opts struct {
 	into                                string
 	dryRun, withStory                   bool   // checkout, set checkout: say, write nothing; set add: with the steps it rests on
 	asVersionOf                         string // checkout: record the brought step as a version of this one (checkoutmany.go)
+	// select: what to do with a later step whose inputs the select changes
+	keepAsIs, withMatching, rerun bool
 }
 
 type many struct{ to *[]string }
@@ -97,6 +101,9 @@ func parse(name string, args []string) (*opts, []string, error) {
 	fs.Var(many{&o.keep}, "keep", "")
 	fs.Var(many{&o.take}, "take", "")
 	fs.Var(many{&o.remove}, "remove", "")
+	fs.BoolVar(&o.keepAsIs, "keep-as-is", false, "")
+	fs.BoolVar(&o.withMatching, "with-matching", false, "")
+	fs.BoolVar(&o.rerun, "rerun", false, "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {

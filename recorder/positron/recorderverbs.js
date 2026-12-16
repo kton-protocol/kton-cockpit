@@ -5,7 +5,7 @@
 // for recording. Asked once per cockpit path (MH 15.12., ui-design: keep this extension, on the recorder verbs,
 // the old setup still working).
 'use strict';
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const path = require('path');
 
 const asked = new Map();
@@ -48,6 +48,30 @@ async function reproduce(cockpit, o) {
   const a = await run(cockpit, ['recorder', 'reproduce', o.foton, '--into', o.into, '--json'], { cwd: o.repo, env: o.env });
   if (a.error) return { error: a.error };
   return asResult(a, { name: o.name, target: o.target, startedAt, finishedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z') });
+}
+
+// reproduceUnpublished: `cockpit recorder reproduce --unpublished` for one version (sha) of a file (target) a
+// recording of project never published: each recorded call again in a container of its own, the plan from the
+// ktonwatch at watch, the inputs from the recorder's CAS (ADR-033 section 10; what kton-repro did). What it says
+// goes to onText as it comes; the answer is its exit code, the folder it ran in and its verdict line.
+function reproduceUnpublished(cockpit, o, onText) {
+  const args = ['recorder', 'reproduce', '--unpublished', '-watch', o.watch, '-project', o.project, '-path', o.target, '-sha', o.sha];
+  return new Promise((resolve) => {
+    let said = '';
+    const p = spawn(cockpit, args, { env: o.env });
+    const take = (d) => { const t = d.toString(); if (onText) onText(t); said += t; };
+    p.stdout.on('data', take); p.stderr.on('data', take);
+    p.on('error', (e) => take(`cockpit: ${e.message}\n`));
+    p.on('close', (code) => resolve({ code, ...unpublishedSaid(said.split('\n')) }));
+  });
+}
+
+// unpublishedSaid: the folder (`recorder reproduce: <file> (sha256 …) in <dir>`) and the verdict (the last `= ` line,
+// else the last line said) of what reproduce --unpublished printed.
+function unpublishedSaid(lines) {
+  const dir = (lines.find((l) => l.startsWith('recorder reproduce: ') && l.includes(' in ')) || '').split(' in ').pop().trim();
+  const verdict = (lines.filter((l) => l.startsWith('= ')).pop() || lines.filter((l) => l.trim()).pop() || '').replace(/^= /, '');
+  return { dir, verdict };
 }
 
 // asResult turns the recorder's answer ({foton, into, answer, steps:[{id, cmd, result, differs, tool, reason}]})
@@ -163,4 +187,4 @@ const checkIn = (cockpit, repo, rel, env) => run(cockpit, ['recorder', 'check-in
 // story: `cockpit recorder story <rel> --json` in repo: {path, hash, steps} or {error}.
 const story = (cockpit, repo, rel, env) => run(cockpit, ['recorder', 'story', rel, '--json'], { cwd: repo, env, timeout: 120000 });
 
-module.exports = { features, has, forget, recordOn, reproduce, asResult, groupLines, commands, sayBatchPy, madeBy, baseOn, checkIn, story };
+module.exports = { features, has, forget, recordOn, reproduce, reproduceUnpublished, unpublishedSaid, asResult, groupLines, commands, sayBatchPy, madeBy, baseOn, checkIn, story };

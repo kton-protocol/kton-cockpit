@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -396,7 +397,7 @@ func (in installer) rcFile() string {
 
 // bashLoginFile is the file a bash login shell reads instead of ~/.profile when it is one that reaches neither
 // ~/.bashrc nor ~/.profile: the first of ~/.bash_profile and ~/.bash_login that is there (bash reads only that
-// one), when it names neither. A login shell (a terminal over ssh, bash -l) would otherwise never source the rc
+// one), when it sources neither. A login shell (a terminal over ssh, bash -l) would otherwise never source the rc
 // line. "" for zsh, and when there is no such file or it sources the others.
 func (in installer) bashLoginFile() string {
 	if filepath.Base(in.shell) == "zsh" {
@@ -408,13 +409,18 @@ func (in installer) bashLoginFile() string {
 		if err != nil {
 			continue
 		}
-		if bytes.Contains(b, []byte(".bashrc")) || bytes.Contains(b, []byte(".profile")) {
+		if sourcesRC.Match(b) {
 			return ""
 		}
 		return p
 	}
 	return ""
 }
+
+// sourcesRC matches a line that sources ~/.bashrc or ~/.profile: ". f" or "source f" at the line's start or
+// after a separator, before any "#", where f's last part is .bashrc or .profile. A line that only names them (a
+// comment, an alias that edits them, .bash_profile's own name) does not match.
+var sourcesRC = regexp.MustCompile(`(?m)^[^#\n]*(?:^|[\s;&|({])(?:\.|source)\s+["']?(?:[^\s"';]*/)?\.(?:bashrc|profile)(?:["'\s;&|)]|$)`)
 
 // writeIfChanged writes b to p by rename when p does not hold exactly b with mode; it says placed or unchanged.
 func writeIfChanged(p string, b []byte, mode fs.FileMode) (string, error) {

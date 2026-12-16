@@ -7,7 +7,7 @@
 // Both use the workbench's own blocks (`rows`, `notice`), carried in the extension under media/workbench and
 // tree-checked like any viewer. Nothing here names a package, a query, a field or a template of any area
 // (S6.6): every name comes from the declaration, and every area is planned by the same code.
-import { varsOf } from "../../media/kton-web/core/ktonpkg-mirror/sparql.js";
+import { varsOf } from "../../media/kton-web/base/plan/sparql.js";
 import type { Loaded, MirrorPackage, SlotEntry } from "../packages/model.js";
 import type { AreaDecl } from "../packages/listing.js";
 import type { Term } from "./host.js";

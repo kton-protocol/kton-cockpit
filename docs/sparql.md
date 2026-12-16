@@ -322,7 +322,7 @@ SELECT ?text ?signer ?when WHERE {
 The same claims as the signed form shows them. A claim is four graphs here, and a query over many of
 them is slower than over the claim nodes.
 
-### Files that two independent signers produced
+### Files that two distinct signers produced
 
 ```sparql
 PREFIX prov: <http://www.w3.org/ns/prov#>
