@@ -3,7 +3,7 @@ package cockpit
 // foton.go is one foton for a caller that works with its files (a recorder checking a step out, `run
 // new --from`): its files with their roles, hashes and signed locators, its command and its corpus
 // (Foton), and its files fetched by those locators and checked against the record (FetchFoton,
-// FetchVerified). SPEC §12.3.
+// FetchVerified), for several fotons in one act too (FetchFotons). SPEC §12.3.
 
 import (
 	"context"
@@ -338,93 +338,186 @@ func (c *Cockpit) FetchFoton(ctx context.Context, req FetchFotonRequest) (*Fetch
 	return out, nil
 }
 
-// fetchFoton is FetchFoton for a foton already read. The kernel refuses to sign or store a record
-// whose path leaves its directory (kton §6.1); the check here does not rest on that.
+// fetchFoton is FetchFoton for a foton already read: fetchFotons with one.
 func fetchFoton(ctx context.Context, cfg *config.Config, f *Foton, req FetchFotonRequest) (*FetchFotonResult, error) {
-	files, err := selectFiles(f, req.Roles, req.Paths)
+	out, err := fetchFotons(ctx, cfg, []*Foton{f}, []FetchFotonRequest{req}, req.Dir, req.Base)
 	if err != nil {
 		return nil, err
 	}
-	replace := map[string]bool{}
-	for _, p := range req.Replace {
-		if !slices.ContainsFunc(f.Files, func(x FotonFile) bool { return x.Path == p }) {
-			return nil, Refuse("argument", "", "replace names %q, which is no file of %s", p, f.ID)
-		}
-		replace[p] = true
-	}
+	return &out[0], nil
+}
 
+// FetchFotonsRequest fetches the files of several fotons in one act (a check-out of several steps).
+type FetchFotonsRequest struct {
+	// Fotons are the fotons, each with the files of it to fetch (Roles, Paths) and the existing files it may
+	// replace (Replace), as FetchFoton takes them; their Dir and Base must be empty: Dir and Base below hold
+	// for every foton.
+	Fotons []FetchFotonRequest `json:"fotons"`
+	// Dir and Base are where every file goes, as FetchFotonRequest's.
+	Dir  string `json:"dir,omitempty"`
+	Base string `json:"base,omitempty"`
+}
+
+// FetchFotonsResult is what FetchFotons placed: per foton, in the request's order.
+type FetchFotonsResult struct {
+	// Fotons are the files placed per foton. A file two fotons name with the same bytes is fetched once and
+	// listed under each; its Action and From are the same in both.
+	Fotons []FetchFotonResult `json:"fotons"`
+	// UnreadSources are the federation sources the reads of the fotons could not read (SPEC §9.8).
+	UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
+}
+
+// FetchFotons fetches the files of several fotons in one act: every foton is read, every file checked
+// against the hash its record names (the kernel's hash of the bytes fetched) and placed at its record path,
+// in the checkout or under Dir, and it is all or nothing across the fotons, as FetchFoton is for one
+// (SPEC §12.3). A foton no key of the trust tiers verified refuses the call before anything is fetched
+// (trust.untrusted), as does any refusal FetchFoton makes before fetching (fetch.exists, path.denied). A
+// path two fotons name with different bytes is refused as fetch.clash, naming both: which step's bytes go
+// there is the caller's to choose, by leaving the path out of the other's Paths. The same id twice is an
+// argument. Then the files are fetched one at a time; a file no locator yields with the recorded bytes is
+// fetch.unverified, naming it and its foton, and nothing is placed. It persists nothing: committing what it
+// placed, per step or at once, is the caller's (Persist).
+func (c *Cockpit) FetchFotons(ctx context.Context, req FetchFotonsRequest) (*FetchFotonsResult, error) {
+	if len(req.Fotons) == 0 {
+		return nil, Refuse("argument", "SPEC §12.3", "fetch names no foton")
+	}
+	seen := map[string]bool{}
+	for _, f := range req.Fotons {
+		if f.Dir != "" || f.Base != "" {
+			return nil, Refuse("argument", "SPEC §12.3", "%s: dir and base are the request's, for every foton, not one foton's", f.ID)
+		}
+		if seen[f.ID] {
+			return nil, Refuse("argument", "SPEC §12.3", "%s is named twice: name its files once, in one entry", f.ID)
+		}
+		seen[f.ID] = true
+	}
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx, unread := binaries.ReadPast(ctx)
+	r := c.reader(cfg)
+	fotons := make([]*Foton, 0, len(req.Fotons))
+	for _, fr := range req.Fotons {
+		f, err := fotonFiles(ctx, cfg, r, fr.ID)
+		if err == nil && f.SignerKeyID == "" {
+			err = untrusted(f)
+		}
+		if err != nil {
+			return nil, refusedPast(err, unread())
+		}
+		fotons = append(fotons, f)
+	}
+	out, err := fetchFotons(ctx, cfg, fotons, req.Fotons, req.Dir, req.Base)
+	if err != nil {
+		return nil, refusedPast(err, unread())
+	}
+	return &FetchFotonsResult{Fotons: out, UnreadSources: unread()}, nil
+}
+
+// fetchPlan is one target of a fetch: the file placed there, by the first foton that names it.
+type fetchPlan struct {
+	foton string // the id of the foton the file is fetched for
+	file  FotonFile
+	abs   string
+	to    string
+	state string // written | replaced | unchanged
+	from  string
+	tmp   string
+}
+
+// fetchFotons is FetchFotons for fotons already read, reqs[i] the files of fotons[i]. The kernel refuses to
+// sign or store a record whose path leaves its directory (kton §6.1); the check here does not rest on that.
+func fetchFotons(ctx context.Context, cfg *config.Config, fotons []*Foton, reqs []FetchFotonRequest, dir, base string) ([]FetchFotonResult, error) {
 	// Where each file goes, and what is there now.
 	var root, repoBase string
+	var err error
 	linkRoot := cfg.RepoRoot // no link is followed below it, the base included
-	if req.Dir == "" {
-		repoBase = path.Clean(filepath.ToSlash(req.Base))
-		if req.Base == "" {
+	if dir == "" {
+		repoBase = path.Clean(filepath.ToSlash(base))
+		if base == "" {
 			repoBase = "."
 		}
 		if !filepath.IsLocal(filepath.FromSlash(repoBase)) {
-			return nil, Refuse("argument", "", "base %q is not a path inside the repository", req.Base)
+			return nil, Refuse("argument", "", "base %q is not a path inside the repository", base)
 		}
 		root = filepath.Join(cfg.RepoRoot, filepath.FromSlash(repoBase))
-	} else if root, err = filepath.Abs(req.Dir); err != nil {
-		return nil, Refuse("argument", "", "dir %q: %v", req.Dir, err)
+	} else if root, err = filepath.Abs(dir); err != nil {
+		return nil, Refuse("argument", "", "dir %q: %v", dir, err)
 	} else {
 		linkRoot = root
 	}
-	type plan struct {
-		file  FotonFile
-		abs   string
-		to    string
-		state string // written | replaced | unchanged
-		from  string
-		tmp   string
-	}
-	var plans []*plan
-	byTarget := map[string]*plan{}
-	for _, file := range files {
-		if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
-			return nil, Refuse("path.denied", "SPEC §12.3", "%s leaves the directory it is written under", file.Path)
+	var plans []*fetchPlan                        // each target once, in the order first named
+	perFoton := make([][]*fetchPlan, len(fotons)) // each foton's targets, a shared one under each
+	byTarget := map[string]*fetchPlan{}
+	for i, f := range fotons {
+		req := reqs[i]
+		files, err := selectFiles(f, req.Roles, req.Paths)
+		if err != nil {
+			return nil, err
 		}
-		abs := filepath.Join(root, filepath.FromSlash(file.Path))
-		if prev, dup := byTarget[abs]; dup {
-			if prev.file.Hash != file.Hash {
-				return nil, Refuse("argument", "", "%s is an input and an output with different bytes: name one role", file.Path)
+		replace := map[string]bool{}
+		for _, p := range req.Replace {
+			if !slices.ContainsFunc(f.Files, func(x FotonFile) bool { return x.Path == p }) {
+				return nil, Refuse("argument", "", "replace names %q, which is no file of %s", p, f.ID)
 			}
-			continue
+			replace[p] = true
 		}
-		to := abs
-		if req.Dir == "" {
-			to = path.Join(repoBase, file.Path)
-			if verr := ValidatePublishPath(cfg, to); verr != nil {
-				return nil, Refuse("path.denied", "SPEC §12.3", "%v", verr)
+		mine := map[string]bool{}
+		for _, file := range files {
+			if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
+				return nil, Refuse("path.denied", "SPEC §12.3", "%s leaves the directory it is written under", file.Path)
 			}
-		}
-		if err := noLinkBetween(linkRoot, abs); err != nil {
-			return nil, Refuse("path.denied", "SPEC §12.3", "%s: %v", file.Path, err)
-		}
-		p := &plan{file: file, abs: abs, to: to, state: "written"}
-		switch st, err := os.Lstat(abs); {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			return nil, Refuse("io", "", "%s: %v", file.Path, err)
-		case !st.Mode().IsRegular():
-			return nil, Refuse("fetch.exists", "SPEC §12.3", "%s: something that is not a file is there; it is never replaced", to)
-		default:
-			b, err := os.ReadFile(abs)
-			if err != nil {
+			abs := filepath.Join(root, filepath.FromSlash(file.Path))
+			if prev, dup := byTarget[abs]; dup {
+				switch {
+				case prev.file.Hash != file.Hash && prev.foton == f.ID:
+					return nil, Refuse("argument", "", "%s is an input and an output with different bytes: name one role", file.Path)
+				case prev.file.Hash != file.Hash:
+					return nil, Refuse("fetch.clash", "SPEC §12.3", "%s is %s in %s and other bytes, %s, in %s: leave it out of one foton's paths",
+						file.Path, prev.file.Hash, prev.foton, file.Hash, f.ID)
+				case !mine[abs]:
+					mine[abs] = true
+					perFoton[i] = append(perFoton[i], prev)
+				}
+				continue
+			}
+			to := abs
+			if dir == "" {
+				to = path.Join(repoBase, file.Path)
+				if verr := ValidatePublishPath(cfg, to); verr != nil {
+					return nil, Refuse("path.denied", "SPEC §12.3", "%v", verr)
+				}
+			}
+			if err := noLinkBetween(linkRoot, abs); err != nil {
+				return nil, Refuse("path.denied", "SPEC §12.3", "%s: %v", file.Path, err)
+			}
+			p := &fetchPlan{foton: f.ID, file: file, abs: abs, to: to, state: "written"}
+			switch st, err := os.Lstat(abs); {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
 				return nil, Refuse("io", "", "%s: %v", file.Path, err)
-			}
-			switch {
-			case core.HashBytes(b) == file.Hash:
-				p.state = "unchanged"
-			case replace[file.Path]:
-				p.state = "replaced"
+			case !st.Mode().IsRegular():
+				return nil, Refuse("fetch.exists", "SPEC §12.3", "%s: something that is not a file is there; it is never replaced", to)
 			default:
-				return nil, Refuse("fetch.exists", "SPEC §12.3",
-					"%s holds other bytes than %s records; name it in replace to replace it", to, f.ID)
+				b, err := os.ReadFile(abs)
+				if err != nil {
+					return nil, Refuse("io", "", "%s: %v", file.Path, err)
+				}
+				switch {
+				case core.HashBytes(b) == file.Hash:
+					p.state = "unchanged"
+				case replace[file.Path]:
+					p.state = "replaced"
+				default:
+					return nil, Refuse("fetch.exists", "SPEC §12.3",
+						"%s holds other bytes than %s records; name it in replace to replace it", to, f.ID)
+				}
 			}
+			byTarget[abs], mine[abs] = p, true
+			plans = append(plans, p)
+			perFoton[i] = append(perFoton[i], p)
 		}
-		byTarget[abs] = p
-		plans = append(plans, p)
 	}
 
 	// One file at a time: fetched, checked, written to a temporary file beside its target and let go,
@@ -442,6 +535,7 @@ func fetchFoton(ctx context.Context, cfg *config.Config, f *Foton, req FetchFoto
 			os.Remove(made[i])
 		}
 	}
+	multi := len(fotons) > 1
 	for _, p := range plans {
 		if p.state == "unchanged" {
 			continue
@@ -451,7 +545,11 @@ func fetchFoton(ctx context.Context, cfg *config.Config, f *Foton, req FetchFoto
 			undo()
 			var r *Refusal
 			if errors.As(err, &r) {
-				return nil, Refuse(r.Code, r.Clause, "%s (%s): %s", p.file.Path, p.file.Role, r.Reason)
+				of := ""
+				if multi {
+					of = " of " + p.foton
+				}
+				return nil, Refuse(r.Code, r.Clause, "%s (%s%s): %s", p.file.Path, p.file.Role, of, r.Reason)
 			}
 			return nil, err
 		}
@@ -466,7 +564,6 @@ func fetchFoton(ctx context.Context, cfg *config.Config, f *Foton, req FetchFoto
 			return nil, Refuse("io", "", "writing %s: %v — nothing was written", p.file.Path, err)
 		}
 	}
-	out := &FetchFotonResult{ID: f.ID, Files: []FetchedFile{}}
 	for _, p := range plans {
 		if p.tmp != "" {
 			if err := os.Rename(p.tmp, p.abs); err != nil {
@@ -475,7 +572,22 @@ func fetchFoton(ctx context.Context, cfg *config.Config, f *Foton, req FetchFoto
 			}
 			p.tmp = ""
 		}
-		out.Files = append(out.Files, FetchedFile{Path: p.file.Path, Role: p.file.Role, Hash: p.file.Hash, To: p.to, Action: p.state, From: p.from})
+	}
+	out := make([]FetchFotonResult, len(fotons))
+	for i, f := range fotons {
+		out[i] = FetchFotonResult{ID: f.ID, Files: []FetchedFile{}}
+		for _, p := range perFoton[i] {
+			role, hash, fp := p.file.Role, p.file.Hash, p.file.Path
+			if p.foton != f.ID { // shared with an earlier foton: this foton's own role for it
+				for _, x := range f.Files {
+					if x.Path == fp && x.Hash == hash {
+						role = x.Role
+						break
+					}
+				}
+			}
+			out[i].Files = append(out[i].Files, FetchedFile{Path: fp, Role: role, Hash: hash, To: p.to, Action: p.state, From: p.from})
+		}
 	}
 	return out, nil
 }

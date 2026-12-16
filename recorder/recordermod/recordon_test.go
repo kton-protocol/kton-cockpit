@@ -32,14 +32,14 @@ func TestRecordOnAdmitsTheRecorderThroughCockpitConfig(t *testing.T) {
 	t.Cleanup(func() { cockpitBinary = was })
 	out := capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
 	got, _ := os.ReadFile(argsFile)
-	if string(got) != "config\nclaims.allowedModules\n[\"push\",\"recorder\"]\nconfig\nclaims.allowedTemplates\n"+allowedPlus(raw.Claims.AllowedTemplates, "based-on")+"\n" {
+	if string(got) != "config\nclaims.allowedModules\n[\"push\",\"recorder\"]\nconfig\nclaims.allowedTemplates\n"+allowedPlus(raw.Claims.AllowedTemplates, "based-on", "note", "reviews")+"\n" {
 		t.Errorf("cockpit called with %q", got)
 	}
 	if !strings.HasPrefix(out, "recorder admitted in .kton/cockpit.config.json, so publish signs what results are based on") {
 		t.Errorf("said %q", out)
 	}
 	raw.Claims.AllowedModules = []string{"push", "recorder"}
-	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "based-on")
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "based-on", "note", "reviews")
 	r.WriteConfig(t, raw)
 	os.Remove(argsFile)
 	out = capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
@@ -48,8 +48,8 @@ func TestRecordOnAdmitsTheRecorderThroughCockpitConfig(t *testing.T) {
 	}
 }
 
-func allowedPlus(have []string, add string) string {
-	b, _ := json.Marshal(append(append([]string{}, have...), add))
+func allowedPlus(have []string, add ...string) string {
+	b, _ := json.Marshal(append(append([]string{}, have...), add...))
 	return string(b)
 }
 
@@ -68,8 +68,12 @@ func TestRecordOnAddsTheBasedOnTemplate(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &a); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if a.Template != ".kton/templates/based-on.json" || !a.BasedOn || !strings.Contains(a.Says, "based-on added") {
+	if a.Template != ".kton/templates/based-on.json" || !a.BasedOn || !strings.Contains(a.Says, "based-on, note and reviews added") {
 		t.Fatalf("answer %+v", a)
+	}
+	// in git it says which files to commit, and how (beta: "commit it" alone left testers guessing)
+	if !strings.Contains(a.Says, "git add .kton/cockpit.config.json .kton/templates/based-on.json .kton/templates/note.json .kton/templates/reviews.json && git commit") {
+		t.Fatalf("the answer does not say what to commit: %q", a.Says)
 	}
 	tpl := filepath.Join(r.Root, ".kton", "templates", "based-on.json")
 	if b, _ := os.ReadFile(tpl); string(b) != string(basedOnTemplate) {

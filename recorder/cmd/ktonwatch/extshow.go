@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -21,10 +22,11 @@ import (
 // A cockpit repository in a mode an extension provides (repo.mode "improve") cannot be read by the
 // cockpit core built into ktonwatch, which refuses a mode it does not know. Its records are served by
 // that mode's own binary, cockpit-<mode> (~/.local/bin, else PATH), as `cockpit-<mode> show` on a
-// loopback port, one per repository, started on the first request and proxied to. With improve the
-// local registry is a cache of improve; the binary still asks for the person's improve sign-in, which
-// the recorder extension keeps in $XDG_RUNTIME_DIR/kton/improve-access-token.json (memory only). A
-// show older than extShowMaxAge is started again with the token of that moment.
+// loopback port, or by a cockpit built with that mode's backend (its `version --json` features list
+// "<mode>.backend"), whose core reads such a repository itself, as plain `cockpit show`, one per repository, started on the first request and proxied to. With improve the
+// local registry is a cache of improve; the binary reads the person's improve sign-in itself (the one
+// cockpit-improve login keeps; IMPROVE_* variables set for ktonwatch still win). A show older than
+// extShowMaxAge is started again.
 const extShowMaxAge = 4 * time.Minute
 
 type extShow struct {
@@ -74,9 +76,9 @@ func (e *extShows) get(repo, mode string) (*extShow, error) {
 }
 
 func startExtShow(repo, mode string) (*extShow, error) {
-	exe := extBinary("cockpit-" + mode)
+	exe, label := extCommand(mode)
 	if exe == "" {
-		return nil, fmt.Errorf("this repository is in mode %q; its records need cockpit-%s, which is not installed (~/.local/bin or PATH)", mode, mode)
+		return nil, fmt.Errorf("this repository is in mode %q; its records need cockpit-%s or a cockpit with the %s backend, and neither is installed (~/.local/bin or PATH)", mode, mode, mode)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -102,9 +104,9 @@ func startExtShow(repo, mode string) (*extShow, error) {
 		case <-s.done:
 			msg := strings.TrimSpace(stderr.String())
 			if strings.Contains(msg, "no improve credentials") {
-				msg = "not signed in to improve in Positron (the recorder extension keeps the sign-in for kton): sign in with the improve extension, allow kton, then open the graph again (" + msg + ")"
+				msg = "not signed in to improve: run \"kton: Sign in to improve\" in Positron (or " + label + " login), then open the graph again (" + msg + ")"
 			}
-			return nil, fmt.Errorf("cockpit-%s show: %s", mode, msg)
+			return nil, fmt.Errorf("%s show: %s", label, msg)
 		default:
 		}
 		if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
@@ -113,31 +115,42 @@ func startExtShow(repo, mode string) (*extShow, error) {
 		}
 	}
 	_ = cmd.Process.Kill()
-	return nil, fmt.Errorf("cockpit-%s show did not start in 20 s", mode)
+	return nil, fmt.Errorf("%s show did not start in 20 s", label)
 }
 
-// extShowEnv: ktonwatch's environment, with the person's improve access token when the recorder
-// extension holds one and none is set already
-func extShowEnv() []string {
-	env := os.Environ()
-	if os.Getenv("IMPROVE_TOKEN") != "" || os.Getenv("IMPROVE_TOKEN_FILE") != "" {
-		return env
+// extShowEnv: ktonwatch's environment; the mode's binary signs in by itself (cockpit-improve login)
+func extShowEnv() []string { return os.Environ() }
+
+// extCommand: what runs show (a core verb) for a mode's repository: the cockpit (~/.local/bin, else PATH) when it
+// lists "<mode>.backend" in its features (its core reads the mode itself), else cockpit-<mode> as before; exe ""
+// when there is neither. label is how it is named in messages.
+func extCommand(mode string) (exe, label string) {
+	if c := extBinary("cockpit"); c != "" && hasFeature(c, mode+".backend") {
+		return c, "cockpit"
 	}
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
-		dir = filepath.Join("/run/user", fmt.Sprint(os.Getuid()))
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "kton", "improve-access-token.json"))
+	return extBinary("cockpit-" + mode), "cockpit-" + mode
+}
+
+// hasFeature: whether `exe version --json` lists the feature word (false when it cannot be read)
+func hasFeature(exe, word string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, exe, "version", "--json").Output()
 	if err != nil {
-		return env
+		return false
 	}
-	var t struct {
-		AccessToken string `json:"accessToken"`
+	var v struct {
+		Features []string `json:"features"`
 	}
-	if json.Unmarshal(b, &t) == nil && t.AccessToken != "" {
-		env = append(env, "IMPROVE_TOKEN="+t.AccessToken)
+	if json.Unmarshal(out, &v) != nil {
+		return false
 	}
-	return env
+	for _, f := range v.Features {
+		if f == word {
+			return true
+		}
+	}
+	return false
 }
 
 func extBinary(name string) string {
