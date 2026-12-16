@@ -3934,6 +3934,21 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_PullsAtMostOncePerPullEvery`, `TestListen_AFailedPullIsReportedAndThePassRuns`,
   `TestListenRun_TakesPullEvery`, `TestListen_AStalledRemoteFailsThePullNotThePasses`,
   `TestNonInteractive_TurnsPromptsOff`.
+- A module MAY register work the host listener does after a pass, from its `init`, with the Go function
+  `listenmod.AfterPass(name, every, f func(ctx) error)`. `listen run` (Go `Listen`) MUST call each registered `f`
+  after a pass (also one that failed), at most once per `every` per name, the first time after its first pass, one
+  after the other in the order registered, and never two calls of one name at once (a call still running is not
+  called again, also by a second listener of the process). A call MUST run under the listener's context, bounded
+  by `min(every, AfterPassCap)` (20 s); a call that does not return within the bound and a short grace after it is
+  reported and left to end on its own, and the passes go on. An error or a panic of `f` MUST be reported in that
+  pass's line (`afterPass`: `{name, error}` for each call made; on stderr `listen: after the pass, NAME failed:
+  ERROR`; a failed pass's error names them) and MUST NOT stop the listener. Nothing is called once the listener's
+  context has ended. An empty or duplicate name, a non-positive `every`, no `f`, or a registration after a
+  listener started MUST panic (a programming error, as `module.Register`). No other listen command runs them, and
+  the core registers none. Checked by `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
+  `TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn`,
+  `TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce`, `TestListen_AfterPassStopsWithTheListenersContext`,
+  `TestAfterPass_RefusesWhatIsAProgrammingError`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

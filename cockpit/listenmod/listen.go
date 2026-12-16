@@ -449,6 +449,9 @@ type PassResult struct {
 	// (SPEC §9.8): their claims are not in this pass, and the cursor keeps their place, so they come in the pass that
 	// can read them.
 	UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
+	// AfterPass are the calls of work modules registered with AfterPass that this pass made after it, each with
+	// the error it returned or the panic it raised (SPEC §12.7); none when no registration was due.
+	AfterPass []AfterPassRun `json:"afterPass,omitempty"`
 }
 
 // Listener holds the rules between passes and where it started; the rules are read again in a pass that
@@ -1005,7 +1008,8 @@ var pullClock = time.Now
 var PullTimeout = 20 * time.Second
 
 // Listen makes passes until ctx ends (or one, with Once), handing each to report: its result, or the error
-// that made it fail, after which the next pass starts from the same cursor.
+// that made it fail, after which the next pass starts from the same cursor. After each pass it calls the work
+// registered with AfterPass that is due.
 func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report func(*PassResult, error)) error {
 	cfg, err := c.Config(ctx)
 	if err != nil {
@@ -1035,6 +1039,7 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 	}
 	l := New(c, in.Since)
 	l.As = in.As
+	after := afterPasses.start()
 	var lastPull time.Time
 	for {
 		var pulled []cockpit.Synced
@@ -1062,6 +1067,12 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 			}
 		} else if pullErr != nil {
 			err = fmt.Errorf("%w (the pull before the pass failed too: %v)", err, pullErr)
+		}
+		// After the pass, also one that failed: the work registered does not depend on the feed.
+		if runs := runAfterPass(ctx, after); err == nil {
+			res.AfterPass = runs
+		} else if s := afterPassError(runs); s != "" {
+			err = fmt.Errorf("%w (after the pass: %s)", err, s)
 		}
 		if ctx.Err() != nil {
 			return nil

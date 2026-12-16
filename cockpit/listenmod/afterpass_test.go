@@ -1,0 +1,244 @@
+package listenmod
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// freshAfterPass gives the test a registry no listener has started, and puts the package's back after it.
+func freshAfterPass(t *testing.T) {
+	t.Helper()
+	was := afterPasses
+	afterPasses = &afterPassRegistry{}
+	t.Cleanup(func() { afterPasses = was })
+}
+
+// passClock makes the after-pass clock move by step for every pass report hands over, and returns the hook
+// report calls.
+func passClock(t *testing.T, step time.Duration) func() {
+	t.Helper()
+	var mu sync.Mutex
+	now := time.Unix(0, 0)
+	was := afterPassClock
+	afterPassClock = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	t.Cleanup(func() { afterPassClock = was })
+	return func() { mu.Lock(); now = now.Add(step); mu.Unlock() }
+}
+
+// listenPasses runs Listen for n passes (no pull, 1 ms apart) and returns what each pass reported.
+func listenPasses(t *testing.T, f *fixture, n int, tick func()) []*PassResult {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var passes []*PassResult
+	err := Listen(ctx, f.c, ListenRequest{Interval: time.Millisecond, PullEvery: -1}, func(res *PassResult, err error) {
+		if err != nil {
+			t.Errorf("a pass failed: %v", err)
+		}
+		passes = append(passes, res)
+		if tick != nil {
+			tick()
+		}
+		if len(passes) == n {
+			cancel()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(passes) != n {
+		t.Fatalf("want %d passes, got %d", n, len(passes))
+	}
+	return passes
+}
+
+func names(runs []AfterPassRun) []string {
+	var out []string
+	for _, r := range runs {
+		out = append(out, r.Name)
+	}
+	return out
+}
+
+// Work registered with AfterPass runs after a pass, the first time after the first, then at most once per its
+// every, in the order registered; the pass's line lists each call.
+func TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery(t *testing.T) {
+	freshAfterPass(t)
+	f := newFixture(t)
+	var mu sync.Mutex
+	calls := map[string]int{}
+	count := func(name string) func(context.Context) error {
+		return func(context.Context) error { mu.Lock(); calls[name]++; mu.Unlock(); return nil }
+	}
+	AfterPass("often", 60*time.Millisecond, count("often"))
+	AfterPass("seldom", time.Hour, count("seldom"))
+	// 9 passes on a clock that moves 25 ms per pass: "often" is due at 0, 75 and 150 ms.
+	passes := listenPasses(t, f, 9, passClock(t, 25*time.Millisecond))
+	if got := strings.Join(names(passes[0].AfterPass), ","); got != "often,seldom" {
+		t.Errorf("the first pass's line lists %q, want often,seldom", got)
+	}
+	if calls["often"] != 3 || calls["seldom"] != 1 {
+		t.Errorf("9 passes 25 ms apart: often (60 ms) ran %d times, want 3; seldom (1 h) %d, want 1", calls["often"], calls["seldom"])
+	}
+	listed := 0
+	for _, p := range passes {
+		for _, r := range p.AfterPass {
+			if r.Error != "" {
+				t.Errorf("%s reported %q", r.Name, r.Error)
+			}
+			listed++
+		}
+	}
+	if listed != 4 {
+		t.Errorf("the pass lines list %d calls, want 4", listed)
+	}
+}
+
+// An error or a panic of after-pass work is reported in that pass's line, as name and error, and on stderr; the
+// listener goes on, and so does the work registered after it.
+func TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn(t *testing.T) {
+	freshAfterPass(t)
+	f := newFixture(t)
+	ok := 0
+	AfterPass("fails", time.Millisecond, func(context.Context) error { return errors.New("the sweep found no host") })
+	AfterPass("panics", time.Millisecond, func(context.Context) error { panic("boom") })
+	AfterPass("works", time.Millisecond, func(context.Context) error { ok++; return nil })
+	passes := listenPasses(t, f, 3, passClock(t, time.Second))
+	if ok != 3 {
+		t.Errorf("the work after the failing ones ran %d times in 3 passes, want 3", ok)
+	}
+	for i, p := range passes {
+		got := map[string]string{}
+		for _, r := range p.AfterPass {
+			got[r.Name] = r.Error
+		}
+		if got["fails"] != "the sweep found no host" || !strings.Contains(got["panics"], "panicked: boom") || got["works"] != "" || len(got) != 3 {
+			t.Errorf("pass %d lists %v", i, got)
+		}
+	}
+	lines := strings.Join(pullLines(passes[0]), "\n")
+	if !strings.Contains(lines, "listen: after the pass, fails failed: the sweep found no host") ||
+		!strings.Contains(lines, "listen: after the pass, panics failed: panicked: boom") || strings.Contains(lines, "works") {
+		t.Errorf("listen run's stderr lines:\n%s", lines)
+	}
+}
+
+// A call is bounded by min(every, AfterPassCap): work that honours its context ends with a timeout in the line;
+// work that ignores it is left running, reported, and not called again until it has returned.
+func TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce(t *testing.T) {
+	freshAfterPass(t)
+	f := newFixture(t)
+	wasCap, wasGrace := AfterPassCap, afterPassGrace
+	AfterPassCap, afterPassGrace = 50*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { AfterPassCap, afterPassGrace = wasCap, wasGrace })
+	AfterPass("waits", time.Millisecond, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	release := make(chan struct{})
+	var mu sync.Mutex
+	stuck, inside, most := 0, 0, 0
+	AfterPass("stuck", time.Hour, func(context.Context) error {
+		mu.Lock()
+		stuck++
+		if inside++; inside > most {
+			most = inside
+		}
+		mu.Unlock()
+		<-release
+		mu.Lock()
+		inside--
+		mu.Unlock()
+		return nil
+	})
+	// "stuck" is due in every pass (its every is an hour, the clock moves two per pass) but is still running.
+	passes := listenPasses(t, f, 3, passClock(t, 2*time.Hour))
+	close(release)
+	if got := passes[0].AfterPass; len(got) != 2 || !strings.Contains(got[0].Error, "timed out after 1ms") ||
+		!strings.Contains(got[1].Error, "did not return within 50ms") {
+		t.Errorf("the first pass lists %+v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if stuck != 1 || most != 1 {
+		t.Errorf("work that has not returned was called %d times (%d at once), want once", stuck, most)
+	}
+	for _, p := range passes[1:] {
+		if slices := names(p.AfterPass); len(slices) != 1 || slices[0] != "waits" {
+			t.Errorf("a later pass lists %v, want only waits", slices)
+		}
+	}
+}
+
+// The listener's context reaches the work: ending it ends the call and the listener, and nothing is called
+// once it has ended.
+func TestListen_AfterPassStopsWithTheListenersContext(t *testing.T) {
+	freshAfterPass(t)
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{})
+	var saw error
+	AfterPass("waits", time.Hour, func(c context.Context) error {
+		close(started)
+		<-c.Done()
+		saw = c.Err()
+		return nil
+	})
+	later := 0
+	AfterPass("later", time.Millisecond, func(context.Context) error { later++; return nil })
+	go func() { <-started; cancel() }()
+	done := make(chan error, 1)
+	reports := 0
+	go func() {
+		done <- Listen(ctx, f.c, ListenRequest{Interval: time.Millisecond, PullEvery: -1}, func(*PassResult, error) { reports++ })
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the listener did not stop with its context")
+	}
+	if !errors.Is(saw, context.Canceled) {
+		t.Errorf("the work saw %v, want the listener's context canceled", saw)
+	}
+	if later != 0 || reports != 0 {
+		t.Errorf("after the context ended: %d calls, %d passes reported; want none", later, reports)
+	}
+}
+
+// AfterPass is called from init: an empty or duplicate name, a non-positive every, no function, or a
+// registration after a listener started is a programming error and panics.
+func TestAfterPass_RefusesWhatIsAProgrammingError(t *testing.T) {
+	freshAfterPass(t)
+	nop := func(context.Context) error { return nil }
+	panics := func(why string, f func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: no panic", why)
+			}
+		}()
+		f()
+	}
+	AfterPass("sweep", time.Second, nop)
+	panics("a duplicate name", func() { AfterPass("sweep", time.Minute, nop) })
+	panics("an empty name", func() { AfterPass("", time.Second, nop) })
+	panics("every 0", func() { AfterPass("zero", 0, nop) })
+	panics("no function", func() { AfterPass("nil", time.Second, nil) })
+	AfterPass("another", time.Second, nop)
+	afterPasses.start()
+	panics("after a listener started", func() { AfterPass("late", time.Second, nop) })
+	if got := strings.Join(names(func() []AfterPassRun {
+		var r []AfterPassRun
+		for _, e := range afterPasses.entries {
+			r = append(r, AfterPassRun{Name: e.name})
+		}
+		return r
+	}()), ","); got != "sweep,another" {
+		t.Errorf("registered %q, want sweep,another", got)
+	}
+}
