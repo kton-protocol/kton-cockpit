@@ -3,6 +3,7 @@
 
 import { OpenTabs } from "../sessions/open-tabs.js";
 import { SessionTerminals } from "../sessions/attach.js";
+import { LaneNotices } from "../sessions/lane-notices.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { EventsSource, KeptAnswer, Outcome, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
@@ -117,6 +118,8 @@ export interface WorkbenchConfig {
   readonly sideBarHide?: readonly string[];
   /** this machine's name: a session row of a lane on another host says @host */
   readonly hostName?: string;
+  /** kton.sessions.bringForward: the lane names whose terminal opens at once when they get a message (instead of a toast) */
+  readonly bringForward?: readonly string[];
   /** the cockpit as the transport runs it (kton.cockpit.path, the window's folder): a session's terminal runs `<it> session attach <name>` */
   readonly cockpit?: { readonly executable: string; readonly cwd: string; readonly env?: Readonly<Record<string, string>> };
   /**
@@ -222,6 +225,14 @@ export class Workbench {
   /** the open messages per lane (to or lane column), as the last render saw them */
   private openByLane: ReadonlyMap<string, readonly Row[]> = new Map();
   private openByLaneKey = "[]";
+  /** told when a lane gets a message (a toast, or its terminal for a lane brought forward) */
+  private readonly laneNotices = new LaneNotices({
+    toast: (text, button, run) => void this.host.toast?.(text, button).then((yes) => (yes ? run() : undefined), () => undefined),
+    openLane: (lane) => void this.openLane(lane),
+    openInbox: () => this.host.openInbox?.(),
+    bringForward: () => this.cfg.bringForward ?? [],
+    log: (l) => this.host.log(l),
+  });
   private answers: Row[] = [];
   private templates: TemplateInfo[] = [];
   private surface: string;
@@ -1200,6 +1211,12 @@ export class Workbench {
       this.openByLane = byLane;
       this.sideBar?.rescope();
     }
+    // a lane that got a message is told (after the first read; every open message, so a surface switch never makes old ones new; the
+    // window hears its surface's areas only)
+    if (this.goodAt !== undefined) {
+      const openAll = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
+      this.laneNotices.update(laneMessages(openAll), (m) => inSurface(m["area"]));
+    }
     // an empty Inbox says so: a blank pane cannot be told from a broken one
     const inbox = this.inboxNodes(open);
     this.host.setTree("inbox", inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
@@ -1342,6 +1359,11 @@ export class Workbench {
   }
 
   /** The chosen surface's sessions and what holds each session, for the side-bar trees that name a session column. */
+  /** Open a lane's terminal, as a click on its Sessions row does (a toast's Open, a lane brought forward). */
+  async openLane(lane: string): Promise<void> {
+    if (!(await this.sideBar?.openLane(lane))) this.host.log(`lane ${lane}: no Sessions row names it here: no terminal opened`);
+  }
+
   /** A lane's open messages: those whose to or lane column names its session or its row's label. */
   openFor(session: string, label: string): readonly Row[] {
     const a = this.openByLane.get(session) ?? [];

@@ -77,7 +77,14 @@ export class VsSideBar implements SideBarPort {
     return r?.i;
   }
 
+  private sessionViews = "";
   show(slots: ReadonlyArray<SlotView | undefined>): void {
+    // the views of session trees: their title has the Status button (package.json: view in kton.sessionTrees)
+    const ids = slots.flatMap((s, i) => (s?.sessions ? [VIEW_ID(i)] : []));
+    if (JSON.stringify(ids) !== this.sessionViews) {
+      this.sessionViews = JSON.stringify(ids);
+      void vscode.commands.executeCommand("setContext", "kton.sessionTrees", ids);
+    }
     slots.forEach((s, i) => {
       const view = this.views[i] as vscode.TreeView<TreeNode>;
       if (!!s !== this.held[i]) {

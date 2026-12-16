@@ -447,6 +447,8 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
 
 export interface SlotView {
   readonly title: string;
+  /** a session tree (it names its session column): its view title has the Status button */
+  readonly sessions?: boolean;
   readonly description?: string;
   readonly nodes: readonly TreeNode[];
   readonly badge?: { readonly value: number; readonly tooltip: string };
@@ -703,7 +705,7 @@ export class SideBar {
       // a tree whose question answered no rows says so (a blank view cannot be told from a broken one); before the first answer it stays empty
       // before the first answer of a tree that reads (a question or a host source) it says it is reading, so it is never blank
       const nodes = s.built.nodes.length ? s.built.nodes : !s.read ? (s.placed.query || s.placed.source ? [{ id: `slot${i}:reading`, label: "Reading…", tooltip: `${s.placed.title}: the first answer has not come yet.` }] : s.built.nodes) : [{ id: `slot${i}:empty`, label: me ? `Nothing here for ${me}` : "Nothing here", tooltip: `${s.placed.title}: the question answered no rows.` }];
-      return { title: s.placed.title, ...(s.built.description ? { description: s.built.description } : {}), nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
+      return { title: s.placed.title, ...(s.placed.tree.bySurface ? { sessions: true } : {}), ...(s.built.description ? { description: s.built.description } : {}), nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
     });
     this.d.port.show(out);
   }
@@ -798,6 +800,21 @@ export class SideBar {
     const surface = this.d.surface?.().surfaceOf?.get(session);
     await tabs.open(session, label, sessionDir(row), surface);
     this.render();
+  }
+
+  /** Open a lane's terminal by its name (its session or its row's label), as a click on its row: false when no session row names it. */
+  async openLane(lane: string): Promise<boolean> {
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
+      if (!s?.placed.tree.bySurface || !s.built) continue;
+      for (const [id, row] of s.built.rows) {
+        if ((row[s.placed.tree.bySurface] ?? "") === lane || (row[s.placed.tree.label] ?? "") === lane) {
+          await this.click(i, id);
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Read the slot's rows every DETACH_POLL_MS until its row no longer says attached (or is gone): false after DETACH_LIMIT_MS. */

@@ -859,3 +859,19 @@ test("a row's tooltip leaves out a column without a value (no bare 'owner:')", (
   const plain = buildTree(0, placed({ tree: { label: "name", tooltip: ["owner"] } }), ok([{ name: "a", owner: "" }] as never), { me: "me" });
   assert.equal(plain.nodes[0]?.tooltip, "", "other trees too");
 });
+
+test("a lane's terminal by its name (a toast's Open): the session row whose session or label names it, as its click; a session tree's view is marked for the Status button", async () => {
+  const at = attachOf();
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, acts: SESSION_ACTS, mapped: MAPPED });
+  await b.sb.sync();
+  await tick();
+  assert.equal(await b.sb.openLane("a"), true);
+  assert.deepEqual(at.calls, ["attach a a a"], "no surface known: the terminal is named after the lane");
+  assert.equal(await b.sb.openLane("nobody"), false);
+  assert.equal(b.last()?.sessions, true);
+  const other = bar({ rows: () => SESSION_ROWS, acts: SESSION_ACTS, mapped: MAPPED });
+  await other.sb.sync();
+  await tick();
+  assert.equal(other.last()?.sessions, undefined);
+  assert.equal(await other.sb.openLane("a"), false, "only session trees");
+});

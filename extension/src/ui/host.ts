@@ -145,6 +145,10 @@ export interface UiHost {
   warning?(text: string): void;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
   sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("../sessions/open-tabs.js").OpenedTab;
+  /** A toast with one button: true when the person chose it. */
+  toast?(text: string, button: string): Promise<boolean>;
+  /** Show the Inbox view. */
+  openInbox?(): void;
   /** Whether the window runs in a browser (VS Code's uiKind Web, code-server): nothing may open a browser tab or a new window. */
   isWeb?(): boolean;
   /** The chat on a conversation in THIS window (the configured chat open command), its process watched; throws when it did not resume. */

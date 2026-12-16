@@ -40,6 +40,8 @@ import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
+import { runStatus, statusArgv, statusText } from "./sessions/status-command.js";
+const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
@@ -684,6 +686,12 @@ class VsHost implements UiHost {
   input(prompt: string, value?: string): Promise<string | undefined> {
     return Promise.resolve(vscode.window.showInputBox(value === undefined ? { prompt } : { prompt, value }));
   }
+  toast(text: string, button: string): Promise<boolean> {
+    return Promise.resolve(vscode.window.showInformationMessage(text, button)).then((a) => a === button);
+  }
+  openInbox(): void {
+    void vscode.commands.executeCommand("ktonWorkbench.inbox.focus");
+  }
   info(text: string): void {
     void vscode.window.showInformationMessage(text);
   }
@@ -1015,6 +1023,7 @@ async function build(host: VsHost): Promise<void> {
     sideBarHide: (cfg.get<string[]>("sideBar.hide") ?? []).filter((x) => typeof x === "string"),
     cockpit: { executable: opts.executable, cwd: opts.cwd },
     hostName: hostname(),
+    bringForward: (cfg.get<string[]>("sessions.bringForward") ?? []).filter((x) => typeof x === "string" && x !== ""),
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
@@ -1133,6 +1142,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
     vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused)),
+    ...statusTab((l) => host.log(l)),
     // an approved file edited, created or deleted: the approval markers are asked again once the changes stop (.kton/ and .git/ are the controller's to ignore)
     ...((): vscode.Disposable[] => {
       const changed = (u: vscode.Uri) => wb?.workspaceFileChanged(vscode.workspace.asRelativePath(u, false));
@@ -1145,6 +1155,41 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }),
   );
   await build(host);
+}
+
+/**
+ * The Sessions view's Status button: kton.sessions.statusCommand (an argv) run in the window's folder, its output read-only in an editor
+ * tab titled Status, whose Refresh runs it again (src/sessions/status-command.ts). An empty setting hides the button.
+ */
+function statusTab(log: (line: string) => void): vscode.Disposable[] {
+  const uri = vscode.Uri.from({ scheme: STATUS_SCHEME, path: "Status" });
+  const changed = new vscode.EventEmitter<vscode.Uri>();
+  let text = "";
+  const argvNow = (): string[] | undefined => statusArgv(vscode.workspace.getConfiguration("kton.sessions").get<unknown>("statusCommand"));
+  const shown = (): void => void vscode.commands.executeCommand("setContext", "kton.sessionsStatus", argvNow() !== undefined);
+  shown();
+  const run = async (): Promise<void> => {
+    const argv = argvNow();
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!argv || !folder) return;
+    text = `$ ${argv.join(" ")}    (running…)\n`;
+    changed.fire(uri);
+    const r = await runStatus(argv, folder);
+    text = statusText(argv, r, new Date());
+    changed.fire(uri);
+    log(`status: ${argv.join(" ")}: ${r.why ?? `exit ${r.code ?? "?"}`}${r.cut ? " (output cut at 1 MB)" : ""}`);
+  };
+  return [
+    changed,
+    vscode.workspace.registerTextDocumentContentProvider(STATUS_SCHEME, { onDidChange: changed.event, provideTextDocumentContent: () => text }),
+    vscode.commands.registerCommand("ktonWorkbench.sessionsStatus", async () => {
+      const done = run();
+      await vscode.window.showTextDocument(uri, { preview: false });
+      await done;
+    }),
+    vscode.commands.registerCommand("ktonWorkbench.sessionsStatusRefresh", () => run()),
+    vscode.workspace.onDidChangeConfiguration((e) => (e.affectsConfiguration("kton.sessions.statusCommand") ? shown() : undefined)),
+  ];
 }
 
 export function deactivate(): void {

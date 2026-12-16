@@ -202,6 +202,16 @@
         "icon": "$(ellipsis)"
       },
       {
+        "command": "ktonWorkbench.sessionsStatus",
+        "title": "Status",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "ktonWorkbench.sessionsStatusRefresh",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "ktonWorkbench.treeAttach",
         "title": "Open in terminal",
         "icon": "$(terminal)"
@@ -392,6 +402,18 @@
           "default": [],
           "description": "Placed compositions to leave out of the side bar, each as <package>/<composition>. A hidden tree takes no slot and is never read."
         },
+        "kton.sessions.bringForward": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Sessions (by name) whose terminal opens at once when they get a new message, instead of a toast."
+        },
+        "kton.sessions.statusCommand": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "A command line (program and arguments, no shell) the Sessions view's Status button runs in the window's folder; its output shows read-only in an editor tab titled Status, with Refresh. Empty: no Status button. No helper ships: name a command that exists."
+        },
         "kton.sessions.chat.extension": {
           "type": "string",
           "default": "",
@@ -419,6 +441,11 @@
     },
     "menus": {
       "view/title": [
+        {
+          "command": "ktonWorkbench.sessionsStatus",
+          "when": "view in kton.sessionTrees && kton.sessionsStatus",
+          "group": "navigation@0"
+        },
         {
           "command": "ktonWorkbench.openById",
           "when": "view == ktonWorkbench.inbox",
@@ -462,6 +489,13 @@
         {
           "command": "ktonWorkbench.treeRefresh6",
           "when": "view == ktonWorkbench.tree6",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "ktonWorkbench.sessionsStatusRefresh",
+          "when": "resourceScheme == kton-status",
           "group": "navigation"
         }
       ],
@@ -562,6 +596,14 @@
         },
         {
           "command": "ktonWorkbench.treeAttach",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.sessionsStatus",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.sessionsStatusRefresh",
           "when": "false"
         },
         {
