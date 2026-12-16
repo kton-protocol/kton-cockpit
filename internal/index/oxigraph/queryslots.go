@@ -14,7 +14,16 @@ package oxigraph
 // with its caller. So the caller is answered at once, and the request goes on, detached, until the engine answers
 // (the answer is read and dropped) or MaxQueryTimeout and abandonedGrace pass; only then is its slot let go
 // (sendHoldingSlot). busy.lock is let go with the caller, so a flush or restart does not wait for an abandoned
-// query (a restart ends its evaluation). The slots are flocks: a process that ends lets its own go.
+// query (a restart ends its evaluation).
+//
+// A slot outlives its process (kton-review on #752): a one-shot `cockpit ask` that hits its timeout and exits would
+// let its flock go while the engine still evaluates its query, and a caller retrying from the command line stacked
+// evaluations past the cap. So a slot, once taken, says until when its query may be at the engine: its file holds
+// that deadline (now and abandonedWait), written when the slot is taken, right before the query is sent, and emptied
+// when the engine is done with it. A slot whose flock is free but whose file names a deadline still to come is
+// taken: its process ended with its query at the engine. A deadline past, unreadable or further off than
+// abandonedWait (and a minute for clocks) from now is ignored, so no file can wedge a slot. A start, restart or stop
+// of the daemon (clearStore, under the daemon lock) ends every evaluation, and empties the deadlines with it.
 //
 // The number is the daemon's, not a repository's: every repository whose index directory is the same shares the
 // daemon, and a configuration key per repository would let two of them disagree about one daemon's slots. So it is
@@ -26,6 +35,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -60,19 +70,56 @@ func (d *Daemon) querySlot(ctx context.Context, path string) (func(), error) {
 	first := os.Getpid() % n // processes start at different slots, so the first try usually finds one free
 	for {
 		for k := range n {
-			unlock, held, err := flock.TryLock(QuerySlotFile(d.Dir, (first+k)%n))
+			path := QuerySlotFile(d.Dir, (first+k)%n)
+			unlock, held, err := flock.TryLock(path)
 			if err != nil {
 				return nil, nil
 			}
-			if !held {
-				return unlock, nil
+			if held {
+				continue
 			}
+			if slotBusyUntil(path, time.Now()) { // read under the flock: its process ended with its query at the engine
+				unlock()
+				continue
+			}
+			if os.WriteFile(path, []byte(time.Now().Add(abandonedWait).UTC().Format(time.RFC3339Nano)+"\n"), 0o644) != nil {
+				return unlock, nil // not writable (another user's file): the flock alone, as before
+			}
+			return func() {
+				_ = os.Truncate(path, 0)
+				unlock()
+			}, nil
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(slotEvery):
 		}
+	}
+}
+
+// slotSkew is how much further off than abandonedWait a deadline may be and still count: another process's clock
+// may read a little ahead (seen: 0.1 s under load).
+const slotSkew = time.Minute
+
+// slotBusyUntil says the slot file at path names a deadline after now and not further off than abandonedWait (and
+// slotSkew): a query still at the engine whose process ended. Anything else (empty, unreadable, past, too far off)
+// is a free slot.
+func slotBusyUntil(path string, now time.Time) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
+	return err == nil && t.After(now) && !t.After(now.Add(abandonedWait+slotSkew))
+}
+
+// clearSlotDeadlines empties the deadlines of dir's query slots: the daemon was removed, and no query is at an engine
+// any more. It runs under the daemon lock (clearStore). A slot a live process holds stays taken by its flock.
+func clearSlotDeadlines(dir string) {
+	files, _ := filepath.Glob(filepath.Join(dir, "query-slot-*"))
+	for _, f := range files {
+		_ = os.Truncate(f, 0)
 	}
 }
 

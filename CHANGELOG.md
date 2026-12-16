@@ -37,7 +37,9 @@
   index directory (`query-slot-<i>`). A query that finds every slot held waits; the wait is not counted in its
   timeout and is refused `index.busy` past the same bound as the wait for a flush or restart. A query the
   cockpit gives up on answers its caller at once but keeps its slot until the engine has answered (at most 130 s):
-  the engine evaluates it either way.
+  the engine evaluates it either way, also when its process exits first: the slot's file names the deadline while
+  the query is at the engine, a slot whose file names one to come is taken, and a start, restart or stop of the
+  daemon empties them.
 - **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
   file whose signature verified the record, never a keyid the record declares (that is not covered by the
   signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
