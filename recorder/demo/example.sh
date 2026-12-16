@@ -5,7 +5,7 @@
 #
 #   PROJ=/path/to/beispiel-theo sh recorder/demo/beispiel.sh
 #
-# Built to be reproduced (kton-repro, or "Reproduce" in Positron): base R only, numbers in
+# Built to be reproduced (cockpit recorder reproduce --unpublished, or "Reproduce" in Positron): base R only, numbers in
 # tables rounded to 4 significant digits, Quarto called from the shell rather than by a path
 # inside R. Needs the installed recorder (recorder/install.sh), R, NONMEM (nmfe75), quarto.
 set -e

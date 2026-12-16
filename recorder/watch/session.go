@@ -435,7 +435,7 @@ func arkBackground(t *Task, e Event) {
 
 // toolingPrograms: the kton tooling's own programs. Not the NONMEM shim (cockpit-improve-nmfe75, nmfe75)
 // nor kton-call: they stand for the person's tool call and write its lines themselves.
-var toolingPrograms = map[string]bool{"cockpit": true, "cockpit-improve": true, "ktonwatch": true, "kton-repro": true}
+var toolingPrograms = map[string]bool{"cockpit": true, "cockpit-improve": true, "ktonwatch": true}
 
 // isTooling: a command line whose program (behind env and its assignments) is the kton tooling
 func isTooling(cmdline string) bool {

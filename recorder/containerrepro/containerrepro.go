@@ -1,7 +1,6 @@
-// kton-repro makes one recorded file version again, in containers, and says whether the bytes
-// are the same.
-//
-//	kton-repro -project P -path F [-sha H]
+// Package containerrepro makes one recorded file version again, in containers, and says whether the
+// bytes are the same: `cockpit recorder reproduce --unpublished -project P -path F [-sha H]` (ADR-033
+// section 10), for a recording that was never published. It is what the retired kton-repro did.
 //
 // ktonwatch plans it (/api/reproplan): the call that made the file runs again; its inputs come
 // from the CAS, or are made again by the calls that made them. An empty working directory gets
@@ -9,14 +8,16 @@
 // tool: R and Quarto in the R image, NONMEM in the NONMEM image. No network, the invoking user,
 // no capabilities. The stand-ins (kton-call) are in every container, ahead on PATH: a call
 // whose key is known and whose outputs are kept is put in place instead of computed, except the
-// call the reproduction is about. The result goes to <out>/<stamp>-<name>/kton-repro.json.
-package main
+// call the reproduction is about. The result goes to <out>/<stamp>-<name>/kton-repro.json, the
+// file ktonwatch's story reads (watch/reproductions.go).
+package containerrepro
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -30,8 +31,10 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
-	"kton.dev/plankton/keys"
 )
+
+// ResultFile is the name of the result in the reproduction's folder; the extension and the story read it.
+const ResultFile = "kton-repro.json"
 
 type runResult struct {
 	Tool    string  `json:"tool"`
@@ -44,7 +47,8 @@ type runResult struct {
 	Target  bool    `json:"target,omitempty"`
 }
 
-type report struct {
+// Report is what ResultFile holds.
+type Report struct {
 	Target     string            `json:"target"`
 	Recorded   string            `json:"recorded"`
 	Reproduced string            `json:"reproduced"`
@@ -55,48 +59,73 @@ type report struct {
 	Plan       watch.ReproPlan   `json:"plan"`
 }
 
-func main() {
-	// First, before anything starts a child: no tool this starts inherits a key passphrase (ADR-021 section 2.3).
-	keys.TakeEnvPassphrase()
+// Options are the flags of `recorder reproduce --unpublished`, with kton-repro's defaults.
+type Options struct {
+	Project, Path, SHA string
+	Watch              string  // ktonwatch
+	CAS                string  // the recorder's CAS
+	Out                string  // where reproductions go
+	ImageR             string  // image for Rscript, R, quarto
+	ImageNonmem        string  // image for nmfe
+	RTol               float64 // relative tolerance for numbers when the bytes differ
+	License            string  // NONMEM licence, mounted read-only
+}
+
+// Flags puts the options on fs with kton-repro's names and defaults.
+func Flags(fs *flag.FlagSet) *Options {
 	home, _ := os.UserHomeDir()
 	cache := filepath.Join(home, ".cache", "kton-cockpit")
-	project := flag.String("project", "", "the project directory")
-	path := flag.String("path", "", "the file to make again (absolute, or relative to the project)")
-	sha := flag.String("sha", "", "the version (default: the latest one a call wrote)")
-	watchURL := flag.String("watch", "http://127.0.0.1:8378", "ktonwatch")
-	casDir := flag.String("cas", filepath.Join(cache, "cas"), "the CAS")
-	out := flag.String("out", filepath.Join(cache, "repro"), "where reproductions go")
-	imgR := flag.String("image-r", "sha256:dee2a8cfb95adf7eb63213da617a1ac538e0e328477ece0f07920bd9e513294a", "image for Rscript, R, quarto (scinteco/jam-r)")
-	imgNM := flag.String("image-nonmem", "scinteco/improve-docker-tool:nonmem751", "image for nmfe")
-	rtol := flag.Float64("rtol", 1e-3, "relative tolerance for numbers when the bytes differ (provisional, until a spectrum brings its own)")
-	lic := flag.String("nonmem-license", filepath.Join(home, ".local", "opt", "nm751", "license", "nonmem.lic"), "NONMEM licence, mounted read-only")
-	flag.Parse()
-	if *project == "" || *path == "" {
-		flag.Usage()
-		os.Exit(2)
+	o := &Options{}
+	fs.StringVar(&o.Project, "project", "", "the project directory")
+	fs.StringVar(&o.Path, "path", "", "the file to make again (absolute, or relative to the project)")
+	fs.StringVar(&o.SHA, "sha", "", "the version (default: the latest one a call wrote)")
+	fs.StringVar(&o.Watch, "watch", "http://127.0.0.1:8378", "ktonwatch")
+	fs.StringVar(&o.CAS, "cas", filepath.Join(cache, "cas"), "the CAS")
+	fs.StringVar(&o.Out, "out", filepath.Join(cache, "repro"), "where reproductions go")
+	fs.StringVar(&o.ImageR, "image-r", "sha256:dee2a8cfb95adf7eb63213da617a1ac538e0e328477ece0f07920bd9e513294a", "image for Rscript, R, quarto (scinteco/jam-r)")
+	fs.StringVar(&o.ImageNonmem, "image-nonmem", "scinteco/improve-docker-tool:nonmem751", "image for nmfe")
+	fs.Float64Var(&o.RTol, "rtol", 1e-3, "relative tolerance for numbers when the bytes differ (provisional, until a spectrum brings its own)")
+	fs.StringVar(&o.License, "nonmem-license", filepath.Join(home, ".local", "opt", "nm751", "license", "nonmem.lic"), "NONMEM licence, mounted read-only")
+	return o
+}
+
+// ErrNotSame: the file was not made again with the recorded bytes, nor within the tolerance (or it could
+// not be made); what happened is printed and in the result file.
+var ErrNotSame = errors.New("not reproduced")
+
+// Run carries the plan out, printing what it does to out, and writes the result file. It returns the
+// report and ErrNotSame when the file was not made again with the same bytes (or within the tolerance).
+func Run(o *Options, out io.Writer) (*Report, error) {
+	if o.Project == "" || o.Path == "" {
+		return nil, errors.New("-project and -path are needed")
 	}
-	if !filepath.IsAbs(*path) {
-		*path = filepath.Join(*project, *path)
+	path := o.Path
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(o.Project, path)
 	}
+	home, _ := os.UserHomeDir()
 
 	var plan watch.ReproPlan
-	q := url.Values{"project": {*project}, "path": {*path}, "sha": {*sha}}
-	if err := getJSON(*watchURL+"/api/reproplan?"+q.Encode(), &plan); err != nil {
-		fail("no plan: %v", err)
+	q := url.Values{"project": {o.Project}, "path": {path}, "sha": {o.SHA}}
+	if err := getJSON(o.Watch+"/api/reproplan?"+q.Encode(), &plan); err != nil {
+		return nil, fmt.Errorf("no plan: %v", err)
 	}
 	if len(plan.Lost) > 0 {
-		fmt.Fprintf(os.Stderr, "kton-repro: %s cannot be made, missing: %s\n", plan.Target.Rel, strings.Join(plan.Lost, ", "))
-		os.Exit(3)
+		return nil, fmt.Errorf("%w: %s cannot be made, missing: %s", ErrNotSame, plan.Target.Rel, strings.Join(plan.Lost, ", "))
 	}
 	var calls []watch.Call
-	if err := getJSON(*watchURL+"/api/calls?"+url.Values{"project": {*project}}.Encode(), &calls); err != nil {
-		fail("no calls: %v", err)
+	if err := getJSON(o.Watch+"/api/calls?"+url.Values{"project": {o.Project}}.Encode(), &calls); err != nil {
+		return nil, fmt.Errorf("no calls: %v", err)
 	}
 	stamp := time.Now().Format("20060102-150405")
-	dir := filepath.Join(*out, stamp+"-"+filepath.Base(*path))
+	dir := filepath.Join(o.Out, stamp+"-"+filepath.Base(path))
 	work, kton := filepath.Join(dir, "work"), filepath.Join(dir, "kton")
-	must(os.MkdirAll(work, 0o755))
-	must(os.MkdirAll(filepath.Join(kton, "stubs"), 0o755))
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(kton, "stubs"), 0o755); err != nil {
+		return nil, err
+	}
 
 	// the stand-in and its names, as the containers see them
 	callBin, err := exec.LookPath("kton-call")
@@ -104,20 +133,28 @@ func main() {
 		callBin = filepath.Join(home, ".local", "bin", "kton-call")
 	}
 	for _, t := range []string{"nmfe74", "nmfe75", "nmfe76", "execute", "vpc", "bootstrap", "scm", "sse", "bbi"} {
-		must(os.Symlink("/kton/bin/kton-call", filepath.Join(kton, "stubs", t)))
+		if err := os.Symlink("/kton/bin/kton-call", filepath.Join(kton, "stubs", t)); err != nil {
+			return nil, err
+		}
 	}
 	b, _ := json.Marshal(calls) // the stand-in uses Argv, Reads[].Rel and the hashes
-	must(os.WriteFile(filepath.Join(kton, "calls.json"), b, 0o644))
+	if err := os.WriteFile(filepath.Join(kton, "calls.json"), b, 0o644); err != nil {
+		return nil, err
+	}
 
-	cas := &toolcall.CAS{Dir: *casDir}
+	cas := &toolcall.CAS{Dir: o.CAS}
 	for _, f := range plan.Put {
 		dst := filepath.Join(work, f.Rel)
-		must(os.MkdirAll(filepath.Dir(dst), 0o755))
-		must(copyFile(cas.Path(f.SHA256), dst))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return nil, err
+		}
+		if err := copyFile(cas.Path(f.SHA256), dst); err != nil {
+			return nil, err
+		}
 	}
-	fmt.Printf("kton-repro: %s (sha256 %s) in %s\n  %d files from the store, %d calls\n", plan.Target.Rel, plan.Target.SHA256[:12], dir, len(plan.Put), len(plan.Run))
+	fmt.Fprintf(out, "recorder reproduce: %s (sha256 %s) in %s\n  %d files from the store, %d calls\n", plan.Target.Rel, plan.Target.SHA256[:12], dir, len(plan.Put), len(plan.Run))
 
-	rep := report{Target: plan.Target.Rel, Recorded: plan.Target.SHA256, Dir: dir, Plan: plan}
+	rep := &Report{Target: plan.Target.Rel, Recorded: plan.Target.SHA256, Dir: dir, Plan: plan}
 	targetKey := ""
 	for _, r := range plan.Run {
 		if r.Target {
@@ -127,20 +164,22 @@ func main() {
 	uid := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	for _, r := range plan.Run {
 		for _, d := range r.Dirs {
-			must(os.MkdirAll(filepath.Join(work, d), 0o755))
+			if err := os.MkdirAll(filepath.Join(work, d), 0o755); err != nil {
+				return nil, err
+			}
 		}
-		img := *imgR
+		img := o.ImageR
 		args := []string{"run", "--rm", "--network", "none", "--user", uid, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 			"-e", "HOME=/tmp", "-e", "KTON_CAS=/kton/cas", "-e", "KTON_CALLS=/kton/calls.json", "-e", "KTON_NO_REUSE=" + targetKey,
 			"-e", "KTON_WATCH=http://unreachable.invalid",
 			"-v", work + ":/work", "-w", filepath.Join("/work", r.Cwd),
-			"-v", *casDir + ":/kton/cas:ro", "-v", callBin + ":/kton/bin/kton-call:ro",
+			"-v", o.CAS + ":/kton/cas:ro", "-v", callBin + ":/kton/bin/kton-call:ro",
 			"-v", filepath.Join(kton, "stubs") + ":/kton/stubs:ro", "-v", filepath.Join(kton, "calls.json") + ":/kton/calls.json:ro"}
 		switch {
 		case strings.HasPrefix(r.Argv[0], "nmfe"):
-			img = *imgNM
-			if _, err := os.Stat(*lic); err == nil {
-				args = append(args, "-v", *lic+":/opt/nm/license/nonmem.lic:ro")
+			img = o.ImageNonmem
+			if _, err := os.Stat(o.License); err == nil {
+				args = append(args, "-v", o.License+":/opt/nm/license/nonmem.lic:ro")
 			}
 		case r.Argv[0] == "Rscript" || r.Argv[0] == "R" || r.Argv[0] == "quarto":
 		default:
@@ -148,12 +187,12 @@ func main() {
 		}
 		args = append(args, "--entrypoint", "sh", img, "-c", `PATH=/kton/stubs:$PATH; export PATH; exec "$@"`, "sh")
 		args = append(args, r.Argv...)
-		fmt.Printf("  → %-40s in %-8s (%s)\n", r.Tool, "/"+r.Cwd, shortImg(imageName(img)))
+		fmt.Fprintf(out, "  → %-40s in %-8s (%s)\n", r.Tool, "/"+r.Cwd, shortImg(imageName(img)))
 		t0 := time.Now()
 		cmd := exec.Command("docker", args...)
 		var stderr bytes.Buffer
 		cmd.Stdout = io.Discard
-		cmd.Stderr = io.MultiWriter(&stderr, prefixWriter{"      "})
+		cmd.Stderr = io.MultiWriter(&stderr, prefixWriter{out, "      "})
 		err := cmd.Run()
 		code := 0
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -165,7 +204,7 @@ func main() {
 			Reused: strings.Contains(stderr.String(), "from the store"), Target: r.Target}
 		rep.Runs = append(rep.Runs, res)
 		if code != 0 {
-			fmt.Printf("    exited with %d\n", code)
+			fmt.Fprintf(out, "    exited with %d\n", code)
 			break
 		}
 	}
@@ -175,40 +214,46 @@ func main() {
 		a, errA := os.ReadFile(cas.Path(plan.Target.SHA256))
 		b, errB := os.ReadFile(filepath.Join(work, plan.Target.Rel))
 		if errA == nil && errB == nil {
-			c := watch.CompareFiles(a, b, *rtol)
+			c := watch.CompareFiles(a, b, o.RTol)
 			rep.Compare = &c
 		}
 	}
 	jb, _ := json.MarshalIndent(rep, "", " ")
-	must(os.WriteFile(filepath.Join(dir, "kton-repro.json"), jb, 0o644))
+	if err := os.WriteFile(filepath.Join(dir, ResultFile), jb, 0o644); err != nil {
+		return rep, err
+	}
 	switch {
 	case rep.Reproduced == "":
-		fmt.Printf("= %s: not produced\n", plan.Target.Rel)
-		os.Exit(1)
+		fmt.Fprintf(out, "= %s: not produced\n", plan.Target.Rel)
+		return rep, ErrNotSame
 	case rep.Same:
-		fmt.Printf("= %s: reproduziert, dieselben Bytes ✓\n", plan.Target.Rel)
+		fmt.Fprintf(out, "= %s: reproduziert, dieselben Bytes ✓\n", plan.Target.Rel)
 	case rep.Compare != nil && rep.Compare.Verdict == "within":
-		fmt.Printf("= %s: other bytes, but within the tolerance %g (provisional comparison): largest difference %.2g, %s\n",
-			plan.Target.Rel, *rtol, rep.Compare.MaxRel, rep.Compare.Where)
+		fmt.Fprintf(out, "= %s: other bytes, but within the tolerance %g (provisional comparison): largest difference %.2g, %s\n",
+			plan.Target.Rel, o.RTol, rep.Compare.MaxRel, rep.Compare.Where)
 	default:
-		fmt.Printf("= %s: different, %s instead of %s\n", plan.Target.Rel, rep.Reproduced[:12], plan.Target.SHA256[:12])
+		fmt.Fprintf(out, "= %s: different, %s instead of %s\n", plan.Target.Rel, rep.Reproduced[:12], plan.Target.SHA256[:12])
 		if c := rep.Compare; c != nil {
 			if c.Where != "" {
-				fmt.Printf("  %s; largest difference %.2g, %s\n", c.Note, c.MaxRel, c.Where)
+				fmt.Fprintf(out, "  %s; largest difference %.2g, %s\n", c.Note, c.MaxRel, c.Where)
 			} else {
-				fmt.Printf("  %s\n", c.Note)
+				fmt.Fprintf(out, "  %s\n", c.Note)
 			}
 		}
-		os.Exit(1)
+		return rep, ErrNotSame
 	}
+	return rep, nil
 }
 
-type prefixWriter struct{ p string }
+type prefixWriter struct {
+	w io.Writer
+	p string
+}
 
 func (w prefixWriter) Write(b []byte) (int, error) {
 	for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
 		if strings.TrimSpace(l) != "" {
-			fmt.Println(w.p + l)
+			fmt.Fprintln(w.w, w.p+l)
 		}
 	}
 	return len(b), nil
@@ -269,17 +314,6 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
-}
-
-func must(err error) {
-	if err != nil {
-		fail("%v", err)
-	}
-}
-
-func fail(f string, a ...any) {
-	fmt.Fprintf(os.Stderr, "kton-repro: "+f+"\n", a...)
-	os.Exit(1)
 }
 
 // imageName: a readable name for an image given by id

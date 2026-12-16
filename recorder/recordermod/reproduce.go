@@ -53,6 +53,9 @@ type reproAnswer struct {
 }
 
 func cmdReproduce(ctx context.Context, args []string) error {
+	if unpublishedAsked(args) {
+		return cmdReproduceUnpublished(args, os.Stdout)
+	}
 	resetUnread()
 	o, pos, err := parse("reproduce", args)
 	if err != nil {

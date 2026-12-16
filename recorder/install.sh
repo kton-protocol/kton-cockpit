@@ -10,7 +10,6 @@
 #   ~/.ipython/profile_default/startup/50-kton.py   loads it in IPython kernels that run under
 #                                      the shim; nothing else in the profile is touched
 #   $PREFIX/share/kton/kton-recorder-*.vsix   the Positron extension
-#   $PREFIX/bin/kton-repro             makes a recorded file again in containers and compares
 #   $PREFIX/bin/kton-call              the stand-in for a tool call (reuse by key, else the real tool)
 #   $PREFIX/share/kton/stubs/          nmfe75, execute, vpc … → kton-call; active only with
 #                                      PATH="$PREFIX/share/kton/stubs:$PATH"
@@ -56,8 +55,6 @@ put "$ROOT/.build/libktontrace.so" "$PREFIX/lib/kton/libktontrace.so"
 put "$ROOT/.build/ktonwatch" "$PREFIX/bin/ktonwatch"; chmod +x "$PREFIX/bin/ktonwatch"
 (cd "$ROOT" && CGO_ENABLED=0 go build -o "$ROOT/.build/kton-call" ./cmd/kton-call)
 put "$ROOT/.build/kton-call" "$PREFIX/bin/kton-call"; chmod +x "$PREFIX/bin/kton-call"
-(cd "$ROOT" && go build -o "$ROOT/.build/kton-repro" ./cmd/kton-repro)
-put "$ROOT/.build/kton-repro" "$PREFIX/bin/kton-repro"; chmod +x "$PREFIX/bin/kton-repro"
 mkdir -p "$PREFIX/share/kton/stubs"
 for t in nmfe74 nmfe75 nmfe76 execute vpc bootstrap scm sse bbi; do ln -sfn "$PREFIX/bin/kton-call" "$PREFIX/share/kton/stubs/$t"; done
 # the cockpit itself, so that "publish" from the observations has a verb to call, with the recorder verbs the

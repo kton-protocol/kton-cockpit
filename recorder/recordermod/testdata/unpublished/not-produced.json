@@ -1,0 +1,67 @@
+{
+ "target": "res/out.txt",
+ "recorded": "sha256:2ed26e5c187865610eb77ae5b9582ed18cebebfa2be4a415a9db56b7d5f470fa",
+ "reproduced": "",
+ "same": false,
+ "dir": "<root>/out/<stamp>-out.txt",
+ "runs": [
+  {
+   "tool": "sh up",
+   "cwd": "",
+   "image": "sha256:dee2a8cfb95adf7eb63213da617a1ac538e0e328477ece0f07920bd9e513294a",
+   "image_id": "sha256:0000feedface",
+   "seconds": 0,
+   "exit": 0
+  },
+  {
+   "tool": "sh twice",
+   "cwd": "",
+   "image": "sha256:dee2a8cfb95adf7eb63213da617a1ac538e0e328477ece0f07920bd9e513294a",
+   "image_id": "sha256:0000feedface",
+   "seconds": 0,
+   "exit": 4,
+   "target": true
+  }
+ ],
+ "plan": {
+  "project": "<root>/proj",
+  "target": {
+   "rel": "res/out.txt",
+   "sha256": "sha256:2ed26e5c187865610eb77ae5b9582ed18cebebfa2be4a415a9db56b7d5f470fa"
+  },
+  "put": [
+   {
+    "rel": "in.txt",
+    "sha256": "sha256:2c45d33cb0d23acddeba8c0fbd26de7de143529d1be3c1ace38fc2c2cd9f3b7a"
+   }
+  ],
+  "run": [
+   {
+    "tool": "sh up",
+    "argv": [
+     "sh",
+     "-c",
+     "tr a-z A-Z \u003c in.txt \u003e mid.txt"
+    ],
+    "cwd": "",
+    "task": "t1",
+    "key": "k-up"
+   },
+   {
+    "tool": "sh twice",
+    "argv": [
+     "sh",
+     "-c",
+     "exit 4"
+    ],
+    "cwd": "",
+    "task": "t2",
+    "key": "k-twice",
+    "target": true,
+    "dirs": [
+     "res"
+    ]
+   }
+  ]
+ }
+}
