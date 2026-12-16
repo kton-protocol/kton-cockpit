@@ -111,10 +111,12 @@ func TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn(t *testi
 	freshAfterPass(t)
 	f := newFixture(t)
 	ok := 0
-	AfterPass("fails", time.Millisecond, func(context.Context) error { return errors.New("the sweep found no host") })
-	AfterPass("panics", time.Millisecond, func(context.Context) error { panic("boom") })
-	AfterPass("works", time.Millisecond, func(context.Context) error { ok++; return nil })
-	passes := listenPasses(t, f, 3, passClock(t, time.Second))
+	// every is a second, so a call's bound (min(every, AfterPassCap)) leaves room on a loaded machine; the clock moves
+	// two seconds a pass, so each is due in every pass.
+	AfterPass("fails", time.Second, func(context.Context) error { return errors.New("the sweep found no host") })
+	AfterPass("panics", time.Second, func(context.Context) error { panic("boom") })
+	AfterPass("works", time.Second, func(context.Context) error { ok++; return nil })
+	passes := listenPasses(t, f, 3, passClock(t, 2*time.Second))
 	if ok != 3 {
 		t.Errorf("the work after the failing ones ran %d times in 3 passes, want 3", ok)
 	}
@@ -270,8 +272,8 @@ func TestListen_WithoutRulesAfterPassWorkStillRuns(t *testing.T) {
 	}
 	freshAfterPass(t)
 	calls := 0
-	AfterPass("sweep", time.Millisecond, func(context.Context) error { calls++; return nil })
-	passes := listenPasses(t, f, 3, passClock(t, time.Second))
+	AfterPass("sweep", time.Second, func(context.Context) error { calls++; return nil })
+	passes := listenPasses(t, f, 3, passClock(t, 2*time.Second))
 	if calls != 3 {
 		t.Errorf("3 passes without rules called the work %d times, want 3", calls)
 	}
@@ -299,15 +301,15 @@ func TestListen_AfterPassResultShowsInThePassLine(t *testing.T) {
 	freshAfterPass(t)
 	f := newFixture(t)
 	old := 0
-	AfterPass("old", time.Millisecond, func(context.Context) error { old++; return nil })
-	AfterPassResult("sweep", time.Millisecond, func(context.Context) (string, error) { return "released 2, left held 1\n", nil })
-	AfterPassResult("quiet", time.Millisecond, func(context.Context) (string, error) { return "  ", nil })
-	AfterPassResult("long", time.Millisecond, func(context.Context) (string, error) { return strings.Repeat("x", 500), nil })
-	AfterPassResult("half", time.Millisecond, func(context.Context) (string, error) {
+	AfterPass("old", time.Second, func(context.Context) error { old++; return nil })
+	AfterPassResult("sweep", time.Second, func(context.Context) (string, error) { return "released 2, left held 1\n", nil })
+	AfterPassResult("quiet", time.Second, func(context.Context) (string, error) { return "  ", nil })
+	AfterPassResult("long", time.Second, func(context.Context) (string, error) { return strings.Repeat("x", 500), nil })
+	AfterPassResult("half", time.Second, func(context.Context) (string, error) {
 		return "released 1", errors.New("the host is gone")
 	})
-	AfterPassResult("odd", time.Millisecond, func(context.Context) (string, error) { return "a\x1b[2Jb", nil })
-	passes := listenPasses(t, f, 2, passClock(t, time.Second))
+	AfterPassResult("odd", time.Second, func(context.Context) (string, error) { return "a\x1b[2Jb", nil })
+	passes := listenPasses(t, f, 2, passClock(t, 2*time.Second))
 	if old != 2 {
 		t.Errorf("the AfterPass form ran %d times in 2 passes, want 2", old)
 	}

@@ -4,7 +4,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SessionTerminals, attachCli, type AttachCalls, type AttachExit, type AttachedTerminal, type AttachRecords } from "../src/sessions/attach.js";
-import { attachRuns, endOwnAttach, groupOfStat, parentOfStat, type ProcAccess } from "../src/sessions/end-process.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { attachRuns, attachState, endOwnAttach, groupOfStat, ownRecordKept, parentOfStat, type ProcAccess } from "../src/sessions/end-process.js";
+import { activationRecords } from "../src/sessions/record-file.js";
 import { sessionHelpHasAttach } from "../src/transport/cli.js";
 import { cockpitHasSessionAttach } from "../src/transport/port.js";
 
@@ -118,7 +122,7 @@ test("recorded attach terminals at a start: never ended; one a reload reconnecte
     log: (l) => void logs.push(l),
     window: "w-now",
     records: { get: () => records, set: (v) => void (records = v) },
-    terminalRuns: (pid, session, start) => (checked.push(`${pid} ${session}${start ? ` @${start}` : ""}`), pid !== 901),
+    terminalState: (pid, session, start) => (checked.push(`${pid} ${session}${start ? ` @${start}` : ""}`), pid !== 901 ? "runs" : "gone"),
     reconnected: async (pid) => (pid === 900 ? term(900) : undefined),
     endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
     startOf: (pid) => (pid === 4321 ? "77" : undefined),
@@ -157,7 +161,7 @@ test("the window closes: the attach terminals this activation started are closed
     log: (l) => void logs.push(l),
     window: "w-now",
     records: { get: () => records, set: (v) => void (records = v) },
-    terminalRuns: () => true,
+    terminalState: () => "runs",
     reconnected: async (pid) => term(pid),
     endOwn: (pid, session, start) => (ended.push(`${pid} ${session}${start ? ` @${start}` : ""}`), "ended"),
     startOf: (pid) => (pid === 4321 ? "77" : undefined),
@@ -256,7 +260,7 @@ test("recorded attach terminals in other activations' files: a gone one is dropp
         else delete files[from];
       },
     },
-    terminalRuns: (pid) => pid !== 901,
+    terminalState: (pid) => (pid !== 901 ? "runs" : "gone"),
     reconnected: async (pid) => (pid === 900 ? { show: () => undefined, close: () => undefined, onClosed: () => undefined } : undefined),
     now: () => 1000,
   }, () => undefined, async () => undefined);
@@ -314,7 +318,7 @@ test("closed windows' attach terminals: after the adoption window, one whose win
         else delete files[from];
       },
     },
-    terminalRuns: () => true,
+    terminalState: () => "runs",
     reconnected: async () => undefined,
     endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
     now: () => now,
@@ -353,7 +357,7 @@ test("a closing window's attach terminal is not ended while a reload may still a
       earlier: () => Object.entries(files).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: new Date(closedAt).toISOString(), closing: true }))),
       dropEarlier: (from) => void delete files[from],
     },
-    terminalRuns: () => true,
+    terminalState: () => "runs",
     reconnected: async () => undefined,
     endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
     lookMs: () => 1_000,
@@ -392,7 +396,7 @@ test("an attach terminal adopted here stays in its live window's file (that file
         files[from] = rest;
       },
     },
-    terminalRuns: () => true,
+    terminalState: () => "runs",
     reconnected: async (pid) => (pid === 900 ? { show: () => undefined, close: () => undefined, onClosed: () => undefined } : undefined),
     endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
     now: () => now,
@@ -445,4 +449,98 @@ test("attach: a terminal whose process exits at once with an error shows the err
   now += 60_000;
   terms[2]?.end({ by: "process", code: 0, error: "[detached]" });
   assert.equal(errors.length, 2);
+});
+
+// A host without /proc (macOS): no process can be read, so a recorded attach process is "unknown": kept, never ended, never idle.
+const NO_PROC: ProcAccess = { cmdline: () => undefined, readable: () => false, kill: () => assert.fail("nothing is ended by a check"), start: () => undefined };
+const WRAPPER = (session: string): string => ["/bin/sh", "-c", "x", "/opt/kton/bin/cockpit", "session", "attach", session, ""].join("\0");
+
+test("no /proc: an attach process is unknown, never runs; with /proc its state is as before", () => {
+  assert.equal(attachState(1946, "g6", NO_PROC), "unknown");
+  assert.equal(attachState(1946, "g6", NO_PROC, "5"), "unknown");
+  assert.equal(attachRuns(1946, "g6", NO_PROC), false, "never said to run");
+  assert.equal(attachState(1, "g6", NO_PROC), "other");
+  assert.equal(attachState(1946, "", NO_PROC), "other");
+  const linuxLike = (line: string | undefined, start = "5"): ProcAccess => ({ cmdline: () => line, readable: () => true, kill: () => undefined, start: () => (line === undefined ? undefined : start) });
+  assert.equal(attachState(1946, "g6", linuxLike(WRAPPER("g6"))), "runs");
+  assert.equal(attachState(1946, "g6", linuxLike(WRAPPER("g6")), "5"), "runs");
+  assert.equal(attachState(1946, "g6", linuxLike(WRAPPER("g6"), "6"), "5"), "other", "a reused pid");
+  assert.equal(attachState(1946, "g6", linuxLike("vim\0g6\0")), "other");
+  assert.equal(attachState(1946, "g6", linuxLike(undefined)), "gone");
+});
+
+test("the heartbeat keeps this window's attach records while their process runs or cannot be read; a gone or reused pid drops them", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "kton-attrec-")), "session-records");
+  const own = activationRecords<{ pid: number; start?: string; window: string }>(() => dir, () => "/w/repo", "attach", "act1");
+  own.set({ g6: { pid: 1946, window: "act1" }, h7: { pid: 1947, window: "act1" } });
+  // the beat as the extension runs it, on a host without /proc
+  own.beat((session, r) => ownRecordKept(attachState(r.pid, session, NO_PROC, r.start)));
+  assert.deepEqual(Object.keys(own.get()), ["g6", "h7"], "no /proc: every record stays");
+  const linuxLike: ProcAccess = { cmdline: (pid) => (pid === 1946 ? WRAPPER("g6") : undefined), readable: () => true, kill: () => undefined, start: () => undefined };
+  own.beat((session, r) => ownRecordKept(attachState(r.pid, session, linuxLike, r.start)));
+  assert.deepEqual(Object.keys(own.get()), ["g6"], "with /proc, as before");
+});
+
+test("no /proc: earlier windows' attach terminals are never ended; a reconnected one is adopted, one not here is kept while its window lives, a closed window's record is dropped once the adoption window passed", async () => {
+  const files: Record<string, AttachRecords> = { prev: { back: { pid: 900, window: "prev" } }, live: { l1: { pid: 6831, window: "live" } }, gone: { g6: { pid: 1946, window: "gone" } }, now: {} };
+  let now = 100_000;
+  const alive: Record<string, string> = { prev: new Date(now).toISOString(), live: new Date(now - 5_000).toISOString(), gone: new Date(now - 31_000).toISOString() };
+  const ended: string[] = [];
+  const logs: string[] = [];
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => ({ show: () => undefined, close: () => undefined, onClosed: () => undefined }),
+    status: () => undefined,
+    log: (l) => void logs.push(l),
+    window: "now",
+    records: {
+      get: () => files["now"] ?? {},
+      set: (v) => void (files["now"] = v),
+      earlier: () => Object.entries(files).filter(([f]) => f !== "now").flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: alive[from], ...(from === "prev" ? { closing: true } : {}) }))),
+      dropEarlier: (from, key) => {
+        const { [key]: _gone, ...rest } = files[from] ?? {};
+        if (Object.keys(rest).length) files[from] = rest;
+        else delete files[from];
+      },
+    },
+    terminalState: (pid, session, start) => attachState(pid, session, NO_PROC, start),
+    reconnected: async (pid) => (pid === 900 ? { show: () => undefined, close: () => undefined, onClosed: () => undefined } : undefined),
+    endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
+    now: () => now,
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.takenUp;
+  assert.equal(t.isAttached("back"), true, "a reload's reconnected terminal is adopted");
+  assert.ok(logs.includes("session back: attach terminal, process 900: its state cannot be read here, reconnected in this window: adopted"));
+  assert.ok(logs.includes("session l1: left running: attach terminal, process 6831, its state cannot be read here, not in this window: left as it is"));
+  assert.deepEqual(ended, [], "nothing ended");
+  assert.deepEqual(files, { live: { l1: { pid: 6831, window: "live" } }, now: { back: { pid: 900, window: "now" } } }, "the live window's record stays; the closed one's goes, unended");
+  assert.ok(logs.includes("session g6: left as it is: attach terminal, process 1946 (window gone): its state cannot be read here; its record is dropped"));
+  // the live window goes silent: its record goes the same way at a later look, still never ended
+  alive["live"] = new Date(0).toISOString();
+  now += 60_000;
+  t.sweep();
+  assert.deepEqual(ended, []);
+  assert.deepEqual(files, { now: { back: { pid: 900, window: "now" } } });
+});
+
+test("no /proc: this window's own attach terminal is still ended as the window closes (the pid is its own)", async () => {
+  let records: AttachRecords = {};
+  const ended: string[] = [];
+  const killed: string[] = [];
+  const noProcKill: ProcAccess = { ...NO_PROC, kill: (pid) => void killed.push(`pid ${pid}`), killGroup: (g) => void killed.push(`group ${g}`) };
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => ({ pid: Promise.resolve(4321), show: () => undefined, close: () => undefined, onClosed: () => undefined }),
+    status: () => undefined,
+    log: () => undefined,
+    window: "w",
+    records: { get: () => records, set: (v) => void (records = v) },
+    terminalState: (pid, session, start) => attachState(pid, session, NO_PROC, start),
+    endOwn: (pid, session, start) => (ended.push(`${pid} ${session}`), endOwnAttach(pid, noProcKill, start).ended),
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.attach("a", "a");
+  await new Promise((r) => setImmediate(r));
+  t.dispose();
+  assert.deepEqual(ended, ["4321 a"]);
+  assert.deepEqual(killed, ["group 4321"]);
 });

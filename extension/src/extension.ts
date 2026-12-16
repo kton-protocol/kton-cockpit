@@ -3,7 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { attachRuns, endIfMarked, endOwnAttach, processState, startOf } from "./sessions/end-process.js";
+import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
@@ -37,7 +37,7 @@ import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
-import { VsSideBar } from "./side-bar-vscode.js";
+import { fireRedraw, VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -122,25 +122,21 @@ import { assertionsOf } from "./trace/assertions.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
 import { workbenchCommands } from "./ui/commands.js";
 import type { ProblemsList, StatusId, TreeNode, UiHost, ViewId } from "./ui/host.js";
+import { TreeRedraw } from "./ui/redraw-guard.js";
 
 class Tree implements vscode.TreeDataProvider<TreeNode> {
-  private nodes: readonly TreeNode[] = [];
-  private shown = "";
-  private readonly changed = new vscode.EventEmitter<void>();
+  private readonly redraw = new TreeRedraw();
+  private readonly changed = new vscode.EventEmitter<TreeNode | TreeNode[] | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   set(nodes: readonly TreeNode[]): void {
-    // A poll that changed nothing does not redraw: a redraw between mouse-down and mouse-up loses the
-    // click (and the view flickers every interval).
-    const next = JSON.stringify(nodes);
-    if (next === this.shown) return;
-    this.shown = next;
-    this.nodes = nodes;
-    this.changed.fire();
+    // a refresh redraws only what changed (src/ui/redraw-guard.ts): a redraw between mouse-down and mouse-up loses the click
+    fireRedraw(this.changed, this.redraw.set(nodes));
   }
   getChildren(n?: TreeNode): TreeNode[] {
-    return [...(n ? (n.children ?? []) : this.nodes)];
+    return this.redraw.children(n);
   }
-  getTreeItem(n: TreeNode): vscode.TreeItem {
+  getTreeItem(el: TreeNode): vscode.TreeItem {
+    const n = this.redraw.node(el);
     const it = new vscode.TreeItem(n.label, n.children && n.children.length ? (n.collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded) : vscode.TreeItemCollapsibleState.None);
     it.id = n.id;
     if (n.description !== undefined) it.description = n.description;
@@ -388,7 +384,10 @@ class VsHost implements UiHost {
   }
   setBadge(view: ViewId, count: number, tooltip: string): void {
     const v = this.views.get(view);
-    if (v) v.badge = count > 0 ? { value: count, tooltip } : undefined;
+    if (!v) return;
+    // a badge set again unchanged is left alone; a badge never redraws the rows
+    const next = count > 0 ? { value: count, tooltip } : undefined;
+    if (v.badge?.value !== next?.value || v.badge?.tooltip !== next?.tooltip) v.badge = next;
   }
   openPanels(): string[] {
     return [...this.panels.keys()];
@@ -843,10 +842,10 @@ class VsHost implements UiHost {
     this.log(line);
     return r.ended;
   }
-  attachTerminalRuns(pid: number, session: string, start?: string): boolean {
-    return attachRuns(pid, session, undefined, start);
+  attachTerminalState(pid: number, session: string, start?: string): ProcessState {
+    return attachState(pid, session, undefined, start);
   }
-  tabProcessState(pid: number, mark: string, start?: string): "runs" | "gone" | "other" {
+  tabProcessState(pid: number, mark: string, start?: string): ProcessState {
     return processState(pid, mark, undefined, start);
   }
   sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
@@ -994,8 +993,9 @@ class VsHost implements UiHost {
     const beat = (): void => {
       try {
         // this window's own records whose process is gone leave its file here (no other window rewrites a live window's file)
-        this.attachRecords.beat((session, r) => this.attachTerminalRuns(r.pid, session, r.start));
-        this.tabRecords.beat((_session, r) => this.tabProcessState(r.pid, r.mark, r.start) === "runs");
+        this.attachRecords.beat((session, r) => ownRecordKept(this.attachTerminalState(r.pid, session, r.start)));
+        // a tab's record stays while its process runs, or while this host cannot tell (no /proc): only a gone or reused pid drops it
+        this.tabRecords.beat((_session, r) => ownRecordKept(this.tabProcessState(r.pid, r.mark, r.start)));
       } catch (e) {
         this.trace(`heartbeat failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -1032,7 +1032,7 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;

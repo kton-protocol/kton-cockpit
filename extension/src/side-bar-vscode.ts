@@ -4,25 +4,28 @@
 import * as vscode from "vscode";
 import { ACTIONS_CMD, ATTACH_CMD, ROW_BUTTONS, SLOT_COUNT, type ButtonToken, VIEW_ID, type PickItem, type SideBarPort, type SlotView } from "./side-bar.js";
 import type { TreeNode } from "./ui/host.js";
+import { TreeRedraw, type Redraw } from "./ui/redraw-guard.js";
 import type { Workbench } from "./ui/controller.js";
 
+/** Fire what a TreeRedraw answered: nothing, the changed rows alone, or the whole tree. */
+export function fireRedraw(changed: vscode.EventEmitter<TreeNode | TreeNode[] | undefined>, r: Redraw): void {
+  if (r.kind === "all") changed.fire(undefined);
+  else if (r.kind === "rows") changed.fire([...r.elements]);
+}
+
 class SlotTree implements vscode.TreeDataProvider<TreeNode> {
-  private nodes: readonly TreeNode[] = [];
-  private shown = "";
-  private readonly changed = new vscode.EventEmitter<void>();
+  private readonly redraw = new TreeRedraw();
+  private readonly changed = new vscode.EventEmitter<TreeNode | TreeNode[] | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   set(nodes: readonly TreeNode[]): void {
-    // an unchanged tree is not redrawn: a redraw between mouse-down and mouse-up loses the click
-    const next = JSON.stringify(nodes);
-    if (next === this.shown) return;
-    this.shown = next;
-    this.nodes = nodes;
-    this.changed.fire();
+    // a refresh redraws only what changed (src/ui/redraw-guard.ts): a redraw between mouse-down and mouse-up loses the click
+    fireRedraw(this.changed, this.redraw.set(nodes));
   }
   getChildren(n?: TreeNode): TreeNode[] {
-    return [...(n ? (n.children ?? []) : this.nodes)];
+    return this.redraw.children(n);
   }
-  getTreeItem(n: TreeNode): vscode.TreeItem {
+  getTreeItem(el: TreeNode): vscode.TreeItem {
+    const n = this.redraw.node(el);
     const it = new vscode.TreeItem(n.label, n.children?.length ? (n.collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded) : vscode.TreeItemCollapsibleState.None);
     // an id that holds across refreshes (the row's key, else its label): expansion and selection stay
     it.id = n.id;
@@ -92,10 +95,12 @@ export class VsSideBar implements SideBarPort {
         void vscode.commands.executeCommand("setContext", `kton.tree${i + 1}`, !!s);
       }
       this.trees[i]?.set(s?.nodes ?? []);
-      if (s) view.title = s.title;
-      view.description = s?.description ?? "";
-      // no badge when the count is 0
-      view.badge = s?.badge ? { value: s.badge.value, tooltip: s.badge.tooltip } : undefined;
+      // the title and the description are set when they change only
+      if (s && view.title !== s.title) view.title = s.title;
+      if (view.description !== (s?.description ?? "")) view.description = s?.description ?? "";
+      // no badge when the count is 0; an unchanged badge is not set again, and a badge never redraws the rows
+      const badge = s?.badge ? { value: s.badge.value, tooltip: s.badge.tooltip } : undefined;
+      if (view.badge?.value !== badge?.value || view.badge?.tooltip !== badge?.tooltip) view.badge = badge;
     });
   }
 }

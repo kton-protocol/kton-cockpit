@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -38,6 +39,9 @@ type traceStep struct {
 	Agent   string      `json:"-"` // KTON_AGENT of a process of the step (an assistant's session)
 	Reads   []traceFile `json:"-"`
 	Writes  []traceFile `json:"-"`
+	// Remote is what a tool that ran the step elsewhere logged about it (the improve module's nmfe75 logs
+	// "improve=<step>;run=<run>" on a remote line): that tool published the step itself.
+	Remote string `json:"-"`
 
 	rootPID, rootPPID int
 }
@@ -241,9 +245,13 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		reads, writes map[string]string
 		readN, writeN []string
 		writtenHere   map[string]bool
+		toolWork      map[string]bool // written by a compiler or linker under the step: the tool's own work files
 	}
 	var steps []*state
 	stepOf := map[int]*state{}
+	prog := map[int]string{}  // the program each process runs, by its last exec; a fork runs its parent's
+	inTool := map[int]bool{}  // a process under a tool that builds its own program (selfBuilding); inherited
+	parentOf := map[int]int{} // the parent each pid was last seen under: a pid seen under another parent is a new process
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	escaped := true
@@ -281,7 +289,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		}
 		if st == nil {
 			st = &state{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID}, reads: map[string]string{},
-				writes: map[string]string{}, writtenHere: map[string]bool{}}
+				writes: map[string]string{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}}
 			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
 			steps = append(steps, st)
 			if owned && own == nil {
@@ -289,6 +297,13 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 			}
 		}
 		stepOf[e.PID] = st
+		if _, ok := prog[e.PID]; !ok {
+			prog[e.PID] = prog[e.PPID]
+		}
+		if pp, ok := parentOf[e.PID]; !ok || pp != e.PPID {
+			parentOf[e.PID] = e.PPID
+			inTool[e.PID] = inTool[e.PPID] // a new process (or a pid used again): what its parent is
+		}
 		s := st.s
 		hash := func() string {
 			if h := e.KV("sha256"); h != "" {
@@ -298,11 +313,19 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		}
 		switch e.Op {
 		case "exec":
+			prog[e.PID] = program(e.Extra)
+			if selfBuilding(e.Extra) {
+				inTool[e.PID] = true
+			}
 			if e.PID == s.rootPID && s.Command == "" {
-				s.Command, s.Agent = command(e.Extra, s.Agent)
+				s.Command, s.Agent = command(e.Extra, s.Agent, e.Path, roots)
 				if c, ok := rel(e.Path); ok {
 					s.Cwd = c
 				}
+			}
+		case "remote":
+			if s.Remote == "" {
+				s.Remote = e.Extra
 			}
 		case "agent":
 			if s.Agent == "" {
@@ -330,6 +353,9 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 				st.writeN = append(st.writeN, p)
 			}
 			st.writes[p] = hash()
+			if buildTools[prog[e.PID]] && inTool[e.PID] {
+				st.toolWork[p] = true
+			}
 		case "rename":
 			to, ok1 := rel(e.Path)
 			from, ok2 := rel(e.Extra)
@@ -350,12 +376,17 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 	}
 	out := make([]*traceStep, 0, len(steps))
 	for _, st := range steps {
+		// what a compiler or linker wrote under a tool that builds its own program is the tool's work (NONMEM
+		// compiles the control stream into FSUBS.o and links nonmem); a person's own build keeps its result
 		for _, p := range st.writeN {
-			if h, ok := st.writes[p]; ok {
+			if h, ok := st.writes[p]; ok && !watch.Scratch(p) && !st.toolWork[p] {
 				st.s.Writes = append(st.s.Writes, traceFile{p, h})
 			}
 		}
 		for _, p := range st.readN {
+			if watch.Scratch(p) {
+				continue // a tool's work file, left by an earlier run
+			}
 			if _, written := st.writes[p]; !written {
 				st.s.Reads = append(st.s.Reads, traceFile{p, st.reads[p]})
 			}
@@ -368,15 +399,62 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 	return out
 }
 
-// command is the command the person ran, from the root process's command line: the shell's -c string
-// rather than the shell, without a leading KTON_AGENT=… (the recorder's own mark, which also names the agent).
-func command(cmdline, agent string) (string, string) {
+// buildTools are the compilers and linkers a tool runs to build its own program (nmfe75 compiles the control
+// stream): what they write under such a tool (selfBuilding) is the tool's work, never the step's result.
+var buildTools = map[string]bool{
+	"gfortran": true, "f95": true, "f77": true, "ifort": true, "ifx": true, "gcc": true, "cc": true, "g++": true,
+	"c++": true, "clang": true, "cc1": true, "cc1plus": true, "f951": true, "as": true, "ld": true, "ld.bfd": true,
+	"ld.gold": true, "collect2": true, "make": true, "gmake": true, "ninja": true, "cmake": true,
+}
+
+// selfBuilding says whether a command line runs a tool that compiles and links its own program before it runs
+// it: NONMEM's nmfe*, run directly, as a shell's script (sh nmfe75 …) or as the first word of a shell's -c
+// string. A file argument named nmfe… does not count.
+func selfBuilding(cmdline string) bool {
 	f := toolcall.SplitCmdline(cmdline)
+	if len(f) == 0 {
+		return false
+	}
+	nmfe := func(a string) bool { return strings.HasPrefix(filepath.Base(a), "nmfe") }
+	if nmfe(f[0]) {
+		return true
+	}
+	switch filepath.Base(f[0]) {
+	case "sh", "bash", "dash", "zsh":
+	default:
+		return false
+	}
+	if len(f) >= 3 && f[1] == "-c" {
+		w := toolcall.SplitCmdline(strings.TrimSpace(f[2]))
+		return len(w) > 0 && nmfe(w[0])
+	}
+	return len(f) >= 2 && nmfe(f[1])
+}
+
+// program is the base name of the program a command line runs.
+func program(cmdline string) string {
+	f := toolcall.SplitCmdline(cmdline)
+	if len(f) == 0 {
+		return ""
+	}
+	return filepath.Base(f[0])
+}
+
+// command is the command the person ran, from the root process's command line: the shell's -c string
+// rather than the shell, a script as the person named it rather than the interpreter its #! line started
+// (typed), without a leading KTON_AGENT=… (the recorder's own mark, which also names the agent). cwd is
+// where the process started, roots the checkout (and its real path).
+func command(cmdline, agent, cwd string, roots []string) (string, string) {
+	f := toolcall.SplitCmdline(cmdline)
+	unwrapped := false
 	if len(f) >= 3 && f[1] == "-c" {
 		switch filepath.Base(f[0]) {
 		case "sh", "bash", "dash", "zsh":
-			cmdline = strings.TrimSpace(f[2])
+			cmdline, unwrapped = strings.TrimSpace(f[2]), true
 		}
+	}
+	if !unwrapped {
+		cmdline = typed(f, cmdline, cwd, roots)
 	}
 	for {
 		w, rest, _ := strings.Cut(cmdline, " ")
@@ -390,6 +468,69 @@ func command(cmdline, agent string) (string, string) {
 		cmdline = strings.TrimSpace(rest)
 	}
 	return cmdline, agent
+}
+
+// shebangRunners are the interpreters a #! line names: the kernel starts a script as <interpreter> [<its
+// option>] <the script's path> <args>, so the log has the interpreter where the person typed the script.
+var shebangRunners = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true, "env": true,
+	"perl": true, "python": true, "python3": true, "Rscript": true, "ruby": true}
+
+// typed is the command line f (cmdline) as the person typed it when its program is an interpreter by its
+// absolute path, as a #! line names it, followed by a script's path: the script's name when it is the program
+// PATH finds by that name (nmfe75, as improve's nmfe75 shim names it too), a path from cwd when it lies in the
+// checkout (./fit.sh), else its name; never an absolute path of the machine. A script named without a path
+// (sh fit.sh: the interpreter was typed) and any other command line stay as they are.
+func typed(f []string, cmdline, cwd string, roots []string) string {
+	if len(f) < 2 || !filepath.IsAbs(f[0]) || !shebangRunners[filepath.Base(f[0])] {
+		return cmdline
+	}
+	i := 1
+	if filepath.Base(f[0]) == "env" { // #!/usr/bin/env python3: env, its options, the interpreter
+		for i < len(f) && strings.HasPrefix(f[i], "-") {
+			i++
+		}
+		i++
+	}
+	for i < len(f) && strings.HasPrefix(f[i], "-") { // the #! line's option (#!/bin/bash -e)
+		i++
+	}
+	if i >= len(f) || !strings.Contains(f[i], "/") {
+		return cmdline
+	}
+	return toolcall.ShellJoin(append([]string{scriptAsTyped(f[i], cwd, roots)}, f[i+1:]...))
+}
+
+// scriptAsTyped is how a person names the script at path p: as it is when relative, by its name when PATH finds
+// it, from cwd (the step's working folder) when it lies in the checkout, else by its name.
+func scriptAsTyped(p, cwd string, roots []string) string {
+	if !filepath.IsAbs(p) {
+		return p
+	}
+	name := filepath.Base(p)
+	if lp, err := exec.LookPath(name); err == nil && sameFile(lp, p) {
+		return name
+	}
+	for _, r := range roots {
+		if q, ok := strings.CutPrefix(p, r+"/"); ok {
+			if cwd != "" {
+				if rel, err := filepath.Rel(cwd, p); err == nil { // where the command ran: ../bin/fit.sh too
+					q = rel
+				}
+			}
+			if !strings.Contains(q, "/") {
+				q = "./" + q
+			}
+			return q
+		}
+	}
+	return name
+}
+
+// sameFile says whether a and b are the same file.
+func sameFile(a, b string) bool {
+	fa, err1 := os.Stat(a)
+	fb, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(fa, fb)
 }
 
 // names says whether the step's command line names path (relative to the checkout), as the script it runs
