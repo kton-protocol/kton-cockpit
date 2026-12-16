@@ -1,4 +1,5 @@
-// The window's problems (D15): things that failed without showing it. A pure model: reporters call report(...) at the places that already log or
+// The window's problems (D15): things that failed without showing it. A pure model (it logs each new and changed problem itself, see
+// the constructor): reporters call report(...) at the places that already log or
 // toast a failure, and clear(key) when the condition ends. A repeat of the same key updates one entry (count, last time); a hidden problem
 // stays hidden until its message changes and is not counted. The status item and the list read visible().
 
@@ -37,7 +38,15 @@ export interface Problem extends ProblemReport {
 export const PROBLEMS_CAP = 50;
 
 export class Problems {
+  /**
+   * `log` gets one line when a problem first appears and when its message changes: a problem is never only shown (a reporter that
+   * did not log its failure itself is logged here). Its end is not logged: a problem is cleared silently.
+   */
+  constructor(private readonly opts: { readonly log?: (line: string) => void } = {}) {}
+
   private readonly all = new Map<string, Problem>();
+  /** key → the messages logged for it since it last cleared: each is logged once (a key reported with two messages in one read alternates) */
+  private readonly logged = new Map<string, Set<string>>();
   /** key → the message that was hidden: hidden while the entry says it, shown again when it says something else */
   private readonly hiddenAs = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
@@ -65,11 +74,20 @@ export class Problems {
     const lines = r.lines ?? [];
     const inPass = [...this.passes].find(([prefix]) => r.key.startsWith(prefix))?.[1];
     const again = was !== undefined && inPass !== undefined && was.pass === inPass;
+    const said = this.logged.get(r.key) ?? new Set<string>();
+    if (!said.has(r.message)) {
+      said.add(r.message);
+      this.logged.set(r.key, said);
+      this.opts.log?.(`workbench problem (${r.kind}, ${r.where}): ${r.message}`);
+    }
     const next: Problem = { ...r, lines, firstAt: was?.firstAt ?? now, lastAt: now, count: (was?.count ?? 0) + (again ? 0 : 1), ...(inPass !== undefined ? { pass: inPass } : {}) };
     this.all.set(r.key, next);
     if (this.all.size > PROBLEMS_CAP) {
       const oldest = [...this.all.values()].sort((a, b) => a.lastAt - b.lastAt)[0];
-      if (oldest) this.all.delete(oldest.key);
+      if (oldest) {
+        this.all.delete(oldest.key);
+        this.logged.delete(oldest.key);
+      }
     }
     this.changed();
   }
@@ -77,6 +95,7 @@ export class Problems {
   /** The condition ended: the entry goes, and so does its hiding. */
   clear(key: string): void {
     this.hiddenAs.delete(key);
+    this.logged.delete(key);
     if (this.all.delete(key)) this.changed();
   }
 

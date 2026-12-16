@@ -4482,7 +4482,7 @@ test("federation pull: a source that fails is one quiet problem at the second fa
   let now = 0;
   clock.pullClock = () => now;
   await idle();
-  const said = () => h.logs.filter((l) => /can't be pulled/.test(l));
+  const said = () => h.logs.filter((l) => /can't be pulled/.test(l) && !l.includes("workbench problem"));
   const problem = () => wb.problems.visible().find((p) => p.key === "pull:user-b");
   assert.equal(calls.length, 1, "the start's pull ran (at the real clock): the first failure");
   assert.equal(problem(), undefined, "the first failure is no problem yet");
@@ -4590,7 +4590,7 @@ test("serve pulls: a failure is one quiet problem once it has lasted a pull inte
   clockOf(wb).pullClock = () => now;
   await idle();
   const problem = () => wb.problems.visible().find((p) => p.key === "pull:user-b");
-  const said = () => h.logs.filter((l) => /can't be pulled/.test(l));
+  const said = () => h.logs.filter((l) => /can't be pulled/.test(l) && !l.includes("workbench problem"));
   ev.pullFailed("user-b", "git fetch: fatal: nope\nsecond line");
   assert.equal(problem(), undefined, "the first report is no problem yet");
   assert.equal(said().length, 1);
