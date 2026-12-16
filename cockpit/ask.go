@@ -275,8 +275,9 @@ func (c *Cockpit) ask(ctx context.Context, in AskRequest, loaded **config.Config
 	if len(in.Cut) > 0 && in.Query != "ray" {
 		return nil, Refuse("argument", "SPEC §9.7", "cut applies to query ray only, not %q", in.Query)
 	}
-	// COCKPIT_TRACE: the phases of an ask, as say's (trace.go); the index marks its own through ctx.
-	tr := newTrace("ask")
+	// COCKPIT_TRACE: the phases of an ask, as say's (trace.go); the index marks its own through ctx. Without it, an
+	// ask slower than slowAsk prints them in one line.
+	tr := slowTrace("ask")
 	defer tr.End()
 	ctx = trace.With(ctx, tr)
 	cfg, err := config.Load(ctx, c.dir())

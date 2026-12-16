@@ -140,8 +140,6 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 		d.done(ctx, ds)
 		tr.Mark("let the view go")
 	}()
-	qctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	form := datasetForm(ds.def, ds.named, query)
 	loaded := 0
 	var read []ClaimGraph
@@ -191,11 +189,8 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 		read = graphs
 	}
 	tr.Mark("the dataset's graphs")
-	body, err := d.post(qctx, "/query", "application/sparql-results+json", form)
+	body, err := d.query(ctx, form, timeout)
 	tr.Mark("query (the engine)")
-	if qctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("%w (%s)", ErrTimeout, timeout)
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -207,6 +202,22 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 	ans := &FreeAnswer{Results: *res, Registries: ds.registries, Kept: ds.kept, Loaded: loaded, Slot: ds.slot, Refused: ds.refused}
 	ans.Graphs = read
 	return ans, nil
+}
+
+// query sends a free query's form with its timeout. The timeout counts the query with the engine, not a wait for
+// another's flush or restart (budget.go): ErrTimeout when the query used it up, ErrBusy when the index was busy
+// that long before the query could be sent.
+func (d *Daemon) query(ctx context.Context, form url.Values, timeout time.Duration) ([]byte, error) {
+	qctx, b := withBudget(ctx, timeout)
+	defer b.end()
+	body, err := d.post(qctx, "/query", "application/sparql-results+json", form)
+	if b.spentOut() {
+		return nil, fmt.Errorf("%w (%s)", ErrTimeout, timeout)
+	}
+	if errors.Is(err, ErrBusy) {
+		return nil, fmt.Errorf("%w: waited %s", ErrBusy, timeout)
+	}
+	return body, err
 }
 
 // ParseResults reads SPARQL 1.1 query results in JSON.
