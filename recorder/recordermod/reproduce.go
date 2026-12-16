@@ -20,7 +20,8 @@ import (
 // fetched as it read them, the steps under it run first, and each step's outputs are compared with the bytes
 // it recorded. Per step: same, differs (which outputs), could-not-run (the tool, or why) or skipped (it rests
 // on a step that could not run). The answer line comes first. It signs nothing; --sign reruns the steps that
-// gave the same bytes as run folders where `cockpit run` runs and signs what reproduces there (reprosign.go).
+// ran here as run folders where `cockpit run` runs and signs what they give there: reproduces, or differs where
+// the project admits it (reprosign.go).
 
 type reproStep struct {
 	ID      string   `json:"id"`
@@ -125,6 +126,8 @@ func cmdReproduce(ctx context.Context, args []string) error {
 		}
 		switch {
 		case s.Sign == nil:
+		case s.Sign.Signed && len(s.Sign.Differs) > 0:
+			line += "  · signed as differs (" + strings.Join(s.Sign.Differs, ", ") + "): " + s.Sign.Line
 		case s.Sign.Signed:
 			line += "  · signed: " + s.Sign.Line
 		default:
@@ -357,7 +360,7 @@ func reproLine(steps []reproStep) string {
 	if k := n["skipped"]; k > 0 {
 		line += fmt.Sprintf(" · %d skipped", k)
 	}
-	signed, tried, why := 0, 0, []string{}
+	signed, differs, tried, why := 0, 0, 0, []string{}
 	for _, s := range steps {
 		if s.Sign == nil {
 			continue
@@ -365,12 +368,18 @@ func reproLine(steps []reproStep) string {
 		tried++
 		if s.Sign.Signed {
 			signed++
+			if len(s.Sign.Differs) > 0 {
+				differs++
+			}
 		} else if w := shortWhy(s.Sign.Why); !contains(why, w) {
 			why = append(why, w)
 		}
 	}
 	if tried > 0 {
 		line += fmt.Sprintf(" · %d signed", signed)
+		if differs > 0 {
+			line += fmt.Sprintf(", %d of them as differs", differs)
+		}
 		if signed < tried {
 			line += fmt.Sprintf(" (%d not: %s)", tried-signed, strings.Join(why, "; "))
 		}

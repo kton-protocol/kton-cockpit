@@ -77,7 +77,8 @@ Put the same three variables into `terminal.integrated.env.linux` for terminals.
 
 **What is recorded and kept** (0.4.26): `KTON_TRACE_HASH=@<file>` makes the shim read its folders from
 the file ktonwatch writes for the recorded folders. Choose them with the status bar item (kton → Record
-this folder / Stop recording), or the explorer's folder menu; a change counts from the next R session or
+this folder / Stop recording), the explorer's folder menu, or `cockpit recorder record on|off` in the project
+(the same list, written directly, so it works without ktonwatch; a running ktonwatch reads it again); a change counts from the next R session or
 terminal on, without a reload. A session that ran outside every recorded folder is not stored. Without
 a list, everything is recorded, as before. Under "Sessions" in each project, a session can be kept or
 deleted. The Positron extension starts ktonwatch with `-prune-every 24h`, so it prunes daily what is older

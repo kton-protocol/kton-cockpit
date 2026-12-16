@@ -14,10 +14,10 @@ installs its latest revision.
 | sources | sealed build | package, revisions | what it says | queries |
 |---|---|---|---|---|
 | [`threads/`](threads/README.md) | `threads@1/` | package `sha256:fe5e01c3c379fa739b3799c86127d9188b785a1c016223c9acd5a9fc8228c7ff`; revision 1 `sha256:c2a2ee37e6393d7825fab2a227689c9869974c9f45a4b7e98ab2047181bc1b2c`, revision 2 `sha256:89dbf0f450a2be414c0fc1c19dfb57d706b60089174336a45ec8448702d54200` (the controls `reply` and `end`, `type` columns), revision 3 `sha256:2b38fec0cd93800a44795539d76b3095fe93768608271c2afc39d72adc52d180` (`reply` and `end` of kind `decision`) | the one message model: a thread opened in an area, owned, talked on, parked, ended | `messages`, `answers`, `threads`, `thread`, `addressed` |
-| [`decisions/`](decisions/README.md) | `decisions@1/` | package `sha256:8c860c9a4e10bc74b79fa30bcc60af7d689e1405041b006265bb628c4464af53`; revision 1 `sha256:9a27cef03ef6629992ab2f9013560c32e4daab7cdde670db3b2929bc8e42f7af`, revision 2 `sha256:2d046744a62e99eab1744a4f2cf2b4d75f0c383998593040f4346d4aa6dbefc9` (the query `withdrawals`, `type` columns, `answers: proposes`) | a proposal on a thread, its decision or withdrawal | `proposals`, `decides`, `open`, `decided`, `withdrawals` |
+| [`decisions/`](decisions/README.md) | `decisions@1/` | package `sha256:8c860c9a4e10bc74b79fa30bcc60af7d689e1405041b006265bb628c4464af53`; revision 1 `sha256:9a27cef03ef6629992ab2f9013560c32e4daab7cdde670db3b2929bc8e42f7af`, revision 2 `sha256:2d046744a62e99eab1744a4f2cf2b4d75f0c383998593040f4346d4aa6dbefc9` (the query `withdrawals`, `type` columns, `answers: proposes`), revision 3 `sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d` (a decider's linked keys decide: `open`, `decided`) | a proposal on a thread, its decision or withdrawal | `proposals`, `decides`, `open`, `decided`, `withdrawals` |
 | [`lane/`](lane/README.md) | `lane@1/` | package `sha256:758de84fb419bf1d5f2fcf3ed29df9d17cd60efa9a75646f4f83aabaf6971d59`, revision `sha256:5e145ca83013cfd1d0de64b3cb4bf680c1031477c60bd0dfdfaf8bd7cb3d8549` | a lane: its session, key, branch, listen rules and areas | `lanes`, `lane`, `routes`, `new-for` |
 | [`steps/`](steps/README.md) | `steps@1/` | package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`; revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`, revision 2 `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` (`reviews`) | the step words a recorder and a repository backend share (ADR-037): `based-on`, `parent-step`, the marks, `describes`, `rationale`, `reproduces`, `differs`, `reviews` | `marks`, `edges` |
-| [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`, revision `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461` | a member and the branch they write on: the read list for recorder users | `members`, `member` |
+| [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`; revision 1 `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461`, revision 2 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` (`key`, `keys`) | a member and the branch they write on: the read list for recorder users; from revision 2 the keys of one person, each link signed by both keys | `members`, `member`, `keys` |
 
 steps@1 (ADR-037, accepted 16.12.) keeps the predicates already signed (`https://kton.dev/v/pmx/…` and the core's)
 instead of `https://kton.dev/v/steps/`; `cockpit/indexmod/steps*_test.go` check its words.
@@ -64,4 +64,18 @@ revision (templates and queries, no controls):
 
 ```sh
 bin/scope verticle packages/steps@1 steps 2 --src packages/steps --key <package key>
+```
+
+Revision 2 of member (`key` and the query `keys`, the keys of one person) was built onto `packages/member@1` the same
+way:
+
+```sh
+bin/scope verticle packages/member@1 member 2 --src packages/member --key <package key>
+```
+
+Revision 3 of decisions (a decider's keys linked by member@1 decide too, in `open` and `decided`) was built onto
+`packages/decisions@1` the same way:
+
+```sh
+bin/scope verticle packages/decisions@1 decisions 3 --src packages/decisions --key <package key>
 ```

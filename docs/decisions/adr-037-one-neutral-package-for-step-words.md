@@ -122,6 +122,11 @@ first such step of a chain, `normalizer` when one was offered) instead of signin
 "a differs claim"; its checks (`reproduces` in the commit subject, `differs` and the file in the nekton diff)
 hold as they are when the commit subject names the reproduction. Until then `differs` is in the sources only.
 
+*Built 16.12. (SPEC §8.2): say signs `differs` where the repository admits the template, and `ReproducesFromRun`
+fills it for a run folder whose output has the record's name and other bytes. `firstDiffering` is not filled: say
+compares one record, and a chain's first differing step is the record that is reproduced and differs first, which
+its own `differs` claim names as its subject.*
+
 ### 5 `describes`, `rationale`, `reproduces` stay in the core skeleton
 
 A fresh store needs them before any package is installed, `publish` signs `describes` and `rationale` among its

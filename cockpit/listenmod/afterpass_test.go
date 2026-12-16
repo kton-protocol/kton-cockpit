@@ -2,6 +2,7 @@ package listenmod
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -288,5 +289,64 @@ func TestListen_WithoutRulesAfterPassWorkStillRuns(t *testing.T) {
 	}
 	if pulls != 0 {
 		t.Errorf("--once without rules pulled %d times", pulls)
+	}
+}
+
+// Work registered with AfterPassResult says what it did: its result shows in the pass's line (afterPass's result)
+// and on stderr, terminal-safe; an empty result is left out, a long one is cut at AfterPassResultRunes, a result
+// returned with an error is kept beside it, and work registered with AfterPass works as before.
+func TestListen_AfterPassResultShowsInThePassLine(t *testing.T) {
+	freshAfterPass(t)
+	f := newFixture(t)
+	old := 0
+	AfterPass("old", time.Millisecond, func(context.Context) error { old++; return nil })
+	AfterPassResult("sweep", time.Millisecond, func(context.Context) (string, error) { return "released 2, left held 1\n", nil })
+	AfterPassResult("quiet", time.Millisecond, func(context.Context) (string, error) { return "  ", nil })
+	AfterPassResult("long", time.Millisecond, func(context.Context) (string, error) { return strings.Repeat("x", 500), nil })
+	AfterPassResult("half", time.Millisecond, func(context.Context) (string, error) {
+		return "released 1", errors.New("the host is gone")
+	})
+	AfterPassResult("odd", time.Millisecond, func(context.Context) (string, error) { return "a\x1b[2Jb", nil })
+	passes := listenPasses(t, f, 2, passClock(t, time.Second))
+	if old != 2 {
+		t.Errorf("the AfterPass form ran %d times in 2 passes, want 2", old)
+	}
+	got := map[string]AfterPassRun{}
+	for _, r := range passes[0].AfterPass {
+		got[r.Name] = r
+	}
+	if r := got["old"]; r.Result != "" || r.Error != "" {
+		t.Errorf("the AfterPass form reports %+v", r)
+	}
+	if r := got["sweep"]; r.Result != "released 2, left held 1" || r.Error != "" {
+		t.Errorf("sweep reports %+v", r)
+	}
+	if r := got["half"]; r.Result != "released 1" || r.Error != "the host is gone" {
+		t.Errorf("a result returned with an error: %+v", r)
+	}
+	long := []rune(got["long"].Result)
+	if len(long) != AfterPassResultRunes || long[len(long)-1] != '…' || string(long[:3]) != "xxx" {
+		t.Errorf("a 500-character result is %d characters: %q", len(long), string(long))
+	}
+	line, err := json.Marshal(passes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(line), `{"name":"sweep","result":"released 2, left held 1"}`) ||
+		!strings.Contains(string(line), `{"name":"quiet"}`) || !strings.Contains(string(line), `{"name":"old"}`) {
+		t.Errorf("the pass line: %s", line)
+	}
+	lines := strings.Join(pullLines(passes[0]), "\n")
+	for _, want := range []string{
+		"listen: after the pass, sweep: released 2, left held 1",
+		"listen: after the pass, half failed: the host is gone (result: released 1)",
+		"listen: after the pass, odd: a\\x1b[2Jb",
+	} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, lines)
+		}
+	}
+	if strings.Contains(lines, "quiet") || strings.Contains(lines, "old") || strings.Contains(lines, "\x1b") {
+		t.Errorf("stderr shows work without a result, or a raw control:\n%s", lines)
 	}
 }
