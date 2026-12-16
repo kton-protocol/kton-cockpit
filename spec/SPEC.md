@@ -4225,10 +4225,10 @@ The module `session` (`cockpit/sessionmod`, [ADR-033](../docs/decisions/adr-033-
 section 1.4) keeps named sessions on one machine: each a program running in a folder in its own tmux session, with
 one owner at a time, and wakes kept while the session is busy, held or watched. It speaks the program's hook
 protocol through an `Adapter`; the command line uses Claude Code's (`ClaudeAdapter`). It signs, says and
-publishes nothing, and knows no lane, area or order: the text a rule's wake types is the instance's own
-configuration. "Session" here is this module's word; ADR-019's withdrawn idea of a session as a signing actor is
-called an actor (ADR-019, amendment of 15.12.). The reading of lane@1's `lane` query that ADR-035 section 2 plans
-for it is not built, and this section says nothing of it.
+publishes nothing, and knows no order: the text a rule's wake types is the instance's own configuration. A
+session's lane it reads from signed lane@1 claims, only where its configuration says so (**Lanes**, below).
+"Session" here is this module's word; ADR-019's withdrawn idea of a session as a signing actor is called an actor
+(ADR-019, amendment of 15.12.).
 
 - It MUST be a module that can be left out: the core MUST NOT import it (checked by
   `TestTheCoreDoesNotImportReferenceModules`); the build catalog lists it as the unit `session`, a package that
@@ -4239,7 +4239,8 @@ for it is not built, and this section says nothing of it.
   `TestTakeRefreshIsAFeature`).
 - **The instance.** Its state lives in a home folder, `--home` or else `$KTON_SESSION_HOME`, else
   `~/.local/state/kton-session`: `config.json` (the sessions, each a name, a folder, the program's session id and
-  the ids it had before; `protected`; `look`; `tree`; `env`; `tmux`, the tmux server, default `kton-session`),
+  the ids it had before; `protected`; `look`; `tree`; `env`; `tmux`, the tmux server, default `kton-session`; `lanes` and `lanesTier`,
+  below),
   and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each), the
   deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
   `sweep.log`. These are machine-local and unsigned.
@@ -4360,6 +4361,42 @@ for it is not built, and this section says nothing of it.
   `TestAfterPassSweepReleasesAnExpiredTake`, `TestAfterPassSweepKeepsAFreshTake`, `TestAfterPassSweepResultText`,
   `TestAfterPassSweepReportsATakeLeftHeld`, `TestAfterPassSweepNeverPanics`, `TestAfterPassSweepDoesNothingInAWindow`).
 
+- **Lanes** ([ADR-035](../docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md)
+  section 2). Without `lanes` in `config.json` the module MUST ask nothing and run every session from
+  `config.json` alone (checked by `TestLane_NoPointerAsksNothing`). `lanes` names the repository (relative: the
+  home's) whose lane@1 claims say each session's lane, and `lanesTier` the lead's tier in that repository's trust
+  configuration. Only claims a key of the lead tier signed count (MH 16.12.): start, wake and fresh MUST read the
+  session's current claim at every call through lane@1's `lane` query with `$SESSION` and `$TIER` bound, so a claim
+  another trusted tier signed MUST be ignored, and a session no lead-tier claim names MUST run from `config.json`
+  (checked by `TestLane_NoClaimRunsFromConfig`, `TestLane_OnlyTheLeadTierCounts`,
+  `TestLane_SignedClaimsInARepository`); a claim no key of the trust tiers verifies is not read (checked by
+  `TestLane_SignedClaimsInARepository`). The claim gives the session's key, branch, rules scope, areas (split at
+  commas, spaces ignored) and state (checked by `TestLane_ClaimCounts`, `TestLane_SplitAreas`). `start` and `fresh`
+  MUST refuse a folder that is not on the claim's branch with `session.branch` and MUST NOT check it out; a wake
+  that has to start such a session keeps the wake (checked by `TestLane_BranchDisagrees`). For a closed lane,
+  start, wake, a rule's wake and fresh MUST refuse with `session.closed`, and a running session is not stopped
+  (checked by `TestLane_Closed`, `TestLane_SignedClaimsInARepository`). Start, wake and fresh MUST refuse with
+  `session.lane`, never falling back to `config.json`, when the claims cannot be read (the repository's cockpit
+  refuses the query, as a build without the index module does, or `COCKPIT_REPO_DIR` names another repository),
+  when two current claims name the session (the module does not pick), and when `lanes` is set without
+  `lanesTier`: ADR-035 fixes no lead tier, so the module does not guess one and asks nothing; a wake refused for
+  unreadable claims is not kept (checked by `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
+  `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`). A claim whose key is not the key the session's folder
+  signs as (its `.kton/local/identity.json`), or a folder whose identity cannot be read, MUST be reported and never
+  refused (MH 16.12.): start goes ahead with the warning `session.key: <name>: …; started anyway`, `session list`
+  marks the session `⚠ key` with a line below the table saying why, and `session lanes` reports it (checked by
+  `TestLane_KeyMismatchReported`, `TestLane_SignedClaimsInARepository`). `session lanes` MUST list each session with
+  where its lane comes from (`claim`, `config.json` or `refused`), its claim, the branch its folder is on and the key
+  it signs as, and in `problems`: each claim another tier signed (`signed by tier X, not the lead tier Y: ignored`,
+  also under the session's `ignored`), a session no lead-tier claim names, a closed lane, a branch or key the folder
+  does not match, areas the tree node gives otherwise (the claim's count), a claim naming a session `config.json`
+  does not have, two current claims, and claims that cannot be read or a missing `lanesTier` (checked by
+  `TestLane_NoClaimRunsFromConfig`, `TestLane_ClaimCounts`, `TestLane_OnlyTheLeadTierCounts`,
+  `TestLane_BranchDisagrees`, `TestLane_Closed`, `TestLane_KeyMismatchReported`, `TestLane_ConfigDisagrees`,
+  `TestLane_TwoClaimsRefuse`, `TestLane_UnreadableRefuses`, `TestLane_MissingTierRefuses`,
+  `TestLane_SignedClaimsInARepository`). `TestLane_SignedClaimsInARepository` runs with `-tags docker`, over the
+  shipped lane@1 and real signed claims.
+
 The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
 adapter; `TestClaudeAdapter`, `TestClaudeWorkingIdle` and `TestClaudeDialog` check what Claude Code's adapter reads
 from a pane and writes to its settings.
@@ -4393,7 +4430,11 @@ from a pane and writes to its settings.
 > `TestSweepRecreatedContainer`, `TestSweepRefusedInAWindow`, `TestSweepIsRegisteredAfterAPass`,
 > `TestAfterPassSweepReleasesAnExpiredTake`, `TestAfterPassSweepKeepsAFreshTake`, `TestAfterPassSweepResultText`,
 > `TestAfterPassSweepReportsATakeLeftHeld`, `TestAfterPassSweepNeverPanics`, `TestAfterPassSweepDoesNothingInAWindow`,
-> `TestClaudeAdapter`, `TestClaudeWorkingIdle`, `TestClaudeDialog`.
+> `TestClaudeAdapter`, `TestClaudeWorkingIdle`, `TestClaudeDialog`, `TestLane_NoPointerAsksNothing`,
+> `TestLane_NoClaimRunsFromConfig`, `TestLane_OnlyTheLeadTierCounts`, `TestLane_ClaimCounts`, `TestLane_SplitAreas`,
+> `TestLane_BranchDisagrees`, `TestLane_Closed`, `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
+> `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`, `TestLane_KeyMismatchReported`,
+> `TestLane_ConfigDisagrees`, `TestLane_SignedClaimsInARepository` (`-tags docker`).
 
 ## 13 What a cockpit does not do
 
