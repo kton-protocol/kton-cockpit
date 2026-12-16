@@ -4,6 +4,9 @@
 
 ### Added
 
+- **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
+  file whose signature verified the record, never a keyid the record declares (that is not covered by the
+  signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
