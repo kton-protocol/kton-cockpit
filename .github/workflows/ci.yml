@@ -445,7 +445,7 @@ jobs:
           out=$RUNNER_TEMP/libktontrace-linux-$ARCH.so
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/recorder/shim:/src:ro" -v "$RUNNER_TEMP:/out" "$IMAGE" \
             gcc -shared -fPIC -O2 -Wall -Wno-format-truncation -o "/out/libktontrace-linux-$ARCH.so" /src/ktontrace.c -ldl
-          recorder/shim/probe.sh "$out"
+          sh recorder/shim/probe.sh "$out"
 
   kernel-main:
     name: against kton main (advisory)

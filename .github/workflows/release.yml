@@ -71,7 +71,7 @@ jobs:
           file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m"
           # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256;
           # on a failure it prints the trace and the loader's view
-          recorder/shim/probe.sh "$out"
+          sh recorder/shim/probe.sh "$out"
           gh release upload "$TAG" "$out" --clobber
 
   assets:
