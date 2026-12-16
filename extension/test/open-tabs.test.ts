@@ -7,7 +7,7 @@ import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type Op
 import { chatWindow, handoffName, releasedSince, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { ActivitySample } from "../src/sessions/activity.js";
-import { endIfMarked, ownTabRecordKept, processState, startOf, startOfStat, type ProcAccess, type ProcessState } from "../src/sessions/end-process.js";
+import { endIfMarked, ownRecordKept, processState, startOf, startOfStat, type ProcAccess, type ProcessState } from "../src/sessions/end-process.js";
 import { activationRecords } from "../src/sessions/record-file.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
@@ -907,16 +907,16 @@ test("no /proc: a recorded process is unknown, not other or gone; nothing is end
 });
 
 test("the heartbeat keeps this window's tab records while their process runs or cannot be read; a gone or reused pid drops them", () => {
-  assert.deepEqual((["runs", "unknown", "gone", "other"] as const).map(ownTabRecordKept), [true, true, false, false]);
+  assert.deepEqual((["runs", "unknown", "gone", "other"] as const).map(ownRecordKept), [true, true, false, false]);
   const dir = join(mkdtempSync(join(tmpdir(), "kton-tabrec-")), "session-records");
   const own = activationRecords<{ pid: number; mark: string; start?: string }>(() => dir, () => "/w/repo", "tabs", "act1");
   own.set({ "s-a": { pid: 4242, mark: "c0ffee" }, "s-b": { pid: 4343, mark: "beef" } });
   // the beat as the extension runs it, on a host without /proc
-  own.beat((_s, r) => ownTabRecordKept(processState(r.pid, r.mark, NO_PROC, r.start)));
+  own.beat((_s, r) => ownRecordKept(processState(r.pid, r.mark, NO_PROC, r.start)));
   assert.deepEqual(Object.keys(own.get()), ["s-a", "s-b"], "no /proc: every record stays");
   // and with /proc, as before: only the one whose process runs stays
   const linuxLike: ProcAccess = { cmdline: (pid) => (pid === 4242 ? "agent\0--resume\0c0ffee\0" : undefined), readable: () => true, kill: () => undefined, start: () => undefined };
-  own.beat((_s, r) => ownTabRecordKept(processState(r.pid, r.mark, linuxLike, r.start)));
+  own.beat((_s, r) => ownRecordKept(processState(r.pid, r.mark, linuxLike, r.start)));
   assert.deepEqual(Object.keys(own.get()), ["s-a"]);
 });
 

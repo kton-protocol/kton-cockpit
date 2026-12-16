@@ -446,7 +446,7 @@ export class Workbench {
         ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
         lookMs: () => this.orphanLookMs(),
         ...(host.attachRecords ? { records: host.attachRecords } : {}),
-        ...(host.attachTerminalRuns ? { terminalRuns: host.attachTerminalRuns.bind(host) } : {}),
+        ...(host.attachTerminalState ? { terminalState: host.attachTerminalState.bind(host) } : {}),
         ...(host.endOwnAttach ? { endOwn: host.endOwnAttach.bind(host) } : {}),
         ...(host.reconnectedTerminal ? { reconnected: host.reconnectedTerminal.bind(host) } : {}),
         ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
