@@ -22,9 +22,9 @@ import (
 // cockpit core built into ktonwatch, which refuses a mode it does not know. Its records are served by
 // that mode's own binary, cockpit-<mode> (~/.local/bin, else PATH), as `cockpit-<mode> show` on a
 // loopback port, one per repository, started on the first request and proxied to. With improve the
-// local registry is a cache of improve; the binary still asks for the person's improve sign-in, which
-// the recorder extension keeps in $XDG_RUNTIME_DIR/kton/improve-access-token.json (memory only). A
-// show older than extShowMaxAge is started again with the token of that moment.
+// local registry is a cache of improve; the binary reads the person's improve sign-in itself (the one
+// cockpit-improve login keeps; IMPROVE_* variables set for ktonwatch still win). A show older than
+// extShowMaxAge is started again.
 const extShowMaxAge = 4 * time.Minute
 
 type extShow struct {
@@ -116,29 +116,8 @@ func startExtShow(repo, mode string) (*extShow, error) {
 	return nil, fmt.Errorf("cockpit-%s show did not start in 20 s", mode)
 }
 
-// extShowEnv: ktonwatch's environment, with the person's improve access token when the recorder
-// extension holds one and none is set already
-func extShowEnv() []string {
-	env := os.Environ()
-	if os.Getenv("IMPROVE_TOKEN") != "" || os.Getenv("IMPROVE_TOKEN_FILE") != "" {
-		return env
-	}
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
-		dir = filepath.Join("/run/user", fmt.Sprint(os.Getuid()))
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "kton", "improve-access-token.json"))
-	if err != nil {
-		return env
-	}
-	var t struct {
-		AccessToken string `json:"accessToken"`
-	}
-	if json.Unmarshal(b, &t) == nil && t.AccessToken != "" {
-		env = append(env, "IMPROVE_TOKEN="+t.AccessToken)
-	}
-	return env
-}
+// extShowEnv: ktonwatch's environment; the mode's binary signs in by itself (cockpit-improve login)
+func extShowEnv() []string { return os.Environ() }
 
 func extBinary(name string) string {
 	if home, err := os.UserHomeDir(); err == nil {
