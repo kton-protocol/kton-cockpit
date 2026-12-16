@@ -404,7 +404,7 @@ SELECT ?kind ?text ?signer ?when WHERE { VALUES (?predicate ?kind) { (dct:descri
 SELECT ?claim ?predicate ?when WHERE { ?claim nk:signer <https://kton.dev/agent/KEYID> ; nk:predicate ?predicate ; dct:created ?when . FILTER (?when >= "2026-01-01T00:00:00Z"^^xsd:dateTime) } ORDER BY ?when
 4. The claims in a scope, by its name (e.g. a study), in order:
 SELECT ?claim ?subject ?predicate ?position WHERE { ?seed nk:genesis true ; rdfs:label "study-thp-101" . ?claim nk:scope ?seed ; nk:about ?subject ; nk:predicate ?predicate ; nk:position ?position . FILTER (?claim != ?seed) } ORDER BY ?position
-5. Files two independent signers produced:
+5. Files two distinct signers produced:
 SELECT DISTINCT ?file ?path WHERE { ?file prov:wasGeneratedBy ?one, ?other . ?one prov:wasAttributedTo ?a . ?other prov:wasAttributedTo ?b . FILTER (?one != ?other && ?a != ?b) OPTIONAL { ?file rdfs:label ?path } }
 6. Steps that ran a script, by its path (how did others fit a model?):
 SELECT DISTINCT ?step ?path WHERE { ?step prov:used ?script ; prov:wasAttributedTo ?signer . ?script rdfs:label ?path . FILTER regex(?path, "fit|run0", "i") }
