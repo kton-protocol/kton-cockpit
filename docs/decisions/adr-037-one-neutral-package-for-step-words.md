@@ -21,7 +21,8 @@ Builds on ADR-035 (neutral packages), ADR-036 (improve as one source; its open q
 
 Changed 2026-12-16 after MH 16.12. (on the acceptance proposal: "modify, change first"): the ingest is incremental,
 with a full rebuild only on demand and at the switch; a changed step's old claims are retired by the ingest key's
-own replacement; the watermark is derived from the ingest claims; the expected requests and time are in section
+own replacement; the watermark is the backend's own clock at the start of the last round, kept in a round claim the
+ingest signs; the expected requests and time are in section
 7.4. Still proposed.
 
 ## Context
@@ -166,17 +167,19 @@ difference between what the backend says now and what the ingest key already say
    of the root's trees; per tree its audit trail (runs, new step versions, new steps) and its listing of steps (a
    step that is gone); per step it already knows, the step's own audit trail (marks, set and unset, and text
    edits appear only there). Each trail is read newest first and cut at the watermark (7.3).
-2. **Read the changed steps** as the full walk does: the step, its inventory and metadata, and the files of a
-   new run that are not here yet.
+2. **Read the changed steps** as the full walk does: the step, its inventory and metadata, for each linked input
+   the version it pins (the signed locator: revision history, the file by full id, the pinned revision), and the
+   files of a new run that are not here yet.
 3. **Compare and sign the difference**, in one batch with `unlessSaid` (SPEC §8.10): what the backend says and the
    ingest key does not, it signs; what the ingest key says and the backend no longer does, it retires (7.2); what
-   both say, it leaves (a repeat is not signed again). An ingest in which nothing changed signs and commits nothing.
+   both say, it leaves (a repeat is not signed again). The batch also carries the round claim (7.3). An ingest in
+   which nothing changed signs and commits nothing, not even a round claim.
 
 A **full rebuild** drops the local store and ingests every step, as the earlier text did on every ingest. It runs
 only on demand (a person or a check asks for it; it also compacts the retired claims away) and at the switch to the
 backend's own nekton, where the cache is dropped and rebuilt, not migrated (claim ids change with the signer:
 nekton `claim.ClaimID` hashes the statement including `by`; foton ids do not: plankton `foton.FotonID`). A machine
-with no ingest claim yet, or whose store was deleted, has no watermark, so its first ingest is a full one.
+with no round claim yet, or whose store was deleted, has no watermark, so its first ingest is a full one.
 
 #### 7.2 Retiring a changed step's old claims: the signer's own replacement
 
@@ -227,52 +230,86 @@ earlier ones included; a reader that wants only the backend's current tree keeps
 `located-at` (not replaced, not cleared), one join. A step's current foton is the one whose `located-at` stands.
 Nothing reads the ingest's watermark or any other state of it.
 
-#### 7.3 The watermark lives in the ingest claims themselves
+#### 7.3 The watermark: the backend's clock at the start of the last round, in a round claim
 
-The time to cut the audit trails at is derived, not kept: the newest `when` among the claims this machine's ingest
-key signed in the local store, minus an overlap (proposed: 15 minutes) for the length of an ingest round and the
-clocks of the machine and the backend server, which differ. Re-reading the overlap costs no extra request (a trail
-is one request however far back it is read) and signs nothing twice (the comparison and `unlessSaid` find the
-repeats). An ingest that found nothing leaves no claim, so the next one cuts at the same, older point: correct,
-only a little more to read. The core keeps no state for it (SPEC §13): the claims are its state, and deleting the
-store resets the watermark with the cache. The backend lane's own step cache (`.cockpit-improve/`) is not needed for
-it.
+The audit trails are cut by the backend server's clock, so the watermark must be in that clock, and it must be the
+time a round **started**: a round that takes minutes would otherwise miss an edit made while it ran (backend lane,
+kton-review on #717). A claim's `when` is neither: it is the signing machine's clock (SPEC §8.6), taken when the
+round ends.
+
+- **The round claim.** Each ingest round that signs anything signs, in the same batch, one claim from a template
+  in the backend's own package (section 6), `ingest-round`: about the backend root it ingested, by the ingest key,
+  with `cutAt`, the backend server's time at the round's start (the HTTP `Date` of the round's first response,
+  RFC 3339), and `replace: previous`, so the newest stands. No field is added to the shared templates, which stay the
+  core's and the recorder's byte for byte (section 5).
+- **The cut** is the standing round claim's `cutAt` less a small overlap (proposed: 60 s, for `Date`'s one-second
+  resolution and the server writing a trail entry after the time it carries). Re-reading the overlap costs no
+  request (a trail is one request however far back it is read) and signs nothing twice (the comparison and
+  `unlessSaid` find the repeats). A round that found nothing signs no round claim, so the next one cuts at the same,
+  earlier point: correct, only a little more to read.
+- **No core state** (SPEC §13): the round claim is in the local store like every ingest claim, and deleting the store
+  resets the watermark with the cache (the next ingest is a full one). The backend lane's own step cache
+  (`.cockpit-improve/`) is not needed for it.
+- **Fallback, only when the server sends no `Date`:** the ingest measures the skew between its clock and the times
+  of the trail entries it reads, and widens the overlap by it; where it cannot bound the skew, it refuses the
+  incremental round and says a full rebuild is needed. Measuring skew on every round (kton-review's option b) is
+  rejected as the rule: it guesses at what the server's `Date` states, and a slow round would still need the start
+  time.
 
 #### 7.4 Expected requests and time
 
-From the backend lane's measurements (16.12., read-only, improve 4.4.6 test server): a tree's audit trail is one
-request (~180 ms), a step's own trail one request (~150 ms); the full walk today costs about 4 GETs per step on
-4.4.6 (resource, child listing, parent step, metadata) and about 3 on 5.0, plus one content GET per file fetched.
-The T37 acceptance root (5 trees, ~36 steps, 6 records) took 144 requests / 16.4 s without files and 163 / 18.7 s
-with them (19 content GETs), i.e. ~0.115 s per request.
+**Measured** by the backend lane (16.12., read-only):
 
-The "25-minute mh2 run" (12.11.) was the old publish design (registry files kept in improve folders): 5,689
-requests / 1,012 s, 550 s of them folder listings. It has no ingest count; it is the size of tree, not of work, that
-is taken from it.
+- The change check's reads, on improve 4.4.6: a tree's audit trail is one request (~180 ms), a step's own trail one
+  request (~150 ms). Marks (set and unset, as `value=false`) and text edits are only in the step's own trail, not
+  in the tree's.
+- **A full rebuild on 5.0** of mh3c (4 trees, 78 records): **2,037 requests / 171 s without files, 2,399 / 237 s
+  with them.** Without files: 580 child listings, 522 resource GETs, 158 metadata, 8 parent-step, and 256 × 3 = 768
+  GETs for the signed locators of linked inputs (revision history, the file by full id, the pinned revision; one
+  triplet per link). The files are 277 content GETs. That is ≈26 requests per record (2,037 / 78), ~10 of them the
+  locator triplets (768 / 78), ~16 the walk; ~31 per record with files (2,399 / 78); a mean of ~84 ms per request
+  (171 s / 2,037), ~99 ms with files (237 s / 2,399).
+- On 4.4.6 the T37 acceptance root (5 trees, ~36 steps, 6 records): 144 requests / 16.4 s without files.
+- The "25-minute mh2 run" (12.11.) was the old publish design (registry files kept in improve folders): 5,689
+  requests / 1,012 s, 550 s of them folder listings. It has no ingest count; only the size of the tree is taken
+  from it.
 
-Assumed for a tree like mh2 (assumptions marked *): **S = 18 steps** (the backend dry run of mh2 had 18 steps; mh3c
-17 records), **T = 3 trees** (*; T37 has ~7 steps per tree), **F = 6 files fetched per new run** (*; T37 fetched ~3
-per record, NONMEM runs write more), **0.115–0.18 s per request** (T37's average; mh2's old run, 1,012 s / 5,689).
+**Reconciled.** The first version of this section counted 3–4 GETs per step for the walk, from T37, where few
+steps are records and few inputs are links. mh3c shows the cost of a record: ~16 GETs for the walk (the listings and
+resource reads grow with the steps around it) and one locator triplet per linked input (~3.3 links per record,
+256 / 78). The model below uses mh3c's per-record costs.
+
+**Model for a tree like mh2.** Assumed (marked *): **S = 18 steps, each a record** (*; the backend dry run of mh2 had
+18 steps), **T = 3 trees** (*; mh3c has ~20 records per tree, T37 ~7 steps per tree), a changed record costs what a
+record costs in mh3c's full walk: **26 requests, 31 with its files**; **0.09–0.18 s per request** (mh3c's 5.0 mean,
+rounded, to the 4.4.6 trails' ~180 ms). Full rebuilds are scaled from mh3c by records (× 18 / 78).
 
 | case | requests | arithmetic | time |
 |---|---|---|---|
-| change check, nothing changed | 25 | 1 root listing + 2·T (trail, listing) + S step trails = 1 + 6 + 18 | 2.9–4.5 s |
-| marks or texts changed on some steps, no new run | 25 | as above: the step trail already says what changed | 2.9–4.5 s |
-| 1 step with a new run | 34 | 25 + 3 (step, inventory, metadata) + F | 3.9–6.1 s |
-| 10 % (2 steps with a new run) | 43 | 25 + 2·(3 + 6) | 4.9–7.7 s |
-| full rebuild, 5.0, records only | 54 | 3·S | 6.2–9.7 s |
-| full rebuild, 4.4.6, records only | 72 | 4·S | 8.3–13 s |
-| full rebuild, 5.0, with files (fresh machine) | 162 | 3·S + F·S = 54 + 108 | 19–29 s |
-| full rebuild, 4.4.6, with files (fresh machine) | 180 | 4·S + F·S = 72 + 108 | 21–32 s |
+| change check, nothing changed | 25 | 1 root listing + 2·T (trail, listing) + S step trails = 1 + 6 + 18 | 2.3–4.5 s |
+| marks or texts changed on some steps, no new run | 25 | as above: the step's trail already says what changed | 2.3–4.5 s |
+| 1 step with a new run | 56 | 25 + 31 | 5.0–10 s |
+| 10 % (2 steps with a new run) | 87 | 25 + 2·31 | 7.8–16 s |
+| full rebuild, records only | ≈470 | 2,037 × 18 / 78 | ≈39 s (171 s × 18 / 78) |
+| full rebuild, with files (a fresh machine) | ≈554 | 2,399 × 18 / 78 | ≈55 s (237 s × 18 / 78) |
+| **mh3c itself** (78 records, 4 trees): change check | 87 | 1 + 2·4 + 78 | 7.8–16 s |
+| mh3c: full rebuild, measured | 2,037 / 2,399 | without / with files | 171 s / 237 s |
 
-Local work comes on top and is not measured here: a full rebuild re-signs every claim (about 4 per step, ~72) and
-rebuilds the index's view of the store; an incremental ingest signs only the difference (none when nothing changed,
-so no commit and no index work). The 5.0 full-rebuild time on mh3c is pending from the backend lane.
+**The backend lane's optimisation: a per-link locator cache.** The locator triplet depends only on the link's
+version, so the backend lane proposes a local cache of signed locators keyed by the link's `entityVersionId`: a
+link whose version is known costs no triplet. It is the backend lane's own derived cache (deletable, consulted for
+no verdict), not core state. With it warm, a changed record costs ~16 requests (+ its files), and a full rebuild of
+a known tree drops the 768 triplets: mh3c ≈1,270 requests without files (2,037 − 768), mh2-size ≈290 (16 × 18).
+A new run with new links still pays a triplet per new link.
 
-**How it scales.** The change check costs 1 request per step (its own trail), the full walk 3–4 per step plus the
-files: at 200 steps in 20 trees, ~241 requests (~28–43 s) against ~600–800 without files and ~1,800–2,000 with
-them. The per-step trails are needed only because marks and text edits are in no tree's trail; if the backend puts
-them there or offers a "changed since" listing, the check falls to 1 + 2·T requests (7 for mh2, under 1.3 s).
+Local work comes on top and is not counted: a full rebuild re-signs every claim (about 4 per record) and rebuilds
+the index's view of the store; an incremental round signs only the difference and its round claim (nothing when
+nothing changed, so no commit and no index work).
+
+**How it scales.** The change check costs one trail per step and per tree; the full walk ~26 per record (~16 with
+the locator cache) plus files. On mh3c that is 87 requests against 2,037. The per-step trails are needed only because
+marks and text edits are in no tree's trail; if the backend put them there or offered a "changed since" listing, the
+check would fall to 1 + 2·T requests (7 for mh2, 9 for mh3c, about a second).
 
 ## Consequences
 
@@ -282,7 +319,9 @@ them there or offers a "changed since" listing, the check falls to 1 + 2·T requ
 - A differing reproduction becomes a signed claim under its own predicate once say signs it.
 - `ask producer` tells ingested records from a person's by the tier.
 - An ingest costs about one request per step when nothing changed, and the full walk only for the steps with a
-  new run (section 7.4). The local store grows by the retiring claims; a full rebuild on demand compacts it.
+  new run (section 7.4). The local store grows by the retiring claims and one round claim per round that signed
+  something; a full rebuild on demand compacts it.
+- The backend's own package gains `ingest-round` beside `located-at`'s two new fields.
 
 ## Open questions
 
@@ -294,4 +333,4 @@ them there or offers a "changed since" listing, the check falls to 1 + 2·T requ
 3. **The package's name**, `steps@1`, for kton-cockpit and cockpit-verticleformat to agree.
 4. **Marks and texts in the tree's trail:** they are only in each step's own trail today (backend lane, 16.12.), so
    the change check reads one trail per step. A tree-level source for them would cut it to a few requests per tree.
-5. **The overlap of the watermark** (15 minutes proposed) and the 5.0 full-rebuild time on mh3c (pending).
+5. **The overlap of the cut** (60 s proposed, section 7.3), and the per-link locator cache (the backend lane's).
