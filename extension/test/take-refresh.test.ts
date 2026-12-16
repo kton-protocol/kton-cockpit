@@ -251,6 +251,44 @@ test("a tick while the last refresh still runs sends no second one", async () =>
   assert.equal(f.refreshes().length, 1);
 });
 
+test("a tab close whose hand back throws before the release still stops refreshing: the take stays held, and is not refreshed on", async () => {
+  const f = fake();
+  const c = (f.ct as unknown as { calls: () => SessionTabCalls }).calls();
+  // thrown before any promise: the hand back's own catch does not see it, so the close goes straight to its finally
+  c.sessionHandover = () => {
+    throw new Error("cockpit: transport gone");
+  };
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.ok(f.ct.isRefreshing("s-a"));
+  // the close path itself (what the tab's onClosed runs), awaited here so its throw is seen rather than left unhandled
+  const inner = f.ct as unknown as { open: Map<string, OpenedTab>; handBack: (session: string, lane: string, tab: OpenedTab) => Promise<void> };
+  const tab = inner.open.get("s-a");
+  assert.ok(tab);
+  await assert.rejects(inner.handBack("s-a", "lane-a", tab), /transport gone/);
+  assert.ok(!f.calls.includes("release s-a"), "the release never ran: the take is still held");
+  assert.ok(!f.ct.isRefreshing("s-a"), "stopped by the close itself");
+  assert.equal(f.running().length, 0);
+  const before = f.refreshes().length;
+  await f.tick();
+  assert.equal(f.refreshes().length, before);
+  assert.deepEqual(f.logs.filter((l) => /stopped refreshing/.test(l)), ["session s-a: stopped refreshing its take (the tab closed)"]);
+});
+
+test("a refresh that never answers: two more ticks send no second refresh (the call itself is counted, not its answer)", async () => {
+  const f = fake();
+  const c = (f.ct as unknown as { calls: () => SessionTabCalls }).calls();
+  let sent = 0;
+  c.sessionTakeRefresh = () => (sent++, new Promise<Outcome<unknown>>(() => undefined));
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.equal(sent, 1, "the first refresh, at once");
+  await f.tick();
+  await f.tick();
+  assert.equal(sent, 1, "no overlapping refresh");
+  assert.ok(f.ct.isRefreshing("s-a"));
+});
+
 test("the feature word session.take-refresh", () => {
   assert.equal(cockpitHasTakeRefresh(JSON.stringify({ cockpit: "v0.6.0", features: ["session.open", "session.take-refresh"] })), true);
   assert.equal(cockpitHasTakeRefresh(JSON.stringify({ cockpit: "v0.6.0", features: ["session.open"] })), false);
