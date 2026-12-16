@@ -46,6 +46,9 @@ type StoryStep struct {
 	Repro    *StepRepro `json:"repro,omitempty"` // what the latest reproduction gave for this step
 	// Published: not recorded here, a foton in kton upstream of the story (session "kton", task its id)
 	Published *PublishedStep `json:"published,omitempty"`
+	// CheckedIn: the published records (fotons) that hold what this recorded step wrote, as it wrote it: the
+	// step is in kton already (checked in, or published by the tool that ran it)
+	CheckedIn []string `json:"checked_in,omitempty"`
 }
 
 // Story is the file's whole story.

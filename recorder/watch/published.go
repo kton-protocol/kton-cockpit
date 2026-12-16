@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -47,15 +48,16 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 			made[bare(h)] = true
 		}
 	}
-	// the files to follow up: the story's sources nobody here made (and the target, when nothing here made it)
+	// the files to follow up: the target (its lineage names the records of the recorded steps that were checked
+	// in) and the story's sources nobody here made
 	var want []string
+	if st.Target.SHA256 != "" {
+		want = append(want, bare(st.Target.SHA256))
+	}
 	for _, in := range st.sources {
 		if in.SHA256 != "" && !made[in.SHA256] && (in.Class == ClassProject || in.Class == ClassOutside) {
 			want = append(want, in.SHA256)
 		}
-	}
-	if len(st.Steps) == 0 && st.Target.SHA256 != "" {
-		want = append(want, st.Target.SHA256)
 	}
 	tier := map[string]string{}
 	var ids []string
@@ -101,7 +103,8 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 			p.Outputs = append(p.Outputs, FileHash{o.Path, bare(o.Hash)})
 			here = here || made[bare(o.Hash)]
 		}
-		if here { // recorded in this folder as well: the story already tells it
+		if here { // recorded in this folder as well: the story already tells it, as checked in
+			checkedIn(st, id, p.Outputs)
 			continue
 		}
 		for _, i := range a.Record.Inputs {
@@ -133,6 +136,25 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 		out = append(out, ss)
 	}
 	st.Steps = append(out, st.Steps...)
+}
+
+// checkedIn names record id on every recorded step that wrote one of its outputs as they are in it.
+func checkedIn(st *Story, id string, outs []FileHash) {
+	in := map[string]bool{}
+	for _, o := range outs {
+		in[o.SHA256] = true
+	}
+	for i := range st.Steps {
+		s := &st.Steps[i]
+		for _, h := range s.Hashes {
+			if in[bare(h)] {
+				if !slices.Contains(s.CheckedIn, id) {
+					s.CheckedIn = append(s.CheckedIn, id)
+				}
+				break
+			}
+		}
+	}
 }
 
 // upstreamFirst orders fotons so a step comes after those that made its inputs (lineage lists the
