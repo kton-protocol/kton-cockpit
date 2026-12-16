@@ -4,10 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 )
 
 // Resolver is what a backend adds to the check-out verbs when the backend keeps its own steps: the
@@ -44,6 +48,64 @@ func currentResolver() Resolver {
 // resolveFoton reads the foton id names. When this repository holds no foton by that id, the backend's
 // Resolver is asked for the record it is here as, and the line saying so goes to stderr.
 func resolveFoton(ctx context.Context, c *cockpit.Cockpit, id string) (*cockpit.Foton, error) {
+	f, err := resolveFotonHere(ctx, c, id)
+	if err != nil {
+		if hint := onOtherBranch(ctx, c, id); hint != "" {
+			return nil, fmt.Errorf("%w; %s", err, hint)
+		}
+	}
+	return f, err
+}
+
+// onOtherBranch names where a record this checkout cannot read is: a remote branch already fetched that holds it
+// in its registry (git cat-file, no network), and the command that makes that branch readable here. "" when
+// none holds it. It runs nothing.
+func onOtherBranch(ctx context.Context, c *cockpit.Cockpit, id string) string {
+	hex, ok := strings.CutPrefix(id, "sha256:")
+	if !ok || len(hex) != 64 || strings.Trim(hex, "0123456789abcdef") != "" {
+		return ""
+	}
+	cfg, err := c.Config(ctx)
+	if err != nil || cfg.RepoRoot == "" || cfg.PlanktonDir == "" {
+		return ""
+	}
+	reg, err := filepath.Rel(cfg.RepoRoot, cfg.PlanktonDir)
+	if err != nil || !filepath.IsLocal(reg) {
+		return "" // a registry outside the checkout is not on any branch
+	}
+	obj := filepath.ToSlash(filepath.Join(reg, "objects", "sha256", hex+".json"))
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", cfg.RepoRoot}, args...)...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	refs, err := git("for-each-ref", "--format=%(refname:short)%09%(symref)", "refs/remotes")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(refs, "\n") {
+		ref, sym, _ := strings.Cut(line, "\t")
+		remote, branch, ok := strings.Cut(ref, "/")
+		if !ok || sym != "" || branch == "HEAD" {
+			continue // origin/HEAD names another ref
+		}
+		if _, err := git("cat-file", "-e", ref+":"+obj); err != nil {
+			continue
+		}
+		url, err := git("remote", "get-url", remote)
+		if err != nil || url == "" {
+			url = remote
+		}
+		url = toolcall.ShellJoin([]string{url})
+		// the branch's name is the colleague's text (git allows $( ) ; | & in it): quoted in the command to paste
+		return fmt.Sprintf("it is on branch %s of %s: run `cockpit federation add %s %s --branch %s` (and commit .kton/cockpit.config.json), then check out again",
+			branch, remote, toolcall.ShellJoin([]string{strings.ReplaceAll(branch, "/", "-")}), url,
+			toolcall.ShellJoin([]string{branch}))
+	}
+	return ""
+}
+
+// resolveFotonHere is the record id names in this checkout's registries, or the one the Resolver names for it.
+func resolveFotonHere(ctx context.Context, c *cockpit.Cockpit, id string) (*cockpit.Foton, error) {
 	f, err := fotonOf(ctx, c, id)
 	if err == nil {
 		return f, nil
