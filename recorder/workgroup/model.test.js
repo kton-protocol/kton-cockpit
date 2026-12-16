@@ -85,4 +85,13 @@ for (const u of ['http://example.org:8378/', 'http://127.0.0.1.evil.example/', '
 assert.deepStrictEqual(m.watchHeaders('http://127.0.0.1:8378/v1/watch', 't0k'), { Accept: 'text/event-stream', Authorization: 'Bearer t0k' });
 assert.deepStrictEqual(m.watchHeaders('http://example.org:8378/v1/watch', 't0k'), { Accept: 'text/event-stream' }, 'no token off the loopback');
 assert.deepStrictEqual(m.watchHeaders('http://127.0.0.1:8378/v1/watch', ''), { Accept: 'text/event-stream' }, 'no empty bearer');
+// ktonwatch's token: the file ktonwatch writes, the old one while only it is there
+{
+  const h = '/home/someone', now = h + '/.config/kton-cockpit/mcp-token', old = h + '/.config/kton/mcp-token';
+  const only = (...fs) => (f) => fs.includes(f);
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only()), now);
+  assert.strictEqual(m.ktonTokenFile({ XDG_CONFIG_HOME: '/cfg' }, h, 'linux', only()), '/cfg/kton-cockpit/mcp-token');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old)), old, 'the old token still works');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old, now)), now, 'the new file wins');
+}
 console.log('model ok');

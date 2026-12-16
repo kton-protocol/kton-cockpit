@@ -107,11 +107,44 @@ func Handler(s *mcp.Server, token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// a loopback port is open to every process and every web page on the machine
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
-			http.Error(w, "kton MCP: a bearer token is needed (kton: Connect Claude, or ~/.config/kton/mcp-token)", http.StatusUnauthorized)
+			http.Error(w, "kton MCP: a bearer token is needed (kton: Connect Claude, or ~/.config/kton-cockpit/mcp-token)", http.StatusUnauthorized)
 			return
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// TokenFile is where ktonwatch keeps its bearer token: <user config folder>/kton-cockpit/mcp-token
+// (~/.config/kton-cockpit/mcp-token on Linux), with the cockpit's other machine configuration (ADR-016
+// section 2). Go's os.UserConfigDir decides the folder; the recorder extension (tokenfile.js) and the
+// workgroup extension (model.js) work it out the same way.
+func TokenFile() string {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		d = filepath.Join(home, ".config")
+	}
+	return filepath.Join(d, "kton-cockpit", "mcp-token")
+}
+
+// OldTokenFile is where the token was kept before it moved to TokenFile: ~/.config/kton/mcp-token.
+func OldTokenFile() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "kton", "mcp-token")
+}
+
+// TokenFrom is the bearer token and the file it came from. A token in file is the one; when file has
+// none and old has one, old's is read and left where it is, so a person's existing token (the one Connect
+// Claude gave Claude Code, the one an older extension reads) keeps working; otherwise a new one is made in
+// file. Nothing is ever written to old.
+func TokenFrom(file, old string) (string, string, error) {
+	if _, err := os.Stat(file); err != nil && old != "" {
+		if b, err := os.ReadFile(old); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
+			return strings.TrimSpace(string(b)), old, nil
+		}
+	}
+	tok, err := Token(file)
+	return tok, file, err
 }
 
 // Token is the bearer token in path, made (random, readable by the owner only) when there is none.

@@ -152,8 +152,8 @@
         },
         "ktonWorkgroup.tokenFile": {
           "type": "string",
-          "default": "~/.config/kton/mcp-token",
-          "description": "ktonwatch's bearer token.",
+          "default": "",
+          "description": "ktonwatch's bearer token; empty: where ktonwatch keeps it (~/.config/kton-cockpit/mcp-token, or the old ~/.config/kton/mcp-token while only it is there).",
           "scope": "machine"
         },
         "ktonWorkgroup.bringForward": {

@@ -462,3 +462,56 @@ func TestEditorTools_CurrentStoryAndRefreshAfterANote(t *testing.T) {
 		t.Fatalf("a published step: %q", e)
 	}
 }
+
+// The token lives with the cockpit's machine configuration: <user config folder>/kton-cockpit/mcp-token.
+func TestTokenFile_IsTheCockpitsConfigFolder(t *testing.T) {
+	home, cfg := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if got := TokenFile(); got != filepath.Join(cfg, "kton-cockpit", "mcp-token") {
+		t.Fatalf("with XDG_CONFIG_HOME: %s", got)
+	}
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if got := TokenFile(); got != filepath.Join(home, ".config", "kton-cockpit", "mcp-token") {
+		t.Fatalf("without XDG_CONFIG_HOME: %s", got)
+	}
+	if got := OldTokenFile(); got != filepath.Join(home, ".config", "kton", "mcp-token") {
+		t.Fatalf("old: %s", got)
+	}
+}
+
+// A new token is made in the new file only; a person's existing token in the old file keeps working,
+// is left where it is, and the new file wins once it is there.
+func TestTokenFrom_NewFileOldStillRead(t *testing.T) {
+	d := t.TempDir()
+	file, old := filepath.Join(d, "kton-cockpit", "mcp-token"), filepath.Join(d, "kton", "mcp-token")
+
+	tok, from, err := TokenFrom(file, old)
+	if err != nil || len(tok) != 64 || from != file {
+		t.Fatalf("none yet: %q %q %v", tok, from, err)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Fatal("a new token was written to the old file")
+	}
+
+	os.Remove(file)
+	was := strings.Repeat("ab", 32)
+	os.MkdirAll(filepath.Dir(old), 0o700)
+	os.WriteFile(old, []byte(was+"\n"), 0o600)
+	tok, from, err = TokenFrom(file, old)
+	if err != nil || tok != was || from != old {
+		t.Fatalf("old token not read: %q %q %v", tok, from, err)
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Fatal("reading the old token wrote the new file")
+	}
+	if b, _ := os.ReadFile(old); strings.TrimSpace(string(b)) != was {
+		t.Fatal("the old file changed")
+	}
+
+	now := strings.Repeat("cd", 32)
+	os.WriteFile(file, []byte(now+"\n"), 0o600)
+	if tok, from, _ = TokenFrom(file, old); tok != now || from != file {
+		t.Fatalf("the new file does not win: %q %q", tok, from)
+	}
+}
