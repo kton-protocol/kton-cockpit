@@ -23,6 +23,8 @@ export interface OpenedTab {
   readonly pid: Promise<number | undefined>;
   close(): void;
   onClosed(f: (exit: TabExit) => void): void;
+  /** bring the tab to the front (a terminal tab; a chat in its second window has none) */
+  show?(): void;
 }
 
 /** How a tab ended: its process' exit code when known, and whether the process ended by itself, the tab was closed, or (a chat) its process never started. */
@@ -103,6 +105,14 @@ export class OpenTabs {
     private readonly changed: () => void,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Bring the session's tab to the front: false when it is not open here, or its tab cannot be shown from this window (a chat). */
+  focus(session: string): boolean {
+    const t = this.open.get(session);
+    if (!t?.show) return false;
+    t.show();
+    return true;
+  }
 
   /** Whether this window has the session open in a tab now. */
   isOpen(session: string): boolean {

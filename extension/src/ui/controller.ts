@@ -2,6 +2,7 @@
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { OpenTabs } from "../sessions/open-tabs.js";
+import { SessionTerminals } from "../sessions/attach.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { EventsSource, KeptAnswer, Outcome, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
@@ -235,6 +236,8 @@ export class Workbench {
   /** sessions opened in a tab here (src/sessions/open-tabs.ts) */
   private tabs?: OpenTabs;
   private tabsAvailable = false;
+  /** sessions shown in a terminal here: a click on a session row (src/sessions/attach.ts) */
+  private terminals?: SessionTerminals;
   constructor(
     t0: Transport,
     private readonly host: UiHost,
@@ -340,9 +343,17 @@ export class Workbench {
         if (this.surfacesRead) void this.tabs?.releaseStale(this.held);
       }, () => undefined);
     }
+    // a session shown in a terminal here (16.12.): only with a host that opens one and a session module that has attach
+    if (host.sessionTerminal && this.t.sessionAttach) {
+      const open = host.sessionTerminal.bind(host);
+      this.terminals = new SessionTerminals(() => this.t, { openTerminal: (o) => open(o), status: (x) => host.statusMessage?.(x), log: (l) => host.log(l) }, () => this.sideBar?.rescope());
+      void this.terminals.init().then((ok) => (ok ? this.sideBar?.rescope() : undefined), () => undefined);
+    }
+    const terminals = this.terminals;
+    const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string) => terminals.attach(s, lane), detach: (s: string) => terminals.detach(s) } : undefined;
     const tabs = this.tabs;
-    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), open: (s: string, lane: string, dir?: string) => tabs.openTab(s, lane, dir), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
-    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
+    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string) => tabs.openTab(s, lane, dir), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
@@ -450,6 +461,14 @@ export class Workbench {
   }
   treeActions(slot: number, node: string): Promise<void> {
     return this.sideBar?.actions(slot, node) ?? Promise.resolve();
+  }
+  /** A click (or Enter) on a session row: its terminal, or its tab when open here. */
+  treeClick(slot: number, node: string): Promise<void> {
+    return this.sideBar?.click(slot, node) ?? Promise.resolve();
+  }
+  /** An inline button of a session row. */
+  treeButton(slot: number, node: string, token: import("../side-bar.js").ButtonToken): Promise<void> {
+    return this.sideBar?.button(slot, node, token) ?? Promise.resolve();
   }
 
   /**

@@ -110,6 +110,12 @@ export function cockpitHasSessionOpen(text: string): boolean {
   return f?.includes("session.open") ?? false;
 }
 
+/** The feature words that say the session module has `session attach`: session.attach, or session.open (attach is older than open). */
+export function cockpitHasSessionAttach(text: string): boolean {
+  const f = cockpitFeatures(text);
+  return (f?.includes("session.attach") || f?.includes("session.open")) ?? false;
+}
+
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
 export interface SessionOpened {
   readonly dir: string;
@@ -119,6 +125,15 @@ export interface SessionOpened {
   /** set over the window's own environment for the tab's process (the session home's, e.g. HOME and PATH; kton-cockpit #655); absent: nothing */
   readonly env?: Readonly<Record<string, string>>;
 }
+
+/** What a session's terminal runs (`session attach <name> --print`), with the cockpit's own environment and folder. */
+export interface SessionAttachLine {
+  readonly argv: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+  readonly cwd?: string;
+}
+/** The refusal code of `session attach` when this cockpit's session module has no attach. */
+export const SESSION_ATTACH_UNAVAILABLE = "session.attach.unavailable";
 
 /** The refusal code of the session-tab calls when this cockpit has no `session open` (the feature word session.open is not listed). */
 export const SESSION_OPEN_UNAVAILABLE = "session.open.unavailable";
@@ -588,6 +603,10 @@ export interface Transport {
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
   sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
+  /** Optional: whether the session module has `session attach` (asked once); none: false. */
+  sessionAttachAvailable?(): Promise<boolean>;
+  /** Optional: `session attach <name> --print`, the command line a terminal runs to show the session (read only). */
+  sessionAttach?(name: string): Promise<Outcome<SessionAttachLine>>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

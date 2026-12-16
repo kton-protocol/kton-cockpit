@@ -38,7 +38,8 @@ import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
 import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
@@ -728,7 +729,49 @@ class VsHost implements UiHost {
       const exit = { code: t.exitStatus?.code, by: t.exitStatus?.reason === vscode.TerminalExitReason.Process ? ("process" as const) : ("closed" as const) };
       for (const f of closed) f(exit);
     });
-    return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
+    return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f), show: () => term.show() };
+  }
+  /**
+   * A session shown in a terminal of this window (a click on its row): the module's attach line, its error output kept in a file so
+   * the status bar can say why when it ends with an error (the terminal keeps the screen; only stderr goes to the file).
+   */
+  sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
+    const errFile = join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`);
+    const term = vscode.window.createTerminal({
+      name: o.name,
+      shellPath: "/bin/sh",
+      // the wrapper ends with 0 and keeps the line's exit code in a file: a terminal whose process failed would stay open on VS Code's
+      // exit notice, and its close would come only when the person dismisses it
+      shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...o.argv],
+      env: { ...o.env, KTON_ATTACH_ERR: errFile },
+      ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
+      iconPath: new vscode.ThemeIcon("terminal"),
+      isTransient: true,
+    });
+    term.show();
+    const closed: Array<(exit: import("./sessions/attach.js").AttachExit) => void> = [];
+    const sub = vscode.window.onDidCloseTerminal((t) => {
+      if (t !== term) return;
+      sub.dispose();
+      let error = "";
+      try {
+        error = (readFileSync(errFile, "utf8").split(/\r?\n/).find((l) => l.trim() !== "") ?? "").trim().slice(0, 300);
+      } catch {
+        // nothing written: no error
+      }
+      let code = t.exitStatus?.code;
+      try {
+        const c = Number(readFileSync(`${errFile}.code`, "utf8").trim());
+        if (Number.isInteger(c)) code = c;
+      } catch {
+        // the terminal was closed before the line ended: no code of its own
+      }
+      rmSync(errFile, { force: true });
+      rmSync(`${errFile}.code`, { force: true });
+      const exit = { code, by: t.exitStatus?.reason === vscode.TerminalExitReason.Process ? ("process" as const) : ("closed" as const), ...(error ? { error } : {}) };
+      for (const f of closed) f(exit);
+    });
+    return { show: () => term.show(), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
   }
   /**
    * The agent extension's chat in a second window (a new browser tab) on the lane's folder: the hand-off file tells that window

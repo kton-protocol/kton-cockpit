@@ -2875,7 +2875,7 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
-  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, Actions… offers Open in a tab; a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited; the rows are read again after the hand back, every act and the tab's end are logged, and a reload with a tab open ends the tab's process, hands it back and releases the take (four faults from a real window)", async () => {
+  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, an inline button opens it in a tab; a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited; the rows are read again after the hand back, every act and the tab's end are logged, and a reload with a tab open ends the tab's process, hands it back and releases the take (four faults from a real window)", async () => {
     const pkg = await nbsListed();
     const tree = pkg?.compositions?.find((c) => c.name === "surface-tree");
     if (!pkg?.allowed || tree?.options?.tree?.bySurface !== "name") return void console.log("skipped W.25: this cockpit's ui list doesn't carry tree.bySurface");
@@ -2912,18 +2912,17 @@ if (seed.w?.proposal && selected("W")) {
     const rowCount = (t) => page.locator(".monaco-list-row", { hasText: t }).count();
     const row = () => page.locator(".monaco-list-row", { hasText: "core-1" }).first();
     const pickOpen = async () => {
-      // an inline action shows only while its row is hovered, and a re-read redraws the row: hover again until it shows
-      const actions = row().locator('.actions .action-label[aria-label="Actions…"], .actions a[aria-label="Actions…"]').first();
-      await waitFor("the row's Actions… button", async () => {
+      // a session row's acts are inline buttons (16.12.): Open in a tab is its own button, titled so (its aria-label); an inline action
+      // shows only while its row is hovered, and a re-read redraws the row: hover again until it shows
+      const button = row().locator('.actions .action-label[aria-label="Open in a tab"], .actions a[aria-label="Open in a tab"]').first();
+      await waitFor("the row's Open in a tab button", async () => {
         await row().hover();
-        return actions.isVisible();
+        return button.isVisible();
       }, PT(60000));
-      await actions.click();
-      const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "Open in a tab" }).first();
-      await item.waitFor({ timeout: PT(30000) });
-      const text = ((await item.textContent()) ?? "").replace(/\s+/g, " ");
-      await item.click();
-      return text;
+      // no Actions… on a session row: its acts are the buttons
+      const menus = await row().locator('.actions a[aria-label="Actions…"]').count();
+      await button.click();
+      return menus;
     };
     try {
       writeFileSync(wsFile, JSON.stringify({ ...(wsBefore ? JSON.parse(wsBefore) : {}), "kton.cockpit.timeoutSeconds": 47 }, null, 2));
@@ -2940,7 +2939,7 @@ if (seed.w?.proposal && selected("W")) {
       const offered = await pickOpen();
       // the feature word decides: a cockpit that lists session.open is never asked session help (the fallback for builds without the word)
       check(!askedHelp(), "the window found session.open among the feature words and did not ask session help", "no session help", existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter(Boolean) : []);
-      check(/Open in a tab/.test(offered) && /CLI: cockpit session take core-1 --as /.test(offered), "Actions… offers 'Open in a tab' with its CLI line (take, then open)", "Open in a tab … CLI: cockpit session take core-1 --as …", offered);
+      check(offered === 0, "the session row offers Open in a tab as its own inline button, with no Actions… (the CLI lines are in the row's tooltip: unit tests)", 0, offered);
       await toast(/Can't open core-1 now: it is working, try again when it's idle/).waitFor({ timeout: PT(30000) });
       check(true, "a refused open says why in the refusal words: Can't open core-1 now: it is working, try again when it's idle");
       await waitFor("the take ended after the refusal", async () => logLines().some((l) => l === "session release core-1"), PT(15000));
