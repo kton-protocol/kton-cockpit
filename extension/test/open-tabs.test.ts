@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { chatWindow, handoffName, releasedSince, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
+import type { ActivitySample } from "../src/sessions/activity.js";
 import { endIfMarked, processState, startOf, startOfStat, type ProcAccess } from "../src/sessions/end-process.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[] }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined> }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -64,7 +65,8 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
       } : {}),
     },
     ...(over.busy ? { busy: (session: string) => (calls.push(`busy? ${session}`), (over.busy as string[]).includes(session)) } : {}),
-    wait: async () => undefined,
+    wait: async (ms: number) => void calls.push(`wait ${ms}`),
+    ...(over.samples ? { sampleActivity: (pid: number) => (calls.push(`sample ${pid}`), (over.samples as Array<ActivitySample | undefined>).shift()) } : {}),
     ...(over.window !== undefined ? { window: over.window } : {}),
     processState: (pid, mark, start) => (checked.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.states?.[pid] ?? "gone"),
     reconnected: async (pid) => {
@@ -823,7 +825,7 @@ test("closed window's conversation: never ended while busy: it waits, and the ne
   const f = fake({ window: "now", files, states: { 9640: "runs" }, alive: { gone: OLD }, busy });
   await f.ct.releaseStale(new Map([["s-turn", { by: "window-a", state: "held" }]]));
   assert.deepEqual(f.ended, [], "busy: not ended");
-  assert.ok(f.logs.includes("session s-turn: waiting: busy (process 9640), left by a closed window; looked at again later"));
+  assert.ok(f.logs.includes("session s-turn: waiting: busy (process 9640; its row says busy), left by a closed window; looked at again later"));
   assert.ok(f.calls.every((c) => !c.startsWith("handover") && !c.startsWith("release")), "its take stays");
   await f.ct.sweepClosed(new Map());
   assert.deepEqual(f.ended, [], "within the minute: not looked at again");
@@ -833,4 +835,26 @@ test("closed window's conversation: never ended while busy: it waits, and the ne
   assert.deepEqual(f.ended, ["9640 c0ffee"]);
   assert.deepEqual(f.calls.filter((c) => !c.startsWith("busy?")), ["handover s-turn --wait-pid 9640", "release s-turn"]);
   assert.ok(f.logs.includes("session s-turn: ended a conversation left by a closed window (process 9640), handed back"));
+});
+
+test("closed window's conversation: busy by what its process tree does (two samples 5 s apart): rising wchar or a new child waits; an idle tree is ended and handed back", async () => {
+  const sample = (o: { wchar?: number; ticks?: number; pids?: number[] } = {}): ActivitySample => ({ pids: new Set(o.pids ?? [9640, 9700]), ticks: o.ticks ?? 100, ...(o.wchar !== undefined ? { wchar: o.wchar, rchar: 10 } : {}) });
+  const files: Record<string, TabRecords> = { gone: { "s-x": { pid: 9640, mark: "c0ffee" } } };
+  const samples: Array<ActivitySample | undefined> = [sample({ wchar: 100 }), sample({ wchar: 900 })];
+  const f = fake({ window: "now", files, states: { 9640: "runs" }, alive: { gone: OLD }, samples });
+  await f.ct.releaseStale(new Map([["s-x", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.calls.filter((c) => /^(sample|wait)/.test(c)), ["sample 9640", "wait 5000", "sample 9640"], "two samples 5 s apart");
+  assert.deepEqual(f.ended, []);
+  assert.ok(f.logs.includes("session s-x: waiting: busy (process 9640; wchar +800, rchar +0, cpu +0 ticks, new children 0), left by a closed window; looked at again later"));
+  samples.push(sample({ wchar: 900 }), sample({ wchar: 900, pids: [9640, 9700, 9900] }));
+  f.tick(60);
+  await f.ct.sweepClosed(new Map());
+  assert.deepEqual(f.ended, [], "a new child (a tool run): waits");
+  assert.ok(f.logs.some((l) => l.includes("new children 1), left by a closed window; looked at again later")));
+  samples.push(sample(), sample({ ticks: 105 }));
+  f.tick(60);
+  await f.ct.sweepClosed(new Map([["s-x", { by: "window-a", state: "held" }]]));
+  assert.ok(f.logs.includes("session s-x: idle (process 9640; io not readable, cpu +5 ticks, new children 0), left by a closed window"), "unreadable io: the CPU decides");
+  assert.deepEqual(f.ended, ["9640 c0ffee"]);
+  assert.ok(f.calls.includes("handover s-x --wait-pid 9640") && f.calls.includes("release s-x"));
 });

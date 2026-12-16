@@ -179,8 +179,8 @@ export interface UiHost {
   tabProcessState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
   /** This window's terminal whose process is `pid` (a reload reconnected it), as a session tab; undefined when there is none. */
   reconnectedTab?(pid: number, mark: string): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
-  /** When a folder was last written: the newest modification time of the folder and its entries (ms); undefined when it cannot be read. */
-  writtenAt?(dir: string): number | undefined;
+  /** A sample of a process and its descendants, to tell a turn by what they do (src/sessions/activity.ts). */
+  sampleActivity?(pid: number): import("../sessions/activity.js").ActivitySample | undefined;
   /** A diagnostic line appended at once to the session records' events log (src/sessions/events-log.ts). */
   trace?(line: string): void;
   /** This activation of the window: a recorded terminal of another one is an earlier window's. */

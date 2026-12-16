@@ -10,6 +10,7 @@ import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
 import type { ChatWindow } from "./chat-handoff.js";
 import { windowGone } from "./record-file.js";
+import { activityBetween, SAMPLE_GAP_MS, type ActivitySample } from "./activity.js";
 
 /** The session module calls this needs (a Transport's optional session-tab calls). */
 export interface SessionTabCalls {
@@ -62,8 +63,10 @@ export interface TabHost {
     /** delete the closed windows' files that hold no records */
     pruneClosed?(): void;
   };
-  /** Whether a session's conversation is in a turn now (the module's rows say busy, or its folder was written in the last minute). */
+  /** Whether the module's rows say the session is busy (the first sign of a turn). */
   busy?(session: string): boolean;
+  /** A sample of a process and its descendants (src/sessions/activity.ts); undefined when it is gone or cannot be read. */
+  sampleActivity?(pid: number): ActivitySample | undefined;
   /** wait (ms); default a timer */
   wait?(ms: number): Promise<void>;
   /** this window's activation: a record of another one is an earlier window's */
@@ -454,8 +457,22 @@ export class OpenTabs {
         const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
         if (state === "runs") {
           if (this.host.busy?.(session)) {
-            this.host.log(`session ${session}: waiting: busy (process ${r.pid}), left by a closed window; looked at again later`);
+            this.host.log(`session ${session}: waiting: busy (process ${r.pid}; its row says busy), left by a closed window; looked at again later`);
             continue;
+          }
+          // what the process tree does over SAMPLE_GAP_MS: a turn reads, writes, computes or runs a tool
+          const first = this.host.sampleActivity?.(r.pid);
+          if (first) {
+            await (this.host.wait ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(SAMPLE_GAP_MS);
+            const second = this.host.sampleActivity?.(r.pid);
+            if (second) {
+              const act = activityBetween(first, second);
+              if (act.busy) {
+                this.host.log(`session ${session}: waiting: busy (process ${r.pid}; ${act.text}), left by a closed window; looked at again later`);
+                continue;
+              }
+              this.host.log(`session ${session}: idle (process ${r.pid}; ${act.text}), left by a closed window`);
+            }
           }
           const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
           if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);

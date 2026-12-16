@@ -45,8 +45,6 @@ import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
 import { SideBar, isYes, stateOf } from "../side-bar.js";
-/** A conversation whose folder was written this recently counts as in a turn: a closed window's is not ended then. */
-const BUSY_WRITTEN_MS = 60_000;
 
 export interface WorkbenchConfig {
   /**
@@ -369,6 +367,7 @@ export class Workbench {
           folder: () => this.cfg.cockpit?.cwd,
           ...(host.sessionChatHere ? { chatHere: host.sessionChatHere.bind(host) } : {}),
           busy: (session: string) => this.sessionBusy(session),
+          ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),
         },
         () => this.identity.hintName,
         () => this.sessionsMoved(),
@@ -1416,23 +1415,10 @@ export class Workbench {
     return this.surfaceChoices().find((c) => c.surface.name === this.surface)?.shown ?? this.surface;
   }
 
-  /**
-   * Whether a session's conversation is in a turn now: its row in a session tree says busy (the busy column, or the state busy),
-   * or else its folder (the session tree's, else the one its last open answered) has an entry written in the last minute.
-   */
+  /** Whether a session's row in a session tree says it is busy (the busy column, or the state busy): the first sign of a turn. */
   private sessionBusy(session: string): boolean {
     const row = this.sideBar?.sessionRow(session);
-    if (row && (isYes(row["busy"]) || stateOf(row) === "busy")) {
-      this.host.log(`session ${session}: busy: its row says ${row["busy"] ? `busy ${row["busy"]}` : "state busy"}`);
-      return true;
-    }
-    const dir = this.cfg.surfaceSource?.dirs?.().get(session) ?? this.host.sessionDirs?.get(session);
-    const at = dir ? this.host.writtenAt?.(dir) : undefined;
-    if (at !== undefined && Date.now() - at < BUSY_WRITTEN_MS) {
-      this.host.log(`session ${session}: busy: ${dir} was written ${Math.round((Date.now() - at) / 1000)} s ago`);
-      return true;
-    }
-    return false;
+    return !!row && (isYes(row["busy"]) || stateOf(row) === "busy");
   }
 
   /** The chosen surface's sessions and what holds each session, for the side-bar trees that name a session column. */

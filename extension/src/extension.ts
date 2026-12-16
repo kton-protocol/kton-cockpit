@@ -39,10 +39,11 @@ import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
 import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { activationRecords, HEARTBEAT_MS } from "./sessions/record-file.js";
 import { eventsLog } from "./sessions/events-log.js";
+import { linuxProc, sampleTree } from "./sessions/activity.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
@@ -971,21 +972,9 @@ class VsHost implements UiHost {
   private recordsDir = (): string => join(this.ctx.globalStorageUri.fsPath, "session-records");
   private recordsFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   /** The attach terminals' processes: this activation's own file, the folder's other files read at a start (src/sessions/record-file.ts). */
-  /** When a folder was last written: the newest modification time of the folder and its direct entries. */
-  writtenAt(dir: string): number | undefined {
-    try {
-      let newest = statSync(dir).mtimeMs;
-      for (const n of readdirSync(dir)) {
-        try {
-          newest = Math.max(newest, statSync(join(dir, n)).mtimeMs);
-        } catch {
-          // gone in between
-        }
-      }
-      return newest;
-    } catch {
-      return undefined;
-    }
+  /** A sample of a process and its descendants from /proc (src/sessions/activity.ts). */
+  sampleActivity(pid: number): import("./sessions/activity.js").ActivitySample | undefined {
+    return sampleTree(pid, linuxProc);
   }
   /** The records files' heartbeat (every HEARTBEAT_MS, also with no records): other windows tell a live window from a closed one by it. */
   private heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -1030,7 +1019,7 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "writtenAt"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;
