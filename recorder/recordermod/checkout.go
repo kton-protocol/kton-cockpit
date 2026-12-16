@@ -56,8 +56,10 @@ func cmdCheckout(ctx context.Context, args []string) error {
 		return list(ctx, c, o.json)
 	case len(o.remove) > 0:
 		return remove(ctx, c, append(o.remove, pos...))
-	case len(pos) != 1:
+	case len(pos) == 0:
 		return usage("checkout")
+	case len(pos) > 1 || o.dryRun || o.asVersionOf != "":
+		return checkoutMany(ctx, c, pos, o) // several steps in one act, a dry run, a version of mine (checkoutmany.go)
 	}
 	return checkout(ctx, c, pos[0], o)
 }
@@ -220,6 +222,12 @@ func users(ctx context.Context, c *cockpit.Cockpit, hash string, ownOnly bool) [
 }
 
 func makePlan(ctx context.Context, c *cockpit.Cockpit, id string, inputsOnly bool) (*plan, error) {
+	return makePlanOf(ctx, c, id, inputsOnly, true)
+}
+
+// makePlanOf is makePlan; withStory false plans the step's own files only, not the steps it rests on (a
+// working set's item added without --with-story).
+func makePlanOf(ctx context.Context, c *cockpit.Cockpit, id string, inputsOnly, withStory bool) (*plan, error) {
 	root, err := resolveFoton(ctx, c, id)
 	if err != nil {
 		return nil, err
@@ -233,6 +241,9 @@ func makePlan(ctx context.Context, c *cockpit.Cockpit, id string, inputsOnly boo
 	}
 	// Up the inputs: the step that produced each, breadth first, each foton once.
 	queue := []*cockpit.Foton{root}
+	if !withStory {
+		queue = nil
+	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -389,28 +400,8 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 	// (kton-review F1 on #564): a step signed by no key trusted here, and a file that must be fetched but
 	// has no locator. FetchFoton itself refuses an untrusted signer with the trust command; asking it per
 	// step before writing gives that refusal first.
-	for _, fid := range p.order {
-		if keep[fid] {
-			continue
-		}
-		f := p.fotons[fid]
-		if f.SignerKeyID == "" {
-			_, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: fid, Paths: []string{"\x00none"}})
-			if err == nil {
-				err = fmt.Errorf("recorder "+verb+": %s (%s) is signed by no key trusted here; nothing was written", short(fid), f.Cmd)
-			}
-			return err
-		}
-		for path, pl := range p.files {
-			if pl.group.ID != fid || len(pl.file.Locators) > 0 {
-				continue
-			}
-			if h, err := fileHash(filepath.Join(root, path)); err == nil && sameHash(h, pl.file.Hash) {
-				continue // here already with the recorded bytes: nothing to fetch
-			}
-			return fmt.Errorf("recorder "+verb+": %s of %s (%s) has no place it can be fetched from (no locator), and is not here; nothing was written",
-				path, short(fid), f.Cmd)
-		}
+	if err := refuseFirst(ctx, c, p, keep, verb, diskHash(root)); err != nil {
+		return err
 	}
 	// Fetch per foton: its files the plan keeps, replacing the taken clashes. A step that fails after an
 	// earlier one wrote its files undoes this call: what it wrote is removed, what it replaced comes back
@@ -857,6 +848,12 @@ func findVersions(ctx context.Context, c *cockpit.Cockpit, known *fotonsHere, ro
 }
 
 func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
+	return putBack(ctx, c, ids, false)
+}
+
+// putBack is remove; with leaveChanged, a file changed here since the check-out is not a refusal: it stays
+// where it is, as somebody's work, and so does its manifest line (switching working sets, sets.go).
+func putBack(ctx context.Context, c *cockpit.Cockpit, ids []string, leaveChanged bool) error {
 	root, err := repoRoot(ctx, c)
 	if err != nil {
 		return err
@@ -898,10 +895,20 @@ func remove(ctx context.Context, c *cockpit.Cockpit, ids []string) error {
 	}
 	// A file changed here since the check-out is somebody's work: it is not removed.
 	var changed []string
+	var unchanged []entry
 	for _, e := range drop {
 		if h, err := fileHash(filepath.Join(root, e.Path)); err == nil && !sameHash(h, e.Hash) {
 			changed = append(changed, e.Path)
+			if leaveChanged {
+				fmt.Printf("stays     %s  (%s): changed here since the check-out\n", e.Path, short(e.Version))
+				stay = append(stay, e)
+				continue
+			}
 		}
+		unchanged = append(unchanged, e)
+	}
+	if leaveChanged {
+		drop, changed = unchanged, nil
 	}
 	if len(changed) > 0 {
 		sort.Strings(changed)
@@ -1050,4 +1057,42 @@ func withUndo(cause error, said string) error {
 		return &c
 	}
 	return fmt.Errorf("%w\n%s", cause, said)
+}
+
+// diskHash is the file at a repo-relative path here, by its hash; false when nothing is there.
+func diskHash(root string) func(string) (string, bool) {
+	return func(path string) (string, bool) {
+		h, err := fileHash(filepath.Join(root, path))
+		return h, err == nil
+	}
+}
+
+// refuseFirst refuses what needs no bytes, for every step of p not kept, before anything is written: a step
+// signed by no key trusted here, and a file that must be fetched but has no locator and is not here (here:
+// the hash at a path, as it will be when the step's files are written).
+func refuseFirst(ctx context.Context, c *cockpit.Cockpit, p *plan, keep map[string]bool, verb string, here func(string) (string, bool)) error {
+	for _, fid := range p.order {
+		if keep[fid] {
+			continue
+		}
+		f := p.fotons[fid]
+		if f.SignerKeyID == "" {
+			_, err := fetch(ctx, c, cockpit.FetchFotonRequest{ID: fid, Paths: []string{"\x00none"}})
+			if err == nil {
+				err = fmt.Errorf("recorder "+verb+": %s (%s) is signed by no key trusted here; nothing was written", short(fid), f.Cmd)
+			}
+			return err
+		}
+		for path, pl := range p.files {
+			if pl.group.ID != fid || len(pl.file.Locators) > 0 {
+				continue
+			}
+			if h, ok := here(path); ok && sameHash(h, pl.file.Hash) {
+				continue // here already with the recorded bytes: nothing to fetch
+			}
+			return fmt.Errorf("recorder "+verb+": %s of %s (%s) has no place it can be fetched from (no locator), and is not here; nothing was written",
+				path, short(fid), f.Cmd)
+		}
+	}
+	return nil
 }
