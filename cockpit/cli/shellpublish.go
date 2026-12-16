@@ -42,7 +42,12 @@ func shellPublish(ctx context.Context, args []string) error {
 		i++
 		switch a {
 		case "--in":
-			in.Inputs = append(in.Inputs, v)
+			in.Inputs = addOnce(in.Inputs, v)
+		case "--hash-only":
+			// An input, recorded by hash and neither committed nor located (SPEC §7.1).
+			// --in FILE --hash-only FILE names the input once: the kernel refuses a path listed twice.
+			in.Inputs = addOnce(in.Inputs, v)
+			in.HashOnly = append(in.HashOnly, v)
 		case "--out":
 			in.Outputs = append(in.Outputs, v)
 		case "--outputs-in":
@@ -141,8 +146,10 @@ func shellPublish(ctx context.Context, args []string) error {
 	return nil
 }
 
-const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--corpus REF]... [--no-module-corpus] [--claim TEMPLATE [--set FIELD=VALUE]...]... [--heading TEXT] [--json] -- COMMAND...
+const publishUsage = `usage: cockpit publish [--base DIR] [--in FILE]... [--hash-only FILE]... [--out FILE]... [--outputs-in DIR | --output-dir DIR] [--env-ref REF] [--environment SPECTRUM] [--declared hand|heuristic:NAME] [--condition KIND[=REF]]... [--corpus REF]... [--no-module-corpus] [--claim TEMPLATE [--set FIELD=VALUE]...]... [--heading TEXT] [--json] -- COMMAND...
   with an image pinned the cockpit runs COMMAND; without, it records the command you ran
+  --hash-only FILE: an input the record names by hash only: not committed, no locator (a git-ignored file, data
+    not to be shared); whoever checks the record gets its bytes some other way; repeatable
   --condition KIND[=REF]: the result depended on state the record cannot pin (e.g. host=vm-1); the foton is
     conditional (kton SPEC §6.2) and never counts as a reproduction; repeatable
   --base DIR: the files and COMMAND are relative to DIR, and so is the record (same call elsewhere, same action key)
@@ -181,4 +188,14 @@ func firstLine(s string) string {
 		return "the store gave no reason"
 	}
 	return line
+}
+
+// addOnce appends v unless list already holds it.
+func addOnce(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
 }
