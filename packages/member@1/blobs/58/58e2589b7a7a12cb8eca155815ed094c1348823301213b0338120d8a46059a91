@@ -1,0 +1,12 @@
+{
+  "name": "key",
+  "target": "either",
+  "predicate": "https://kton.dev/v/member/key",
+  "replace": "previous",
+  "note": "One of a person's keys: the subject is that key's agent IRI (https://kton.dev/agent/<keyid>), person is the key id (16 hex) of the key that names the person. Both keys sign the same statement: the person's key says the subject is one of its keys, the subject's key says it is a key of that person; the link counts only when both said it. state withdrawn ends it, absent means active. A changed link is a new claim that replaces the signer's previous one about the same key.",
+  "fields": {
+    "person": {"type": "string", "required": true},
+    "state": {"type": "enum", "required": false, "values": ["active", "withdrawn"]},
+    "note": {"type": "string", "required": false}
+  }
+}

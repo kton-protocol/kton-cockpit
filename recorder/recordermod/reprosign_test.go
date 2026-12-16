@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/executor/host" // as the cockpit binary links it (cockpit/defaults)
 )
 
@@ -28,7 +30,7 @@ func TestMain(m *testing.M) {
 	}
 	traceCache = func() (string, error) { return cache, nil }
 	os.Unsetenv("KTON_TRACE_LOG")
-	// record on puts the folder among the recorded folders: in this cache, never through the machine's ktonwatch
+	// no test asks the machine's ktonwatch or reads the shim's folder list of the shell it runs in
 	os.Unsetenv("KTON_TRACE_HASH")
 	os.Setenv("KTON_WATCH", "http://127.0.0.1:1")
 	code := m.Run()
@@ -161,9 +163,64 @@ func TestReview641AClaimNotSaidIsNotSigned(t *testing.T) {
 	}
 }
 
-// kton-review #641: --sign tries only the steps that gave the same bytes here; a step that differs here is not
-// rerun as a run folder.
-func TestReview641AStepThatDiffersHereIsNotTried(t *testing.T) {
+// kton-review #641 asserted that --sign tries only the steps that gave the same bytes here, and left a step that
+// differs here untried. MH 15.12. (T37, ADR-037 section 4) turns that round, deliberately: a reproduction that
+// differs is signed too. The step that differs here is rerun as a run folder; in a project that does not admit
+// steps@1's differs it is not signed and says that it differs there, and nothing is committed for it.
+func TestReview641AStepThatDiffersHereIsTriedNow(t *testing.T) {
+	r, s, _ := differingMark(t, false)
+	if s.Result != "differs" || s.Sign == nil || s.Sign.Signed || s.Sign.Why != "differs in the host executor: out/mark.txt" {
+		t.Errorf("the mark step: %s %+v, want differs here, tried, not signed: differs in the host executor: out/mark.txt", s.Result, s.Sign)
+	}
+	if log := r.Git(t, "log", "-1", "--format=%s"); strings.Contains(log, "claim:") {
+		t.Errorf("a claim was committed without the differs template: %s", log)
+	}
+}
+
+// T37: with steps@1's differs admitted (record on adds it), a step whose rerun gives other bytes is signed as
+// differs: the claim names the reproducing run folder's record and the differing output, the commit names the
+// reproduction, the answer line counts it; the story shows it in its JSON and its text, by the signer.
+func TestReproduceSignSignsADifferingStepAsDiffers(t *testing.T) {
+	r, s, a := differingMark(t, true)
+	if s.Result != "differs" || s.Sign == nil || !s.Sign.Signed || s.Sign.Claim == "" || strings.Join(s.Sign.Differs, ",") != "out/mark.txt" {
+		t.Fatalf("the mark step: %s %+v, want signed as differs naming out/mark.txt", s.Result, s.Sign)
+	}
+	if !strings.Contains(a.Answer, "signed, 1 of them as differs") {
+		t.Errorf("answer %q", a.Answer)
+	}
+	if log := r.Git(t, "log", "-1", "--format=%s"); !strings.HasPrefix(log, "claim: differs on "+s.ID) || !strings.Contains(log, "out/mark.txt") {
+		t.Errorf("the last commit: %s", log)
+	}
+	var st story
+	out := capture(t, func() error { return cmdStory(context.Background(), []string{"--json", "out/mark.txt"}) })
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var rep *Reproduction
+	for i := range st.Steps {
+		if st.Steps[i].ID == s.ID {
+			for j := range st.Steps[i].Reproductions {
+				if st.Steps[i].Reproductions[j].Claim == s.Sign.Claim {
+					rep = &st.Steps[i].Reproductions[j]
+				}
+			}
+		}
+	}
+	if rep == nil || rep.Result != "differs" || strings.Join(rep.Differs, ",") != "out/mark.txt" || !strings.HasPrefix(rep.Record, "sha256:") ||
+		rep.Record == s.ID || rep.When.IsZero() {
+		t.Fatalf("the story's reproduction of the mark step: %+v in %s", rep, out)
+	}
+	text := capture(t, func() error { return cmdStory(context.Background(), []string{"out/mark.txt"}) })
+	if !strings.Contains(text, " · differs (out/mark.txt)  (signed)") || !strings.Contains(text, "reproduced "+rep.When.Local().Format("02.01.")) {
+		t.Errorf("story text:\n%s", text)
+	}
+}
+
+// differingMark publishes a step that writes a variable of this process, reruns it here with another value (it
+// differs here) and reproduces it with --sign on the host executor, which does not pass the variable (it differs
+// there too); withDiffers runs record on first, which admits steps@1's differs. The mark step's outcome.
+func differingMark(t *testing.T, withDiffers bool) (*testrepo.Repo, reproStep, reproAnswer) {
+	t.Helper()
 	bin := theCockpit(t)
 	t.Setenv("KTON_REPRO_MARK", "then")
 	r, _, _, step := reproRepo(t)
@@ -172,17 +229,19 @@ func TestReview641AStepThatDiffersHereIsNotTried(t *testing.T) {
 	raw.Execution.Options = json.RawMessage(`{"name":"test-host"}`)
 	raw.Execution.Network = true
 	r.WriteConfig(t, raw)
-	r.Write(t, "R/mark.sh", "mkdir -p out && echo ${KTON_REPRO_MARK:-none} > out/mark.txt\n")
-	mark := step("sh R/mark.sh", []string{"R/mark.sh"}, []string{"out/mark.txt"})
-	t.Setenv("KTON_REPRO_MARK", "now")
 	was := cockpitBinary
 	cockpitBinary = func() (string, error) { return bin, nil }
 	t.Cleanup(func() { cockpitBinary = was })
-	a := reproJSON(t, mark, "--sign")
-	s := a.Steps[len(a.Steps)-1]
-	if s.Result != "differs" || s.Sign != nil {
-		t.Errorf("the mark step: %s %+v, want differs here and not tried", s.Result, s.Sign)
+	if withDiffers {
+		capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
+		r.Git(t, "add", ".kton")
+		r.Git(t, "-c", "user.name=user-a", "-c", "user.email=user-a@example.invalid", "commit", "-q", "-m", "record on")
 	}
+	r.Write(t, "R/mark.sh", "mkdir -p out && echo ${KTON_REPRO_MARK:-none} > out/mark.txt\n")
+	mark := step("sh R/mark.sh", []string{"R/mark.sh"}, []string{"out/mark.txt"})
+	t.Setenv("KTON_REPRO_MARK", "now")
+	a := reproJSON(t, mark, "--sign")
+	return r, a.Steps[len(a.Steps)-1], a
 }
 
 // A second reproduction of the same step takes the next run folder name; runs.dir names where they go.

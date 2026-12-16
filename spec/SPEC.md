@@ -729,6 +729,20 @@ caller of publish (a workflow step, `run`, serve) follows the same rule.
 > `TestPublish_NoModuleCorpusSignsNoCorpus`, `TestPublish_AModulesRefusalOrErrorStopsThePublish`,
 > `TestShellPublish_SignsAndPrintsWhatAModuleProposes`, `TestShellPublish_AModulesRefusalStopsIt`.
 
+An input MAY be known by hash only: `hashOnly` (Go `PublishRequest.HashOnly`, MCP `cockpit_publish`'s `hashOnly`,
+serve's `publish`, `publish --hash-only FILE`, repeatable, which also makes FILE an input) names inputs the record
+names by hash that MUST NOT be committed and MUST get no locator, such as a file git ignores or data its owner does
+not share. Each MUST be one of the inputs, else `argument`; a ray takes none (`argument`). Nothing about it is written
+into the record: its entry is a path and a hash as a committed input's, and the record differs from the one the same
+call with the file committed gives only by that file's locator. Unlike `Regenerable` (§7.5, Go only), whose files
+anyone holding the repository writes again byte for byte, a hash-only input carries no such claim: whoever checks
+the record has to get its bytes some other way, and the store holds nothing of it (`status`: `untracked`, unless it
+was committed before). It is on every surface because a person keeping a file out of the repository is as likely
+as a module.
+
+> **Checked by:** `TestPublish_AHashOnlyInputIsNamedByHashNeverCommitted`, `TestPublish_ARayWithHashOnlyIsRefused`,
+> `TestMCPWire_PublishTakesHashOnly`, `TestShellPublish_HashOnlyIsAnInputNeverCommitted`.
+
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
@@ -1698,13 +1712,16 @@ kton-cockpit ships four neutral packages as files in `packages/`, as it ships li
 `thread`, `addressed`; controls `reply` and `end`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
 proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`, `withdrawals`), `lane@1` (template
 `lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
-(template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
+(template `member`: a member's branch, the read list for recorder users, and from revision 2 `key`, which links one
+person's keys; queries `members`, `member` and, from revision 2, `keys`). Each
 package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
 not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 is at revision 3, decisions@1 at 2, lane@1 and member@1 at 1). Each sealed build's latest
+allowed stays (threads@1 and decisions@1 are at revision 3, member@1 at 2, lane@1 at 1; decisions@1's revision 3 is
+`sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d`; member@1's revision 2 is
+`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
@@ -1717,10 +1734,20 @@ answers and whether the proposal's own signer signed it (`byProposer`). `proposa
 only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
 or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
 signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
+From revision 3 a `decides` signed by a key linked to the decider counts as the decider's in `open` and `byDecider`:
+linked as member@1's `keys` reads it (the decider's key and the key both signed a current `key` claim about the key
+naming the decider's key, neither `withdrawn`, the key not the decider's own). A one-sided, withdrawn or reversed
+link MUST NOT count, and without member@1 installed both queries MUST answer as if no key were linked. The link is
+read as it stands when the query runs.
 
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
 `members` and `member` MUST count a member claim only when its subject is its signer.
+member@1's `key` (revision 2) says its subject, a key's agent IRI, is a key of the person its `person` names (a key
+id); a `key` claim MUST replace its signer's previous one about the same key. `keys`, bound to a person's key id
+(`PERSON`, case-insensitive), MUST return that key first and then each key for which both the person's key and the
+key itself signed a current `key` claim about the key naming that person, neither `withdrawn`; a link only one side
+signed, or one either side withdrew, MUST NOT be returned. That both keys sign is traceability by keys, nothing more.
 threads@1's `reply` signs `posts` with `kind` fixed to `answer` (its input a `const`) and `text` required, and `end`
 signs `closes` with `outcome` required, both about the claim in view and, from revision 3, of kind `decision`: a
 window signs a `record` with its agent key and a `decision` with the person's key through the sign dialog, and a
@@ -1742,7 +1769,8 @@ whose `to` names its key, each until the lane's key says something later on that
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
-> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
+> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
+> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
@@ -4044,7 +4072,15 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_WithoutRulesAfterPassWorkStillRuns`, `TestListen_OffUntilConfigured`,
   `TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn`,
   `TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce`, `TestListen_AfterPassStopsWithTheListenersContext`,
-  `TestAfterPass_RefusesWhatIsAProgrammingError`.
+  `TestAfterPass_RefusesWhatIsAProgrammingError`, `TestListen_AfterPassRunsAfterAFailedPassToo`.
+- A module MAY instead register work that says what it did, with `listenmod.AfterPassResult(name, every,
+  f func(ctx) (string, error))`; `AfterPass` is this form with no result, and everything above holds for both.
+  The result MUST show in the pass's line as `afterPass`'s `result`, trimmed and cut at `AfterPassResultRunes`
+  (200) characters, the last of them `…`, so a module cannot flood the line; an empty result MUST be left out. A
+  result `f` returns with an error MUST be kept beside the error; a panic or a call that did not return has none.
+  On stderr a call that succeeded with a result writes `listen: after the pass, NAME: RESULT`, and one that failed
+  with a result `listen: after the pass, NAME failed: ERROR (result: RESULT)`, the values terminal-safe (every
+  control, format and bidi character escaped). Checked by `TestListen_AfterPassResultShowsInThePassLine`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

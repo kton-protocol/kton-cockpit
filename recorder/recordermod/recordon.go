@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // basedOnTemplate is the template the story editor signs a new version's link with (MH 15.12.: record on adds
@@ -38,12 +40,19 @@ var describesTemplate []byte
 //go:embed templates/rationale.json
 var rationaleTemplate []byte
 
+// differsTemplate is steps@1's differs (packages/steps, ADR-037 section 4), byte for byte (kept the same by
+// TestTheRecordersDiffersIsTheStepsPackages): admitted, `reproduce --sign` signs a reproduction whose outputs
+// differ as differs instead of leaving it unsigned (T37, MH 15.12.). The core signs it from its own comparison.
+//
+//go:embed templates/differs.json
+var differsTemplate []byte
+
 // recorderTemplates are the templates record on writes when missing and allows.
 var recorderTemplates = []struct {
 	name string
 	body []byte
 }{{"based-on", basedOnTemplate}, {"note", noteTemplate}, {"reviews", reviewsTemplate},
-	{"describes", describesTemplate}, {"rationale", rationaleTemplate}}
+	{"describes", describesTemplate}, {"rationale", rationaleTemplate}, {"differs", differsTemplate}}
 
 // andList is "a", "a and b", "a, b and c".
 func andList(s []string) string {
@@ -81,15 +90,50 @@ type recordOnAnswer struct {
 	// Template is the based-on template's file when this call wrote it; BasedOn says this call allowed it.
 	Template string `json:"template,omitempty"`
 	BasedOn  bool   `json:"basedOn,omitempty"`
-	// Templates are the recorder's template files this call wrote (based-on, note, reviews, describes, rationale); Allowed are the
+	// Templates are the recorder's template files this call wrote (based-on, note, reviews, describes, rationale, differs); Allowed are the
 	// template names it added to claims.allowedTemplates.
 	Templates []string `json:"templates,omitempty"`
 	Allowed   []string `json:"allowed,omitempty"`
 	Resumed   bool     `json:"resumed,omitempty"` // the folder's recording was off and is on again
-	// Watched says how the folder came among the recorded folders the shim hashes under (recordwatch.go); empty
-	// when it was there already.
-	Watched string `json:"watched,omitempty"`
+	// Watched is "added" when this call put the project into the recorder's watched folders, "already" when it was
+	// there: the shim hashes file accesses only under those folders (KTON_TRACE_HASH=@<cache>/kton-cockpit/watched)
+	Watched string `json:"watched"`
 	Says    string `json:"says"`
+}
+
+// watchedRecorded is what record on says once the project is in the watched folders.
+const watchedRecorded = "this folder is recorded from now on in shells and editors started with the recorder"
+
+// watchedRoots are the forms of the project root the watched list holds: the root, and its real path when a
+// link leads to it (the shim sees the working directory as the kernel resolves it).
+func watchedRoots(root string) []string {
+	root = filepath.Clean(root)
+	out := []string{root}
+	if r, err := filepath.EvalSymlinks(root); err == nil && r != root {
+		out = append(out, r)
+	}
+	return out
+}
+
+// watchFolder puts the project root into the recorder's watched folders (on) or takes it out, in the same list
+// and through the same code as ktonwatch's /api/watched and the editor's "kton: Record this folder", so it works
+// whether ktonwatch runs or not (a running one reads the changed file again). It says whether it changed it.
+func watchFolder(root string, on bool) (changed bool, err error) {
+	cache, err := traceCache()
+	if err != nil {
+		return false, fmt.Errorf("the user's cache folder: %w", err)
+	}
+	w := watch.WatchedIn(cache)
+	for _, r := range watchedRoots(root) {
+		if w.Has(r) == on {
+			continue
+		}
+		if err := w.SetFolder(r, on); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	return changed, nil
 }
 
 func cmdRecord(ctx context.Context, args []string) error {
@@ -111,6 +155,10 @@ func cmdRecord(ctx context.Context, args []string) error {
 	}
 	if pos[0] == "off" {
 		return recordOff(cfg.RepoRoot, o.json)
+	}
+	added, err := watchFolder(cfg.RepoRoot, true)
+	if err != nil {
+		return fmt.Errorf("recorder record on: the folder was not added to the recorded folders: %w", err)
 	}
 	resumed := recordResume(cfg.RepoRoot)
 	a := recordOnAnswer{Config: ".kton/cockpit.config.json"}
@@ -136,13 +184,17 @@ func cmdRecord(ctx context.Context, args []string) error {
 		}
 		a.Admitted = true
 	}
-	// the recorder's templates (based-on, note, reviews, describes, rationale): each written when missing (a project's own is kept),
-	// then allowed, in one change of the setting
+	// the recorder's templates (based-on, note, reviews, describes, rationale, differs): each written when missing (a project's own
+	// is kept), then allowed, in one change of the setting. differs allowed already and no file of its own: steps@1 installed
+	// brings it, and a second one beside it is not written.
 	tpls := append([]string{}, cfg.Raw.Claims.AllowedTemplates...)
 	var allow []string
 	for _, t := range recorderTemplates {
 		rel := filepath.Join(".kton", "templates", t.name+".json")
 		tpl := filepath.Join(cfg.RepoRoot, rel)
+		if t.name == "differs" && slices.Contains(tpls, t.name) {
+			continue
+		}
 		if _, err := os.Stat(tpl); os.IsNotExist(err) {
 			if err := os.MkdirAll(filepath.Dir(tpl), 0o755); err != nil {
 				return err
@@ -177,7 +229,7 @@ func cmdRecord(ctx context.Context, args []string) error {
 		a.Says = "recorder already admitted in .kton/cockpit.config.json, so publish signs what results are based on"
 	}
 	if added := addedNames(a); len(added) > 0 {
-		a.Says += "; " + andList(added) + " added, so check-in can sign descriptions and rationales, a new version is linked to the one before and notes and reviews can be signed"
+		a.Says += "; " + andList(added) + " added, so check-in can sign descriptions and rationales, a new version is linked to the one before, notes and reviews can be signed and a reproduction that differs is signed as differs"
 	}
 	if a.Admitted || len(a.Templates) > 0 || len(a.Allowed) > 0 {
 		// in git the configuration is shared by committing it; another backend keeps it in this folder (beta)
@@ -188,18 +240,15 @@ func cmdRecord(ctx context.Context, args []string) error {
 			a.Says += ". Nothing to commit: it is kept in this project's .kton folder"
 		}
 	}
-	w, err := watchFolder(cfg.RepoRoot)
-	if err != nil {
-		return fmt.Errorf("recorder record on: %v; the project's settings are written, the folder is not recorded yet", err)
-	}
-	if w != "" {
-		a.Watched = w
-		a.Says += "; " + w
-	}
 	if resumed {
 		a.Resumed = true
 		a.Says += "; recording here again (it was off)"
 	}
+	a.Watched = "already"
+	if added {
+		a.Watched = "added"
+	}
+	a.Says += "; " + watchedRecorded
 	if o.json {
 		return printJSON(a)
 	}
@@ -215,19 +264,30 @@ func recordOff(root string, asJSON bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	_, err := os.Stat(filepath.Join(dir, "PAUSED"))
+	removed, err := watchFolder(root, false)
+	if err != nil {
+		return fmt.Errorf("recorder record off: the folder was not taken out of the recorded folders: %w", err)
+	}
+	watched := "not watched"
+	if removed {
+		watched = "removed"
+	}
+	_, err = os.Stat(filepath.Join(dir, "PAUSED"))
 	already := err == nil
 	if !already {
 		if err := os.WriteFile(filepath.Join(dir, "PAUSED"), []byte("cockpit recorder record off: nothing run here is recorded until record on\n"), 0o644); err != nil {
 			return err
 		}
 	}
-	says := "recording off in this folder: new runs are not recorded until `cockpit recorder record on`; nothing else changed"
-	if already {
+	says := "recording off in this folder: new runs are not recorded until `cockpit recorder record on`; it is no longer among the recorded folders, nothing shared changed"
+	switch {
+	case already && removed:
+		says = "recording was off in this folder already; it is no longer among the recorded folders"
+	case already:
 		says = "recording was off in this folder already; nothing changed"
 	}
 	if asJSON {
-		return printJSON(map[string]any{"recording": "off", "already": already, "says": says})
+		return printJSON(map[string]any{"recording": "off", "already": already, "watched": watched, "says": says})
 	}
 	fmt.Println(says)
 	return nil

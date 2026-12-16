@@ -1,7 +1,7 @@
 # Beta: the cockpit with the improve backend
 
 One cockpit binary with the recorder and the improve backend, nothing else (`cockpit version --json` lists
-`"modules": ["asif", "container", "git", "github", "host", "improve", "local", "mainline", "recorder", "vocab"]`
+`"modules": ["asif", "container", "git", "github", "host", "improve", "ktonwatch", "local", "mainline", "recorder", "vocab"]`
 and the features `improve.backend`, `improve.login`, `improve.publish.parent`, `improve.reproduce`,
 `improve.nmfe75` after the recorder preset's). It is a beta: work only in the test folder you were given.
 
@@ -42,7 +42,7 @@ cockpit recorder install --shim ./libktontrace-linux-amd64.so   # in the folder 
 ```
 
 It places the shim in `~/.local/lib/kton/`, the R and Python hooks in `~/.local/share/kton/` (and the IPython
-startup file that loads the Python hook in a Positron Python console), registers the NONMEM story heuristic,
+startup file that loads the Python hook in a Positron Python console),
 writes `~/.local/bin/ktonwatch` (two lines that run `cockpit ktonwatch`: the watcher is part of the cockpit),
 and then runs a small program under the shim. It prints one line per file (`placed`, `unchanged`, `kept`) and
 ends with `L1 works: …` only when that program's read was recorded. Running it again changes nothing.

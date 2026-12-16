@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/recorder"
-	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // `cockpit recorder install` puts the recording layer in place from the cockpit binary alone, without a
@@ -31,8 +30,6 @@ import (
 //	<prefix>/share/kton/python/          ktonrec.py, ktonpharmpy.py (L2, Python)
 //	$IPYTHONDIR or ~/.ipython/profile_default/startup/50-kton.py   loads ktonrec.py in IPython kernels
 //	                                     that run under the shim
-//	<prefix>/share/kton/heuristics/nonmem-runs   the NONMEM story heuristic (L3), registered with ktonwatch
-//	                                     as nonmem-runs unless that name is registered to another script
 //	<prefix>/share/kton/recorder.sh      the variables that record a shell (source it); --profile adds
 //	                                     one line that sources it to the shell's rc file
 //	<prefix>/share/kton/positron-settings.json   the same for Positron's R console and terminals, to paste
@@ -142,7 +139,7 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 		why := "process recording (L1) needs Linux: the shim is an LD_PRELOAD library."
 		switch in.goos {
 		case "darwin":
-			why += " On macOS, System Integrity Protection strips DYLD_INSERT_LIBRARIES from every system program (sh, env, Rscript's launcher), so a shim could not follow a run there either; use L3 (heuristics) and L4 (declare by hand), or a Linux container or VM."
+			why += " On macOS, System Integrity Protection strips DYLD_INSERT_LIBRARIES from every system program (sh, env, Rscript's launcher), so a shim could not follow a run there either; use L3 (the built-in analysers) and L4 (declare by hand), or a Linux container or VM."
 		case "windows":
 			why += " Windows is not supported; inside WSL (Linux), run the Linux build of this program."
 		}
@@ -177,7 +174,7 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 		place(shimPath, b, 0o755)
 	}
 
-	// the hooks and the heuristic, from the sources this program carries
+	// the hooks, from the sources this program carries
 	share := filepath.Join(in.prefix, "share", "kton")
 	if err := fs.WalkDir(recorder.Sources, "r", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -208,27 +205,6 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 	startup = filepath.Join(startup, "profile_default", "startup", "50-kton.py")
 	src, _ := recorder.Sources.ReadFile("python/50-kton.py")
 	place(startup, bytes.Replace(src, []byte(`"@KTON_PY@"`), []byte(pyString(pyDir)), 1), 0o644)
-
-	heur := filepath.Join(share, "heuristics", "nonmem-runs")
-	hb, _ := recorder.Sources.ReadFile("demo/heuristics/nonmem-runs")
-	place(heur, hb, 0o755)
-	h := watch.OpenHeuristics(heuristicsDir(in.cache))
-	switch have, ok := h.All()["nonmem-runs"]; {
-	case ok && have == heur:
-		step(heuristicsFile(in.cache), "unchanged", "nonmem-runs is registered")
-	case ok:
-		step(heuristicsFile(in.cache), "kept", "nonmem-runs is registered to "+have)
-	default:
-		if err := h.Register("nonmem-runs", heur); err != nil {
-			step(heuristicsFile(in.cache), "skipped", err.Error())
-			fail(err)
-		} else {
-			step(heuristicsFile(in.cache), "placed", "nonmem-runs registered; a running ktonwatch sees it after a restart")
-		}
-	}
-	if _, err := in.lookPath("python3"); err != nil {
-		step(heur, "kept", "it needs python3, which is not on the path")
-	}
 
 	// the watcher: this program's verb, behind the name the extension starts
 	kw := filepath.Join(in.prefix, "bin", "ktonwatch")
@@ -400,13 +376,6 @@ func (in installer) rcFile() string {
 		return filepath.Join(in.home, ".zshrc")
 	}
 	return filepath.Join(in.home, ".bashrc")
-}
-
-func heuristicsDir(cache string) string {
-	return filepath.Join(cache, "kton-cockpit", "observations", "heuristics")
-}
-func heuristicsFile(cache string) string {
-	return filepath.Join(heuristicsDir(cache), "heuristics.json")
 }
 
 // writeIfChanged writes b to p by rename when p does not hold exactly b with mode; it says placed or unchanged.

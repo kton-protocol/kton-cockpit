@@ -291,6 +291,59 @@ func TestNeutralPackages_MemberOnlyAboutItself(t *testing.T) {
 	want(t, "member KEY=lead: lead said nothing about itself", colOf(n.ask(t, "member", map[string]string{"KEY": n.lead}, nil), "signer"), nil)
 }
 
+// member@1 revision 2: keys lists a person's keys, the person's key first and then every key both keys linked
+// with a current key claim about it (the person's key: "it is one of mine"; the key: "I am the person's"). A
+// one-sided claim, in either direction, is no link, and a withdrawal by either side ends it.
+func TestNeutralPackages_MemberKeysOfOnePerson(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	leadAg := "https://kton.dev/agent/" + n.lead
+	keys := func(person string) []map[string]string {
+		var b map[string]string
+		if person != "" {
+			b = map[string]string{"PERSON": person}
+		}
+		return n.ask(t, "keys", b, nil)
+	}
+	keyOf := func(rows []map[string]string) []string { return colOf(rows, "key") }
+
+	// own is the person; peer is its agent key, linked from both sides.
+	link := n.say(t, "", "key", n.peerAg, map[string]string{"person": n.own, "note": "agent key"})
+	back := n.say(t, "peer", "key", n.peerAg, map[string]string{"person": strings.ToUpper(n.own)})
+	// one-sided: own says lead is one of its keys, lead never says so; lead says it is peer's, peer never says so.
+	n.say(t, "", "key", leadAg, map[string]string{"person": n.own})
+	n.say(t, "lead", "key", leadAg, map[string]string{"person": n.peer})
+
+	rows := keys(n.own)
+	want(t, "keys of own: itself and the mutually linked peer", keyOf(rows), sortedOf(n.ownAgent, n.peerAg))
+	if len(rows) != 2 || rows[0]["key"] != n.ownAgent || rows[0]["via"] != "self" || rows[0]["link"] != "" {
+		t.Errorf("keys of own: want the person's own key first, via self: %v", rows)
+	}
+	for _, r := range rows {
+		if r["person"] != n.ownAgent {
+			t.Errorf("keys of own: a row for another person: %v", r)
+		}
+		if r["key"] == n.peerAg && (r["via"] != "link" || r["keyid"] != n.peer || r["tier"] != "peers" ||
+			r["link"] != iriOf(link) || r["back"] != iriOf(back) || r["note"] != "agent key") {
+			t.Errorf("keys of own: the peer's row: %v", r)
+		}
+	}
+	want(t, "keys of own, its key id in capitals", keyOf(keys(strings.ToUpper(n.own))), sortedOf(n.ownAgent, n.peerAg))
+	want(t, "keys of peer: lead's one-sided word is no link", keyOf(keys(n.peer)), sortedOf(n.peerAg))
+	want(t, "keys of lead: nobody linked it", keyOf(keys(n.lead)), sortedOf(leadAg))
+	want(t, "keys unbound: every link, no self rows", keyOf(keys("")), sortedOf(n.peerAg))
+
+	// the person withdraws the link: peer is no longer its key, though peer's word stands.
+	n.say(t, "", "key", n.peerAg, map[string]string{"person": n.own, "state": "withdrawn"})
+	want(t, "keys of own once own withdrew the link", keyOf(keys(n.own)), sortedOf(n.ownAgent))
+	// own links it again; now the key withdraws its side.
+	n.say(t, "", "key", n.peerAg, map[string]string{"person": n.own})
+	want(t, "keys of own once own linked it again", keyOf(keys(n.own)), sortedOf(n.ownAgent, n.peerAg))
+	n.say(t, "peer", "key", n.peerAg, map[string]string{"person": n.own, "state": "withdrawn"})
+	want(t, "keys of own once peer withdrew its side", keyOf(keys(n.own)), sortedOf(n.ownAgent))
+	want(t, "keys unbound once withdrawn", keyOf(keys("")), nil)
+}
+
 // lane@1 new-for: what is new for a lane, found from its lane claim: messages on threads in its areas (whole
 // names) and messages addressed to its key (by key id or by the key's label), until the lane's key says something
 // on the thread; the lane's own messages, other areas, and a closed lane give nothing.

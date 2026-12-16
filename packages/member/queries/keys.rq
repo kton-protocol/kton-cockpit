@@ -1,0 +1,40 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX mb:   <https://kton.dev/v/member/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The keys of one person: $PERSON (plain --bind) is the key id (16 hex, case-insensitive) of the key that names
+# the person. The first row is that key itself (?via self, no claims); then one row per key both sides linked with a
+# current key claim about it, neither withdrawn: the person's key says the key is one of its keys (?link), and the
+# key says it is a key of the person (?back); ?via link. A one-sided claim is no link. Unbound, every link of every
+# person and no self rows. ?person is the person key's IRI, ?key a key's agent IRI, ?keyid its key id, ?tier and
+# ?by the key's tier and label, ?when the later of the two claims.
+SELECT ?person ?key ?keyid ?via ?tier ?by ?note ?when ?link ?back WHERE {
+  { SELECT ?person ?key ?via ?note ?when ?link ?back WHERE {
+      BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?PERSON)))) AS ?person)
+      {
+        BIND ("self" AS ?via)
+      } UNION {
+        BIND ("link" AS ?via)
+        # the person's word first: its signer is the person, the most selective pattern
+        ?link nk:predicate mb:key ; nk:signer ?person ; nk:about ?k ; lab:person ?pid ; dct:created ?wl .
+        FILTER (LCASE(STR(?person)) = CONCAT("https://kton.dev/agent/", LCASE(STR(?pid))))
+        # the key's word about itself, naming the same person
+        ?back nk:predicate mb:key ; nk:signer ?k ; nk:about ?k ; lab:person ?bid ; dct:created ?wb .
+        FILTER (LCASE(STR(?bid)) = LCASE(STR(?pid)) && ?k != ?person)
+        MINUS { ?link nk:replacedBy ?laterLink }
+        MINUS { ?back nk:replacedBy ?laterBack }
+        MINUS { ?link lab:state ?ls FILTER (STR(?ls) = "withdrawn") }
+        MINUS { ?back lab:state ?bs FILTER (STR(?bs) = "withdrawn") }
+        OPTIONAL { ?link lab:note ?nl }
+        OPTIONAL { ?back lab:note ?nb }
+        BIND (COALESCE(?nl, ?nb) AS ?note)
+        BIND (IF(?wb > ?wl, ?wb, ?wl) AS ?when)
+      }
+      BIND (COALESCE(?k, ?person) AS ?key)
+      FILTER (BOUND(?key))  # unbound $PERSON: the self row names nobody
+  } }
+  BIND (SUBSTR(STR(?key), 24) AS ?keyid)
+  OPTIONAL { ?key nk:tier ?tier }
+  OPTIONAL { ?key rdfs:label ?by }
+} ORDER BY STR(?person) DESC(?via) ?when ?keyid

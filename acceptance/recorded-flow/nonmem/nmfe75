@@ -1,0 +1,22 @@
+#!/bin/sh
+# A stand-in for NONMEM 7.5's nmfe75, for the git variant (no NONMEM licence in CI): nmfe75 <control stream> <listing>.
+# Reads the control stream and its $DATA like the real one, writes the listing and .ext beside the control stream,
+# and leaves NONMEM's scratch files in the working folder as the real one does (INTER, LINK.LNK, PRSIZES.f90, FDATA,
+# gfortran.txt, nmprd4p.mod; FSUBS.f90 is written and removed), so the gate sees whether check-in keeps them out.
+mod=$1; lst=$2
+[ -f "$mod" ] && [ -n "$lst" ] || { echo "usage: nmfe75 <control stream> <listing>" >&2; exit 2; }
+data=$(sed -n 's/^\$DATA[[:space:]]*\([^[:space:]]*\).*/\1/p' "$mod")
+[ -f "$data" ] || { echo "nmfe75: cannot open the dataset $data" >&2; exit 1; }
+base=${mod%.*}
+printf 'C  generated\n' > FSUBS.f90
+printf '      INTEGER, PARAMETER :: LVR=30\n' > PRSIZES.f90
+sed -n '2,$p' "$data" > FDATA
+printf 'gfortran 12\n' > gfortran.txt
+printf 'MODULE NMPRD4P\nEND MODULE\n' > nmprd4p.mod
+printf 'link\n' > LINK.LNK
+rows=$(sed -n '2,$p' "$data" | wc -l | tr -d ' ')
+obj=$(cat "$mod" "$data" | cksum | cut -c1-6)
+{ echo "NONMEM 7.5 (stand-in)"; echo "PROBLEM $(sed -n 's/^\$PROBLEM[[:space:]]*//p' "$mod")"; echo "DATA $data, $rows records"; echo "MINIMUM VALUE OF OBJECTIVE FUNCTION: $obj"; } > "$lst"
+printf 'ITERATION THETA1 OBJ\n-1000000000 0.3 %s\n' "$obj" > "$base.ext"
+printf 'iteration 0\n' > INTER
+rm -f FSUBS.f90

@@ -60,21 +60,18 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 		filepath.Join(in.prefix, "share", "kton", "python", "ktonrec.py"),
 		filepath.Join(in.prefix, "share", "kton", "python", "ktonpharmpy.py"),
 		filepath.Join(in.home, ".ipython", "profile_default", "startup", "50-kton.py"),
-		filepath.Join(in.prefix, "share", "kton", "heuristics", "nonmem-runs"),
 		filepath.Join(in.prefix, "bin", "ktonwatch"),
 		filepath.Join(in.prefix, "share", "kton", "recorder.sh"),
 		filepath.Join(in.prefix, "share", "kton", "positron-settings.json"),
-		heuristicsFile(in.cache),
 	} {
 		if st[p].Did != "placed" {
 			t.Errorf("%s: %+v", p, st[p])
 		}
 	}
 	for p, mode := range map[string]os.FileMode{
-		filepath.Join(in.prefix, "share", "kton", "r", "kton-R"):               0o755,
-		filepath.Join(in.prefix, "share", "kton", "heuristics", "nonmem-runs"): 0o755,
-		filepath.Join(in.prefix, "bin", "ktonwatch"):                           0o755,
-		filepath.Join(in.prefix, "share", "kton", "python", "ktonrec.py"):      0o644,
+		filepath.Join(in.prefix, "share", "kton", "r", "kton-R"):          0o755,
+		filepath.Join(in.prefix, "bin", "ktonwatch"):                      0o755,
+		filepath.Join(in.prefix, "share", "kton", "python", "ktonrec.py"): 0o644,
 	} {
 		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != mode {
 			t.Errorf("%s: mode %v, want %v (%v)", p, fi.Mode().Perm(), mode, err)
@@ -93,11 +90,6 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 	if err := json.Unmarshal(b, &ps); err != nil || ps["positron.r.kernel.env"]["LD_PRELOAD"] != placedShim ||
 		ps["positron.r.kernel.env"]["KTON_TRACE_LOG"] != filepath.Join(in.cache, "kton-cockpit", "trace", "positron-%p.tsv") {
 		t.Errorf("positron-settings.json %s (%v)", b, err)
-	}
-	var reg map[string]string
-	b, _ = os.ReadFile(heuristicsFile(in.cache))
-	if json.Unmarshal(b, &reg); reg["nonmem-runs"] != filepath.Join(in.prefix, "share", "kton", "heuristics", "nonmem-runs") {
-		t.Errorf("heuristics.json %s", b)
 	}
 	if s := st[filepath.Join(in.home, ".bashrc")]; s.Did != "skipped" || !strings.Contains(s.Why, "--profile") {
 		t.Errorf("rc file without --profile %+v", s)
@@ -189,28 +181,20 @@ func TestInstallKeepsAProgramAndRefusesAWrongShim(t *testing.T) {
 	}
 }
 
-// With no --shim, the release asset beside the program is taken; a heuristic registered to another script is
-// kept; not Linux: refused with what works there.
-func TestInstallFindsTheAssetBesideTheProgramAndRespectsARegistration(t *testing.T) {
+// With no --shim, the release asset beside the program is taken; not Linux: refused with what works there.
+func TestInstallFindsTheAssetBesideTheProgram(t *testing.T) {
 	in := testInstaller(t)
 	exe, _ := os.Executable()
 	b, _ := os.ReadFile(exe)
 	dl := t.TempDir()
 	in.self = filepath.Join(dl, "cockpit-improve-linux-"+in.goarch)
 	put(t, filepath.Join(dl, "libktontrace-linux-"+in.goarch+".so"), string(b))
-	mine := filepath.Join(in.home, "my-nonmem")
-	put(t, mine, "#!/bin/sh\n")
-	os.Chmod(mine, 0o755)
-	put(t, heuristicsFile(in.cache), `{"nonmem-runs": "`+mine+`"}`)
 	r, err := in.install(context.Background(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.Shim != filepath.Join(dl, "libktontrace-linux-"+in.goarch+".so") {
 		t.Fatalf("shim from %q", r.Shim)
-	}
-	if s := steps(r)[heuristicsFile(in.cache)]; s.Did != "kept" || !strings.Contains(s.Why, mine) {
-		t.Fatalf("registration %+v", s)
 	}
 
 	for goos, want := range map[string]string{"darwin": "System Integrity Protection", "windows": "not supported"} {
