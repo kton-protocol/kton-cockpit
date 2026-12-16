@@ -126,8 +126,8 @@ fi
 # load the window's asks were waiting for (the index restarted every ~35 s while the sidecar asked; the seed's warm-up
 # never reached the window's index). The seed gets the docker socket too, so its warm-up asks build that same index.
 docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" --group-add "$DOCKER_GID" -v /var/run/docker.sock:/var/run/docker.sock $DOCKER_MOUNT -v "$WORK:$WORK" -v "$HERE/seed.sh:/seed.sh:ro" $EXTRA_MOUNT $EXTRA_SEED_ARGS -e INDEX_MEMORY="$INDEX_MEMORY" \
-  -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/vocabulary-package:/vocab-package:ro" -v "$HERE:/e2e:ro" -v "$HERE/../../packages/workbench-architecture:/e2e-arch:ro" -e ARCH_QUERIES=/e2e-arch/queries \
-  "$NODE_IMAGE" sh /seed.sh "$WORK" /vocab /vocab-package
+  -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/../../../packages:/neutral:ro" -v "$HERE:/e2e:ro" -v "$HERE/../../packages/workbench-architecture:/e2e-arch:ro" -e ARCH_QUERIES=/e2e-arch/queries \
+  "$NODE_IMAGE" sh /seed.sh "$WORK" /vocab /neutral
 
 # W step 10, host actions: the window's own config maps two of qa.hostacts' three acts to harmless command lines (argv,
 # never a shell); the third (purge) is left out and must not be offered. It is local to the folder, as the identity file is.

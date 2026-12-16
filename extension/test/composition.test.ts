@@ -141,7 +141,7 @@ test("vendored kton-web: every file matches its pin (PIN.json, commit 137dcb0), 
 
 // ---- graph@1: the graph viewer as a leaf (its own frame) in a record-view slot
 const KIT = join(process.cwd(), "media", "kton-web");
-const PROPOSAL = { ...SUBJECT, type: "https://example.org/workbench-e2e/proposes" };
+const PROPOSAL = { ...SUBJECT, type: "https://kton.dev/v/decisions/proposes" };
 
 test("vendored viewers: kton-web/graph is a leaf, with the tree id the e2e package pins", async () => {
   const { loadVendored } = await import("../src/packages/vendored.js");

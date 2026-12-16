@@ -106,17 +106,16 @@ never through a shell:
   `cockpit serve --stdio` per window (ADR-011 P5, SPEC §12.5, cockpit v0.5.6 or later). The `Transport`
   interface in `src/transport/port.ts` is the seam.
 
-The queries the views run come from two places:
+The inbox, Home and the decisions read four queries by name from the admitted packages (ADR-035):
+`proposals` and `decides` (the repository's `packages/decisions@1`), `messages` and `answers`
+(`packages/threads@1`). The shell asks `ask {query: "sparql", name}` of every admitted package that
+brings the name, as `<package>/<name>` when several do, and shows their rows together; a package is
+installed with `cockpit install <package> --allow` (`claims.allowedPackages`). No query file in the
+checkout is used for them. A window where no admitted package brings one of them says so in the view
+that needs it. `decides` must return the signer IRI `?s` and its tier `?byTier`.
 
-- **By name from an admitted package**: `decides` and `answers`, which decide what is a decision
-  and what is closed. The shell asks `ask {query: "sparql", name}`; the package is installed with
-  `cockpit install <package> --allow` (`claims.allowedPackages`). A `decides.rq` or `answers.rq`
-  in the checkout is never used. `decides` must return the signer IRI `?s` and its tier `?byTier`.
-- **From a folder** (display only, until `ui list`): `proposals.rq` and `messages.rq`
-  in `kton.queries.dir`, default `<workspace>/.kton/queries`.
-
-`test/e2e/vocabulary/` has a neutral example of both: `queries/` and `package-queries/`. The
-latter is built into `test/e2e/vocabulary-package/` by `test/e2e/build-vocabulary-package.sh`.
+The command palette's "ask" still lists the SPARQL texts in `kton.queries.dir` (default
+`<workspace>/.kton/queries`), for display only.
 
 No network calls, no telemetry. Every webview has a host-owned Content Security Policy:
 
