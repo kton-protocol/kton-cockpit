@@ -102,3 +102,78 @@ func TestNeutralPackages_DecisionsWithoutMember(t *testing.T) {
 	want(t, "open without member@1", colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(iriOf(byPeer)))
 	want(t, "decided without member@1: byDecider", colOf(n.ask(t, "decided", nil, nil), "byDecider"), sortedOf("false", "true"))
 }
+
+// decisions@1 revision 4: a link counts as it stood when the decides was made. A decides by a linked key stays the
+// decider's after either side withdraws the link; a link withdrawn before the decides (by the person or by the key)
+// or made after it (by either side) decides nothing; open and decided's byDecider say the same. Claim times are whole
+// seconds, so each step that must come later waits a second; a claim said right before a decides, at times in the
+// same second, counts as made before it (a link and a withdrawal alike).
+func TestNeutralPackages_DecisionsDecidedWhileLinked(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepo(t, oxigraphImage)
+	root := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "which way", "area": "build"})
+	propose := func(title string) string {
+		return n.say(t, "", "proposes", root, map[string]string{"title": title, "text": "x", "why": "y",
+			"options": `[{"id":"a","label":"A"}]`, "decider": n.lead})
+	}
+	accept := map[string]string{"outcome": "https://schema.org/AcceptAction"}
+	check := func(when string, open []string, byDecider map[string]string) {
+		t.Helper()
+		want(t, "open "+when, colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(open...))
+		got := map[string]string{}
+		for _, d := range n.ask(t, "decided", nil, nil) {
+			got[d["d"]] = d["byDecider"]
+		}
+		for d, exp := range byDecider {
+			if got[iriOf(d)] != exp {
+				t.Errorf("decided %s: byDecider of %s is %q, want %q (all: %v)", when, d, got[iriOf(d)], exp, got)
+			}
+		}
+	}
+
+	// own says it is lead's key before lead does: at own's first decides only the back exists.
+	n.say(t, "", "key", n.ownAgent, map[string]string{"person": n.lead})
+	early := propose("decided before the person's word")
+	byEarly := n.say(t, "", "decides", early, accept)
+	// peer is linked from both sides, then decides.
+	n.say(t, "lead", "key", n.peerAg, map[string]string{"person": n.lead})
+	n.say(t, "peer", "key", n.peerAg, map[string]string{"person": n.lead})
+	waitASecond()
+	linked := propose("decided while linked")
+	byLinked := n.say(t, "peer", "decides", linked, accept)
+	waitASecond()
+	// lead links own now: own's earlier decides stays another key's.
+	n.say(t, "lead", "key", n.ownAgent, map[string]string{"person": n.lead})
+	// the person withdraws peer's link: the decision taken while it stood stays closed, one right after decides nothing.
+	afterLink := propose("decided after the person withdrew")
+	n.say(t, "lead", "key", n.peerAg, map[string]string{"person": n.lead, "state": "withdrawn"})
+	byAfterLink := n.say(t, "peer", "decides", afterLink, accept)
+	waitASecond()
+	check("after the person's withdrawal", []string{iriOf(early), iriOf(afterLink)},
+		map[string]string{byEarly: "false", byLinked: "true", byAfterLink: "false"})
+
+	// linked again, later: the decides before it stays undecided, one right after it decides.
+	again := propose("decided linked again")
+	n.say(t, "lead", "key", n.peerAg, map[string]string{"person": n.lead})
+	byAgain := n.say(t, "peer", "decides", again, accept)
+	waitASecond()
+	// now the key withdraws its side: the decisions taken while linked stay closed, one right after decides nothing.
+	afterBack := propose("decided after the key withdrew")
+	n.say(t, "peer", "key", n.peerAg, map[string]string{"person": n.lead, "state": "withdrawn"})
+	byAfterBack := n.say(t, "peer", "decides", afterBack, accept)
+	// own, linked from both sides before this decides, decides for lead.
+	ownLinked := propose("decided by own, linked")
+	byOwnLinked := n.say(t, "", "decides", ownLinked, accept)
+	waitASecond()
+	check("after the key's withdrawal", []string{iriOf(early), iriOf(afterLink), iriOf(afterBack)},
+		map[string]string{byEarly: "false", byLinked: "true", byAfterLink: "false", byAgain: "true", byAfterBack: "false", byOwnLinked: "true"})
+
+	// the key says its side again, later: the decides taken while it was withdrawn stays undecided, one right
+	// after it decides.
+	backAgain := propose("decided after the key's word again")
+	n.say(t, "peer", "key", n.peerAg, map[string]string{"person": n.lead})
+	byBackAgain := n.say(t, "peer", "decides", backAgain, accept)
+	check("after the key's word again", []string{iriOf(early), iriOf(afterLink), iriOf(afterBack)},
+		map[string]string{byEarly: "false", byLinked: "true", byAfterLink: "false", byAgain: "true", byAfterBack: "false",
+			byOwnLinked: "true", byBackAgain: "true"})
+}
