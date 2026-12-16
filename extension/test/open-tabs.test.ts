@@ -798,6 +798,11 @@ test("closed window's conversation: a stale heartbeat and no terminal here withi
   const files: Record<string, TabRecords> = { gone: { "s-orphan": { pid: 9640, mark: "c0ffee" } }, live: { "s-live": { pid: 6831, mark: "f00d" } } };
   const f = fake({ window: "now", files, states: { 9640: "runs", 6831: "runs" }, alive: { gone: OLD, live: NOW } });
   await f.ct.releaseStale(new Map([["s-orphan", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, [], "one idle look ends nothing");
+  assert.ok(f.logs.includes("session s-orphan: idle 1 of 2 (process 9640): looked at again later"));
+  f.tick(60);
+  await f.ct.sweepClosed(new Map([["s-orphan", { by: "window-a", state: "held" }]]));
+  assert.ok(f.logs.includes("session s-orphan: idle 2 of 2: ending (process 9640)"));
   assert.deepEqual(f.ended, ["9640 c0ffee"], "only the closed window's");
   assert.deepEqual(f.calls, ["handover s-orphan --wait-pid 9640", "release s-orphan"]);
   assert.deepEqual(files, { live: { "s-live": { pid: 6831, mark: "f00d" } } });
@@ -816,7 +821,9 @@ test("closed window's conversation: a window that said closing but whose termina
   assert.deepEqual(files, {});
   const g = fake({ window: "now", files: { prev: { "s-c": { pid: 780, mark: "beef" } } }, states: { 780: "runs" }, alive: { prev: NOW }, closing: ["prev"] });
   await g.ct.releaseStale(new Map());
-  assert.deepEqual(g.ended, ["780 beef"], "closing and not adopted: ended at once, whatever its heartbeat");
+  g.tick(60);
+  await g.ct.sweepClosed(new Map());
+  assert.deepEqual(g.ended, ["780 beef"], "closing and not adopted: ended (after two idle looks), whatever its heartbeat");
 });
 
 test("closed window's conversation: never ended while busy: it waits, and the next look (a minute later) ends and hands it back once idle", async () => {
@@ -832,29 +839,37 @@ test("closed window's conversation: never ended while busy: it waits, and the ne
   busy.length = 0;
   f.tick(60);
   await f.ct.sweepClosed(new Map([["s-turn", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, [], "idle 1 of 2");
+  f.tick(60);
+  await f.ct.sweepClosed(new Map([["s-turn", { by: "window-a", state: "held" }]]));
   assert.deepEqual(f.ended, ["9640 c0ffee"]);
   assert.deepEqual(f.calls.filter((c) => !c.startsWith("busy?")), ["handover s-turn --wait-pid 9640", "release s-turn"]);
   assert.ok(f.logs.includes("session s-turn: ended a conversation left by a closed window (process 9640), handed back"));
 });
 
-test("closed window's conversation: busy by what its process tree does (two samples 5 s apart): rising wchar or a new child waits; an idle tree is ended and handed back", async () => {
-  const sample = (o: { wchar?: number; ticks?: number; pids?: number[] } = {}): ActivitySample => ({ pids: new Set(o.pids ?? [9640, 9700]), ticks: o.ticks ?? 100, ...(o.wchar !== undefined ? { wchar: o.wchar, rchar: 10 } : {}) });
+test("closed window's conversation: two samples 5 s apart decide each look; a child or heavy io waits; two idle looks in a row end it; a busy look in between resets the count", async () => {
+  const sample = (o: { wchar?: number; ticks?: number; pids?: number[] } = {}): ActivitySample => ({ pids: new Set(o.pids ?? [9640]), ticks: o.ticks ?? 100, ...(o.wchar !== undefined ? { wchar: o.wchar, rchar: 10 } : {}) });
   const files: Record<string, TabRecords> = { gone: { "s-x": { pid: 9640, mark: "c0ffee" } } };
-  const samples: Array<ActivitySample | undefined> = [sample({ wchar: 100 }), sample({ wchar: 900 })];
+  const samples: Array<ActivitySample | undefined> = [sample({ wchar: 100 }), sample({ wchar: 9000 })];
   const f = fake({ window: "now", files, states: { 9640: "runs" }, alive: { gone: OLD }, samples });
-  await f.ct.releaseStale(new Map([["s-x", { by: "window-a", state: "held" }]]));
+  const held = new Map([["s-x", { by: "window-a", state: "held" }]]);
+  const look = async (...next: ActivitySample[]) => {
+    samples.push(...next);
+    f.tick(60);
+    await f.ct.sweepClosed(held);
+  };
+  await f.ct.releaseStale(held);
   assert.deepEqual(f.calls.filter((c) => /^(sample|wait)/.test(c)), ["sample 9640", "wait 5000", "sample 9640"], "two samples 5 s apart");
-  assert.deepEqual(f.ended, []);
-  assert.ok(f.logs.includes("session s-x: waiting: busy (process 9640; wchar +800, rchar +0, cpu +0 ticks, new children 0), left by a closed window; looked at again later"));
-  samples.push(sample({ wchar: 900 }), sample({ wchar: 900, pids: [9640, 9700, 9900] }));
-  f.tick(60);
-  await f.ct.sweepClosed(new Map());
-  assert.deepEqual(f.ended, [], "a new child (a tool run): waits");
-  assert.ok(f.logs.some((l) => l.includes("new children 1), left by a closed window; looked at again later")));
-  samples.push(sample(), sample({ ticks: 105 }));
-  f.tick(60);
-  await f.ct.sweepClosed(new Map([["s-x", { by: "window-a", state: "held" }]]));
-  assert.ok(f.logs.includes("session s-x: idle (process 9640; io not readable, cpu +5 ticks, new children 0), left by a closed window"), "unreadable io: the CPU decides");
+  assert.ok(f.logs.includes("session s-x: waiting: busy (process 9640; io +8900 bytes (wchar +8900, rchar +0), cpu +0 ticks, children 0 (new 0)), left by a closed window; looked at again later"));
+  await look(sample(), sample());
+  assert.ok(f.logs.includes("session s-x: idle 1 of 2 (process 9640): looked at again later"));
+  await look(sample({ pids: [9640, 9700] }), sample({ pids: [9640, 9700] }));
+  assert.ok(f.logs.some((l) => l.includes("children 1 (new 0)), left by a closed window; looked at again later")), "a child present: busy");
+  await look(sample(), sample({ ticks: 101 }));
+  assert.deepEqual(f.ended, [], "the busy look reset the count: this is idle 1 of 2 again");
+  assert.equal(f.logs.filter((l) => l === "session s-x: idle 1 of 2 (process 9640): looked at again later").length, 2);
+  await look(sample(), sample());
+  assert.ok(f.logs.includes("session s-x: idle 2 of 2: ending (process 9640)"));
   assert.deepEqual(f.ended, ["9640 c0ffee"]);
   assert.ok(f.calls.includes("handover s-x --wait-pid 9640") && f.calls.includes("release s-x"));
 });

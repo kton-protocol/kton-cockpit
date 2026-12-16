@@ -1,13 +1,16 @@
 // Whether a conversation process is in a turn, from what it does: two samples of the process and its descendants a few seconds
-// apart. Busy when, between them, the tree read or wrote (rchar/wchar of /proc/<pid>/io, when readable), used more than
-// CPU_BUSY_TICKS of CPU (utime + stime of /proc/<pid>/stat, summed over the tree), or got a process that was not there at the
-// first sample (a tool it runs). Where the conversation keeps its transcript plays no part.
+// apart. Busy when the process has any child process (a tool it runs), when the tree used more than CPU_BUSY_TICKS of CPU
+// (utime + stime of /proc/<pid>/stat, summed), or when it read and wrote more than IO_BUSY_BYTES (rchar + wchar of
+// /proc/<pid>/io, summed, when readable) between the samples: an idle conversation still reads and writes about 1 KB in 5 s,
+// streaming output is more. Where the conversation keeps its transcript plays no part.
 //
 // Pure: /proc comes in through a reader (linuxProc reads the real one).
 import { readdirSync, readFileSync } from "node:fs";
 
 /** CPU over this many clock ticks (summed over the tree) between two samples is a turn. */
 export const CPU_BUSY_TICKS = 20;
+/** Read and written characters over this many (summed over the tree) between two samples is a turn. */
+export const IO_BUSY_BYTES = 4096;
 /** How far apart the two samples are. */
 export const SAMPLE_GAP_MS = 5000;
 
@@ -76,10 +79,13 @@ export function activityBetween(a: ActivitySample, b: ActivitySample): Activity 
   const io = a.wchar !== undefined && b.wchar !== undefined && a.rchar !== undefined && b.rchar !== undefined;
   const wchar = io ? Math.max(0, (b.wchar ?? 0) - (a.wchar ?? 0)) : undefined;
   const rchar = io ? Math.max(0, (b.rchar ?? 0) - (a.rchar ?? 0)) : undefined;
+  const bytes = (wchar ?? 0) + (rchar ?? 0);
   const cpu = Math.max(0, b.ticks - a.ticks);
+  // the process itself is in the tree: any other member is a child or a deeper descendant, running now
+  const children = Math.max(0, b.pids.size - 1);
   const fresh = [...b.pids].filter((p) => !a.pids.has(p)).length;
-  const busy = (wchar ?? 0) > 0 || (rchar ?? 0) > 0 || cpu > CPU_BUSY_TICKS || fresh > 0;
-  const text = `${io ? `wchar +${wchar}, rchar +${rchar}` : "io not readable"}, cpu +${cpu} ticks, new children ${fresh}`;
+  const busy = children > 0 || cpu > CPU_BUSY_TICKS || bytes > IO_BUSY_BYTES;
+  const text = `${io ? `io +${bytes} bytes (wchar +${wchar}, rchar +${rchar})` : "io not readable"}, cpu +${cpu} ticks, children ${children} (new ${fresh})`;
   return { busy, text };
 }
 

@@ -26,36 +26,43 @@ test("activity: the tree is the process and every descendant (not its parent or 
   assert.equal(sampleTree(4242, reader(base())), undefined, "gone");
 });
 
-test("activity: an idle tree is idle; rising wchar is busy; a new child is busy; CPU over the threshold is busy", () => {
-  const a = sampleTree(9640, reader(base()))!;
-  const idle = activityBetween(a, sampleTree(9640, reader(base()))!);
-  assert.deepEqual(idle, { busy: false, text: "wchar +0, rchar +0, cpu +0 ticks, new children 0" });
-  const w = base();
-  w[9700]!.io = { rchar: 50, wchar: 4030 };
-  assert.deepEqual(activityBetween(a, sampleTree(9640, reader(w))!), { busy: true, text: "wchar +4000, rchar +0, cpu +0 ticks, new children 0" });
-  const c = base();
-  c[9900] = { ppid: 9640, ticks: 0, io: { rchar: 0, wchar: 0 } };
-  assert.equal(activityBetween(a, sampleTree(9640, reader(c))!).text, "wchar +0, rchar +0, cpu +0 ticks, new children 1");
-  assert.equal(activityBetween(a, sampleTree(9640, reader(c))!).busy, true);
-  const t = base();
-  t[9640]!.ticks += CPU_BUSY_TICKS;
-  assert.equal(activityBetween(a, sampleTree(9640, reader(t))!).busy, false, `${CPU_BUSY_TICKS} ticks: not yet`);
-  t[9640]!.ticks += 1;
-  assert.equal(activityBetween(a, sampleTree(9640, reader(t))!).busy, true);
+const lone = (): Record<number, P> => ({ 1: { ppid: 0, ticks: 5 }, 9640: { ppid: 1, ticks: 1000, io: { rchar: 500, wchar: 300 } } });
+
+test("activity: the idle numbers of a real conversation (wchar +64, rchar +652, cpu +1, no children) are idle", () => {
+  const a = sampleTree(9640, reader(lone()))!;
+  const b = lone();
+  b[9640] = { ppid: 1, ticks: 1001, io: { rchar: 500 + 652, wchar: 300 + 64 } };
+  assert.deepEqual(activityBetween(a, sampleTree(9640, reader(b))!), { busy: false, text: "io +716 bytes (wchar +64, rchar +652), cpu +1 ticks, children 0 (new 0)" });
 });
 
-test("activity: io that cannot be read falls back to CPU and new children", () => {
+test("activity: busy when the process has any child now (not only a new one), CPU is over 20 ticks, or io over 4096 bytes", () => {
+  const a = sampleTree(9640, reader(base()))!;
+  assert.deepEqual(activityBetween(a, sampleTree(9640, reader(base()))!), { busy: true, text: "io +0 bytes (wchar +0, rchar +0), cpu +0 ticks, children 2 (new 0)" }, "children present the whole time: busy");
+  const l = sampleTree(9640, reader(lone()))!;
+  const io = lone();
+  io[9640]!.io = { rchar: 500 + 3000, wchar: 300 + 1097 };
+  assert.equal(activityBetween(l, sampleTree(9640, reader(io))!).busy, true, "4097 bytes");
+  io[9640]!.io = { rchar: 500 + 3000, wchar: 300 + 1096 };
+  assert.equal(activityBetween(l, sampleTree(9640, reader(io))!).busy, false, "4096 bytes: not yet");
+  const t = lone();
+  t[9640]!.ticks += CPU_BUSY_TICKS;
+  assert.equal(activityBetween(l, sampleTree(9640, reader(t))!).busy, false, `${CPU_BUSY_TICKS} ticks: not yet`);
+  t[9640]!.ticks += 1;
+  assert.equal(activityBetween(l, sampleTree(9640, reader(t))!).busy, true);
+});
+
+test("activity: io that cannot be read falls back to CPU and children", () => {
   const noIo = (): Record<number, P> => {
-    const b = base();
+    const b = lone();
     for (const p of Object.values(b)) delete p.io;
     return b;
   };
   const a = sampleTree(9640, reader(noIo()))!;
   assert.equal(a.wchar, undefined);
-  assert.deepEqual(activityBetween(a, sampleTree(9640, reader(noIo()))!), { busy: false, text: "io not readable, cpu +0 ticks, new children 0" });
+  assert.deepEqual(activityBetween(a, sampleTree(9640, reader(noIo()))!), { busy: false, text: "io not readable, cpu +0 ticks, children 0 (new 0)" });
   const hot = noIo();
-  hot[9800]!.ticks += 50;
-  assert.deepEqual(activityBetween(a, sampleTree(9640, reader(hot))!), { busy: true, text: "io not readable, cpu +50 ticks, new children 0" });
+  hot[9640]!.ticks += 50;
+  assert.equal(activityBetween(a, sampleTree(9640, reader(hot))!).busy, true);
 });
 
 test("activity: /proc fields: ppid and utime+stime from stat (a name with spaces and parentheses), rchar and wchar from io", () => {

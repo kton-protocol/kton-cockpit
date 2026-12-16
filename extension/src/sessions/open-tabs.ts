@@ -95,6 +95,8 @@ export interface TabHost {
 export const SWEEP_MS = 60_000;
 /** How long an ended conversation of a closed window is waited for before its hand back. */
 export const END_WAIT_MS = 5000;
+/** A closed window's conversation is ended only after this many idle looks in a row. */
+export const IDLE_LOOKS = 2;
 
 /** A tab that ends this soon after it opened, with an error code, failed to start: the person is told (the terminal is gone). */
 export const QUICK_EXIT_S = 15;
@@ -431,6 +433,8 @@ export class OpenTabs {
   /** when the closed windows' conversations were last looked at */
   private sweptAt: number | undefined;
   private sweeping = false;
+  /** the idle looks in a row at each closed window's conversation */
+  private readonly idleLooks = new Map<string, number>();
 
   /**
    * The conversations other activations recorded whose window is gone (heartbeat older than STALE_MS, or it said closing) and
@@ -457,6 +461,7 @@ export class OpenTabs {
         const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
         if (state === "runs") {
           if (this.host.busy?.(session)) {
+            this.idleLooks.delete(session);
             this.host.log(`session ${session}: waiting: busy (process ${r.pid}; its row says busy), left by a closed window; looked at again later`);
             continue;
           }
@@ -468,12 +473,22 @@ export class OpenTabs {
             if (second) {
               const act = activityBetween(first, second);
               if (act.busy) {
+                this.idleLooks.delete(session);
                 this.host.log(`session ${session}: waiting: busy (process ${r.pid}; ${act.text}), left by a closed window; looked at again later`);
                 continue;
               }
               this.host.log(`session ${session}: idle (process ${r.pid}; ${act.text}), left by a closed window`);
             }
           }
+          // ended only after IDLE_LOOKS idle looks in a row, each on its own look (a turn may start between two)
+          const idle = (this.idleLooks.get(session) ?? 0) + 1;
+          if (idle < IDLE_LOOKS) {
+            this.idleLooks.set(session, idle);
+            this.host.log(`session ${session}: idle ${idle} of ${IDLE_LOOKS} (process ${r.pid}): looked at again later`);
+            continue;
+          }
+          this.idleLooks.delete(session);
+          this.host.log(`session ${session}: idle ${idle} of ${IDLE_LOOKS}: ending (process ${r.pid})`);
           const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
           if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
           await this.handover(session, ended === "other" ? undefined : r.pid);
