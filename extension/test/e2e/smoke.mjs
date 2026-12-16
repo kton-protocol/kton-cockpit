@@ -3716,4 +3716,7 @@ const rec = runRecord({
 writeFileSync(`${OUT}/run.json`, JSON.stringify(rec, null, 2));
 await cockpit(["version"]).catch(() => {});
 writeFileSync(`${WORK}/rpc/zz-stop.req.json`, JSON.stringify({ stop: true }));
-process.exit(results.every((r) => r.ok) ? 0 : 1);
+// a run with no steps fails: an empty list would pass every(), and a gate that reads only the exit code would take it
+// as green. (run.json is not the yardstick here: with ONLY= it scores the flows that did not run as a failed record.)
+if (results.length === 0) console.log("FAIL no steps ran: nothing was tested");
+process.exit(results.length > 0 && results.every((r) => r.ok) ? 0 : 1);
