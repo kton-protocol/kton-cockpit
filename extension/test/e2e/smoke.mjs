@@ -2985,8 +2985,10 @@ if (seed.w?.proposal && selected("W")) {
     writeFileSync(refuse, "");
     rmSync(slog, { force: true });
     // the calls that change something (version and session help are logged too: they show what the rebuilt window asked)
-    const logLines = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter((l) => l && l !== "session help" && !l.startsWith("version")) : []);
+    const logLines = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter((l) => l && l !== "session help" && !l.startsWith("version") && !/^session take \S+ .*--refresh\b/.test(l)) : []);
     const askedHelp = () => existsSync(slog) && readFileSync(slog, "utf8").split("\n").includes("session help");
+    // the window's take refreshes (every 30 s while a tab holds a take, feature session.take-refresh) are left out of the acts above
+    const refreshed = () => (existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter((l) => /^session take \S+ --as \S+ --refresh --ttl 90$/.test(l)) : []);
     const askedVersion = () => existsSync(slog) && readFileSync(slog, "utf8").split("\n").some((l) => l.startsWith("version"));
     // a changed kton.* setting rebuilds the window: its new transport reads the version again, now with the word session.open
     const wsFile = `${WORK}/repo-w/.vscode/settings.json`;
@@ -3059,6 +3061,9 @@ if (seed.w?.proposal && selected("W")) {
       await views();
       await waitFor("the row's held description", async () => (await rowCount("open in a tab here")) >= 1, 30000);
       check(true, "the row says open in a tab here");
+      // the take is refreshed while the tab holds it (the first refresh right after the take), so the host can take it back once the window is gone
+      await waitFor("the take refreshed", async () => refreshed().some((l) => l.startsWith("session take core-1 ")), PT(15000));
+      check(refreshed().some((l) => l.startsWith("session take core-1 ")), "the window refreshes the take it holds: session take core-1 --as <identity> --refresh --ttl 90", "session take core-1 --as <identity> --refresh --ttl 90", refreshed());
       await shot("w-session-tab-open");
       // the module moves the lane while the tab is open (its tmux runs it again after the hand back): the host source's rows say so
       // now, but the tree reads them only when something tells it to; a positive control that nothing reads them by itself meanwhile
@@ -3711,4 +3716,7 @@ const rec = runRecord({
 writeFileSync(`${OUT}/run.json`, JSON.stringify(rec, null, 2));
 await cockpit(["version"]).catch(() => {});
 writeFileSync(`${WORK}/rpc/zz-stop.req.json`, JSON.stringify({ stop: true }));
-process.exit(results.every((r) => r.ok) ? 0 : 1);
+// a run with no steps fails: an empty list would pass every(), and a gate that reads only the exit code would take it
+// as green. (run.json is not the yardstick here: with ONLY= it scores the flows that did not run as a failed record.)
+if (results.length === 0) console.log("FAIL no steps ran: nothing was tested");
+process.exit(results.length > 0 && results.every((r) => r.ok) ? 0 : 1);

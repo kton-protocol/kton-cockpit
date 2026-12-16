@@ -23,6 +23,9 @@ const http = require('http');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const verbs = require('./recorderverbs');
+const si = require('./improvesignin');
+const words = require('./words');
+const storystate = require('./storystate');
 
 const cfg = () => vscode.workspace.getConfiguration('kton.recorder');
 const graphView = () => cfg().get('graphView') || 'pmx';
@@ -36,28 +39,25 @@ function traceDir() {
 }
 const pauseFile = () => path.join(traceDir(), 'PAUSED');
 const viewerUrl = () => (cfg().get('viewerUrl') || 'http://127.0.0.1:8378/').replace(/\/?$/, '/');
+// the viewer's address (or `rest` under it) as the browser and webviews see it, behind a proxy too (externalurl.js)
+const externalViewer = (rest) => require('./externalurl').external(
+  (u) => vscode.env.asExternalUri(vscode.Uri.parse(u)).then((x) => x.toString(true)), viewerUrl(), rest || '');
 const bin = (name) => cfg().get(name + 'Path') || path.join(home, '.local', 'bin', name);
+// improveCmd: a cockpit-improve command, in a cockpit with the improve module (features: improve.backend; asked once
+// per cockpit path, again when the setting changes) as `cockpit improve <cmd>` for the module's commands and plain
+// `cockpit <verb>` for core verbs (say …); else as before: the separate cockpit-improve, or for an improve-mode
+// repository the configured cockpit (fallback). See improvesignin.js.
+const improveCmd = async (args, fallback = bin('cockpit-improve')) => si.improveCmd(await verbs.features(bin('cockpit')), bin('cockpit'), fallback, args);
 
-// The improve backend (repo.mode "improve", kton-cockpit-improve) is signed in through the improve
-// extension: its session (provider improve-auth) goes to the cockpit as IMPROVE_TOKEN, in the
-// environment of that process only, never written anywhere. Other repositories get no token.
-// Without a session the cockpit says it cannot reach improve; publish asks to sign in first.
+// The improve backend (repo.mode "improve", kton-cockpit-improve) keeps the person's sign-in itself:
+// `cockpit-improve login` ("kton: Sign in to improve" runs it) writes it to a store of its own, and every
+// cockpit-improve command reads it from there. This extension handles no improve token; IMPROVE_* variables
+// the person set pass through in process.env untouched.
 // cfgFile: the repository's shared cockpit configuration (ADR-016: under .kton/, its presence marks the root)
 const cfgFile = (repo) => path.join(repo, '.kton', 'cockpit.config.json');
 function repoMode(repo) {
   try { return (JSON.parse(fs.readFileSync(cfgFile(repo), 'utf8')).repo || {}).mode || ''; } catch (e) { return ''; }
 }
-async function improveToken(repo, signIn) {
-  if (!repo || repoMode(repo) !== 'improve') return '';
-  try {
-    const s = await vscode.authentication.getSession('improve-auth', [], signIn ? { createIfNone: true } : { silent: true });
-    return (s && s.accessToken) || '';
-  } catch (e) { return ''; } // no improve extension, or the person declined
-}
-const cockpitEnv = async (repo, signIn) => {
-  const t = await improveToken(repo, signIn);
-  return t ? { ...process.env, IMPROVE_TOKEN: t } : undefined;
-};
 const ktonR = () => cfg().get('ktonRPath') || path.join(home, '.local', 'share', 'kton', 'r', 'kton-R');
 
 let out;      // output channel
@@ -191,8 +191,7 @@ function parseDoctorJSON(stdout, code) {
   return { state: j.ready ? 'ready' : 'not-ready', steps: (j.steps || []).map((x) => ({ must: !!x.must, text: String(x.text || '') })) };
 }
 const doctorRun = async (repo, args) => {
-  const env = await cockpitEnv(repo, false);
-  return new Promise((resolve) => execFile(bin('cockpit'), ['doctor', ...args], { cwd: repo, timeout: 15000, env }, (err, stdout, stderr) =>
+  return new Promise((resolve) => execFile(bin('cockpit'), ['doctor', ...args], { cwd: repo, timeout: 15000 }, (err, stdout, stderr) =>
     resolve({ stdout: String(stdout || ''), stderr: String(stderr || ''), code: err ? (typeof err.code === 'number' ? err.code : 1) : 0 })));
 };
 let doctorRepo = null, doctorLast = null;
@@ -286,7 +285,7 @@ async function moveOldNotes(context) {
 async function ensureService() {
   try { await getJSON(viewerUrl() + 'api/config'); return true; } catch (e) { /* not running */ }
   const exe = bin('ktonwatch');
-  if (!fs.existsSync(exe)) { vscode.window.showErrorMessage(`kton: ${exe} is missing (recorder/install.sh)`); return false; }
+  if (!fs.existsSync(exe)) { vscode.window.showErrorMessage(`kton: ${exe} is missing (cockpit recorder install puts it in place; from a source checkout, recorder/install.sh)`); return false; }
   // detached: the service outlives this window; the next one finds it running
   // only what had data in the last three days: all of the logs can take gigabytes (11.11.)
   // pruned daily (MH 18.11.): older than 14 days goes, unless kept, with notes, or published from
@@ -305,8 +304,7 @@ async function ensureService() {
 async function openObservations() {
   if (!(await ensureService())) return;
   if (panel) { panel.reveal(); return; }
-  const ext = await vscode.env.asExternalUri(vscode.Uri.parse(viewerUrl()));
-  const src = ext.toString(true);
+  const src = await externalViewer();
   const originOf = new URL(src).origin;
   panel = vscode.window.createWebviewPanel('ktonObservations', 'kton observations', vscode.ViewColumn.Beside,
     { enableScripts: true, retainContextWhenHidden: true });
@@ -337,23 +335,15 @@ async function publish(repo, text, onProgress = () => {}) {
     `Run ${calls} × cockpit publish${says ? ` and ${says} × cockpit say (description, rationale)` : ''} in ${repo}? That signs, commits and pushes.`, { modal: true }, 'Run');
   if (ok !== 'Run') return { ok: false, cancelled: true };
   const cockpit = bin('cockpit');
-  const c = JSON.stringify(cockpit);
-  // `cockpit claim <template> '<text>'` is ours: a say with that template, its field "value",
-  // about the foton the publish before it returned (its JSON answer, kept in KTON_OUT and shown)
-  // a JSON object is the fields themselves (based-on names a foton, not a value)
-  const claim = "import json,sys; o=json.loads(sys.argv[1]); v=json.loads(sys.argv[3]); print(json.dumps({'template':sys.argv[2],'subject':o['fotonId'],'fields':v if isinstance(v,dict) else {'value':v}}))";
-  // the lines as POSIX shell, for bash, whose quoting the publish lines are written for
-  const steps = [];
-  for (const line of text.split('\n')) {
-    if (line.startsWith('cockpit publish ')) steps.push({ kind: 'publish', cmd: c + line.slice('cockpit'.length) });
-    else if (line.startsWith('cockpit say ')) steps.push({ kind: 'say', cmd: c + line.slice('cockpit'.length) }); // about a foton already in kton
-    else if (line === 'cockpit model-claims') steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && env -u LD_PRELOAD KTON_TRACE_LOG= ${JSON.stringify(bin('cockpit-improve'))} model-claims "$(python3 -c ${sq("import json,sys; print(json.loads(sys.argv[1])['fotonId'])")} "$KTON_OUT")" || true` });
-    else if (line.startsWith('cockpit claim ')) {
-      const [, template, t] = line.match(/^cockpit claim (\S+) (.*)$/s);
-      steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && ${c} say "$(python3 -c ${sq(claim)} "$KTON_OUT" ${template} ${t})"` });
-    } else if (line.trim()) steps.push({ kind: 'comment', cmd: line });
-  }
-  if (repoMode(repo) === 'improve') return publishImprove(repo, steps, improveToken, onProgress);
+  const improve = repoMode(repo) === 'improve';
+  // an improve-mode repository runs its lines as improve commands (`cockpit improve publish …` in the beta build)
+  const c = improve ? (await improveCmd(['publish'], cockpit)).prefix : JSON.stringify(cockpit);
+  const cs = improve ? (await improveCmd(['say'], cockpit)).prefix : JSON.stringify(cockpit); // say: a core verb
+  const mc = (await improveCmd(['model-claims'])).prefix;
+  // `cockpit claim <template> '<text>'` is ours: a say with that template, its field "value", about the foton
+  // the publish before it returned (words.js); the lines as POSIX shell, for bash, whose quoting they are written for
+  const steps = words.shellSteps(text, c, cs, mc);
+  if (improve) return publishImprove(repo, steps, onProgress);
   // git: one commit per step for the foton and its claims (MH 15.12.): in the publish where the cockpit takes
   // them (publish.claims, kton-cockpit #671), else as one say batch right after it; says about a foton already
   // in kton in a row, as one batch too
@@ -375,15 +365,11 @@ async function publish(repo, text, onProgress = () => {}) {
   return { ok: true, inTerminal: true }; // the typed terminal runs on its own; the story looks again
 }
 
-// publishImprove runs the lines for a repository in improve mode. An improve access token lives
-// five minutes and the backend cannot renew it, so each line gets a fresh one from the improve
-// extension, in its own environment: the lines run one after the other in a terminal this
-// extension drives, which shows each command and its output and stops at the first failure.
-async function publishImprove(repo, steps, signIn = improveToken, onProgress = () => {}) {
-  if (!(await signIn(repo, true))) {
-    vscode.window.showErrorMessage('kton: not signed in to improve. Sign in with the improve extension, then publish again.');
-    return { ok: false, error: 'not signed in to improve' };
-  }
+// publishImprove runs the lines for a repository in improve mode, one after the other, in a terminal this
+// extension drives, which shows each command and its output and stops at the first failure. cockpit-improve
+// reads the person's sign-in itself (`cockpit-improve login`); a person not signed in is asked to sign in first.
+async function publishImprove(repo, steps, onProgress = () => {}) {
+  if (!(await improveReady(repo, 'publish'))) return { ok: false, error: 'not signed in to improve' };
   for (const t of vscode.window.terminals) if (t.name === 'kton cockpit (improve)') t.dispose();
   let finish;
   const finished = new Promise((r) => { finish = r; });
@@ -401,10 +387,8 @@ async function publishImprove(repo, steps, signIn = improveToken, onProgress = (
       if (st.kind === 'comment') continue;
       at++;
       onProgress({ i: at, n: work.length, kind: st.kind, cmd: st.cmd });
-      const token = await signIn(repo, false);
-      if (!token) { say('kton: the improve session ended; sign in again and publish the rest\n'); finish({ ok: false, error: 'the improve session ended' }); return; }
       const code = await new Promise((resolve) => {
-        child = spawn('/bin/bash', ['-c', st.cmd], { cwd: repo, env: { ...process.env, IMPROVE_TOKEN: token, KTON_OUT: last } });
+        child = spawn('/bin/bash', ['-c', st.cmd], { cwd: repo, env: { ...process.env, KTON_OUT: last } });
         let stdout = '';
         child.stdout.on('data', (d) => { stdout += d; say(d); });
         child.stderr.on('data', (d) => say(d));
@@ -466,7 +450,7 @@ async function reproduceInContainers(project, target, sum) {
   out.appendLine(`\n=== Reproduction in containers: ${path.relative(project, target)}`);
   const lines = [];
   const code = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)} in containers` }, () => new Promise((resolve) => {
-    const p = spawn(exe, ['-project', project, '-path', target, '-sha', sum]);
+    const p = spawn(exe, ['-watch', viewerUrl().replace(/\/+$/, ''), '-project', project, '-path', target, '-sha', sum]); // the configured ktonwatch, not kton-repro's default
     const take = (d) => { const t = d.toString(); out.append(t); lines.push(...t.split('\n')); };
     p.stdout.on('data', take); p.stderr.on('data', take);
     p.on('close', resolve);
@@ -720,9 +704,8 @@ const askCockpit = async (repo, q) => {
   if (asking >= 4) await new Promise((r) => askWaiting.push(r));
   asking++;
   try {
-    const env = await cockpitEnv(repo, false);
     return await new Promise((resolve) => {
-      execFile(bin('cockpit'), ['ask', JSON.stringify(q)], { cwd: repo, timeout: 60000, env }, (err, stdout) => {
+      execFile(bin('cockpit'), ['ask', JSON.stringify(q)], { cwd: repo, timeout: 60000 }, (err, stdout) => {
         if (err) return resolve(null);
         try { resolve(JSON.parse(stdout)); } catch (e) { resolve(null); }
       });
@@ -748,6 +731,35 @@ const recordInputs = async (repo, id) => {
 // result. Same output bytes from other inputs (a changed script whose change did not reach this
 // file) are told apart: "same" (the result is in kton, this run of it is not).
 async function publishedSteps(story, fresh) {
+  const ps = await publishedStepsOwn(story, fresh);
+  // what the CLI story and check-in say (the same published state as `cockpit recorder story` in the terminal)
+  const cli = await recorderState(story);
+  Object.assign(ps.done, cli.done);
+  for (const k of Object.keys(cli.done)) delete ps.same[k];
+  ps.plan = cli;
+  return ps;
+}
+
+// recorderState: per story step whether `cockpit recorder check-in <file> --json` counts it checked in, with the
+// words `cockpit recorder story` shows for it (storystate.js); nothing without a cockpit that has recorder.checkin.
+async function recorderState(story) {
+  const none = { done: {}, plan: {} };
+  const where = story && story._where;
+  const cockpit = bin('cockpit');
+  if (!where || !fs.existsSync(cfgFile(story.repo)) || !(await verbs.has(cockpit, 'recorder.checkin'))) return none;
+  const rel = path.relative(story.repo, where.file.path);
+  const ci = await verbs.checkIn(cockpit, story.repo, rel, process.env);
+  if (ci.error) { if (out) out.appendLine(`kton: cockpit recorder check-in ${rel} --json: ${ci.error}`); return none; }
+  const made = {};
+  await Promise.all((ci.checkedIn || []).map(async (c) => {
+    const st = await verbs.story(cockpit, story.repo, c.path, process.env);
+    const m = !st.error && (st.steps || []).find((x) => x.role === 'made' && x.id === c.id);
+    if (m) made[c.id] = m;
+  }));
+  return storystate.fromCheckIn(story.steps, where.project, story.repo, ci, made);
+}
+
+async function publishedStepsOwn(story, fresh) {
   const done = {}, same = {};
   if (!fs.existsSync(cfgFile(story.repo))) return { done, same };
   // improve: one preview for the whole story says which steps are in improve already, so in kton
@@ -892,13 +904,17 @@ async function parentStepOf(repo, origins) {
   }
   return null;
 }
-// improveTakesParent: whether this cockpit-improve takes parentStep in a publish request (its publish --help names it);
-// asked once per window
+// improveTakesParent: whether this cockpit-improve takes parentStep in a publish request (a cockpit with the improve
+// module lists improve.publish.parent; the separate binary's publish --help names it); asked once per window
 let takesParent = null;
 function improveTakesParent() {
   if (takesParent) return takesParent;
-  takesParent = new Promise((resolve) => execFile(bin('cockpit-improve'), ['publish', '--help'], { timeout: 15000 }, (err, out, errout) =>
-    resolve(/parentStep/.test(String(out || '') + String(errout || '')))));
+  takesParent = (async () => {
+    if ((await verbs.features(bin('cockpit'))).includes('improve.backend')) return verbs.has(bin('cockpit'), 'improve.publish.parent');
+    const c = await improveCmd(['publish', '--help']);
+    return new Promise((resolve) => execFile(c.exe, c.args, { timeout: 15000 }, (err, out, errout) =>
+      resolve(/parentStep/.test(String(out || '') + String(errout || '')))));
+  })();
   return takesParent;
 }
 
@@ -993,11 +1009,11 @@ async function planFor(story) {
     drafts.push(req);
   }
   if (!drafts.length) return {};
-  const env = await cockpitEnv(story.repo, false);
+  const env = process.env;
   // git mode: cockpit-improve's plan works without improve from v0.3.4 (backend 327595a: 'version' with
   // parent.foton for a re-run); an older one refuses, and the panel's own previous-version check stands in
-  const exe = git ? bin('cockpit-improve') : bin('cockpit');
-  const got = await new Promise((resolve) => execFile(exe, ['plan', '--json', JSON.stringify(drafts)], { cwd: story.repo, timeout: 60000, env, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
+  const pc = await improveCmd(['plan', '--json', JSON.stringify(drafts)], git ? bin('cockpit-improve') : bin('cockpit'));
+  const got = await new Promise((resolve) => execFile(pc.exe, pc.args, { cwd: story.repo, timeout: 60000, env, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
     if (err) return resolve({ error: (String(stderr || '').trim().split('\n').pop() || err.message) });
     try {
       const out = {};
@@ -1026,14 +1042,20 @@ function unlinked(repo, plan) {
 // wordsForPublished: a step already in kton (the improve shim publishes each NONMEM run it ran)
 // still takes the person's description and rationale: signed about its foton, the latest one
 // with the step's output bytes, unless kton holds the same words about it already.
-async function wordsForPublished(repo, s, allowed) {
-  const n = typeof s.note === 'string' ? { description: s.note } : (s.note || {});
-  const want = [['describes', 'description', (n.description || '').trim()], ['rationale', 'rationale', (n.rationale || '').trim()]]
+// Words it cannot sign come back in unsaid (the publish is then refused, never run without them).
+async function wordsForPublished(repo, s, allowed, unsaid) {
+  const w = words.wordsOf(s.note);
+  const { refused } = words.claimLines(s.note, allowed);
+  unsaid.push(...words.unsaidOf(s.sentence || s.where, refused));
+  const want = [['describes', 'description', w.description], ['rationale', 'rationale', w.rationale]]
     .filter(([t, , v]) => v && allowed[t]);
   if (!want.length) return [];
   let id = null;
   for (const h of s.hashes || []) { const ids = await producersOf(repo, h); if (ids.length) { id = ids[ids.length - 1]; break; } }
-  if (!id) return [`# ${s.where}: ${s.sentence}`, '#   in kton, but its record was not found: the words stay in the story'];
+  if (!id) {
+    unsaid.push({ step: s.sentence || s.where, template: want[0][0], why: 'it is in kton, but its record was not found here, so its words cannot be signed (cockpit index, then publish again)' });
+    return [];
+  }
   const about = await askCockpit(repo, { query: 'about', ref: id });
   const has = new Set(((about && about.claims) || []).map((c) => c.predicate + '\u0000' + ((c.object || {}).value || '')));
   const pred = { describes: 'http://purl.org/dc/terms/description', rationale: 'https://w3id.org/ep-plan#hasRationale' };
@@ -1045,7 +1067,9 @@ async function wordsForPublished(repo, s, allowed) {
   return out.length ? [`# ${s.where}: ${s.sentence} (already in kton: words only)`, ...out] : [];
 }
 
-async function publishText(story, file, steps) {
+// publishPlan: the lines handed to publish() and the words that cannot be signed (unsaid; see words.js).
+async function publishPlan(story, file, steps) {
+  const unsaid = [];
   const lines = [`# Story of ${path.relative(story.repo, file.path)}`];
   // a step's description and rationale become signed claims about its foton (templates
   // "describes" and "rationale", as cockpit init writes them) where the repository allows
@@ -1053,7 +1077,7 @@ async function publishText(story, file, steps) {
   const allowed = { describes: allowsTemplate(story.repo, 'describes'), rationale: allowsTemplate(story.repo, 'rationale'), note: allowsTemplate(story.repo, 'note'), basedOn: canLink(story.repo) };
   for (const s of steps) {
     if (s.inKton) { // already in kton (a NONMEM run the improve shim published): only the words
-      lines.push(...(await wordsForPublished(story.repo, s, allowed)));
+      lines.push(...(await wordsForPublished(story.repo, s, allowed, unsaid)));
       continue;
     }
     if (s.hand) { // not recorded, nothing to publish: the person's words stay with the story
@@ -1061,8 +1085,12 @@ async function publishText(story, file, steps) {
       lines.push(...noteLines(s.note));
       continue;
     }
-    const d = await getJSON(`${viewerUrl()}api/draft?session=${encodeURIComponent(s.session)}&task=${encodeURIComponent(s.task)}`, 10000).catch(() => null);
-    if (!d) continue;
+    let why = '';
+    const d = await getJSON(`${viewerUrl()}api/draft?session=${encodeURIComponent(s.session)}&task=${encodeURIComponent(s.task)}`, 10000).catch((e) => { why = e.message; return null; });
+    if (!d) { // the step would go missing, and its words with it: say so
+      unsaid.push({ step: s.sentence || s.where || s.task, template: 'draft', why: `its draft could not be read from ktonwatch (${why || 'no answer'}), so it cannot be published` });
+      continue;
+    }
     lines.push(`# ${s.where}: ${s.sentence}`);
     lines.push(...noteLines(s.note));
     for (const n of d.notes || []) lines.push(`#   note: ${n}`); // e.g. a sourced script that is not self-contained
@@ -1084,11 +1112,11 @@ async function publishText(story, file, steps) {
     const ps = parentAllowed && repoMode(story.repo) === 'improve' && (await improveTakesParent()) ? await parentStepOf(story.repo, d.derived_from) : null;
     if (ps) { req.parentStep = ps.id; req.parentWhy = ps.why; }
     lines.push('cockpit publish ' + sq(JSON.stringify(req)));
-    const n = typeof s.note === 'string' ? { description: s.note } : (s.note || {});
-    // see publish(): a say about the foton just published, one per template
-    // the text as JSON: one line, whatever it holds (the script is sent line by line)
-    if (allowed.describes && (n.description || '').trim()) lines.push('cockpit claim describes ' + sq(JSON.stringify(n.description.trim())));
-    if (allowed.rationale && (n.rationale || '').trim()) lines.push('cockpit claim rationale ' + sq(JSON.stringify(n.rationale.trim())));
+    // see publish(): a say about the foton just published, one per template; the text as JSON: one line,
+    // whatever it holds (the script is sent line by line). Words the repository does not admit: unsaid
+    const cl = words.claimLines(s.note, allowed);
+    lines.push(...cl.lines);
+    unsaid.push(...words.unsaidOf(s.sentence || s.where || req.cmd, cl.refused));
     // what the draft says about the step itself (a sourced script that is not self-contained),
     // signed as a note where the repository allows it; the improve backend puts it on the step
     if (allowed.note) for (const x of (d.notes || []).filter((x) => x.startsWith('not self-contained'))) lines.push('cockpit claim note ' + sq(JSON.stringify(x)));
@@ -1112,7 +1140,30 @@ async function publishText(story, file, steps) {
     if (parentAllowed) lines.push(...(await parentStepLines(story.repo, d.derived_from, ps && ps.id)));
     if (repoMode(story.repo) !== 'improve') lines.push('cockpit model-claims');
   }
-  return lines.join('\n');
+  return { text: lines.join('\n'), unsaid };
+}
+const publishText = async (story, file, steps) => (await publishPlan(story, file, steps)).text;
+
+// storyPublish: the story's Publish. Words that cannot be signed refuse it before anything runs (the story shows
+// the reason, "Publish stopped: …"); otherwise publish() runs the lines and its refusal comes back the same way.
+async function storyPublish(story, file, steps, onProgress) {
+  const plan = await publishPlan(story, file, steps);
+  if (plan.unsaid.length) {
+    const error = words.refusal(plan.unsaid, story.repo);
+    if (out) out.appendLine('kton: publish refused: ' + error);
+    vscode.window.showErrorMessage('kton: ' + error);
+    return { ok: false, error };
+  }
+  return publish(story.repo, plan.text, onProgress);
+}
+
+// cliStory: `cockpit recorder story <file> --json` in the file's cockpit repository, when it names a step; else null.
+async function cliStory(file) {
+  const repo = cockpitRepoOf(file);
+  const cockpit = bin('cockpit');
+  if (!repo || !(await verbs.has(cockpit, 'recorder.story'))) return null;
+  const s = await verbs.story(cockpit, repo, path.relative(repo, file), process.env);
+  return !s.error && (s.steps || []).length ? s : null;
 }
 
 async function openStory(context, project, file) {
@@ -1138,14 +1189,20 @@ async function openStory(context, project, file) {
   const send = async () => {
     try {
       story = await getJSON(`${viewerUrl()}api/story?project=${encodeURIComponent(project)}&path=${encodeURIComponent(file.path)}&sha=${encodeURIComponent(file.sha256)}`, 20000);
+      Object.defineProperty(story, '_where', { value: { project, file }, enumerable: false });
     } catch (e) {
-      w.html = `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${String(e.message).replace(/</g, '&lt;')}</body>`;
+      // no recording of it here (a run a `cockpit improve` call published, a colleague's check-out): the story kton
+      // holds, as `cockpit recorder story` shows it in the terminal
+      const cli = await cliStory(file.path);
+      w.html = cli ? storystate.cliStoryHtml(cli, `ktonwatch has no recording of it (${e.message})`)
+        : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${String(e.message).replace(/</g, '&lt;')}</body>`;
       return;
     }
     // notes are kept per line of the story: session/task, or hand/<file>@<hash>
     const mine = await notesFor(new Set(story.steps.map((s) => s.session)));
     const cockpitRepo = fs.existsSync(cfgFile(story.repo));
     const ps = await publishedSteps(story);
+    cliPlan = ps.plan;
     const improve = repoMode(story.repo) === 'improve';
     // the recorded steps the person corrected in the story editor (a mark on their line)
     const eds = await getJSON(`${viewerUrl()}api/edits?project=${encodeURIComponent(project)}`, 5000).catch(() => null);
@@ -1155,7 +1212,9 @@ async function openStory(context, project, file) {
     sendPlan();
   };
   // what Publish would do in improve, per step: once per opening, not per keystroke (about a second)
-  const sendPlan = async () => { if (story && fs.existsSync(cfgFile(story.repo))) { w.postMessage({ type: 'plan', plan: 'pending' }); const plan = await planOf(story); if (plan) w.postMessage({ type: 'plan', plan }); } };
+  // with what the CLI says is checked in (publishedSteps' plan): a step the preview does not know as published shows as in kton, with its words
+  let cliPlan = null;
+  const sendPlan = async () => { if (story && fs.existsSync(cfgFile(story.repo))) { w.postMessage({ type: 'plan', plan: 'pending' }); const plan = storystate.mergePlan(await planOf(story), cliPlan); if (plan) w.postMessage({ type: 'plan', plan }); } };
   // back in view: read again, so drafts Claude wrote meanwhile (kton_note) show
   p.onDidChangeViewState((e) => { if (e.webviewPanel.active) activeStory = id; if (e.webviewPanel.visible && story) send(); });
   storyInfo.set(id, { project, file, story: () => story, focus: null, refresh: () => (story ? send() : null) });
@@ -1342,12 +1401,12 @@ async function openStory(context, project, file) {
       for (const sid of new Set((m.steps || []).map((x) => x.session).filter(Boolean))) keepSession(sid, true).catch(() => {});
       let r;
       try {
-        r = await publish(story.repo, await publishText(story, file, m.steps), (pr) => w.postMessage({ type: 'busy', what: 'publish',
+        r = await storyPublish(story, file, m.steps, (pr) => w.postMessage({ type: 'busy', what: 'publish',
           text: `Publishing ${pr.i} of ${pr.n}: ${pr.kind === 'publish' ? 'step' : 'words'} ${shortCall(pr.cmd)} …` }));
       } catch (e) { r = { ok: false, error: e.message }; }
       finally { busy = null; }
       w.postMessage({ type: 'done', what: 'publish', ...(r || { ok: true }) });
-      const look = async () => { if (stories.has(id)) { const ps = await publishedSteps(story, true); w.postMessage({ type: 'published', published: ps.done, sameResult: ps.same }); sendPlan(); } };
+      const look = async () => { if (stories.has(id)) { const ps = await publishedSteps(story, true); cliPlan = ps.plan; w.postMessage({ type: 'published', published: ps.done, sameResult: ps.same }); sendPlan(); } };
       // improve: the lines have run (all, or up to the one that stopped): the story shows what is in kton now
       if (r && !r.inTerminal && !r.nothing && !r.cancelled) await look();
       // git: the typed terminal does the work; look again a few times so the story catches up
@@ -1386,11 +1445,12 @@ async function openInKton(project, repo, sum, name, opts) {
   // a repository the MCP tools admitted (an explore repository): its signed records only, nothing recorded
   const p0 = opts.registry ? null : ((await getJSON(viewerUrl() + 'api/projects').catch(() => [])) || []).find((x) => x.path === project);
   const reg = opts.registry || (p0 && p0.registry);
-  const g = '/kton/graph.json?project=' + encodeURIComponent(project);
-  const q = (reg ? 'select=' + encodeURIComponent(`/kton/reg/${reg}/data/select`) + '&' : '') +
+  // relative to the viewer page (web/viewers/graph/): behind a proxy the viewer is not at the host's root
+  const g = '../../../kton/graph.json?project=' + encodeURIComponent(project);
+  const q = (reg ? 'select=' + encodeURIComponent(`../../../kton/reg/${reg}/data/select`) + '&' : '') +
     (opts.registry ? '' : 'graph=' + encodeURIComponent(g) + '&') + 'focus=' + encodeURIComponent('sha256:' + sum) + '&mode=anc&view=' + encodeURIComponent(graphView()) +
     '&sketch=pmx'; // the pmx configuration: its marks, relations and questions, for every view (kton-web ADR-001 step 5)
-  const src = (await vscode.env.asExternalUri(vscode.Uri.parse(viewerUrl() + 'web/viewers/graph/?' + q))).toString(true);
+  const src = await externalViewer('web/viewers/graph/?' + q);
   const originOf = new URL(src).origin;
   let panel = shown && shown.panel;
   if (!panel) {
@@ -1418,7 +1478,7 @@ async function openInKton(project, repo, sum, name, opts) {
   let ready = false; const waiting = [];
   const post = (state) => frame.contentWindow.postMessage({type: 'kton:set', state}, viewer);
   const set = (state) => ready ? post(state) : waiting.push(state);
-  frame.src = ${JSON.stringify(src)} + '&host=' + encodeURIComponent(window.origin);
+  frame.src = ${JSON.stringify(src + require('./externalurl').sep(src))} + 'host=' + encodeURIComponent(window.origin);
   window.addEventListener('message', (e) => {
     if (e.origin === viewer && e.data && e.data.type === 'kton:ready') {
       ready = true;
@@ -1681,7 +1741,7 @@ function listenUI(context) {
 
 async function openInBrowser() {
   if (!(await ensureService())) return;
-  vscode.env.openExternal(await vscode.env.asExternalUri(vscode.Uri.parse(viewerUrl())));
+  vscode.env.openExternal(vscode.Uri.parse(await externalViewer()));
 }
 
 // ------------------------------------------------------------------ activation
@@ -1694,8 +1754,8 @@ let extContext; // for what opens a story from outside one (the viewer's actions
 //   cockpit-improve reproduce --workflow <file>|--all --tree <name> [--plan] --json
 // prints JSON lines on stdout: {event:"plan", steps}, {event:"step", i, n, call, state, step, original, …},
 // {event:"result", …}; the result is kept in .kton/local/improve/reproduce/<tree>.json (ADR-016). Exit 0 all reproduce,
-// 1 something differs, 2 could not run. The improve token is the person's, re-read from
-// IMPROVE_ACCESS_TOKEN_FILE for each request (a whole run outlives one five-minute token).
+// 1 something differs, 2 could not run. cockpit-improve acts as the person signed in with `cockpit-improve login`
+// ("kton: Sign in to improve"), reading that sign-in itself.
 function improveTree(repo) {
   try { return ((JSON.parse(fs.readFileSync(cfgFile(repo), 'utf8')).repo || {}).improve || {}).tree || 'kton'; } catch (e) { return 'kton'; }
 }
@@ -1722,9 +1782,10 @@ async function runReproduce(repo, args, env, onProgress) {
   let finish, child = null;
   const finished = new Promise((r) => { finish = r; });
   const events = [];
+  const rc = await improveCmd(args, bin('cockpit'));
   const runIt = () => {
-    say(`cd ${repo}\n$ cockpit-improve ${args.join(' ')}\n`);
-    child = spawn(bin('cockpit'), args, { cwd: repo, env });
+    say(`cd ${repo}\n$ ${rc.label} ${args.join(' ')}\n`);
+    child = spawn(rc.exe, rc.args, { cwd: repo, env });
     let buf = '';
     child.stdout.on('data', (dat) => {
       buf += dat;
@@ -1751,18 +1812,15 @@ async function runReproduce(repo, args, env, onProgress) {
 }
 // rerunStep: one step of a kept reproduction again (cockpit-improve reproduce --resume <tree> --step <i>)
 async function rerunStep(repo, tree, i, onProgress = () => {}) {
-  if (!(await improveToken(repo, true))) return { ok: false, error: 'not signed in to improve' };
-  const env = { ...process.env, IMPROVE_ACCESS_TOKEN_FILE: tokenFilePath() };
+  if (!(await improveReady(repo, 'reproduce'))) return { ok: false, error: 'not signed in to improve' };
+  const env = process.env;
   const { end, events } = await runReproduce(repo, ['reproduce', '--resume', tree, '--step', String(i), '--json'], env, onProgress);
   const refused = events.find((e) => e.event === 'error');
   const last = events.filter((e) => e.event === 'step' && e.i === i).pop();
   return { ok: !refused && end.code !== 2 || !!last, state: last && last.state, error: end.error || (refused && (refused.message || refused.code)) || '' };
 }
 async function reproduceWorkflow(repo, target, onProgress = () => {}) {
-  if (!(await improveToken(repo, true))) {
-    vscode.window.showErrorMessage('kton: not signed in to improve. Sign in with the improve extension, then reproduce again.');
-    return { ok: false, error: 'not signed in to improve' };
-  }
+  if (!(await improveReady(repo, 'reproduce'))) return { ok: false, error: 'not signed in to improve' };
   const rel = path.relative(repo, target);
   const which = await vscode.window.showQuickPick([
     { label: `The lineage of ${rel}`, description: 'every step it depends on', all: false },
@@ -1779,9 +1837,10 @@ async function reproduceWorkflow(repo, target, onProgress = () => {}) {
       : fs.existsSync(path.join(reproDir(repo), v + '.json')) ? 'a reproduction with this name exists already' : null),
   });
   if (!tree) return { ok: false, cancelled: true };
-  const env = { ...process.env, IMPROVE_ACCESS_TOKEN_FILE: tokenFilePath() };
+  const env = process.env;
   onProgress({ text: 'Planning the reproduction …' });
-  const plan = await new Promise((resolve) => execFile(bin('cockpit'), reproArgs(repo, target, which.all, tree, true), { cwd: repo, env, timeout: 120000, maxBuffer: 16 << 20 },
+  const pc = await improveCmd(reproArgs(repo, target, which.all, tree, true), bin('cockpit'));
+  const plan = await new Promise((resolve) => execFile(pc.exe, pc.args, { cwd: repo, env, timeout: 120000, maxBuffer: 16 << 20 },
     (err, stdout, stderr) => resolve({ err, events: jsonLines(stdout), stderr: String(stderr || '') })));
   const pe = plan.events.find((e) => e.event === 'plan');
   const perr = plan.events.find((e) => e.event === 'error');
@@ -1886,7 +1945,7 @@ async function acceptFinding(repo, r, step, o) {
   const d = { decision: 'accepted', reason: reason.trim(), path: o.path, call: step.call, at: new Date().toISOString() };
   const subject = (step.step && step.step.foton) || (step.original && step.original.foton);
   if (subject && allowsTemplate(repo, 'note')) {
-    const env = await cockpitEnv(repo, false);
+    const env = process.env;
     const text = `Reproduce ${r.tree}: ${o.path} differs; accepted as an environment difference: ${d.reason}`;
     const said = await new Promise((resolve) => execFile(bin('cockpit'), ['say', JSON.stringify({ template: 'note', subject, fields: { value: text } })], { cwd: repo, env, timeout: 120000 },
       (err, stdout, stderr) => resolve(err ? { error: (String(stderr).trim().split('\n').pop() || err.message) } : { ok: true })));
@@ -1914,71 +1973,126 @@ function workflowReproductions(repo, rel) {
   return out.sort((a, b) => b.at - a.at).map((x) => x.r);
 }
 
-// ------------------------------------------------------------------ the improve sign-in for terminals
-// What runs in a terminal (the nmfe75 shim: NONMEM in improve) acts as the person signed in with
-// the improve extension, not as a test account (kunden 11.11.). A session's access token lives five
-// minutes and the extension hands out no refresh token, so the current one is kept in a file in
-// the user's runtime directory (tmpfs: memory, never disk), mode 0600, refreshed every minute and
-// on every change of the sign-in, and removed when the window closes. New terminals get its path as
-// IMPROVE_ACCESS_TOKEN_FILE; the reader takes the token from it whenever it needs one.
-function tokenFilePath() {
-  const run = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 0}`;
-  return path.join(run, 'kton', 'improve-access-token.json');
+// ------------------------------------------------------------------ the improve sign-in
+// "kton: Sign in to improve" runs `cockpit-improve login --json` (a device code: the person opens the page and
+// enters the code); cockpit-improve keeps the sign-in in a store of its own and every later cockpit-improve
+// command reads it from there, terminals included (no variable, no token file). The status bar entry shows who
+// is signed in, from a cheap `cockpit-improve whoami --json`. All three run in the improve project's root, so
+// that --server defaults to its repo.server. The pure parts are in improvesignin.js.
+let signin;                 // the status bar entry
+let signinRepo = null;      // the improve project it is about
+let signinLast = null;      // the last whoami answer
+let signinQuiet = false;    // "no cockpit-improve with whoami" was logged
+let signingIn = null;       // the running login, one at a time
+// improveRepo: the improve project in front (the active file's cockpit repository), else the first workspace folder in improve mode
+function improveRepo() {
+  const ed = vscode.window.activeTextEditor;
+  const here = ed && ed.document.uri.scheme === 'file' ? cockpitRepoOf(ed.document.uri.fsPath) : null;
+  if (here && repoMode(here) === 'improve') return here;
+  return (vscode.workspace.workspaceFolders || []).map((w) => w.uri.fsPath).find((d) => repoMode(d) === 'improve') || null;
 }
-function startTerminalToken(context) {
-  const file = tokenFilePath();
-  // every window of this user shares the file (ktonwatch reads it too): a window without the sign-in, or one
-  // closing, removes it only when it wrote it itself, never another window's (24.11.: VS Code windows without
-  // the grant removed Positron's token every minute)
-  const drop = () => {
-    try { if (JSON.parse(fs.readFileSync(file, 'utf8')).pid !== process.pid) return; } catch (e) { return; }
-    try { fs.unlinkSync(file); } catch (e) { /* not there */ }
-  };
-  const write = async () => {
-    let s;
-    try { s = await vscode.authentication.getSession('improve-auth', [], { silent: true }); } catch (e) { s = undefined; }
-    if (!s || !s.accessToken) { drop(); return; }
+// a cockpit with the improve module and improve.login answers whoami; one with the module but without login has no
+// sign-in (unsupported); without the module the separate cockpit-improve is asked (an older one has no whoami)
+async function whoami(repo) {
+  if (si.signinSupported(await verbs.features(bin('cockpit'))) === false) return { state: 'unsupported', error: `${bin('cockpit')} has the improve module but not improve.login` };
+  const c = await improveCmd(['whoami', '--json']);
+  return new Promise((resolve) => execFile(c.exe, c.args, { cwd: repo || home, timeout: 15000 },
+    (err, stdout, stderr) => resolve(si.parseWhoami(stdout, err ? (typeof err.code === 'number' ? err.code : -1) : 0, stderr, err && typeof err.code === 'string' ? err : null))));
+}
+async function refreshSignin() {
+  if (!signin) return;
+  const repo = improveRepo();
+  signinRepo = repo;
+  if (!repo) { signinLast = null; signin.hide(); return; }
+  const w = await whoami(repo);
+  if (repo !== signinRepo) return; // another project came to the front meanwhile
+  signinLast = w;
+  const st = si.statusOf(w);
+  if (!st.visible) {
+    if (w.state === 'error') out.appendLine(`kton: cockpit-improve whoami: ${w.error}`);
+    else if (!signinQuiet) {
+      signinQuiet = true;
+      out.appendLine(`kton: no improve sign-in entry: ${w.state === 'missing' ? 'no cockpit-improve and no cockpit with the improve module' : 'this build cannot sign in to improve (no whoami)'}${w.error ? ': ' + w.error : ''}`);
+    }
+    signin.hide();
+    return;
+  }
+  signin.text = st.text;
+  signin.tooltip = st.tooltip;
+  signin.backgroundColor = st.warning ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+  signin.show();
+}
+async function signinClicked() {
+  const w = signinLast;
+  if (!w || w.state !== 'signed-in') return improveSignIn();
+  const a = await vscode.window.showInformationMessage(`kton: signed in to improve as ${si.who(w)}${w.server ? ' (' + w.server + ')' : ''}.`, 'Sign out', 'Sign in again');
+  if (a === 'Sign out') return improveSignOut();
+  if (a === 'Sign in again') return improveSignIn();
+}
+// improveReady: before publish or reproduce in improve: a person known not to be signed in is asked to sign in
+// (false); any other answer (signed in, an older cockpit-improve, an error) leaves it to cockpit-improve (true)
+async function improveReady(repo, what) {
+  const w = await whoami(repo);
+  if (w.state !== 'signed-out') return true;
+  const a = await vscode.window.showErrorMessage(`kton: not signed in to improve${w.server ? ' (' + w.server + ')' : ''}. Sign in with "kton: Sign in to improve", then ${what} again.`, 'Sign in to improve');
+  if (a === 'Sign in to improve') improveSignIn();
+  return false;
+}
+async function improveSignIn() {
+  if (signingIn) { vscode.window.showInformationMessage('kton: a sign-in to improve is already waiting for its code to be entered.'); return signingIn; }
+  const repo = improveRepo();
+  const cwd = repo || currentFolder() || home;
+  const lc = await improveCmd(['login', '--json']);
+  out.appendLine(`$ (${cwd}) ${lc.label} login --json`);
+  signingIn = vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'kton: signing in to improve', cancellable: true }, (progress, cancel) => new Promise((resolve) => {
+    let child, done = null, cancelled = false, stderr = '';
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ accessToken: s.accessToken, account: (s.account && s.account.label) || '', at: new Date().toISOString(), pid: process.pid }), { mode: 0o600 });
-      fs.renameSync(tmp, file);
-    } catch (e) { out.appendLine(`improve token for terminals: ${e.message}`); }
-  };
-  context.environmentVariableCollection.replace('IMPROVE_ACCESS_TOKEN_FILE', file);
-  write();
-  const every = setInterval(write, 60000);
-  context.subscriptions.push(
-    { dispose: () => { clearInterval(every); drop(); } },
-    vscode.authentication.onDidChangeSessions((e) => { if (e.provider && e.provider.id === 'improve-auth') write(); }),
-  );
-  return { file, write };
+      child = spawn(lc.exe, lc.args, { cwd, env: { ...process.env, COCKPIT_IMPROVE_NO_BROWSER: '1' } });
+    } catch (e) { resolve({ error: e.message }); return; }
+    cancel.onCancellationRequested(() => { cancelled = true; child.kill(); });
+    const take = si.lines((line) => {
+      const l = si.parseLoginLine(line);
+      if (!l) { if (line.trim()) out.appendLine(line); return; }
+      if (l.kind === 'code') {
+        out.appendLine(`improve sign-in: open ${l.verificationUri} and enter the code ${l.userCode}`);
+        progress.report({ message: `enter the code ${l.userCode} on the sign-in page` });
+        vscode.env.clipboard.writeText(l.userCode).then(() => true, () => false).then((copied) =>
+          vscode.window.showInformationMessage(si.codeText(l, copied), 'Open sign-in page').then((a) => {
+            if (a === 'Open sign-in page') vscode.env.openExternal(vscode.Uri.parse(l.verificationUri));
+          }));
+      } else { done = l; out.appendLine(si.signedInText(l)); }
+    });
+    child.stdout.on('data', (d) => take.push(String(d)));
+    child.stderr.on('data', (d) => { stderr += d; out.append(String(d)); });
+    child.on('error', (e) => resolve({ error: e.code === 'ENOENT' ? `${lc.exe} is not there (install the cockpit, or set kton.recorder.cockpitPath / kton.recorder.cockpit-improvePath)` : e.message }));
+    child.on('close', (code) => { take.end(); resolve({ code, done, cancelled, stderr }); });
+  }));
+  let r;
+  try { r = await signingIn; } finally { signingIn = null; }
+  if (r.error) vscode.window.showErrorMessage(`kton: sign-in to improve failed: ${r.error}`);
+  else if (r.cancelled) vscode.window.setStatusBarMessage('kton: sign-in to improve cancelled', 5000);
+  else if (r.code !== 0 || !r.done) vscode.window.showErrorMessage(`kton: sign-in to improve failed: ${si.lastLine(r.stderr) || lc.label + ' login exited with ' + r.code}`);
+  else {
+    vscode.window.showInformationMessage(si.signedInText(r.done));
+    doctorRepo = null;
+    runDoctor(true);
+  }
+  refreshSignin();
+  return r;
 }
-
-// askImproveAccess: VS Code hands another extension's sign-in to this one only after the person
-// granted it, and a silent request never asks (MH 11.11.: doctor red, "no improve credentials", no
-// request in the Accounts menu). In a workspace with an improve-mode repository the recorder asks
-// once, visibly; a request also stays in the Accounts menu. Once granted, the silent calls work:
-// doctor runs again and the terminal token is written.
-async function askImproveAccess(token) {
-  const repos = (vscode.workspace.workspaceFolders || []).map((w) => w.uri.fsPath).filter((d) => repoMode(d) === 'improve');
-  if (!repos.length) return;
-  let s;
-  try { s = await vscode.authentication.getSession('improve-auth', [], { silent: true }); } catch (e) { return; } // no improve extension
-  if (s) return;
-  // the Accounts menu entry ("Grant access to improve Repository for kton recorder")
-  vscode.authentication.getSession('improve-auth', [], {}).then(() => granted(token), () => {});
-  const a = await vscode.window.showInformationMessage(
-    'kton recorder needs your improve sign-in for this repository (cockpit doctor, publish, NONMEM in the terminal).', 'Allow');
-  if (a !== 'Allow') return;
-  try { s = await vscode.authentication.getSession('improve-auth', [], { createIfNone: true }); } catch (e) { s = undefined; }
-  if (s) granted(token);
-}
-async function granted(token) {
-  if (token) await token.write();
+async function improveSignOut() {
+  const repo = improveRepo();
+  const cwd = repo || currentFolder() || home;
+  const oc = await improveCmd(['logout']);
+  out.appendLine(`$ (${cwd}) ${oc.label} logout`);
+  const r = await new Promise((resolve) => execFile(oc.exe, oc.args, { cwd, timeout: 30000 },
+    (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
+  out.append(r.stdout + r.stderr);
+  if (r.err) vscode.window.showErrorMessage(`kton: sign-out of improve failed: ${si.lastLine(r.stderr) || si.lastLine(r.stdout) || r.err.message}`);
+  else vscode.window.showInformationMessage(`kton: ${si.lastLine(r.stdout) || 'signed out of improve'}`);
   doctorRepo = null;
   runDoctor(true);
-  out.appendLine('improve sign-in granted to the kton recorder: doctor runs again; open a new terminal for NONMEM in improve');
+  refreshSignin();
 }
 
 function activate(context) {
@@ -1992,12 +2106,26 @@ function activate(context) {
   const syncW = setInterval(readWatched, 30000);
   context.subscriptions.push({ dispose: () => clearInterval(syncW) }, vscode.window.onDidChangeActiveTextEditor(showStatus));
   context.subscriptions.push(out, status, { dispose: () => clearInterval(sync) });
-  const token = startTerminalToken(context);
-  askImproveAccess(token);
+  // older versions handed terminals an improve token file; cockpit-improve reads its own sign-in now
+  context.environmentVariableCollection.delete('IMPROVE_ACCESS_TOKEN_FILE');
   doctor = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
   doctor.command = 'kton.doctor';
   const cfgWatch = vscode.workspace.createFileSystemWatcher('**/.kton/{cockpit.config.json,keys/**/*.pub,templates/*,local/identity.json}');
-  const again = () => runDoctor(true);
+  signin = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
+  signin.command = 'kton.improveSignInStatus';
+  const signinEvery = setInterval(refreshSignin, 5 * 60 * 1000);
+  // another cockpit or cockpit-improve: ask its features again (improve module or not) and look again
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    if (!e.affectsConfiguration('kton.recorder.cockpitPath') && !e.affectsConfiguration('kton.recorder.cockpit-improvePath')) return;
+    verbs.forget(); takesParent = null; signinQuiet = false;
+    refreshSignin();
+  }));
+  const again = () => { runDoctor(true); refreshSignin(); };
+  context.subscriptions.push(signin, { dispose: () => clearInterval(signinEvery) },
+    vscode.commands.registerCommand('kton.improveSignIn', improveSignIn),
+    vscode.commands.registerCommand('kton.improveSignOut', improveSignOut),
+    vscode.commands.registerCommand('kton.improveSignInStatus', signinClicked),
+    vscode.window.onDidChangeActiveTextEditor(() => { if (improveRepo() !== signinRepo) refreshSignin(); }));
   context.subscriptions.push(doctor, cfgWatch, cfgWatch.onDidChange(again), cfgWatch.onDidCreate(again), cfgWatch.onDidDelete(again),
     vscode.window.onDidChangeActiveTextEditor(() => runDoctor(false)),
     vscode.workspace.onDidChangeWorkspaceFolders(again),
@@ -2006,6 +2134,7 @@ function activate(context) {
   moveOldNotes(context);
   ensureService().then(() => listenUI(context));
   runDoctor(true);
+  refreshSignin();
   context.subscriptions.push(
     vscode.commands.registerCommand('kton.toggleRecording', toggleRecording),
     vscode.commands.registerCommand('kton.recordingMenu', recordingMenu),
@@ -2053,4 +2182,4 @@ function activate(context) {
 }
 
 function deactivate() {}
-module.exports = { activate, deactivate, _test: { planFor, askImproveAccess, startTerminalToken, tokenFilePath, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, publishText, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
+module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, recorderState, cliStory, openStory, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };

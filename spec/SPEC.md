@@ -729,6 +729,20 @@ caller of publish (a workflow step, `run`, serve) follows the same rule.
 > `TestPublish_NoModuleCorpusSignsNoCorpus`, `TestPublish_AModulesRefusalOrErrorStopsThePublish`,
 > `TestShellPublish_SignsAndPrintsWhatAModuleProposes`, `TestShellPublish_AModulesRefusalStopsIt`.
 
+An input MAY be known by hash only: `hashOnly` (Go `PublishRequest.HashOnly`, MCP `cockpit_publish`'s `hashOnly`,
+serve's `publish`, `publish --hash-only FILE`, repeatable, which also makes FILE an input) names inputs the record
+names by hash that MUST NOT be committed and MUST get no locator, such as a file git ignores or data its owner does
+not share. Each MUST be one of the inputs, else `argument`; a ray takes none (`argument`). Nothing about it is written
+into the record: its entry is a path and a hash as a committed input's, and the record differs from the one the same
+call with the file committed gives only by that file's locator. Unlike `Regenerable` (§7.5, Go only), whose files
+anyone holding the repository writes again byte for byte, a hash-only input carries no such claim: whoever checks
+the record has to get its bytes some other way, and the store holds nothing of it (`status`: `untracked`, unless it
+was committed before). It is on every surface because a person keeping a file out of the repository is as likely
+as a module.
+
+> **Checked by:** `TestPublish_AHashOnlyInputIsNamedByHashNeverCommitted`, `TestPublish_ARayWithHashOnlyIsRefused`,
+> `TestMCPWire_PublishTakesHashOnly`, `TestShellPublish_HashOnlyIsAnInputNeverCommitted`.
+
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
@@ -1203,8 +1217,25 @@ offered: byte-identical outputs are L0 even when one was, because the substrate 
 consulting it (kton §9). Inferring otherwise mislabels a genuine L0 in any repository with a default
 normalizer, which an L0 policy then rejects.
 
-If the outputs do not reproduce, **no claim is written at all.** (ADR-037: a `differs` claim instead,
-in a follow-up; §8.12.)
+If the outputs do not reproduce, **no `reproduces` claim is written.** Where the repository admits a
+`differs` template (steps@1, §8.12: allowed, with the fields `reproducedBy` and `differs`), say MUST sign a
+`differs` claim instead (ADR-037 section 4), filled from its own comparison and never from fields a caller
+gives: subject the reproduced record, `reproducedBy` the reproducing record, `differs` a JSON array of the
+subject's outputs whose bytes the reproduction did not give (the one compared, and every other whose bytes the
+reproducing record does not name), `normalizer` the normaliser the comparison was offered when there was one,
+no level. The answer's `differs` lists those paths and its `level` is empty; the commit's subject names the
+reproduction and the files (`claim: differs on <subject> (its rerun reproduces other bytes: <paths>)`). Where
+no such template is admitted, no claim is written at all (`reproduction.not-met`). Only a comparison whose
+outputs do not match is a difference: a call that cannot be compared (a field missing, a hash that fails) or a
+level the repository's policy does not take stays `reproduction.not-met`. A difference MUST be grounded in the records, never
+in what the caller names: the compared hash an output of the subject, the reproducing record one a key of the
+trust tiers verified, and the reproduced file's bytes one of its outputs; otherwise say MUST refuse
+`reproduction.not-met` naming which, and sign nothing (kton-review #754). `say differs` itself, `SayIn` and a
+batch refuse the template (`argument`).
+
+> **Checked by:** `TestReproducesFromRun_ARunThatDiffersIsSignedAsDiffers`, `TestSay_DiffersIsSignedOnlyFromSaysOwnComparison`,
+> `TestSay_DiffersOnlyComparesTheSubjectsOwnOutput`, `TestSay_DiffersIsGroundedInTheRecords`,
+> `TestStepsPackage_AReproductionThatDiffersIsSignedWithItsDiffers`.
 
 `reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`
 (normalised ones too); any other value MUST be refused when the configuration is read, naming the key.
@@ -1238,7 +1269,10 @@ MUST fill `Subject` (the record the folder's RUN.md names), `SubjectOutputHash`,
 `ReproducedFotonID` (the folder's own run's record, `Cockpit.RunFoton`) from an output whose bytes both records
 name, sign nothing, and return the line a frontend prints. It MUST refuse a record id or a folder outside the
 repository (`argument`), a RUN.md that names no record (`reproduces.norecord`), a folder with no record of its
-own run (`run.unrecorded`), and a run none of whose outputs has bytes the record names (`reproduces.nomatch`).
+own run (`run.unrecorded`), and a run none of whose outputs has bytes the record names (`reproduces.nomatch`),
+except where the repository admits a `differs` template and an output of the run has the name of one of the
+record's: then it MUST fill the claim for those two, set `differs`, and say so in its line (`(<folder> does not
+reproduce <id>: <output> has other bytes than its <output>)`); saying it signs the `differs` claim above.
 It is Go and the command line only: `cockpit_say` takes the filled fields.
 
 > **Checked by:** `TestReproducesFromRun_FillsTheClaimSaySigns`, `TestReproducesFromRun_RefusesWhatItCannotClaim`, `TestReproducesFromRun_AnotherFoldersRecordIsNotThisRun`, `TestReproducesFromRun_ARecordNotHereIsFotonUnknown`,
@@ -1678,13 +1712,16 @@ kton-cockpit ships four neutral packages as files in `packages/`, as it ships li
 `thread`, `addressed`; controls `reply` and `end`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
 proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`, `withdrawals`), `lane@1` (template
 `lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
-(template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
+(template `member`: a member's branch, the read list for recorder users, and from revision 2 `key`, which links one
+person's keys; queries `members`, `member` and, from revision 2, `keys`). Each
 package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
 not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 is at revision 3, decisions@1 at 2, lane@1 and member@1 at 1). Each sealed build's latest
+allowed stays (threads@1 and decisions@1 are at revision 3, member@1 at 2, lane@1 at 1; decisions@1's revision 3 is
+`sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d`; member@1's revision 2 is
+`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
@@ -1697,10 +1734,20 @@ answers and whether the proposal's own signer signed it (`byProposer`). `proposa
 only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
 or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
 signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
+From revision 3 a `decides` signed by a key linked to the decider counts as the decider's in `open` and `byDecider`:
+linked as member@1's `keys` reads it (the decider's key and the key both signed a current `key` claim about the key
+naming the decider's key, neither `withdrawn`, the key not the decider's own). A one-sided, withdrawn or reversed
+link MUST NOT count, and without member@1 installed both queries MUST answer as if no key were linked. The link is
+read as it stands when the query runs.
 
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
 `members` and `member` MUST count a member claim only when its subject is its signer.
+member@1's `key` (revision 2) says its subject, a key's agent IRI, is a key of the person its `person` names (a key
+id); a `key` claim MUST replace its signer's previous one about the same key. `keys`, bound to a person's key id
+(`PERSON`, case-insensitive), MUST return that key first and then each key for which both the person's key and the
+key itself signed a current `key` claim about the key naming that person, neither `withdrawn`; a link only one side
+signed, or one either side withdrew, MUST NOT be returned. That both keys sign is traceability by keys, nothing more.
 threads@1's `reply` signs `posts` with `kind` fixed to `answer` (its input a `const`) and `text` required, and `end`
 signs `closes` with `outcome` required, both about the claim in view and, from revision 3, of kind `decision`: a
 window signs a `record` with its agent key and a `decision` with the person's key through the sign dialog, and a
@@ -1722,30 +1769,39 @@ whose `to` names its key, each until the lane's key says something later on that
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
-> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
+> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
+> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
 
 kton-cockpit ships a fifth neutral package, `steps@1`, for the words a recorder and a repository backend use for
 steps: `based-on`, `parent-step`, the marks `final-model`, `base-model`, `key-step`, `reference-model`,
-`full-model`, and `describes`, `rationale`, `reproduces`, `differs`; queries `marks` and `edges`. Its sources are in
+`full-model`, `describes`, `rationale`, `reproduces`, `differs` and, from revision 2, `reviews`; queries `marks` and
+`edges`. Its sources are in
 `packages/steps/` and its README is normative for its fields and columns; its build sealed with the package key
 `f0e3240cff7089ab` is in `packages/steps@1/` (package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`,
-revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`), admitted with
+revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`, revision 2
+`sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d`), admitted with
 `claims.allowedPackages` (§8.1) and never built in. Its sealed build MUST be its sources byte for byte, sealed by that
 key alone and carrying only its public key, as §8.11's are. It keeps the predicates
 already signed: `https://kton.dev/v/pmx/`, an existing package-style namespace, for `based-on`, `parent-step` and
 the marks, and the core's for `describes`, `rationale`, `reproduces`; its new words (`reference-model`,
-`full-model`, `differs`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
+`full-model`, `differs`, `reviews`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
 It names no IRI outside kton.dev, the standard vocabularies and the ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
 byte, and its `based-on` the recorder's. The sealed build MUST pass ktonpkg's check; each
-mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by no
-verb yet: §8.2 still writes no claim when the outputs do not reproduce (ADR-037 section 4, a follow-up).
+mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by
+`say` from its own comparison when the outputs do not reproduce, never with fields a caller fills in (§8.2,
+ADR-037 section 4).
+`reviews` (a review of a step: `value` required, `why` optional; not a mark, so earlier reviews stand) shares its name
+with threads@1's `reviews` (a review on a thread, another predicate); where both packages are allowed, §9.11's rule
+holds: neither is offered as `reviews` (`say reviews` refuses `template.collision`, naming both) and each is offered
+as `steps/reviews` and `threads/reviews`.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestStepsPackage_TheSourcesBuildAndKeepTheIRIsAlreadySigned`,
 > `TestStepsPackage_SharedTemplatesAreTheCoresAndTheRecordersByteForByte`,
-> `TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord`, `TestStepsPackage_MarksAndLineage`.
+> `TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord`, `TestStepsPackage_AloneItsReviewsIsThePlainName`,
+> `TestStepsPackage_MarksAndLineage`.
 
 ### 8.3 Registration
 
@@ -2203,6 +2259,23 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
   sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
   restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  One index daemon MUST be sent at most 4 queries (`/query`) at once by every cockpit on the machine together: a
+  query holds one of 4 lock slots in the index directory (`query-slot-<i>`) while it is with the daemon, and one that
+  finds every slot held waits for one. That wait is a wait for the index too: not counted in the timeout, bounded
+  together with the wait for `busy.lock` by the timeout's length, and refused `index.busy` past it. Writes and the
+  requests a start or restart makes under the daemon lock take no slot. The number is the daemon's, not a
+  repository's (repositories sharing a daemon would disagree about it), so it is no configuration key. A slot
+  counts the engine's work, not the caller's wait: a query the cockpit gives up on (its timeout spent, or its
+  caller's context ended) is still evaluated by the engine until its answer or its own timeout (kton-review F1 on
+  #752: 100 % CPU 8 s after the client left). So its caller MUST be answered at once (`query.timeout`, or its
+  context's error), while the request goes on and its answer is read and dropped; its slot MUST stay taken until the
+  engine has answered, or for at most 120 s and a grace of 10 s, also when its process ends first (a one-shot
+  `cockpit ask` that timed out and exited). A slot is a file lock, which goes with its process, so the slot's file
+  also names that deadline from when the query is sent until the engine is done with it; a slot whose lock is free
+  but whose file names a deadline still to come is taken. A deadline past, unreadable or further off than the 130 s
+  and a minute (for another process's clock) is ignored, so no file keeps a slot taken for longer. Removing the daemon (a start, restart or stop, under the
+  daemon lock) ends every evaluation and empties the deadlines. `busy.lock` is let go with the caller, so a flush
+  or restart does not wait for an abandoned query.
   The index daemon MUST be started with the engine's own query timeout at the maximum (`serve --timeout-s 120`),
   so a query the cockpit cut off does not run on in the engine past it; a running daemon keeps the arguments it
   was started with, and its next start takes them.
@@ -2210,7 +2283,12 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   > **Checked by:** `TestQuery_AWaitForAnothersFlushIsNotTheQuerysTimeout`,
   > `TestQuery_AnIndexBusyLongerThanTheTimeoutIsSaidSo`, `TestQuery_AQueryTheEngineTakesTooLongForIsATimeout`,
   > `TestQuery_TheCallersContextEndsTheWait`, `TestQuery_AWaitForARestartIsNotTheQuerysTimeout`,
-  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`.
+  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`,
+  > `TestQuerySlots_TheNPlusOnethWaitsUntilOneIsLetGo`, `TestQuerySlots_NeverMoreQueriesAtTheEngineThanSlots`,
+  > `TestQuery_AWaitForASlotIsNotTheQuerysTimeout`, `TestQuery_EverySlotHeldLongerThanTheTimeoutIsBusy`,
+  > `TestQuerySlots_AQueryGivenUpOnStillCountsAtTheEngine`, `TestQuerySlots_TheCallerIsAnsweredAtOnceAndTheSlotGoesWithTheEngine`,
+  > `TestQuerySlots_AnEngineThatNeverAnswersHoldsTheSlotOnlySoLong`,
+  > `TestQuerySlots_ASlotOutlivesAProcessThatExitsWithItsQueryAtTheEngine`, `TestQuerySlots_OnlyADeadlineToComeKeepsAFreeSlotTaken`.
 - It reads one of two datasets, both chosen for the trust tiers (ADR-013). `claims`, the default:
   the records, and every claim a trusted key signed as one node with its subject, fields, signers,
   scope, position in the scope's chain and whether it is current. `nanopub`: the records, and each
@@ -2996,7 +3074,7 @@ through the Go API:
   key of the trust tiers signed beside it, kton-locator/v1), and the corpus the publish named
   (`PublishRequest.Corpus`), read from the manifest it recorded as an input and only from bytes that hash to
   the record. An id the union does not hold is `foton.unknown`.
-- `Foton` and `FetchFoton` read the union as `ask` does (§9.8): a federation source that cannot be read MUST NOT
+- `Foton`, `FetchFoton` and `FetchFotons` read the union as `ask` does (§9.8): a federation source that cannot be read MUST NOT
   fail them. A foton found in the own registry or a source that was read is answered, and the answer MUST name
   each source not read in `unreadSources`, the same field and shape as `ask`'s (`[{name, code:
   "source.unreadable", reason}]`, absent when every source was read). A foton found in none of what was read is
@@ -3027,6 +3105,19 @@ target one at a time, so one file's bytes are held at once; all are renamed into
 is checked, and a refusal removes the temporary files, leaving every target as it was. It
   persists nothing: that is the caller's (`Persist`, §12.1). There is no content store of published outputs
   to try besides the locators: publish keeps none, so an output's bytes are its commit-pinned locators.
+- `Cockpit.FetchFotons` fetches the files of several fotons in one act (a check-out of several steps): per
+  foton the files `FetchFoton` takes (roles, record paths, `Replace`), and one `Dir` or `Base` for all. It MUST
+  read every foton and refuse an untrusted one (`trust.untrusted`), and make every refusal `FetchFoton` makes
+  before fetching, for every foton, before anything is fetched. A path two fotons name with different bytes
+  MUST be refused as `fetch.clash`, naming the path and both fotons: which step's bytes go there is the caller's
+  choice, made by leaving the path out of the other's record paths; one they name with the same bytes is
+  fetched once and listed under each, with that foton's own role. Every file is checked against its record's
+  hash by the kernel's hash of the bytes fetched; one no locator yields with them (tampered or missing)
+  MUST refuse the whole act with `fetch.unverified`, naming the file and its foton, and nothing of any foton
+  is placed. No foton, the same foton twice, or a foton's own `Dir` or `Base` is `argument`. The answer is per
+  foton, in the request's order. It persists nothing: one commit per step or one for all is the caller's.
+  The bytes come from the locators by the backend that made them (`backend.FetcherFor`, a `Fetcher` per
+  backend mode), so a backend whose records carry locators its `Fetcher` handles needs nothing more.
 
 These are Go only: they are what a program that embeds the cockpit composes, and the command line already
 reaches them through `run new --from` and `doctor`; `ask record` stays the record query of the command line
@@ -3039,6 +3130,9 @@ and MCP (PRINCIPLES.md, principle 3: Go first, and no logic only in a transport)
 > `TestFetchFoton_NothingIsWrittenThroughALinkedFolder`, `TestFetchFoton_ADirectoryWhereAFileGoesIsRefused`,
 > `TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand`,
 > `TestFetchFoton_ARefusedReadLeavesACheckoutWithoutRegistriesAsItWas`, `TestReads_AnAbsentOwnRegistryIsNotCreated`,
+> `TestFetchFotons_SeveralStepsInOneActAtTheirPathsTheBytesAreTheRecords`, `TestFetchFotons_ATamperedOrMissingBlobRefusesTheWholeAct`,
+> `TestFetchFotons_AClashBetweenStepsIsRefusedAndPathsChoose`, `TestFetchFotons_RefusesWhatIsNotOneAct`,
+> `TestFetchFotons_AnUntrustedStepRefusesTheWholeActFirst`,
 > `TestReads_AnOwnRegistryNotThereIsEmptyAndNotMade`,
 > `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`,
 > `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`, `TestFoton_NotFoundPastAnUnreadSourceNamesIt`,
@@ -3179,6 +3273,36 @@ never touched.
 > `TestRun_RefusesWhenADaemonOnTheStoreCannotBeRemoved`, `TestMigrateRestart_RemovesTheLeftoversOfAnOldDaemonOnce`,
 > `TestContainerArgs_EveryContainerRunsWithRestartNo`, `TestContainerName_IsOneStoresOwn`,
 > `TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts`, `TestStoreID_ACopyOfADirectoryWhosePathHasASpaceGetsItsOwn`.
+
+Nothing stops a daemon nobody uses: a scratch index directory (`COCKPIT_INDEX_DIR`), a deleted home or a killed test
+keeps its container (16.12.: 26 containers on one host, at least three whose directories were gone). `cockpit index
+ls [--json]` lists every container of the cockpit's on the engine's host, by the whole name prefix
+`kton-cockpit-index-` (the engine's name filter matches anywhere in a name; a name that only contains the prefix is
+not listed): its name, state, when it was started, its store label, whether it is a test's (`kton.test`), its index
+directory (its `/data` mount's source less `/store`), whether that directory is there, whether its `store.id` names
+the label's store, whether its `daemon.json` names this container, its last use (the later of `busy.lock`'s time, which
+every request touches when it ends, and its start), whether the directory is this cockpit's own, and a verdict:
+`leftover: dir gone` (the directory is not there, or it mounts no store), `leftover: store.id differs`, `leftover:
+daemon.json names another` (or none, unless it is the container a start names for its store and was started within the
+start's wait: `starting`), `optimize` (a start's one-off flush of the stopped store, running), `stopped` (the
+container `daemon.json` names, not running), `idle <N>h` (running, unused for an hour or more) or `current`. A
+directory that cannot be read gives `unknown`, never a leftover. `ls` MUST only read: it asks the engine `ps` and
+`inspect` and nothing else, and writes nothing. `--json` gives the same as data. The containers are read from
+the engine `execution.engine` names (the default without a configuration), and the directories on this machine: an
+engine whose containers mount another machine's paths makes every directory look gone, and is not one to prune from.
+
+`cockpit index prune [--idle <duration>] [--dry-run]` MUST remove only the containers `ls` calls leftovers and, with
+`--idle`, the running daemons (`daemon.json` names them) unused for at least that long, and never an idle one whose
+index directory is this cockpit's own (a leftover there goes like any other). Each is printed before it is acted on.
+It removes them with the engine's `rm -f` by their full name, never with the engine's `prune`; it MUST NOT remove an
+index directory or anything in it, except the `daemon.json` of an idle daemon it removed, as `cockpit index stop`
+does. A container whose directory is there is removed only while that directory's daemon lock is free (no start or
+flush on it), after its verdict is read again under the lock, and an idle one only while no request to it is in
+flight (`busy.lock`); one left is said so with why. `--dry-run` MUST act on nothing: it lists what would go.
+
+> **Checked by:** `TestIndexLs_TheVerdictOfEachContainer`, `TestIndexPrune_RemovesOnlyTheLeftovers`,
+> `TestIndexPrune_IdleRemovesUnusedDaemonsButNeverTheOwn`, `TestIndexPrune_ADryRunActsOnNothing`,
+> `TestIndexPrune_LeavesAContainerWhoseDaemonLockIsHeld`, `TestIndexLs_TheTable`, `TestIndexPrune_RefusesWrongArguments`.
 
 A registry is written into the store in bounded steps: at most 2000 records (a record with its attribution, or the
 attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger
@@ -3833,7 +3957,8 @@ installed workflow when a trusted claim matches a rule, with one hole filled fro
 templates, fields, workflows and holes, and no consumer's vocabulary.
 
 - It MUST do nothing until `listen.rules` names at least one scope (a name in `claims.scopes` or a scope id):
-  `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`. An entry that is neither
+  `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`, except that `listen run` starts
+  when a module registered work after a pass (`AfterPass`, below). An entry that is neither
   MUST be refused when the configuration loads.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
@@ -3934,6 +4059,34 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_PullsAtMostOncePerPullEvery`, `TestListen_AFailedPullIsReportedAndThePassRuns`,
   `TestListenRun_TakesPullEvery`, `TestListen_AStalledRemoteFailsThePullNotThePasses`,
   `TestNonInteractive_TurnsPromptsOff`.
+- A module MAY register work the host listener does after a pass, from its `init`, with the Go function
+  `listenmod.AfterPass(name, every, f func(ctx) error)`. `listen run` (Go `Listen`) MUST call each registered `f`
+  after a pass (also one that failed), at most once per `every` per name, the first time after its first pass, one
+  after the other in the order registered, and never two calls of one name at once (a call still running is not
+  called again, also by a second listener of the process). A call MUST run under the listener's context, bounded
+  by `min(every, AfterPassCap)` (20 s); a call that does not return within the bound and a short grace after it is
+  reported and left to end on its own, and the passes go on. An error or a panic of `f` MUST be reported in that
+  pass's line (`afterPass`: `{name, error}` for each call made; on stderr `listen: after the pass, NAME failed:
+  ERROR`; a failed pass's error names them) and MUST NOT stop the listener. Nothing is called once the listener's
+  context has ended. An empty or duplicate name, a non-positive `every`, no `f`, or a registration after a
+  listener started MUST panic (a programming error, as `module.Register`). No other listen command runs them, and
+  the core registers none. Without `listen.rules`, `listen run` MUST still start when at least one registration
+  exists (and refuse `listen.off` when none does), and then only drive that work: its passes MUST read no rule,
+  pull no source, run nothing and keep the cursor, and their line says `rules: 0` with a `note` saying why; the
+  configuration is not read again while it runs. Every pass line carries `rules`, the number of rules the pass
+  followed. Checked by `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
+  `TestListen_WithoutRulesAfterPassWorkStillRuns`, `TestListen_OffUntilConfigured`,
+  `TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn`,
+  `TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce`, `TestListen_AfterPassStopsWithTheListenersContext`,
+  `TestAfterPass_RefusesWhatIsAProgrammingError`, `TestListen_AfterPassRunsAfterAFailedPassToo`.
+- A module MAY instead register work that says what it did, with `listenmod.AfterPassResult(name, every,
+  f func(ctx) (string, error))`; `AfterPass` is this form with no result, and everything above holds for both.
+  The result MUST show in the pass's line as `afterPass`'s `result`, trimmed and cut at `AfterPassResultRunes`
+  (200) characters, the last of them `…`, so a module cannot flood the line; an empty result MUST be left out. A
+  result `f` returns with an error MUST be kept beside the error; a panic or a call that did not return has none.
+  On stderr a call that succeeded with a result writes `listen: after the pass, NAME: RESULT`, and one that failed
+  with a result `listen: after the pass, NAME failed: ERROR (result: RESULT)`, the values terminal-safe (every
+  control, format and bidi character escaped). Checked by `TestListen_AfterPassResultShowsInThePassLine`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

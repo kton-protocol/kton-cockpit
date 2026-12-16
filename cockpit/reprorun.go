@@ -10,9 +10,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -100,8 +102,13 @@ type ReproducesFromRunResult struct {
 	// both records name, ReproducedOutput this run's output with those bytes, ReproducedFotonID this run's
 	// record. The caller may set the rest (As, Scope, Via, …) before saying it.
 	Say SayRequest `json:"say"`
-	// Line says it for a person: (<folder> reproduces <their id>: <output> has the bytes of its <output>).
+	// Line says it for a person: (<folder> reproduces <their id>: <output> has the bytes of its <output>), or
+	// with Differs (<folder> does not reproduce <their id>: <output> has other bytes than its <output>).
 	Line string `json:"line"`
+	// Differs says no output of this run has bytes their record names: Say is filled for the output of this
+	// run with the name of one of theirs, and saying it signs a differs claim (ADR-037 section 4). Set only
+	// where the repository admits a differs template; elsewhere such a run is reproduces.nomatch.
+	Differs bool `json:"differs,omitempty"`
 }
 
 // ReproducesFromRun fills a reproduces claim from a run folder made from somebody's record (`run new --from`):
@@ -111,7 +118,9 @@ type ReproducesFromRunResult struct {
 // runDir is absolute or relative to the repository root. Refused with argument for a sha256 id (it takes the
 // run folder, not a record) or a folder outside the repository, reproduces.norecord when RUN.md names no
 // record, run.unrecorded when the folder has no record of its own run, foton.unknown when a record cannot be
-// read, and reproduces.nomatch when no output of this run has bytes their record names.
+// read, and reproduces.nomatch when no output of this run has bytes their record names, unless the repository
+// admits a differs template and an output of this run has the name of one of theirs: then the claim is filled
+// for those two, Differs set, and Say signs the difference.
 func (c *Cockpit) ReproducesFromRun(ctx context.Context, runDir string) (*ReproducesFromRunResult, error) {
 	if strings.HasPrefix(runDir, "sha256:") {
 		return nil, Refuse("argument", "SPEC §8.2", "say reproduces takes the run folder that reproduced it (work/<slug>, made with run new --from %s);\n"+
@@ -150,6 +159,23 @@ func (c *Cockpit) ReproducesFromRun(ctx context.Context, runDir string) (*Reprod
 						ReproducedOutput: m.Path, ReproducedFotonID: mine},
 					Line: fmt.Sprintf("(%s reproduces %s: %s has the bytes of its %s)", rel, theirs, m.Path, o.Path),
 				}, nil
+			}
+		}
+	}
+	// No output has their bytes. Where the repository admits a differs template, the claim is filled for
+	// the output of this run with the name of theirs, and Say, comparing them, signs the difference
+	// (ADR-037 section 4); otherwise there is nothing to claim.
+	if differsUsable(binaries.New(cfg)) {
+		for _, o := range their.Outputs {
+			for _, m := range my.Outputs {
+				if path.Base(m.Path) == path.Base(o.Path) {
+					return &ReproducesFromRunResult{
+						Say: SayRequest{Template: "reproduces", Subject: theirs, SubjectOutputHash: o.Hash,
+							ReproducedOutput: m.Path, ReproducedFotonID: mine},
+						Line:    fmt.Sprintf("(%s does not reproduce %s: %s has other bytes than its %s)", rel, theirs, m.Path, o.Path),
+						Differs: true,
+					}, nil
+				}
 			}
 		}
 	}

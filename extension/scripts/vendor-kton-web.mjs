@@ -6,7 +6,7 @@
 //
 // Only the files below are taken, unchanged. PIN.json records the commit and each file's sha256; a
 // unit test fails while a vendored file differs from its pin. To move the pin: check out the new commit,
-// change COMMIT, run this script, and review the diff of media/kton-web/.
+// change COMMIT (and TAG), run this script, and review the diff of media/kton-web/.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,7 +15,9 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = "https://github.com/gitmick/kton-web";
 export const BRANCH = "main";
-export const COMMIT = "137dcb0";
+export const COMMIT = "a2fc2df";
+/** The tag COMMIT carries; PIN.json records it next to the branch. */
+export const TAG = "v0.1.1";
 export const FILES = [
   // kton-web's licence (Apache-2.0 since f59275b, MH 19.11.)
   "LICENSE",
@@ -114,6 +116,7 @@ export function check(out = OUT) {
   const pin = JSON.parse(readFileSync(join(out, "PIN.json"), "utf8"));
   const bad = [];
   if (!String(pin.commit).startsWith(COMMIT)) bad.push(`PIN.json pins ${pin.commit}, the script ${COMMIT}`);
+  if (pin.tag !== TAG) bad.push(`PIN.json pins tag ${pin.tag}, the script ${TAG}`);
   for (const f of [...FILES, ...TEST_PACKAGE]) {
     let got;
     try {
@@ -135,7 +138,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.error(bad.join("\n"));
       process.exit(1);
     }
-    console.log(`media/kton-web matches ${COMMIT}`);
+    console.log(`media/kton-web matches ${TAG} (${COMMIT})`);
   } else {
     const head = execFileSync("git", ["-C", arg, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     if (!head.startsWith(COMMIT)) throw new Error(`${arg} is at ${head}, not the pinned ${COMMIT}`);
@@ -145,7 +148,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       copyFileSync(join(arg, f), outOf(f));
       files[f] = sha(outOf(f));
     }
-    writeFileSync(join(OUT, "PIN.json"), JSON.stringify({ repo: REPO, branch: BRANCH, commit: head, license: "Apache-2.0 (LICENSE)", wasm: WASM, files }, null, 2) + "\n");
-    console.log(`vendored ${FILES.length} files of ${REPO}@${COMMIT}`);
+    writeFileSync(join(OUT, "PIN.json"), JSON.stringify({ repo: REPO, branch: BRANCH, tag: TAG, commit: head, license: "Apache-2.0 (LICENSE)", wasm: WASM, files }, null, 2) + "\n");
+    console.log(`vendored ${FILES.length} files of ${REPO}@${TAG} (${COMMIT})`);
   }
 }

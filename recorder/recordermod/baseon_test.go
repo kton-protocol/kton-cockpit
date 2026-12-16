@@ -58,6 +58,13 @@ func TestBaseOnBringsTheInputsAndTheRerunIsBasedOnTheStep(t *testing.T) {
 	if len(got) != 1 || got[0].ID != id {
 		t.Errorf("the rerun is based on %+v, want %s", got, short(id))
 	}
+	// the base mark a backend reads (BaseOf): the unchanged input names the step, the edited one does not
+	if f, ok := BaseOf(r.Root, []string{"data/in.csv", "R/eda.R"}); !ok || f != id {
+		t.Errorf("BaseOf(the rerun's inputs) = %q %v, want %s", f, ok, short(id))
+	}
+	if f, ok := BaseOf(r.Root, []string{"R/eda.R"}); ok {
+		t.Errorf("BaseOf(the edited script) = %q, want none", f)
+	}
 }
 
 // base-on takes one step and no check-out flags.

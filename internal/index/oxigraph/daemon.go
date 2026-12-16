@@ -347,7 +347,8 @@ var errNotStopped = errors.New("a container on the index store could not be remo
 // another spelling's, a leftover in a restart loop) and confirms none is left. When one is, it says which
 // (errNotStopped); a daemon it could not remove goes on serving. A container is removed only when it is on this
 // store, never by a name alone: the name daemon.json records, or the one this cockpit computes, may be another
-// store's container (cockpit-runtime 5187594d). It runs under the daemon lock.
+// store's container (cockpit-runtime 5187594d). Once none is left, the query slots' deadlines are emptied. It runs
+// under the daemon lock.
 func clearStore(ctx context.Context, engine, dir string) error {
 	on, err := containersOn(ctx, engine, dir)
 	if err != nil {
@@ -366,6 +367,8 @@ func clearStore(ctx context.Context, engine, dir string) error {
 	if len(left) > 0 {
 		return fmt.Errorf("%w: %s still there", errNotStopped, strings.Join(left, ", "))
 	}
+	// No daemon on the store: no query is at its engine, so no slot waits for one (queryslots.go).
+	clearSlotDeadlines(dir)
 	return nil
 }
 

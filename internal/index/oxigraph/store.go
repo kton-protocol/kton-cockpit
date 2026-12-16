@@ -1314,7 +1314,7 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	// In flight until its answer is read: an idle flush waits for it, and it waits for an idle flush's restart
 	// (idleflush.go).
 	b := budgetOf(req.Context())
-	done, err := d.waitBusy(req.Context())
+	done, slot, err := d.waitBusy(req.Context(), req.URL.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -1328,19 +1328,19 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	if dropWrite != nil && req.URL.Path != "/query" && dropWrite() {
 		return nil, fmt.Errorf("%w: dropped by a test", errDropped)
 	}
-	body, status, err := sendCounted(b, req)
+	body, status, err := sendCounted(b, req, slot)
 	if err != nil {
 		// Out of flight before waiting for a restart: the restart waits for busy.lock while it holds the daemon
 		// lock, and this would wait for the daemon lock while holding busy.lock (kton-review N1 on #689).
 		done()
 		done = func() {}
 		if again := d.afterRestart(req, err); again != nil {
-			againDone, berr := d.waitBusy(again.Context())
+			againDone, againSlot, berr := d.waitBusy(again.Context(), again.URL.Path)
 			if berr != nil {
 				return nil, berr // done is the no-op set above: the deferred call must not meet a nil func
 			}
 			done = againDone
-			body, status, err = sendCounted(b, again)
+			body, status, err = sendCounted(b, again, againSlot)
 		} else if req.URL.Path != "/query" && req.Context().Err() == nil {
 			d.waitForRestart(req.Context())
 			err = fmt.Errorf("%w: %w", errDropped, err)
@@ -1364,8 +1364,12 @@ type httpStatus struct {
 	text string
 }
 
-// sendCounted is send with the query's budget, if it has one, counting while it is sent and its answer read.
-func sendCounted(b *budget, req *http.Request) ([]byte, httpStatus, error) {
+// sendCounted is send with the query's budget, if it has one, counting while it is sent and its answer read. A
+// request that holds a query slot goes through sendHoldingSlot, which lets the slot go once the engine is done.
+func sendCounted(b *budget, req *http.Request, slot func()) ([]byte, httpStatus, error) {
+	if slot != nil {
+		return sendHoldingSlot(b, req, slot)
+	}
 	if b == nil {
 		return send(req)
 	}

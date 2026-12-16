@@ -1,0 +1,7 @@
+---
+title: notes
+output: html_document
+---
+
+```{r child = "child.Rmd"}
+```

@@ -26,7 +26,7 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 |---|---|
 | `shim/ktontrace.c` | The `LD_PRELOAD` shim. One log line per event: `open` (with `new`/`trunc`, SHA-256 of what was read), `closew` (SHA-256 after writing), `inherit` (a write fd a program got from its shell), `rename`, `unlink`, `openfail`, `connect` (loopback/unix/remote), `exec`, `spawn`. Hashes files under `$KTON_TRACE_HASH` in-process, with a per-process cache and `$KTON_TRACE_HASH_MAX`. `%p` in `$KTON_TRACE_LOG` gives one log per started session. |
 | `watch/` | Go package: turns a log into tasks (`Session`), attaches Positron origins (`AttachOrigins`, Quarto chunk by code), filters (`Filter`, noise rules from the spikes), lineage, drafts for `cockpit publish` (`MakeDraft`), the follow-a-directory service and its read-only HTTP API and viewer. |
-| `cmd/ktonwatch/` | `ktonwatch -log FILE` (one log, text report) and `ktonwatch serve` (all logs, viewer at `127.0.0.1:8378`). |
+| `ktonwatch/`, `cmd/ktonwatch/` | The watcher (package) and its program: `ktonwatch -log FILE` (one log, text report) and `ktonwatch serve` (all logs, viewer at `127.0.0.1:8378`); a released cockpit runs the same as `cockpit ktonwatch serve`. |
 | `r/ktonrec/` | R package: writes `TASK` after each top-level command (status `err` when `geterrmessage()` changed — Ark reports `ok` even after errors), `SOURCE` for `source()`/`sys.source()`, `ENV` (R home, library paths, the working directory as the project), `VARS` (global variables a command created or changed: name, class, shape). |
 | `r/kton-trace.R`, `r/Rprofile-kton.R` | Load `ktonrec` without installing it; the profile is what Positron's `R_PROFILE_USER` points to. |
 | `r/kton-R` | Starts R or radian under the recorder. |
@@ -38,8 +38,31 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 
 ```sh
 sh recorder/install.sh        # builds; installs into ~/.local (lib/kton, bin/ktonwatch, share/kton)
+                              # then `cockpit recorder install --profile` with the shim it built: share/kton/recorder.sh,
+                              # positron-settings.json and a line in ~/.bashrc (~/.zshrc; also in a ~/.bash_profile
+                              # that sources neither ~/.bashrc nor ~/.profile), so a new shell records;
+                              # KTON_PROFILE=no leaves the rc file alone
 ktonwatch serve &             # follows ~/.cache/kton-cockpit/trace, viewer at http://127.0.0.1:8378/
 ```
+
+**Without a source checkout** (a released cockpit, Linux): `cockpit recorder install [--shim libktontrace-linux-<arch>.so]`
+places the shim (the release asset given or lying beside the binary, else built with `cc` from the C source the
+cockpit carries), the R and Python hooks, `share/kton/recorder.sh` and
+`share/kton/positron-settings.json` (the variables below, with this machine's paths), and `bin/ktonwatch` as two
+lines that run `cockpit ktonwatch` (the watcher is a module of the cockpit, package `ktonwatch/`). It then runs
+the doctor's L1 probe on the placed shim. `cockpit recorder doctor` proves L1 the same way on every run.
+A person's recorded flow in a terminal, nothing set by hand:
+
+```sh
+cockpit recorder install && . ~/.local/share/kton/recorder.sh   # the shell records the programs it starts
+cockpit ktonwatch serve &                                      # optional for the CLI; the editor's live view needs it
+cd <project> && cockpit init && cockpit keygen <me> && cockpit recorder record on
+Rscript qc.R; nmfe75 run1.mod run1.lst; Rscript gof.R          # work as usual
+cockpit recorder check-in gof.txt --json                       # the steps that made it, nothing written
+cockpit recorder check-in gof.txt --describe 'qc.R=…' --rationale 'qc.R=…'   # one commit per step, with the words
+cockpit recorder story gof.txt
+```
+
 
 **R in a terminal:** `~/.local/share/kton/r/kton-R` in the project directory.
 
@@ -67,9 +90,12 @@ Put the same three variables into `terminal.integrated.env.linux` for terminals.
 
 **What is recorded and kept** (0.4.26): `KTON_TRACE_HASH=@<file>` makes the shim read its folders from
 the file ktonwatch writes for the recorded folders. Choose them with the status bar item (kton → Record
-this folder / Stop recording), or the explorer's folder menu; a change counts from the next R session or
+this folder / Stop recording), the explorer's folder menu, or `cockpit recorder record on|off` in the project
+(the same list, written directly, so it works without ktonwatch; a running ktonwatch reads it again); a change counts from the next R session or
 terminal on, without a reload. A session that ran outside every recorded folder is not stored. Without
-a list, everything is recorded, as before. Under "Sessions" in each project, a session can be kept or
+a list, sessions of every folder are stored, but the shim hashes no file, and `cockpit recorder check-in`
+finds no step that made a result as it is now: `record on` in the project is what a person in a terminal
+needs. Under "Sessions" in each project, a session can be kept or
 deleted. The Positron extension starts ktonwatch with `-prune-every 24h`, so it prunes daily what is older
 than 14 days, except kept sessions, those with notes, and those published from (they are kept on publish).
 `ktonwatch serve` started otherwise prunes only with `-prune-every`; `ktonwatch prune` runs it once.
@@ -91,6 +117,19 @@ A story can be corrected and completed before it is published (MH 20./21.11.):
   repository runs by itself) gets the repository's files as JSON on stdin and prints proposed steps
   (`{inputs, outputs, cmd, note}`). Each is checked in the editor before it is kept, and is then
   published as `declared: heuristic:<name>`. Example: `demo/heuristics/nonmem-runs`.
+- **Built-in analysers** (L3, `watch/analyse*.go`) are offered in the same list, by name, and need no
+  registration; a kept proposal is published as `declared: heuristic:<name>` like a script's.
+  `recorder doctor` derives its L3 rows from them, so it says "works" only for these languages:
+  - `nonmem`: a control stream (`.ctl`/`.mod`) with a `.lst` beside it that is not older is one run of
+    nmfe in its folder. Inputs as the tool shim's `nonmem` collector reads them (`$DATA`, `$MSFI`,
+    `$INCLUDE`); outputs the `.lst`, `.ext .phi .cov .cor .coi .grd .shk .shm .xml`, `$TABLE FILE=` and
+    `$ESTIMATION MSFO=` files that are not older than the control stream; `; based_on:` names the parent run.
+  - `r`: a recorded R script run (an `Rscript x.R` session, `source("x.R")` in a console, `Rscript` started
+    from R or a shell) is `Rscript x.R`: the project files it read are inputs, those it wrote outputs; the
+    scripts it sources are inputs and named in the note. Only what was recorded.
+  - `quarto`: a recorded render of a `.qmd` or `.Rmd` (`quarto render`, `rmarkdown::render`,
+    `quarto::quarto_render`) is one step with the document as its command, its reads and writes as
+    inputs and outputs.
 - **Interactive pharmpy** (`python/ktonpharmpy.py`): the Python recorder wraps `pharmpy.modeling` when
   it is imported. A model written in the console is followed back over the session to the file it was
   read from; the story shows the step as a child step of that file's step, and Publish signs

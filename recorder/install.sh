@@ -14,6 +14,14 @@
 #   $PREFIX/bin/kton-call              the stand-in for a tool call (reuse by key, else the real tool)
 #   $PREFIX/share/kton/stubs/          nmfe75, execute, vpc … → kton-call; active only with
 #                                      PATH="$PREFIX/share/kton/stubs:$PATH"
+#   $PREFIX/share/kton/recorder.sh     the variables that record a shell (LD_PRELOAD of the shim, KTON_TRACE_LOG,
+#                                      KTON_TRACE_HASH …, $PREFIX/bin on the PATH), and one line in ~/.bashrc
+#                                      (~/.zshrc for zsh; also in a ~/.bash_profile that reaches neither
+#                                      ~/.bashrc nor ~/.profile) that sources it, so a new shell records;
+#                                      KTON_PROFILE=no leaves the rc file alone
+#   $PREFIX/share/kton/positron-settings.json   the same for Positron's R console and terminals, to paste
+# These two, the rc line and 50-kton.py are written by the cockpit just built (cockpit recorder install), the same
+# as without a checkout.
 # Files are replaced by rename, so a running R session keeps the shim it loaded.
 set -e
 ROOT=$(cd "$(dirname "$0")" && pwd)
@@ -68,15 +76,18 @@ chmod 755 "$PREFIX/share/kton/r/kton-R"
 mkdir -p "$PREFIX/share/kton/python"
 put "$ROOT/python/ktonrec.py" "$PREFIX/share/kton/python/ktonrec.py"
 put "$ROOT/python/ktonpharmpy.py" "$PREFIX/share/kton/python/ktonpharmpy.py"
-STARTUP=${IPYTHONDIR:-$HOME/.ipython}/profile_default/startup
-mkdir -p "$STARTUP"
-# the path as a Python string literal, whatever characters $PREFIX has
-python3 -I -c 'import sys; src = open(sys.argv[1], encoding="utf-8").read(); sys.stdout.buffer.write(src.replace("\"@KTON_PY@\"", repr(sys.argv[2])).encode("utf-8", "surrogateescape"))' \
-  "$ROOT/python/50-kton.py" "$PREFIX/share/kton/python" > "$STARTUP/50-kton.py.new.$$" && mv "$STARTUP/50-kton.py.new.$$" "$STARTUP/50-kton.py"
+# ~/.ipython/profile_default/startup/50-kton.py: written by cockpit recorder install, at the end
 # only the recorder's extension: the workgroup window is retired (MH 15.12.), not installed any more
 for v in "$ROOT"/.build/kton-recorder-*.vsix; do put "$v" "$PREFIX/share/kton/$(basename "$v")"; done
 # the flow is kton-web's graph viewer: remember its checkout ($KTON_WEB, or next to kton-cockpit)
 WEB=${KTON_WEB:-$(cd "$ROOT/../.." && pwd)/kton-web}
 if [ -f "$WEB/viewers/graph/app.js" ]; then echo "$WEB" > "$PREFIX/share/kton/web"
 else echo "note: no kton-web at $WEB; ktonwatch serve then needs -web" >&2; fi
-echo "installed to $PREFIX: lib/kton/libktontrace.so, bin/ktonwatch, bin/kton-call, share/kton/"
+# recording a shell: recorder.sh, positron-settings.json and the rc line, and IPython's 50-kton.py, written by the
+# cockpit built above (one source: recordermod/install.go). It finds the shim and hooks just placed unchanged and
+# keeps the ktonwatch program, then proves L1 with the doctor's probe. The rc line unless KTON_PROFILE=no.
+case "${KTON_PROFILE:-yes}" in
+  no) "$PREFIX/bin/cockpit" recorder install --shim "$ROOT/.build/libktontrace.so" --prefix "$PREFIX" ;;
+  *) "$PREFIX/bin/cockpit" recorder install --shim "$ROOT/.build/libktontrace.so" --prefix "$PREFIX" --profile ;;
+esac
+echo "installed to $PREFIX: lib/kton/libktontrace.so, bin/ktonwatch, bin/kton-call, share/kton/ (recorder.sh: a new shell records)"

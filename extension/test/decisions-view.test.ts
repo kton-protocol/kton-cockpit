@@ -20,6 +20,7 @@ import type { UiListing } from "../src/packages/listing.js";
 import { listed, reader, type Fixture } from "./pkg-helpers.js";
 import { workbenchCommands } from "../src/ui/commands.js";
 import { decisionsViewNodes } from "../src/ui/decisions-view.js";
+import { TreeRedraw } from "../src/ui/redraw-guard.js";
 
 const HEX = (c: string) => c.repeat(64);
 const iri = (c: string) => `https://kton.dev/o/${HEX(c)}`;
@@ -60,24 +61,39 @@ const PROPOSALS = [
 ];
 
 /** decisions@1 (its controls and templates) and a lane package that brings the routes and lane queries */
-function packages(lane = true): Fixture[] {
+function packages(lane = true, member = false, thread = false): Fixture[] {
   const dir = mkdtempSync(join(tmpdir(), "lane-"));
   mkdirSync(join(dir, "queries"));
   writeFileSync(join(dir, "queries", "routes.rq"), "SELECT ?lane ?session WHERE { }");
   writeFileSync(join(dir, "queries", "lane.rq"), "SELECT ?lane ?session ?state WHERE { }");
+  // member@1 revision 2: its keys query (PERSON bound)
+  const mdir = mkdtempSync(join(tmpdir(), "member-"));
+  mkdirSync(join(mdir, "queries"));
+  writeFileSync(join(mdir, "queries", "keys.rq"), "SELECT ?person ?key ?keyid ?via ?tier ?by ?note ?when ?link ?back WHERE { }");
   try {
     const decisions = listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions");
-    return lane ? [decisions, listed(dir, "lane")] : [decisions];
+    const out = lane ? [decisions, listed(dir, "lane")] : [decisions];
+    if (member) out.push(listed(mdir, "member"));
+    if (thread) {
+      // a threads package whose thread query the dialog's reference check asks
+      const td = mkdtempSync(join(tmpdir(), "thread-"));
+      mkdirSync(join(td, "queries"));
+      writeFileSync(join(td, "queries", "thread.rq"), "SELECT ?c WHERE { }");
+      out.push(listed(td, "threads"));
+      rmSync(td, { recursive: true, force: true });
+    }
+    return out;
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(mdir, { recursive: true, force: true });
   }
 }
 
 /** a cockpit: named queries answer from `rows`; `routes` maps an area to sessions (AREA bound), `byKey` a key id to sessions (KEY bound) */
-function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean } = {}) {
-  const state = { says: [] as SayRequest[], asked: [] as string[] };
-  const fx = packages(!o.noLane);
-  const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [] };
+function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; decided?: Array<Record<string, string>>; decidedFrom?: Record<string, Array<Record<string, string>>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean } = {}) {
+  const state = { says: [] as SayRequest[], asked: [] as string[], keysBound: [] as string[] };
+  const fx = packages(!o.noLane, o.personKeys !== undefined, o.threadNeverAnswers);
+  const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [], decided: o.decided ?? [], ...Object.fromEntries(Object.entries(o.decidedFrom ?? {}).map(([pkg, r]) => [`${pkg}/decided`, r])) };
   const no = (): never => {
     throw new Error("not used");
   };
@@ -85,6 +101,16 @@ function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, 
     ask: async (req: AskRequest) => {
       if (req.name !== undefined) state.asked.push(req.name);
       const r = req.name !== undefined ? (rows[req.name] ?? []) : [];
+      if (req.name === "keys") {
+        const v = String(req.bindTerms?.["PERSON"]?.value ?? req.bind?.["PERSON"] ?? "");
+        state.keysBound.push(v);
+        if (o.personKeys === "fail" || o.personKeys === undefined) return { ok: false, refusal: { reason: "the index is busy", code: "store.busy" } };
+        const vars = ["person", "key", "keyid", "via", "tier", "by", "note", "when", "link", "back"];
+        const bindings = (o.personKeys[v] ?? []).map((r) => Object.fromEntries(Object.entries(r).map(([k, x]) => [k, { type: k === "person" || k === "key" || k === "link" || k === "back" ? "uri" : "literal", value: x }])));
+        return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars }, results: { bindings } } } } };
+      }
+      // the thread query of a cockpit that does not answer (the parity window waited 13 s for it)
+      if (req.name === "thread" && o.threadNeverAnswers) return new Promise(() => undefined);
       if (req.name === "routes" || req.name === "lane") {
         const by = req.name === "routes" ? "AREA" : "KEY";
         const v = String(req.bindTerms?.[by]?.value ?? req.bind?.[by] ?? "");
@@ -98,7 +124,7 @@ function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, 
       return { ok: true, value: { claimId: `sha256:${HEX("9")}`, confirmation: "registered" } };
     },
     templates: async () => ({ ok: true, value: TEMPLATES.map((x) => ({ hash: `sha256:${HEX("e")}`, revision: `sha256:${HEX("f")}`, ...x })) }),
-    list: async () => ({ ok: true, value: { templates: TEMPLATES, queries: o.queries ?? QUERIES, workflows: [] } }),
+    list: async () => ({ ok: true, value: { templates: TEMPLATES, queries: o.queries ?? [...QUERIES, ...(o.decided !== undefined ? [{ name: "decided", parameters: [], package: "decisions" }] : []), ...Object.keys(o.decidedFrom ?? {}).map((pkg) => ({ name: "decided", parameters: [], package: pkg })), ...(o.personKeys !== undefined ? [{ name: "keys", parameters: ["PERSON"], package: "member" }] : [])], workflows: [] } }),
     uiList: async () => ({ ok: true, value: { packages: fx.map((f) => f.pkg) } as UiListing }),
     uiCat: (pkg: string, h: string) => reader(...fx)(pkg, h),
     publish: no, workflowRun: no, install: no, doctor: no, version: no, federationList: no, trustList: no, configGet: no, indexStatus: no, indexRegistries: no, graph: no,
@@ -111,6 +137,9 @@ function host(saysNow: () => number) {
   const h = {
     trees: {} as Record<string, readonly TreeNode[]>,
     badges: [] as Array<{ view: string; count: number; tooltip: string }>,
+    /** what each view's provider would fire (src/ui/redraw-guard.ts): "all" or "rows", never a set that changed nothing */
+    redraws: { home: new TreeRedraw(), inbox: new TreeRedraw(), decisions: new TreeRedraw() } as Record<string, TreeRedraw>,
+    fires: [] as Array<{ view: string; kind: string }>,
     dialogs: [] as Array<{ title: string; view?: SignView; saysBefore: number }>,
     outcomes: [] as Array<{ ok: boolean; text: string }>,
     picks: [] as Array<{ title: string; items: readonly string[] }>,
@@ -118,12 +147,17 @@ function host(saysNow: () => number) {
     answer: false as boolean | { note: string },
     errors: [] as string[],
     infos: [] as string[],
+    logs: [] as string[],
   };
   const ui: UiHost = {
     showComposition: () => ({ post: () => undefined, urls: new Map() }),
     showLeaf: () => ({ post: () => undefined }),
     setStatus: () => undefined,
-    setTree: (view, nodes) => void (h.trees[view] = nodes),
+    setTree: (view, nodes) => {
+      h.trees[view] = nodes;
+      const r = h.redraws[view]?.set(nodes);
+      if (r && r.kind !== "none") h.fires.push({ view, kind: r.kind });
+    },
     setBadge: (view, count, tooltip) => void h.badges.push({ view, count, tooltip }),
     showPanel: () => undefined,
     openPanels: () => [],
@@ -135,7 +169,7 @@ function host(saysNow: () => number) {
     input: async () => undefined,
     info: (x) => void h.infos.push(x),
     error: (x) => void h.errors.push(x),
-    log: () => undefined,
+    log: (x) => void h.logs.push(x),
     runExternal: async () => false,
   };
   return { h, ui };
@@ -146,10 +180,10 @@ const settle = async () => {
 };
 
 /** a window; `rows`: the sessions the side bar has a row for (Open the lane's session needs one) */
-async function window(o: Parameters<typeof cockpit>[0] = {}, rows: string[] = []) {
+async function window(o: Parameters<typeof cockpit>[0] = {}, rows: string[] = [], cfg: Partial<typeof DEFAULT_CONFIG> = {}) {
   const c = cockpit(o);
   const { h, ui } = host(() => c.state.says.length);
-  const wb = new Workbench(c.t, ui, new Map(), identity, { ...DEFAULT_CONFIG, lockRetry: { attempts: 1, delayMs: 1 } }, new Scheduler(manualClock));
+  const wb = new Workbench(c.t, ui, new Map(), identity, { ...DEFAULT_CONFIG, lockRetry: { attempts: 1, delayMs: 1 }, ...cfg }, new Scheduler(manualClock));
   const opened: string[] = [];
   const stub: Record<string, unknown> = { hasLane: (l: string) => rows.includes(l), openLane: async (l: string) => (opened.push(l), rows.includes(l)) };
   (wb as unknown as { sideBar: unknown }).sideBar = new Proxy(stub, { get: (t, k) => t[k as string] ?? (() => undefined) });
@@ -232,7 +266,9 @@ test("Decisions view: the dialog page has the note field in the same dialog: Sig
   const plan = { control: { package: "decisions", name: "decide", template: "decides", kind: "decision" }, template: "decides", subject: `sha256:${HEX("1")}`, fields: { outcome: ACCEPT, choice: "a" }, as: "qa-decider", keyRole: "person", needsDialog: true, footer: "f", rules: "r", expect: {}, digest: "d", shown: {} } as never;
   const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
   const html = signDialogPage("Sign: Build 39 on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Note (optional)", required: false } });
-  assert.match(html, /<section class="blk dlg" data-testid="sign-note-field"><h2>Note<\/h2>/);
+  assert.match(html, /<div class="note-field" data-testid="sign-note-field"><label class="field"><span id="note-label">Note \(optional\)<\/span>/);
+  // in the sticky footer, above the confirmation: never covered by it
+  assert.ok(html.indexOf('class="foot dlg"') < html.indexOf("sign-note-field") && html.indexOf("sign-note-field") < html.indexOf('id="iknow"'), "the note is in the footer, before the confirmation");
   assert.match(html, /<input id="note-text" type="text" data-testid="sign-note-input" aria-labelledby="note-label">/);
   assert.match(html, /Signed as text with this decision; leave it empty for none\./);
   assert.match(html, /vscode\.postMessage\(\{type:'sign',confirmed:true,note:note\.value\}\)/);
@@ -241,7 +277,7 @@ test("Decisions view: the dialog page has the note field in the same dialog: Sig
   assert.match(html, /cancelBtn\.addEventListener\('click',\(\)=>vscode\.postMessage\(\{type:'cancel'\}\)\)/);
   assert.match(html, /const ready=\(\)=>box\.checked&&\(!false\|\|/, "an optional note does not hold Sign back");
   const answer = signDialogPage("Sign: Answer differently on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Your answer", required: true } });
-  assert.match(answer, /<h2>Your answer<\/h2>/);
+  assert.match(answer, /<span id="note-label">Your answer<\/span>/);
   assert.match(answer, /aria-labelledby="note-label" required>/);
   assert.match(answer, /const ready=\(\)=>box\.checked&&\(!true\|\|note\.value\.trim\(\)!==''\)/, "Sign stays off until the answer has text");
   const plain = signDialogPage("t", "", "p", "n", { plan, signer });
@@ -362,4 +398,222 @@ test("Decisions view: the package views that apply to a decision are under it as
   const shown = nodes[0]?.children?.[2];
   assert.deepEqual([shown?.id, shown?.description, shown?.command], [`dv:${review.id}`, "qa", review.command], "the same entry and command as Home's, its own id");
   assert.deepEqual(nodes[1]?.children?.map((n) => n.label), ["No options in this proposal"]);
+});
+
+test("Reject and Answer differently only when the decide template takes that outcome (and, for an answer, a text)", async () => {
+  const dec = TEMPLATES.find((t) => t.name === "decides") as TemplateInfo;
+  const vals = dec.fields["outcome"]?.values as string[];
+  const saved = [...vals];
+  const text = dec.fields["text"];
+  try {
+    vals.splice(0, vals.length, ACCEPT);
+    const a = await window(); a.h.pickAnswer = undefined;
+    assert.equal(await a.wb.decisionActions(`dv:${P1}`), undefined);
+    assert.equal(a.h.picks.length, 0);
+    vals.splice(0, vals.length, ACCEPT, MODIFIED);
+    delete (dec.fields as Record<string, unknown>)["text"];
+    const b = await window(); b.h.pickAnswer = undefined;
+    assert.equal(await b.wb.decisionActions(`dv:${P1}`), undefined);
+    assert.equal(b.h.picks.length, 0);
+  } finally {
+    vals.splice(0, vals.length, ...saved);
+    (dec.fields as Record<string, unknown>)["text"] = text;
+  }
+});
+
+// All of a person's keys are that person for what waits for them: a proposal naming another key of the same person as its
+// decider (kton.identity.alsoMine, or this window's agent key) waits here; a key of someone else does not. Signing is unchanged.
+const LEAD = "eeee111122223333"; // another key of this window's person
+const OTHER = "ffff444455556666"; // a key of someone else
+const forKeys = () => [
+  { ...PROPOSALS[0], decider: LEAD } as Record<string, string>,
+  { ...PROPOSALS[1], decider: OTHER } as Record<string, string>,
+  { msg: iri("3"), thread: iri("7"), area: "qa", title: "Agent key asked", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", s: `https://kton.dev/agent/${K1}`, when: "2026-12-15T12:00:00Z", decider: `https://kton.dev/agent/${AKID}` },
+  { msg: iri("4"), thread: iri("a"), area: "qa", title: "Person key asked", text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", s: `https://kton.dev/agent/${K1}`, when: "2026-12-15T13:00:00Z", decider: PKID },
+];
+const homeDecisions = (h: { trees: Record<string, readonly TreeNode[]> }) => (h.trees["home"] ?? []).find((n) => n.id === "decisions");
+
+test("Decisions for all of a person's keys: a decider that is another key of this person (alsoMine) or the window's agent key waits for you in the view, on Home and in the badge; a key of someone else does not", async () => {
+  const { h } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"], "the other person's proposal is not listed");
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 3, tooltip: "3 decisions waiting for you" });
+  assert.deepEqual(homeDecisions(h)?.children?.map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
+  assert.equal(homeDecisions(h)?.description, "3 unread decisions");
+  // the key may be written in capitals or as its signer IRI
+  const iriForm = await window({ proposals: [{ ...PROPOSALS[0], decider: `https://kton.dev/agent/${LEAD}` }] }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(iriForm.h).map((n) => n.label), ["Which build?"]);
+  const upper = await window({ proposals: [{ ...PROPOSALS[0], decider: LEAD.toUpperCase() }] }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(upper.h).map((n) => n.label), ["Which build?"]);
+});
+
+test("Decisions for all of a person's keys: a proposal named for another key of this person is signed with the window's person key through the sign dialog", async () => {
+  const { c, h, wb } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+  h.answer = true;
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.equal(h.dialogs.length, 1, "the person dialog");
+  assert.equal(h.dialogs[0]?.saysBefore, 0, "nothing signed before the dialog answered");
+  assert.equal(c.state.says.length, 1);
+  assert.equal(c.state.says[0]?.template, "decides");
+  assert.equal(c.state.says[0]?.as, "qa-decider", "the person key, never the decider's key");
+});
+
+test("Decisions for all of a person's keys: with no further keys configured, a proposal for another key is not for this window, as before", async () => {
+  const { h } = await window({ proposals: forKeys() });
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"], "only the window's own keys");
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 2, tooltip: "2 decisions waiting for you" });
+  // no decider: anyone with a person key may decide, as before
+  const plain = await window();
+  assert.deepEqual(decisionsTree(plain.h).map((n) => n.label), ["Which build?", "What next?"]);
+});
+
+// member@1 revision 2: the keys query bound PERSON to the window's person key id answers the person's own key (via self) and
+// each mutually linked key (via link). Every key in the answer is this person's for what waits here; kton.identity.alsoMine
+// is added to it (needed until the member package offers keys). Not offered or failing: the setting alone, logged once.
+const AGENT = (k: string) => `https://kton.dev/agent/${k}`;
+const keysAnswer = (): Record<string, Array<Record<string, string>>> => ({
+  [PKID]: [
+    { person: AGENT(PKID), key: AGENT(PKID), keyid: PKID, via: "self", tier: "self", by: "qa-decider-claims" },
+    { person: AGENT(PKID), key: AGENT(LEAD), keyid: LEAD, via: "link", tier: "self", by: "qa-lead-claims", link: iri("b"), back: iri("c"), when: "2026-12-15T09:00:00Z" },
+  ],
+});
+
+test("Keys of this person: with member's keys query, a proposal for a linked key waits for you; a key not in the answer does not; the query is bound to the person key id", async () => {
+  const { c, h } = await window({ proposals: forKeys(), personKeys: keysAnswer() });
+  assert.ok(c.state.keysBound.length >= 1 && c.state.keysBound.every((v) => v === PKID), "PERSON is the window's person key id");
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"], "the linked key counts; the other person's key does not");
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 3, tooltip: "3 decisions waiting for you" });
+  assert.deepEqual(homeDecisions(h)?.children?.map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
+  assert.ok(h.logs.some((l) => l.includes(LEAD)), "the keys read are logged");
+  // only self in the answer: the lead key is not this person's
+  const self = await window({ proposals: forKeys(), personKeys: { [PKID]: keysAnswer()[PKID]!.slice(0, 1) } });
+  assert.deepEqual(decisionsTree(self.h).map((n) => n.label), ["Agent key asked", "Person key asked"]);
+  // the setting is a union with the answer
+  const union = await window({ proposals: forKeys(), personKeys: { [PKID]: keysAnswer()[PKID]!.slice(0, 1) } }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(union.h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
+});
+
+test("Keys of this person: without member's keys query the setting still works, nothing is asked, it is logged once and nothing is shown", async () => {
+  const { c, h, wb } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(c.state.keysBound, [], "the query is not asked");
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
+  await wb.refresh();
+  await settle();
+  assert.equal(h.logs.filter((l) => /offers no keys query/.test(l)).length, 1, "logged once");
+  assert.deepEqual([h.errors, h.infos], [[], []], "no toast");
+  const none = await window({ proposals: forKeys() });
+  assert.deepEqual(decisionsTree(none.h).map((n) => n.label), ["Agent key asked", "Person key asked"]);
+});
+
+test("Keys of this person: a failing read is logged once and falls back to the person key, the agent key and the setting; no toast", async () => {
+  const { c, h, wb } = await window({ proposals: forKeys(), personKeys: "fail" });
+  assert.ok(c.state.keysBound.length >= 1, "the query was asked");
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"], "no linked key without an answer");
+  assert.equal(h.logs.filter((l) => /keys of this person: could not be read/.test(l)).length, 1);
+  assert.deepEqual([h.errors, h.infos], [[], []], "no toast");
+  await wb.refresh();
+  await settle();
+  assert.equal(h.logs.filter((l) => /could not be read/.test(l)).length, 1, "logged once");
+  const withSetting = await window({ proposals: forKeys(), personKeys: "fail" }, [], { alsoMine: [LEAD] });
+  assert.deepEqual(decisionsTree(withSetting.h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"], "the setting still counts");
+});
+
+// decisions@1 revision 3: its decided query's ?byDecider is true when the proposal names a decider and the decides is that
+// key's or a key's linked to it, false when another key's, unbound when the proposal names none. A decides counts as the
+// decision when a person signed it or byDecider is true; the decides query stays the source of the rows.
+const BY_LEAD = { d: iri("8"), answers: P1, outcome: ACCEPT, choice: "a", s: AGENT(LEAD), by: "qa-lead-claims", byTier: "self", when: "2026-12-15T12:00:00Z", via: "a relay" };
+const decidedRow = (d: Record<string, string>, byDecider?: string) => ({ d: d["d"] ?? "", answers: d["answers"] ?? "", title: "t", outcome: d["outcome"] ?? "", s: d["s"] ?? "", ...(byDecider !== undefined ? { byDecider } : {}) });
+const recordsOf = (wb: Workbench, msg: string) => (wb as unknown as { records(m: string): Array<Record<string, string>> }).records(msg);
+
+test("Keys of this person: a proposal for a linked key is signed with the window's person key; without byDecider (no decided query) a decision signed with the linked key does not count as the person's", async () => {
+  const { c, h, wb } = await window({ proposals: forKeys(), personKeys: keysAnswer() });
+  h.answer = true;
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.equal(h.dialogs.length, 1, "the person dialog");
+  assert.equal(c.state.says.length, 1);
+  assert.equal(c.state.says[0]?.as, "qa-decider", "the person key, never the linked key");
+  // a decisions package without the decided query (no ?byDecider): as before
+  const byLinked = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [BY_LEAD] });
+  assert.ok(decisionsTree(byLinked.h).some((n) => n.label === "Which build?"), "still waiting: without byDecider a linked key's decides is no person's decision");
+});
+
+
+test("Decided by the decider: a decides by a key linked to the proposal's decider (byDecider true) closes it in the view, the badge and Home, is no record, and opening it by id says decided by that key", async () => {
+  const { c, h, wb } = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [BY_LEAD], decided: [decidedRow(BY_LEAD, "true")] });
+  assert.ok(c.state.asked.includes("decides") && c.state.asked.includes("decided"), "both queries are read");
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"]);
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 2, tooltip: "2 decisions waiting for you" });
+  assert.deepEqual(homeDecisions(h)?.children?.map((n) => n.label), ["Agent key asked", "Person key asked"]);
+  assert.deepEqual(recordsOf(wb, P1), [], "the decider's decides is not a record");
+  assert.equal(await wb.openById(HEX("1").slice(0, 8)), "Which build?: already decided by qa-lead-claims (self) at 2026-12-15T12:00:00Z (a).");
+});
+
+test("Decided by the decider: a decides by a non-person key with byDecider false stays a record and the proposal waits", async () => {
+  const P4 = iri("4");
+  const byOther = { d: iri("b"), answers: P4, outcome: ACCEPT, choice: "a", s: AGENT(OTHER), by: "ops-agent", byTier: "agent", when: "2026-12-15T14:00:00Z" };
+  const { h, wb } = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [byOther], decided: [decidedRow(byOther, "false")] });
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 3, tooltip: "3 decisions waiting for you" });
+  assert.deepEqual(recordsOf(wb, P4).map((r) => r["d"]), [byOther.d], "a record");
+});
+
+test("Decided by the decider: a decided query whose rows have no byDecider (an older revision) counts as before; a person's decides still counts", async () => {
+  const { h } = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [BY_LEAD], decided: [decidedRow(BY_LEAD)] });
+  assert.ok(decisionsTree(h).some((n) => n.label === "Which build?"), "no byDecider: the linked key's decides is a record");
+  const byPerson = { ...BY_LEAD, d: iri("9"), answers: iri("4"), s: AGENT(PKID), by: "qa-decider-claims" };
+  const person = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [byPerson], decided: [decidedRow(byPerson, "false")] });
+  assert.ok(!decisionsTree(person.h).some((n) => n.label === "Person key asked"), "the person's own decides counts whatever byDecider says");
+});
+
+test("Decided by the decider: two packages answer decided for one decides, one byDecider true and one false; true wins in either order, so the proposal is closed in the view, the badge and Home", async () => {
+  for (const [first, second] of [["true", "false"], ["false", "true"]] as const) {
+    const { c, h } = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [BY_LEAD], decidedFrom: { "decisions-a": [decidedRow(BY_LEAD, first)], "decisions-b": [decidedRow(BY_LEAD, second)] } });
+    assert.ok(c.state.asked.includes("decisions-a/decided") && c.state.asked.includes("decisions-b/decided"), `both packages' decided are read (${first} first)`);
+    assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"], `closed in the view (${first} first)`);
+    assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 2, tooltip: "2 decisions waiting for you" }, `not counted in the badge (${first} first)`);
+    assert.deepEqual(homeDecisions(h)?.children?.map((n) => n.label), ["Agent key asked", "Person key asked"], `not on Home (${first} first)`);
+  }
+});
+
+test("Decided by the decider: the decides rows stay the source, so their via (and every other column) is kept on the joined row", async () => {
+  const byAgent = { ...BY_LEAD, s: AGENT(OTHER), by: "ops-agent", byTier: "agent", via: "relayed by the mirror" };
+  const { wb } = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [byAgent], decided: [decidedRow(byAgent, "false")] });
+  const [rec] = recordsOf(wb, P1);
+  assert.equal(rec?.["via"], "relayed by the mirror");
+  assert.equal(rec?.["byDecider"], "false");
+});
+
+test("Decisions view: an option's dialog does not wait for the reference check when nothing it signs is prose (a thread query that never answers held it)", async () => {
+  const { c, h, wb } = await window({ threadNeverAnswers: true, queries: [...QUERIES, { name: "thread", parameters: [], package: "threads" }] });
+  h.answer = false;
+  const out = await Promise.race([wb.decideOption(P1, "b"), new Promise((r) => setTimeout(() => r("no dialog after 2 s"), 2000))]);
+  assert.equal(out, "cancelled", "the dialog opened at once and was closed");
+  assert.equal(h.dialogs.length, 1);
+  assert.ok(!c.state.asked.includes("thread"), "outcome, choice and thread hold no prose: the thread query is not asked");
+});
+
+test("redraw: a refresh that changes nothing fires neither Home nor Decisions; a decision answered fires Decisions once; the badge is no row", async () => {
+  const decides: Array<Record<string, string>> = [];
+  const { h, wb } = await window({ decides });
+  const fired = (view: string) => h.fires.filter((f) => f.view === view).length;
+  const home = fired("home");
+  const decisions = fired("decisions");
+  assert.ok(home >= 1 && decisions >= 1, "the first rows are drawn");
+  await wb.refresh();
+  await settle();
+  await wb.refresh();
+  await settle();
+  assert.equal(fired("home"), home, "Home: equal data, no redraw");
+  assert.equal(fired("decisions"), decisions, "Decisions: equal data, no redraw");
+  assert.ok((h.redraws["decisions"] as TreeRedraw).skipped >= 2);
+  const badges = h.badges.length;
+  // P1 is answered: one decision less, the rows and the badge change
+  decides.push({ d: iri("8"), answers: P1, outcome: ACCEPT, choice: "a", s: `https://kton.dev/agent/${PKID}`, by: "qa-decider-claims", byTier: "self", when: "2026-12-15T12:00:00Z" });
+  await wb.refresh();
+  await settle();
+  assert.equal(fired("decisions"), decisions + 1, "the changed rows are drawn once");
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 1, tooltip: "1 decision waiting for you" });
+  assert.ok(h.badges.length > badges);
+  await wb.refresh();
+  await settle();
+  assert.equal(fired("decisions"), decisions + 1, "and not again");
 });

@@ -1,18 +1,16 @@
 package recordermod
 
 import (
-	"bufio"
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // What a new step is based on, in git, where no backend keeps it (K3, decided 09.12.: signed into the new
@@ -51,8 +49,6 @@ type basedOn struct {
 	Says string `json:"says"` // one line, shown before signing
 }
 
-var basedOnLine = regexp.MustCompile(`^\s*;\s*based_on\s*:\s*(\S+)`)
-
 // basedOnFor gives the corpus entries for a step about to be published in root: its command, its inputs and
 // outputs (repo-relative), the outputs already written here. A rule that finds two candidates for one
 // based-on picks neither: a refusal names them, to be given by hand (--corpus).
@@ -71,7 +67,7 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 		if ext := path.Ext(in); ext != ".mod" && ext != ".ctl" {
 			continue // only a control stream says it; a listing echoes one and is not it (kton-review F3 #638)
 		}
-		for _, run := range basedOnNames(filepath.Join(root, in)) {
+		for _, run := range watch.BasedOnNames(filepath.Join(root, in)) {
 			ids, how := versionsOfRun(ctx, c, root, man, path.Dir(filepath.ToSlash(in)), run)
 			switch len(ids) {
 			case 0:
@@ -115,23 +111,6 @@ func ambiguous(what string, ids []string) error {
 		fmt.Fprintf(&b, "\n  --corpus %s", id)
 	}
 	return &cockpit.Refusal{Code: "recorder.based-on.ambiguous", Reason: b.String()}
-}
-
-// basedOnNames are the runs a control stream names in `; based_on:` lines; none for a file that is not one.
-func basedOnNames(file string) []string {
-	f, err := os.Open(file)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	var names []string
-	sc := bufio.NewScanner(f)
-	for n := 0; sc.Scan() && n < 200; n++ { // the header of a control stream; a data file never says it
-		if m := basedOnLine.FindStringSubmatch(sc.Text()); m != nil {
-			names = append(names, strings.TrimSuffix(strings.TrimSuffix(m[1], ".mod"), ".ctl"))
-		}
-	}
-	return names
 }
 
 // versionsOfRun are the versions here of run, and how they were found. run is looked for next to the control

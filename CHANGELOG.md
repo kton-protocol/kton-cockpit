@@ -4,10 +4,69 @@
 
 ### Added
 
+- **Several steps' files in one act** (SPEC §12.3, K1a of the recorder's check-out, T24): Go
+  `Cockpit.FetchFotons(ctx, FetchFotonsRequest{Fotons: []FetchFotonRequest{…}, Dir, Base})` fetches the files of
+  several fotons, checks each against its record's hash and places them all or nothing, as `FetchFoton` does for
+  one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
+  paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
+  naming the file and its foton). `FetchFoton` is the same code with one foton.
+- **A reproduction that differs is signed** (SPEC §8.2, ADR-037 section 4, the recorder's T37): where the
+  repository admits a `differs` template (steps@1 installed and allowed), `say reproduces` whose outputs do not
+  match signs a `differs` claim (`https://kton.dev/v/pmx/differs`) instead of nothing: `reproducedBy` the
+  reproducing record, `differs` the subject's outputs whose bytes the reproduction did not give (a JSON array),
+  `normalizer` when one was offered, no level. The answer carries `differs` (Go `SayResult.Differs`), the
+  command line prints `says differs` and a `differs` line, and the commit's subject names the reproduction and
+  the files. `ReproducesFromRun` fills such a claim for a run folder whose output has the record's name and other
+  bytes (`ReproducesFromRunResult.Differs`), so `say reproduces <folder>` and a module's `reproduce --sign` sign
+  it. A difference is grounded in the records: the compared hash is an output of the subject, and the
+  reproducing record is verified by a trust tier and names the reproduced file's bytes, else `reproduction.not-met`.
+  `say differs`, `SayIn` and a batch refuse the template: it is say's measurement. Without the template,
+  nothing changes (`reproduction.not-met`, `reproduces.nomatch`).
+- **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
+  the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
+  `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
+  second folder, and the six things the tester is given.
+- **After-pass work says what it did** (SPEC §12.7): `listenmod.AfterPassResult(name string, every time.Duration,
+  f func(ctx context.Context) (string, error))` registers work whose result ("released 2, left held 1") shows in
+  the pass's line (`afterPass: [{name, error, result}]`, `result` left out when empty, trimmed and cut at
+  `AfterPassResultRunes`, 200 characters) and on stderr (`listen: after the pass, NAME: RESULT`, escaped); a
+  result returned with an error is kept beside it. `AfterPass` is unchanged and is this form with no result.
+- **`cockpit index ls` and `cockpit index prune`** (SPEC §12.4, MH 16.12.). `ls [--json]` lists every
+  `kton-cockpit-index-*` container on the engine's host with its index directory (from its `/data` mount), whether
+  that directory, its `store.id` and its `daemon.json` still claim it, its last use (`busy.lock`), whether it is a
+  test's, and a verdict: `current`, `idle <N>h`, `stopped`, `starting`, `optimize`, `unknown`, or `leftover: dir
+  gone` / `store.id differs` / `daemon.json names another`. Read only. `prune [--idle <duration>] [--dry-run]`
+  removes (`rm -f` by name) only the leftovers and, with `--idle`, daemons unused that long, never this cockpit's own
+  idle one and never an index directory; each is printed first, and one whose daemon lock is held is left.
+- **At most 4 queries at once per index daemon** (SPEC §9.9, MH 16.12.), across processes, by lock slots in the
+  index directory (`query-slot-<i>`). A query that finds every slot held waits; the wait is not counted in its
+  timeout and is refused `index.busy` past the same bound as the wait for a flush or restart. A query the
+  cockpit gives up on answers its caller at once but keeps its slot until the engine has answered (at most 130 s):
+  the engine evaluates it either way, also when its process exits first: the slot's file names the deadline while
+  the query is at the engine, a slot whose file names one to come is taken, and a start, restart or stop of the
+  daemon empties them.
+- **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
+  file whose signature verified the record, never a keyid the record declares (that is not covered by the
+  signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
+- **Modules run work after a listener's pass** (SPEC §12.7): `listenmod.AfterPass(name string, every time.Duration,
+  f func(ctx context.Context) error)`, called from a module's `init`. `listen run` calls each `f` after a pass, at
+  most once per `every` (the first time after its first pass), one after the other, never two calls of one name at
+  once, under the listener's context bounded by `min(every, AfterPassCap)` (20 s). An error or panic shows in the
+  pass's line (`afterPass: [{name, error}]`, and a stderr line) and never stops the listener; a duplicate name or
+  a registration after a listener started panics. Without `listen.rules`, `listen run` starts anyway when work is
+  registered, and its passes only do that work (no rules read, no pull, nothing run; `rules: 0` and a note); with
+  neither it refuses `listen.off` as before. Every pass line now carries `rules`, the number of rules it followed.
+  No module registers any work yet.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
   `COCKPIT_TRACE`.
+- **Inputs known by hash only** (SPEC §7.1): `publish` takes inputs the record names by hash that are never committed
+  and get no locator (Go `PublishRequest.HashOnly`, MCP `cockpit_publish`'s `hashOnly`, serve's `publish`,
+  `publish --hash-only FILE`, repeatable, which is also an input; `--in FILE --hash-only FILE` names it once): a file git ignores, data not to be shared. The
+  record is the one a committed input gives, less the locator; unlike `Regenerable` (ADR-030, Go only) nothing claims
+  anyone holding the repository writes the bytes again, so whoever checks the record gets them some other way. A path
+  that is no input is refused `argument`, and so is `hashOnly` on a ray.
 - **Test fixture: `COCKPIT_TEST_KTON`** overrides the kton binary as `COCKPIT_TEST_PLANKTON`/`_NEKTON` do; nothing
   overridden is built, so a test from another module (its root the read-only module cache) can use the fixture.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
@@ -118,6 +177,28 @@
 
 ### Changed
 
+- **ktonpkg is pinned at a217d9a, v0.12.2 once tagged** (was v0.12.1; root and `recorder/`): ktonpkg's naming error texts use `com.example` as their example publisher, so no company domain is in a cockpit binary.
+- **decisions@1 revision 3: a decider's linked keys decide** (SPEC §8.11, decided 16.12.): in `open` and `decided`
+  (`byDecider`) a proposal naming its `decider` is decided by a `decides` of that key or of any key linked to it by
+  member@1 revision 2 (both keys signed the link, neither withdrew it); a one-sided, withdrawn or reversed link and an
+  unrelated key decide nothing, and without member@1 installed the queries answer as before. The decides and
+  withdraws exclusions of `open` are MINUS (the decided proposals found once) instead of a per-row FILTER NOT EXISTS.
+  Revision `sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d` of the same package (`sha256:8c860c9a…`), sealed with the package key `f0e3240cff7089ab`, built
+  with `scope verticle` onto the existing folder.
+- **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
+  `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
+  earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
+  (`sha256:3da81c9e…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
+  folder. threads@1 also has a `reviews` (another predicate): where both packages are allowed, `say reviews` refuses
+  `template.collision` naming both (SPEC §9.11), and each is said as `steps/reviews` or `threads/reviews`.
+- **member@1 revision 2: the keys of one person** (SPEC §8.11): the template `key` (target either, predicate
+  `https://kton.dev/v/member/key`, `replace: previous`; fields `person` required, the key id of the person's key,
+  `state` `active`/`withdrawn` and `note`), whose subject is a key's agent IRI, and the query `keys` (`PERSON`, a key
+  id): the person's own key first, then every key linked to it by two current `key` claims, one the person's key
+  signed and one the key itself signed, neither withdrawn. A one-sided claim is no link. A window reads it with
+  `ask sparql --name keys --bind PERSON=<keyid>` and counts every key of the answer as that person, instead of
+  extra key ids in a window setting. Revision `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` of the same package (`sha256:435734c0…`), sealed with the
+  package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing folder.
 - **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
   module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
   (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),
@@ -204,6 +285,14 @@
 
 ### Fixed
 
+- `cockpit build --from` (buildgen) no longer writes the checkout's absolute path into the binary: the build module sits in a directory inside the checkout and replaces its modules by `..`-relative paths, so `go version -m` names no machine folder (`-trimpath` does not cover replace targets). The revision is read before that directory exists, so it is not marked dirty.
+- **`cockpit recorder doctor` gives hints a released binary can follow.** The ktonwatch and shim rows no longer
+  send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
+  them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.
+  The cockpit row names the program that runs (`os.Executable`, so `cockpit-improve` or a download's own name
+  counts) instead of requiring one called `cockpit` on the path, and says whether it is the cockpit the
+  kton-recorder extension runs: `<prefix>/bin/cockpit` (`~/.local/bin/cockpit` by default), unless `kton.recorder.cockpitPath`
+  is set; the extension never looks at PATH, so neither does the row.
 - **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
   through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
   dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never
@@ -321,6 +410,28 @@
   `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
+
+## v0.5.37 — 2026-12-16
+
+v0.5.36 plus #722, #727, #729 and #730, for the workbench window's slow polls (MH 16.12.). kton stays pinned at
+v0.5.6, ktonpkg at v0.12.0. #727's numbering checks are left out: this line numbers no checkout's stores. Each PR
+reviewed by kton-review.
+
+### Added
+
+- **A slow ask says where its time went** (#727): an `ask` over 5 s prints one stderr line with its phases.
+
+### Changed
+
+- **Closing a chat tab in a window hands the session back to tmux on the host** (#722, session module).
+- **The query timeout counts only the engine** (#727): a wait for another process's flush or restart is not the
+  query's time; past the same bound the refusal is `index.busy`, not `query.timeout`. The index daemon starts with
+  `serve --timeout-s 120`, so a query the cockpit gave up on no longer keeps running (from the daemon's next start).
+  Parallel asks share `fetch.lock` when nothing has to be fetched.
+- **A moved federation source projects only its new lines** (#729): a source read through git (every pull a read
+  from 0) no longer re-projects and re-checks every record; 42 s → 4.5 s per ask at 25,000 claims on a test machine.
+- **A growing shared scope is patched in place, not copied per claim** (#730): index write-ahead log per claim with
+  two views of the same keys 9.2 MB → 0.11 MB.
 
 ## v0.5.36 — 2026-12-16
 

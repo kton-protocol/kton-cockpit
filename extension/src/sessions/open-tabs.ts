@@ -5,6 +5,8 @@
 // still holds (by its own identity) with no tab open, so nothing stays held. A tab's process is remembered in the window (its
 // pid and conversation id): a reload does not restore a tab, so the next start ends the process it left (only when its command
 // line still names that conversation), hands the session back and releases the take. Every act and the tab's exit are logged.
+// With the feature session.take-refresh the window refreshes each take it holds every REFRESH_MS (ttl TAKE_TTL_S), from the take (or
+// its adoption after a reload) to its release: a window that is gone stops refreshing, and the host takes the session back itself.
 
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
@@ -18,6 +20,9 @@ export interface SessionTabCalls {
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
   sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
+  /** whether the module refreshes takes (feature word session.take-refresh); absent or false: no refresh is ever sent */
+  sessionTakeRefreshAvailable?(): Promise<boolean>;
+  sessionTakeRefresh?(node: string, as: string, ttl: number): Promise<Outcome<unknown>>;
 }
 
 /** A tab the host opened: its process (for --wait-pid), a way to close it, and its closing (with the process' exit code when known). */
@@ -74,7 +79,7 @@ export interface TabHost {
   /** this window's activation: a record of another one is an earlier window's */
   readonly window?: string;
   /** Whether a recorded process still runs its conversation (`mark` among its words; the start time, when recorded, the same): never ends it. */
-  processState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
+  processState?(pid: number, mark: string, start?: string): import("./end-process.js").ProcessState;
   /** This window's terminal whose process is `pid` (one a reload reconnected), as a tab; undefined when there is none. */
   reconnected?(pid: number, mark: string): Promise<OpenedTab | undefined>;
   /** The agent extension's chat in a second window on the lane's folder (src/sessions/chat-handoff.ts); undefined: none is set here (the terminal tab). */
@@ -83,6 +88,8 @@ export interface TabHost {
   dirs?: { get(session: string): string | undefined; set(session: string, dir: string): void };
   /** A chat that runs on over a reload: watched again while its process `pid` (started at `start`) still resumes `id`. */
   adoptChat?(id: string, pid: number, start?: string): OpenedTab | undefined;
+  /** Run `f` every `ms` until the returned stop is called (a take's refresh); default an unref'd interval timer. */
+  every?(ms: number, f: () => void): () => void;
   /** An information message (a chat that did not start). */
   info?(text: string): void;
   /** Whether the window runs in a browser (code-server): then nothing opens a browser tab or a new window; the conversation stays here. */
@@ -99,6 +106,13 @@ export const SWEEP_MS = 60_000;
 export const END_WAIT_MS = 5000;
 /** A closed window's conversation is ended only after this many idle looks in a row. */
 export const IDLE_LOOKS = 2;
+
+/** A take this window holds is refreshed this often (feature session.take-refresh). */
+export const REFRESH_MS = 30_000;
+/** The ttl each refresh gives the take (seconds): the host takes the session back when no refresh came within it. */
+export const TAKE_TTL_S = 90;
+/** The refusals of a refresh that say the take is gone or no longer this window's: refreshing it stops. */
+const TAKE_GONE = new Set(["session.not-held", "session.take-other"]);
 
 /** A tab that ends this soon after it opened, with an error code, failed to start: the person is told (the terminal is gone). */
 export const QUICK_EXIT_S = 15;
@@ -136,6 +150,10 @@ export class OpenTabs {
   /** a chat's second window and folder: told when the session is released, so a chat not opened yet never opens */
   private readonly chatWindows = new Map<string, { cw: ChatWindow; dir: string }>();
   private readonly since = new Map<string, number>();
+  /** the takes refreshed now, by session: the owner they were taken as, the timer's stop, a refresh still running */
+  private readonly refreshing = new Map<string, { as: string; stop: () => void; busy: boolean }>();
+  /** a refresh to start once the feature is known (the token of its start: a stop before the answer drops it) */
+  private readonly refreshWanted = new Map<string, object>();
   constructor(
     private readonly calls: () => SessionTabCalls,
     private readonly host: TabHost,
@@ -157,7 +175,10 @@ export class OpenTabs {
   orphan(session: string): number | undefined {
     const r = this.leftRunning.get(session);
     if (!r) return undefined;
-    if ((this.host.processState?.(r.pid, r.mark, r.start) ?? "gone") === "runs") return r.pid;
+    const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
+    if (state === "runs") return r.pid;
+    // cannot be told here (no /proc): not said to run, and not said to have ended either
+    if (state === "unknown") return undefined;
     this.leftRunning.delete(session);
     this.host.log(`session ${session}: the conversation process ${r.pid} an earlier window left has ended`);
     return undefined;
@@ -211,6 +232,7 @@ export class OpenTabs {
       return this.host.warn(`Can't open ${lane} now: it is held by ${typeof t?.by === "string" ? t.by : "another take"}`);
     }
     this.host.log(`session ${session}: taken as ${this.identity()}`);
+    this.startRefresh(session, this.identity());
     let opened: Outcome<SessionOpened>;
     try {
       opened = await c.sessionOpen(session);
@@ -306,6 +328,7 @@ export class OpenTabs {
       this.forget(session);
       this.host.status(kept > 0 ? `${lane} handed back · ${kept} ${kept === 1 ? "post" : "posts"} waited, it wakes once` : `${lane} handed back`);
     } finally {
+      this.stopRefresh(session, "the tab closed");
       this.open.delete(session);
       this.chats.delete(session);
       this.chatWindows.delete(session);
@@ -341,6 +364,7 @@ export class OpenTabs {
 
   /** End a take; the number of wakes the module says it kept (0 when it does not say). */
   private async release(session: string): Promise<number> {
+    this.stopRefresh(session, "released");
     const c = this.calls();
     if (!c.sessionRelease) return 0;
     const r = await c.sessionRelease(session).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
@@ -387,19 +411,24 @@ export class OpenTabs {
         this.host.log(`session ${session}: the chat a reload kept (process ${r.pid}) is open here again`);
         if (rec?.dropEarlier) rec.dropEarlier(from, session);
         this.watch(session, session, kept, r.mark, true);
+        this.startRefresh(session, me);
         moved = true;
         continue;
       }
       const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
-      if (state === "runs") {
-        this.host.log(`session ${session}: conversation, process ${r.pid}: alive; looking for it among this window's terminals`);
+      // a process this host cannot read (no /proc) may still run: it is looked for like a live one, and never handed back
+      if (state === "runs" || state === "unknown") {
+        const how = state === "runs" ? "alive" : "its state cannot be read here";
+        this.host.log(`session ${session}: conversation, process ${r.pid}: ${how}; looking for it among this window's terminals`);
         const here = r.chat ? undefined : await this.host.reconnected?.(r.pid, r.mark);
         if (here) {
-          this.host.log(`session ${session}: conversation, process ${r.pid}: alive, reconnected in this window: adopted`);
+          this.host.log(`session ${session}: conversation, process ${r.pid}: ${how}, reconnected in this window: adopted`);
           if (rec?.dropEarlier) rec.dropEarlier(from, session);
           this.watch(session, session, here, r.mark, false);
+          // the take this window held before the reload: refreshed again from here (another owner's is not refreshed)
+          if (h0?.state === "held" && h0.by === me) this.startRefresh(session, me);
         } else {
-          this.host.log(`session ${session}: left running: conversation, process ${r.pid}, alive but not in this window (another window may hold it)`);
+          this.host.log(`session ${session}: left running: conversation, process ${r.pid}, ${state === "runs" ? "alive but not in this window (another window may hold it)" : "its state cannot be read here, not in this window: left as it is"}`);
           running.add(session);
           this.leftRunning.set(session, r);
         }
@@ -468,6 +497,15 @@ export class OpenTabs {
           continue;
         }
         const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
+        // never gone and never idle: what this host cannot read (no /proc) is neither ended nor handed back nor released. Its record
+        // goes all the same: the adoption window has passed and nothing could be ended here, so keeping it would only pile up
+        if (state === "unknown") {
+          this.host.log(`session ${session}: left as it is: conversation, process ${r.pid} (closed window ${from}): its state cannot be read here; its record is dropped`);
+          this.leftRunning.delete(session);
+          rec.dropEarlier?.(from, session);
+          moved = true;
+          continue;
+        }
         if (state === "runs") {
           if (this.host.busy?.(session)) {
             this.idleLooks.delete(lk);
@@ -535,11 +573,84 @@ export class OpenTabs {
   }
 
   /**
+   * Refresh the take of `session` (made as `as`) every REFRESH_MS, the first at once, when the module has session.take-refresh; nothing
+   * without it. Its start and stop are logged once each, every failed refresh once; a refresh that worked is not logged.
+   */
+  private startRefresh(session: string, as: string): void {
+    const c = this.calls();
+    if (!c.sessionTakeRefresh || !c.sessionTakeRefreshAvailable || this.refreshing.has(session) || this.refreshWanted.has(session)) return;
+    const token = {};
+    this.refreshWanted.set(session, token);
+    void c.sessionTakeRefreshAvailable().catch(() => false).then((ok) => {
+      if (this.refreshWanted.get(session) !== token) return;
+      this.refreshWanted.delete(session);
+      if (!ok) return;
+      const r = { as, stop: () => undefined as void, busy: false };
+      this.refreshing.set(session, r);
+      r.stop = (this.host.every ?? every)(REFRESH_MS, () => void this.refreshOnce(session, r));
+      this.host.log(`session ${session}: refreshing its take every ${REFRESH_MS / 1000} s (ttl ${TAKE_TTL_S} s, as ${as})`);
+      void this.refreshOnce(session, r);
+    });
+  }
+
+  /** One refresh: a take gone or another owner's stops refreshing and the rows are read again; any other failure is tried again at the next tick. */
+  private async refreshOnce(session: string, r: { as: string; stop: () => void; busy: boolean }): Promise<void> {
+    const send = this.calls().sessionTakeRefresh;
+    if (!send || r.busy || this.refreshing.get(session) !== r) return;
+    r.busy = true;
+    let out: Outcome<unknown>;
+    try {
+      out = await send(session, r.as, TAKE_TTL_S);
+    } catch (e) {
+      if (this.refreshing.get(session) === r) this.host.log(`session ${session}: take refresh failed, tried again in ${REFRESH_MS / 1000} s: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    } finally {
+      r.busy = false;
+    }
+    if (out.ok || this.refreshing.get(session) !== r) return;
+    const { code, reason } = out.refusal;
+    if (TAKE_GONE.has(code)) {
+      this.host.log(`session ${session}: take refresh refused (${code}): ${reason}`);
+      this.stopRefresh(session, code === "session.not-held" ? "the take is gone" : "the take is another owner's");
+      this.changed();
+      return;
+    }
+    if (code === SESSION_OPEN_UNAVAILABLE) {
+      this.host.log(`session ${session}: take refresh refused (${code}): ${reason}`);
+      this.stopRefresh(session, "this cockpit does not refresh takes");
+      return;
+    }
+    this.host.log(`session ${session}: take refresh refused (${code}), tried again in ${REFRESH_MS / 1000} s: ${reason}`);
+  }
+
+  /** Stop refreshing the take of `session` (logged once, when it was refreshed). */
+  private stopRefresh(session: string, why: string): void {
+    this.refreshWanted.delete(session);
+    const r = this.refreshing.get(session);
+    if (!r) return;
+    this.refreshing.delete(session);
+    r.stop();
+    this.host.log(`session ${session}: stopped refreshing its take (${why})`);
+  }
+
+  /** Stop refreshing every take (the window goes, or the workbench is rebuilt); the takes stay as they are. */
+  stopRefreshing(why = "the window closes"): void {
+    for (const s of [...this.refreshWanted.keys()]) this.refreshWanted.delete(s);
+    for (const s of [...this.refreshing.keys()]) this.stopRefresh(s, why);
+  }
+
+  /** Whether this window refreshes the take of `session` now. */
+  isRefreshing(session: string): boolean {
+    return this.refreshing.has(session);
+  }
+
+  /**
    * A rebuild of the workbench in the same window hands every open tab back, silently: the tab's process is ended (only while it
    * still runs that conversation; it was started in this activation). A window that goes (deactivate) never calls this: a reload
    * reconnects the tab and the next start adopts it.
    */
   dispose(): void {
+    this.stopRefreshing("the workbench is rebuilt");
     for (const [session, tab] of this.open) {
       // a chat stays: it runs in its own window (the next start takes it up again by its pid and start time)
       if (this.chats.has(session)) continue;
@@ -549,6 +660,13 @@ export class OpenTabs {
       tab.close();
     }
   }
+}
+
+/** An interval timer that does not keep the process alive; the returned function stops it. */
+function every(ms: number, f: () => void): () => void {
+  const t = setInterval(f, ms);
+  (t as { unref?: () => void }).unref?.();
+  return () => clearInterval(t);
 }
 
 /** The wakes a release says it kept: a count field, or the kept wakes of the sessions it freed; 0 when it says nothing. */

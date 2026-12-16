@@ -91,6 +91,23 @@ sys.exit(0 if found and not bad else 1)' "$1" "$2"; }
 # story_is_root <dir> <file> <foton>: the story of file names no based-on but the foton itself (root_story is a
 # function of this shell, so not inside sh -c)
 story_is_root() { ( cd "$1" && $R story "$2" --json > "$WORK/s1.json" ) && root_story "$WORK/s1.json" "$3"; }
+# committed_claims <repo>: the statements of the claims the last commit added to the nekton store, one JSON line
+# each (the store keeps each in its envelope, base64; a grep over the raw diff sees none of its words)
+committed_claims() { ( cd "$1" && git show --format= HEAD -- .kton/nekton ) | python3 -I -c '
+import base64, json, sys
+for l in sys.stdin:
+    if not l.startswith("+{"):
+        continue
+    try:
+        print(base64.b64decode(json.loads(l[1:])["envelope"]["payload"]).decode(errors="replace"))
+    except Exception:
+        pass'; }
+# differs_committed <repo> <step> [<file>]: one of the last three commits names the reproduction, and the last added a differs claim (pmx/differs) about step, naming
+# file among the outputs that differ when given
+differs_committed() { # (set -o pipefail: a grep -q that stops early fails its writer, so the text is read first)
+  local log claims; log=$(cd "$1" && git log -3 --format=%s); claims=$(committed_claims "$1")
+  grep -q reproduces <<<"$log" || { echo "no commit of the last three names the reproduction"; return 1; }
+  grep '/pmx/differs' <<<"$claims" | grep "${2#sha256:}" | grep -q -- "${3:-differs}" || { echo "no differs claim about $2${3:+ naming $3} in the last commit:"; echo "$claims"; return 1; }; }
 same() { cmp -s "$1" "$2" || { echo "$1 differs from $2"; return 1; }; }
 absent() { [ ! -e "$1" ] || { echo "$1 exists"; return 1; }; }
 present() { [ -e "$1" ] || { echo "$1 missing"; return 1; }; }
@@ -142,7 +159,10 @@ clone_for() {
   local u=$1 d=$2
   person "$u"
   git clone -q "$ORIGIN" "$d" && ( cd "$d" && git checkout -q -B "$u" && { "$COCKPIT" keygen "$u" >/dev/null 2>&1 || true; } \
-    && git add .kton/keys && git commit -q -m "keys of $u" && git push -q -u origin "$u" ) >/dev/null 2>&1
+    && git add .kton/keys && git commit -q -m "keys of $u" ) >/dev/null 2>&1 || return 1
+  # every case starts the user's branch fresh from main: it replaces an earlier case's on origin (else every later push
+  # from this checkout is rejected), and a push that still fails, fails loudly
+  ( cd "$d" && git push -q -f -u origin "$u" ) >/dev/null 2>&1 || { echo "clone_for: the push of $u's branch to origin failed" >&2; return 1; }
 }
 pub() { # pub <dir> <command> --in ... --out ...: run the step, then publish it; prints the foton id
   local d=$1 cmd=$2; shift 2
@@ -532,7 +552,8 @@ if wanted T28; then begin T28 "add a note later"
   fresh_b; person user-b
   then_ core "user-b reviews run2 from their checkout (a review statement, user-b's key)" sh -c "cd '$B' && $COCKPIT say reviews '$RUN2' value='checked' >/dev/null && git push -q"
   person user-a
-  then_ recorder "user-a's folder sees user-b's review" sh -c "cd '$AA' && $COCKPIT federation add user-b '$B' >/dev/null 2>&1; $R story models/run2.lst | grep -qi 'review'"
+  # user-a trusts user-b's key (T19: an untrusted key's claims are left out)
+  then_ recorder "user-a's folder sees user-b's review" sh -c "cd '$AA' && $COCKPIT federation add user-b '$B' >/dev/null 2>&1; $COCKPIT trust add user-b '$B' --yes >/dev/null 2>&1; $R story models/run2.lst | grep -qi 'review'"
   then_ recorder "after user-b's review, user-a's edit is refused" refuses "$AA" $R note "$RUN2" --edit "changed"
   then_ recorder "a new note is added instead, the earlier stays" sh -c "cd '$AA' && $R note '$RUN2' 'second look' >/dev/null && $R story models/run2.lst > '$WORK/s28' && grep -q 'second look' '$WORK/s28' && grep -q 'first look: fine, OFV ok' '$WORK/s28'"
   end_
@@ -540,7 +561,8 @@ fi
 
 if wanted T29; then begin T29 "find a story by content"
   fresh_b; E29="$WORK/e29"; rm -rf "$E29"; mkdir -p "$E29"; cp "$A/figures/eda/ids.txt" "$E29/ids.txt" 2>/dev/null
-  ( cd "$E29" && git init -q && "$COCKPIT" init >/dev/null 2>&1; "$COCKPIT" federation add user-a "$A" >/dev/null 2>&1; "$COCKPIT" trust add user-a "$A" --yes >/dev/null 2>&1 ) >/dev/null 2>&1
+  # the folder gets an origin: cockpit init in a repository without one writes a repo.remote the git backend refuses
+  ( cd "$E29" && git init -q && git remote add origin "$WORK/e29.git" && "$COCKPIT" init >/dev/null 2>&1; "$COCKPIT" federation add user-a "$A" >/dev/null 2>&1; "$COCKPIT" trust add user-a "$A" --yes >/dev/null 2>&1 ) >/dev/null 2>&1
   then_ recorder "story of the file in an empty folder federated to user-a finds EDA by its hash" sh -c "cd '$E29' && $R story ids.txt --json | grep -q '$EDA2\|$EDA1'"
   then_ recorder "a changed byte finds nothing and says so" sh -c "echo x >> '$E29/ids.txt' && cd '$E29' && $R story '$E29/ids.txt' > '$WORK/s29' 2>&1; ! grep -q '$EDA1\|$EDA2' '$WORK/s29' && grep -qi 'no step\|not known\|nothing' '$WORK/s29'"
   end_
@@ -606,8 +628,8 @@ PY2
   ST=$(pub "$AA" "sh R/stamp.R" --in R/stamp.R --out figures/t/stamp.txt 2>/dev/null)
   then_ core "a step whose rerun gives other bytes is a foton" test -n "$ST"
   then_ recorder "reproduce --sign --json runs and says differs" sh -c "cd '$AA' && $R reproduce '$ST' --into '$WORK/r37' --sign --json > '$WORK/r37.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/r37.json')); sys.exit(0 if any(s.get('result')=='differs' for s in j.get('steps',[])) else 1)\""
-  then_ "recorder (core: the template's comparison)" "a reproduces claim with result differs is committed, naming the step" sh -c "cd '$AA' && git log -3 --format=%s | grep -q 'reproduces' && git show --format= HEAD -- .kton/nekton | grep -q differs"
-  then_ "recorder (core: the template's comparison)" "the claim names the first differing step and its files" sh -c "cd '$AA' && git show --format= HEAD -- .kton/nekton | grep -q 'figures/t/stamp.txt'"
+  then_ "recorder (--sign tries differing steps; differs admitted)" "a differs claim is committed, naming the step (ADR-037 section 4)" differs_committed "$AA" "$ST"
+  then_ "recorder (--sign tries differing steps; differs admitted)" "the claim names the differing step and its files" differs_committed "$AA" "$ST" figures/t/stamp.txt
   then_ recorder "the story of stamp.txt shows the reproduction, differs, by user-a" sh -c "cd '$AA' && $R story figures/t/stamp.txt > '$WORK/s37' && grep -qi 'reproduc' '$WORK/s37' && grep -qi 'differs' '$WORK/s37' && grep -q 'user-a' '$WORK/s37'"
   end_
 fi

@@ -62,7 +62,7 @@ func put(t *testing.T, path, s string) {
 }
 
 // Linux under WSL with nothing installed, in a project with NONMEM, R and SAS scripts: L1 is missing with
-// the fix, NONMEM has an analyser (L3), R and SAS fall back, L4 works; the answer line says so.
+// the fix, NONMEM and R have a built-in analyser (L3), SAS falls back, L4 works; the answer line says so.
 func TestDoctorOnANewMachineInAProject(t *testing.T) {
 	e := fakeMachine(t, "linux", nil, map[string]string{
 		"/etc/os-release":            "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n",
@@ -77,7 +77,7 @@ func TestDoctorOnANewMachineInAProject(t *testing.T) {
 	if !r.Place.WSL || r.Place.System != "Ubuntu 24.04 LTS" || r.Place.Project != proj || r.Place.Container != "" {
 		t.Fatalf("place %+v", r.Place)
 	}
-	if c := check(t, r, "L1", "process recording"); c.Verdict != "missing" || !strings.Contains(c.Fix, "install.sh") {
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "missing" || !strings.HasPrefix(c.Fix, "cockpit recorder install") || !strings.Contains(c.Fix, "libktontrace-linux-amd64.so") {
 		t.Fatalf("L1 %+v", c)
 	}
 	if c := check(t, r, "install", "ktonwatch"); c.Verdict != "missing" {
@@ -86,8 +86,11 @@ func TestDoctorOnANewMachineInAProject(t *testing.T) {
 	if r.Languages["NONMEM"] != 2 || r.Languages["R"] != 1 || r.Languages["SAS"] != 1 {
 		t.Fatalf("languages %v (.git is not counted)", r.Languages)
 	}
-	if c := check(t, r, "L3", "NONMEM"); c.Verdict != "works" {
+	if c := check(t, r, "L3", "NONMEM"); c.Verdict != "works" || c.Fix != "" || !strings.Contains(c.Reason, "2 files; the built-in analyser nonmem proposes steps from them") {
 		t.Fatalf("L3 NONMEM %+v", c)
+	}
+	if c := check(t, r, "L3", "R"); c.Verdict != "works" || !strings.HasPrefix(c.Reason, "1 file; the built-in analyser r proposes steps from it") {
+		t.Fatalf("L3 R, one file %+v", c)
 	}
 	if c := check(t, r, "L3", "SAS"); c.Verdict != "falls back" {
 		t.Fatalf("L3 SAS %+v", c)
@@ -122,13 +125,13 @@ func TestDoctorShimReadyOrOnANoexecMount(t *testing.T) {
 	e.goarch = runtimeArch()
 	put(t, filepath.Join(e.home, ".local", "lib", "kton", "libktontrace.so"), string(b))
 	r := doctor(e)
-	if c := check(t, r, "L1", "process recording"); c.Verdict != "ready" {
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "ready" || c.Probe != nil {
 		t.Fatalf("L1 %+v", c)
 	}
 	if c := check(t, r, "install", "ktonwatch"); c.Verdict != "falls back" || c.Fix != "ktonwatch serve" {
 		t.Fatalf("ktonwatch %+v", c)
 	}
-	if !strings.Contains(r.Answer, "L1 for every program") || !strings.Contains(r.Answer, "L4 needs a kton project") {
+	if !strings.Contains(r.Answer, "L1 for every program started under it (installed, not probed)") || !strings.Contains(r.Answer, "L4 needs a kton project") {
 		t.Fatalf("answer %q", r.Answer)
 	}
 	files["/proc/self/mountinfo"] = "22 1 0:21 / / rw,relatime - ext4 /dev/sda rw\n" +
@@ -138,14 +141,24 @@ func TestDoctorShimReadyOrOnANoexecMount(t *testing.T) {
 	}
 }
 
-// macOS: no L1, so the best is L2 where R or Python run.
-func TestDoctorOnMacOS(t *testing.T) {
-	r := doctor(fakeMachine(t, "darwin", nil, nil, "R"))
-	if c := check(t, r, "L1", "process recording"); c.Verdict != "no" {
+// macOS: no L1 (SIP, and the shim is a Linux library), and so no L2 either: the hooks write into the shim's
+// log. Windows likewise. The best there is L3 and L4.
+func TestDoctorOnMacOSAndWindows(t *testing.T) {
+	r := doctor(fakeMachine(t, "darwin", nil, nil, "Rscript", "python3"))
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "no" || !strings.Contains(c.Reason, "System Integrity Protection") {
 		t.Fatalf("L1 %+v", c)
 	}
-	if r.Place.System != "macOS" || !strings.Contains(r.Answer, "L2 for R (L1 no)") {
+	for _, item := range []string{"R (ktonrec)", "Python (ktonrec.py)"} {
+		if c := check(t, r, "L2", item); c.Verdict != "no" || !strings.Contains(c.Reason, "needs L1 (L1 no)") {
+			t.Fatalf("L2 %s %+v", item, c)
+		}
+	}
+	if r.Place.System != "macOS" || strings.Contains(r.Answer, "L1 for") || strings.Contains(r.Answer, "L2 for") {
 		t.Fatalf("place %+v, answer %q", r.Place, r.Answer)
+	}
+	r = doctor(fakeMachine(t, "windows", nil, nil, "Rscript"))
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "no" || !strings.Contains(c.Reason, "not supported") {
+		t.Fatalf("L1 on Windows %+v", c)
 	}
 }
 
@@ -167,6 +180,12 @@ func TestDoctorSeesAPositWorkbenchSession(t *testing.T) {
 		if !strings.Contains(r.Answer, "Posit Workbench ("+c.launcher+", "+c.ide+")") {
 			t.Fatalf("answer %q", r.Answer)
 		}
+		if w := check(t, r, "place", "Posit Workbench"); !strings.Contains(w.Reason, "not checked: whether the sessions Workbench starts get the recorder's variables") || strings.Contains(w.Reason, "later version") {
+			t.Fatalf("Workbench row %+v", w)
+		}
+	}
+	if c := check(t, doctor(fakeMachine(t, "linux", nil, map[string]string{"/.dockerenv": ""})), "place", "container"); !strings.Contains(c.Reason, "the L1 row's probe shows whether it loads here") || strings.Contains(c.Reason, "later version") {
+		t.Fatalf("container row %+v", c)
 	}
 	if r := doctor(fakeMachine(t, "linux", map[string]string{"RSTUDIO": "1"}, nil)); r.Place.Workbench != "" {
 		t.Fatalf("desktop RStudio taken for Workbench: %+v", r.Place)
@@ -266,5 +285,60 @@ func TestDoctorSaysWhetherANewVersionIsLinked(t *testing.T) {
 		if c.Item == item {
 			t.Errorf("improve, no row: %+v", c)
 		}
+	}
+}
+
+// A released binary, downloaded and run under its own name, with nothing else installed: the ktonwatch and
+// shim rows say what works without them instead of a step only a source checkout can follow, and the cockpit
+// row names the program that runs rather than asking for one called cockpit. With a cockpit on the path the
+// row says whether it is this program, since the kton-recorder extension calls that one.
+func TestDoctorFromAReleasedBinary(t *testing.T) {
+	// R and Python are here, nothing of the recorder is: recording is missing, only L4 works, the fix is install
+	e := fakeMachine(t, "linux", nil, map[string]string{}, "Rscript", "python3")
+	e.self = "/opt/beta/cockpit-improve"
+	r := doctor(e)
+	if c := check(t, r, "install", "ktonwatch"); c.Verdict != "missing" || !strings.HasPrefix(c.Fix, "cockpit recorder install") || !strings.Contains(c.Fix, "cockpit ktonwatch serve") ||
+		!strings.Contains(c.Reason, "the story of a recording") || !strings.Contains(c.Reason, "a recording needs the shim") {
+		t.Fatalf("ktonwatch %+v", c)
+	}
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "missing" || !strings.HasPrefix(c.Fix, "cockpit recorder install") || !strings.Contains(c.Reason, "nothing is recorded without it") || !strings.Contains(c.Reason, "only L4") {
+		t.Fatalf("L1 %+v", c)
+	}
+	for _, item := range []string{"R (ktonrec)", "Python (ktonrec.py)"} {
+		if c := check(t, r, "L2", item); c.Verdict != "missing" || c.Fix != "cockpit recorder install" {
+			t.Fatalf("L2 %s with nothing installed %+v", item, c)
+		}
+	}
+	if strings.Contains(r.Answer, "L1 for") || strings.Contains(r.Answer, "L2 for") || !strings.HasSuffix(r.Answer, "Recording is not installed: cockpit recorder install.") {
+		t.Fatalf("answer %q", r.Answer)
+	}
+	c := check(t, r, "install", "cockpit")
+	if c.Verdict != "works" || !strings.Contains(c.Reason, "/opt/beta/cockpit-improve runs") ||
+		!strings.Contains(c.Fix, "kton.recorder.cockpitPath to /opt/beta/cockpit-improve") || !strings.Contains(c.Fix, filepath.Join(e.home, ".local", "bin", "cockpit")) {
+		t.Fatalf("cockpit, none on the path %+v", c)
+	}
+
+	// the extension runs <home>/.local/bin/cockpit (or kton.recorder.cockpitPath), never the cockpit first on PATH
+	e = fakeMachine(t, "linux", nil, map[string]string{}, "cockpit")
+	ext := filepath.Join(e.home, ".local", "bin", "cockpit")
+	e.exists = func(p string) bool { return p == ext }
+	e.self = "/opt/beta/cockpit-improve"
+	e.sameFile = func(a, b string) bool { return false }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "falls back" || !strings.Contains(c.Reason, ext) || !strings.Contains(c.Fix, "cockpitPath") {
+		t.Fatalf("cockpit, another at the extension's path %+v", c)
+	}
+	e.sameFile = func(a, b string) bool { return a == ext && b == "/opt/beta/cockpit-improve" }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "works" || c.Fix != "" || !strings.Contains(c.Reason, "unless kton.recorder.cockpitPath is set") {
+		t.Fatalf("cockpit, this one at the extension's path %+v", c)
+	}
+	// another cockpit on PATH (/usr/bin/cockpit) does not matter to the extension: this one at its path works
+	e.self, e.sameFile = ext, func(a, b string) bool { return a == b }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "works" || strings.Contains(c.Reason, "/usr/bin/cockpit") {
+		t.Fatalf("cockpit, this one at the extension's path with another on PATH %+v", c)
+	}
+	// this program first on PATH does not hide a stale cockpit at the extension's path
+	e.self = "/usr/bin/cockpit"
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "falls back" || !strings.Contains(c.Reason, ext) {
+		t.Fatalf("cockpit, this one on PATH and another at the extension's path %+v", c)
 	}
 }

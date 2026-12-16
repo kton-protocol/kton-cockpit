@@ -177,11 +177,11 @@ export interface UiHost {
   /** End an attach terminal this activation started (its client with it) as the window closes. */
   endOwnAttach?(pid: number, session: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** Whether a recorded attach terminal's process still runs that session's attach line (never ends it). */
-  attachTerminalRuns?(pid: number, session: string, start?: string): boolean;
+  attachTerminalState?(pid: number, session: string, start?: string): import("../sessions/end-process.js").ProcessState;
   /** This window's terminal whose process is `pid` (a reload reconnected it), as an attach terminal; undefined when there is none. */
   reconnectedTerminal?(pid: number, session: string, name?: string): Promise<import("../sessions/attach.js").AttachedTerminal | undefined>;
   /** Whether a recorded conversation process still runs it (never ends it). */
-  tabProcessState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
+  tabProcessState?(pid: number, mark: string, start?: string): import("../sessions/end-process.js").ProcessState;
   /** This window's terminal whose process is `pid` (a reload reconnected it), as a session tab; undefined when there is none. */
   reconnectedTab?(pid: number, mark: string): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
   /** A sample of a process and its descendants, to tell a turn by what they do (src/sessions/activity.ts). */

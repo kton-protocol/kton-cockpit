@@ -38,7 +38,7 @@ import (
 //	query.collision           two allowed packages bring the query name; neither is offered under it (SPEC §8.1)
 //	reproduction.not-met      the reproduction precondition failed (SPEC §8.2)
 //	reproduces.norecord       a run folder's RUN.md names no record it reproduces (ReproducesFromRun, SPEC §8.2)
-//	reproduces.nomatch        no output of the run folder has bytes the record it reproduces names (ReproducesFromRun, SPEC §8.2)
+//	reproduces.nomatch        no output of the run folder has bytes the record it reproduces names, and no differs claim can be filled (ReproducesFromRun, SPEC §8.2)
 //	reproduces.nonormalizer   a reproduction reached L1 and no normaliser is known, or the reproduces template has no normalizer field (SPEC §8.2)
 //	run.unrecorded            a run folder has not run, or no record of its own run made its outputs (RunFoton)
 //	scope.unknown             the claim scope is not configured or not ingested

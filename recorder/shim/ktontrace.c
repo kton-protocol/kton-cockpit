@@ -22,6 +22,7 @@
  *   unlink    -         file            -
  *   connect   net       address         class=loopback|unix|remote;rc=…;errno=…
  *   spawn     q         program         argv (execve/execv/execvp/posix_spawn; child=PID for spawn)
+ *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
  *
  * While a file PAUSED exists next to the log, nothing is logged (checked at most once a second).
  *
@@ -493,6 +494,10 @@ __attribute__((constructor)) static void kton_init(void) {
     if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "-");
     in_hook = 1;
     emit_line("exec", "q", cwd, 0, 0, 0, cmd);
+    /* $KTON_AGENT: an assistant's session runs this (its shell sets it); the recorder marks the step
+     * "agent of <person>" until the person checks it in */
+    const char *agent = env("KTON_AGENT");
+    if (agent && *agent) emit_line("agent", "-", agent, 0, 0, 0, "-");
 
     /* Write fds this image received from its parent (a shell's `> file`): the parent closed its
      * copy before anything was written, so only this process can report the final content. */
