@@ -115,6 +115,8 @@ export interface WorkbenchConfig {
   readonly inboxAreas?: readonly string[];
   /** kton.sideBar.hide: placed compositions (<package>/<composition>) left out of the side bar */
   readonly sideBarHide?: readonly string[];
+  /** the cockpit as the transport runs it (kton.cockpit.path, the window's folder): a session's terminal runs `<it> session attach <name>` */
+  readonly cockpit?: { readonly executable: string; readonly cwd: string; readonly env?: Readonly<Record<string, string>> };
   /**
    * kton.inbox.relayKeys: the key ids (16 hex) of relays, keys that re-sign other senders' messages with a
    * "[from <sender> · <time>]" prefix. Only a row signed by one of them is shown as relayed; any other signer's text is
@@ -344,9 +346,10 @@ export class Workbench {
       }, () => undefined);
     }
     // a session shown in a terminal here (16.12.): only with a host that opens one and a session module that has attach
-    if (host.sessionTerminal && this.t.sessionAttach) {
+    const cockpit = cfg.cockpit;
+    if (host.sessionTerminal && this.t.sessionAttachAvailable && cockpit) {
       const open = host.sessionTerminal.bind(host);
-      this.terminals = new SessionTerminals(() => this.t, { openTerminal: (o) => open(o), status: (x) => host.statusMessage?.(x), log: (l) => host.log(l) }, () => this.sideBar?.rescope());
+      this.terminals = new SessionTerminals(() => this.t, (name) => ({ argv: [cockpit.executable, "session", "attach", name], env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd }), { openTerminal: (o) => open(o), status: (x) => host.statusMessage?.(x), log: (l) => host.log(l) }, () => this.sideBar?.rescope());
       void this.terminals.init().then((ok) => (ok ? this.sideBar?.rescope() : undefined), () => undefined);
     }
     const terminals = this.terminals;

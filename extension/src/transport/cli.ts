@@ -41,7 +41,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, SESSION_OPEN_UNAVAILABLE, SESSION_ATTACH_UNAVAILABLE, type SessionAttachLine, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
@@ -428,20 +428,6 @@ export class CliTransport implements Transport {
     ).then(async (yes) => yes || sessionHelpHasAttach((await this.run(["session", "help"]).catch(() => ({ stdout: "", stderr: "" }))) as { stdout: string; stderr: string }));
     return this.attachKnown;
   }
-  /**
-   * `session attach <name> --print`: the command line that shows the session in a terminal (the module's, never tmux guessed here),
-   * with this window's cockpit environment and folder, so the terminal reaches the same session home as the cockpit's own calls.
-   */
-  async sessionAttach(name: string): Promise<Outcome<SessionAttachLine>> {
-    if (!(await this.sessionAttachAvailable())) return { ok: false, refusal: { code: SESSION_ATTACH_UNAVAILABLE, reason: "this cockpit has no session attach" } };
-    try {
-      return await this.outcome(["session", "attach", name, "--print"], (v) => ({ argv: parseAttachArgv(v), env: { ...(this.opts.env ?? {}) }, cwd: this.opts.cwd }));
-    } catch (e) {
-      const r = e instanceof TransportError ? sessionRefusal(e.stderr) : undefined;
-      if (r) return { ok: false, refusal: r };
-      throw e;
-    }
-  }
   private async sessionCall<T>(args: readonly string[], check: (v: unknown) => T, silent?: { readonly value: T }): Promise<Outcome<T>> {
     if (!(await this.sessionOpenAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot open a session in a tab (no feature session.open)" } };
     try {
@@ -772,12 +758,6 @@ export function parseSessionOpened(v: unknown): SessionOpened {
 export function sessionRefusal(stderr: string): { code: string; reason: string } | undefined {
   const m = /^(?:cockpit:\s*)?(session\.[a-z][a-z-]*):\s*(.*)$/m.exec(stderr);
   return m ? { code: m[1] ?? "", reason: (m[2] ?? "").trim() } : undefined;
-}
-
-/** `session attach --print`'s answer: the argv as a non-empty list of strings; anything else is a TransportError (no terminal on a guess). */
-export function parseAttachArgv(v: unknown): string[] {
-  if (!Array.isArray(v) || v.length === 0 || !v.every((a): a is string => typeof a === "string") || v[0] === "") throw new TransportError("session attach: the answer is not a command line", 0, "");
-  return v;
 }
 
 /** `cockpit session help` lists the command attach (a line "cockpit session attach ..." or one starting with "attach"). */

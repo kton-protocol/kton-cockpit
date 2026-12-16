@@ -837,6 +837,8 @@ class VsHost implements UiHost {
         : undefined,
       say: (text) => this.info(text),
       log: (l) => this.log(l),
+      // the window was opened for this chat only: once the reason has been shown, it closes instead of staying open, empty
+      close: (ms) => void setTimeout(() => void vscode.commands.executeCommand("workbench.action.closeWindow"), ms),
     });
     return w;
   }
@@ -973,6 +975,7 @@ async function build(host: VsHost): Promise<void> {
     personName: personNameOf(cfg.get<string>("identity.personName")),
     openedRefs,
     sideBarHide: (cfg.get<string[]>("sideBar.hide") ?? []).filter((x) => typeof x === "string"),
+    cockpit: { executable: opts.executable, cwd: opts.cwd },
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,

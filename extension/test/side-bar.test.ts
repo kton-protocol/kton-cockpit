@@ -162,7 +162,7 @@ class Clk implements Clock {
 }
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void>; tabs?: SessionTabs; attach?: SessionAttach } = {}) {
+function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void>; tabs?: SessionTabs; attach?: SessionAttach; wait?: (ms: number) => Promise<void> } = {}) {
   const picked: Array<{ title: string; items: readonly PickItem[] }> = [];
   const clock = new Clk();
   const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
@@ -174,7 +174,7 @@ function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[];
   const logs: string[] = [];
   const statuses: string[] = [];
   const sb = new SideBar({
-    ...(opts.tabs ? { tabs: opts.tabs } : {}), ...(opts.attach ? { attach: opts.attach } : {}), status: (x) => void statuses.push(x),
+    ...(opts.tabs ? { tabs: opts.tabs } : {}), ...(opts.attach ? { attach: opts.attach } : {}), ...(opts.wait ? { wait: opts.wait } : {}), status: (x) => void statuses.push(x),
     source: { placedTrees: async () => [p], treeRows: async (x) => (x.source ? await sources.answer(x.source).then((a) => (a.ok && a.format === "rows" ? { ok: true as const, rows: a.rows } : { ok: false as const, why: "x" })) : { ok: false, why: "no" }) },
     port: { show: (s) => void shown.push(s), pick: async (title, items) => (picked.push({ title, items }), await opts.onPick?.(picked.length), (opts.picks ?? []).shift()) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
   });
@@ -740,7 +740,7 @@ test("Open in a tab: this window's attached terminal is closed first (logged); a
   const at = attachOf({ attached: ["a"] });
   const opened: string[] = [];
   const tabs = { ...tabsOf(), open: async (s: string) => void opened.push(s) };
-  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: ["start", "stop", "attach", "logs"] });
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: ["start", "stop", "attach", "logs"], wait: async () => undefined });
   await b.sb.sync();
   await tick();
   const [a, bb] = (b.last()?.nodes ?? []).map((n) => n.id);
@@ -751,4 +751,58 @@ test("Open in a tab: this window's attached terminal is closed first (logged); a
   await b.sb.button(0, bb as string, "tab-open");
   assert.deepEqual(opened, ["a"], "not opened");
   assert.deepEqual(b.statuses, ["b has a terminal attached elsewhere: detach it there first"]);
+});
+
+test("Open in a tab after closing this window's terminal: the rows are read every 500 ms until the module no longer says attached, then it opens", async () => {
+  const at = attachOf({ attached: ["a"] });
+  const opened: string[] = [];
+  const waits: number[] = [];
+  let still = 0;
+  const tabs = { ...tabsOf(), open: async (s: string) => void opened.push(s) };
+  // the module still lists the terminal's client for two more reads after it closed
+  const rows = () => SESSION_ROWS.map((r) => (r.name === "a" ? { ...r, attached: at.calls.includes("detach a") && still++ < 2 ? "1" : "0" } : r));
+  const b = bar({ rows, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: ["start", "stop", "attach", "logs"], wait: async (ms) => void waits.push(ms) });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "tab-open");
+  assert.deepEqual(waits, [500, 500]);
+  assert.deepEqual(opened, ["a"], "opened once the module no longer says attached");
+  assert.deepEqual(b.statuses, []);
+});
+
+test("Open in a tab after closing this window's terminal: still attached after 10 s says so and takes nothing", async () => {
+  const at = attachOf({ attached: ["a"] });
+  const opened: string[] = [];
+  const waits: number[] = [];
+  const tabs = { ...tabsOf(), open: async (s: string) => void opened.push(s) };
+  const rows = () => SESSION_ROWS.map((r) => (r.name === "a" ? { ...r, attached: "true" } : r));
+  const b = bar({ rows, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: ["start", "stop", "attach", "logs"], wait: async (ms) => void waits.push(ms) });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "tab-open");
+  assert.deepEqual(at.calls, ["detach a"]);
+  assert.equal(waits.length, 20, "every 500 ms for 10 s");
+  assert.deepEqual(opened, [], "nothing taken");
+  assert.deepEqual(b.statuses, ["a still has a terminal attached 10 s after this window's closed: not opened in a tab"]);
+});
+
+test("session rows: attached is any yes of the column (true, yes, a count above 0) or the state attached; never 0, false or empty", () => {
+  const forms: Array<[string, boolean]> = [["true", true], ["TRUE", true], ["yes", true], ["1", true], ["2", true], ["0", false], ["false", false], ["", false], ["no", false]];
+  const rows = forms.map(([v], i) => ({ name: `r${i}`, state: "idle", attached: v }));
+  const b = buildTree(0, placed({ tree: { label: "name", description: "state", bySurface: "name" }, source: { package: "p", id: "sessions", format: "rows", columns: ["name", "state", "attached"] } }), ok(rows as never), { me: "me", attach: attachOf().a });
+  forms.forEach(([v, yes], i) => {
+    assert.equal(b.nodes[i]?.description, yes ? "idle · attached" : "idle", v);
+    assert.equal((b.nodes[i]?.tooltip ?? "").includes("A terminal is attached: posts wait until it is closed"), yes, v);
+  });
+});
+
+test("a row's tooltip leaves out a column without a value (no bare 'owner:')", () => {
+  const p = placed({ tree: { label: "name", description: "state", tooltip: ["dir", "owner"], bySurface: "name" } });
+  const b = buildTree(0, p, ok([{ name: "a", state: "idle", dir: "/w/a", owner: "" }, { name: "b", state: "idle", dir: "", owner: " " }] as never), { me: "me", attach: attachOf().a });
+  const lines = (b.nodes[0]?.tooltip ?? "").split("\n");
+  assert.equal(lines[0], "dir: /w/a");
+  assert.ok(!lines.some((l) => /^owner:/.test(l)));
+  assert.ok(!(b.nodes[1]?.tooltip ?? "").split("\n").some((l) => /^(dir|owner):/.test(l)));
+  const plain = buildTree(0, placed({ tree: { label: "name", tooltip: ["owner"] } }), ok([{ name: "a", owner: "" }] as never), { me: "me" });
+  assert.equal(plain.nodes[0]?.tooltip, "", "other trees too");
 });

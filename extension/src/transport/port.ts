@@ -126,15 +126,6 @@ export interface SessionOpened {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-/** What a session's terminal runs (`session attach <name> --print`), with the cockpit's own environment and folder. */
-export interface SessionAttachLine {
-  readonly argv: readonly string[];
-  readonly env: Readonly<Record<string, string>>;
-  readonly cwd?: string;
-}
-/** The refusal code of `session attach` when this cockpit's session module has no attach. */
-export const SESSION_ATTACH_UNAVAILABLE = "session.attach.unavailable";
-
 /** The refusal code of the session-tab calls when this cockpit has no `session open` (the feature word session.open is not listed). */
 export const SESSION_OPEN_UNAVAILABLE = "session.open.unavailable";
 
@@ -605,8 +596,6 @@ export interface Transport {
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
   /** Optional: whether the session module has `session attach` (asked once); none: false. */
   sessionAttachAvailable?(): Promise<boolean>;
-  /** Optional: `session attach <name> --print`, the command line a terminal runs to show the session (read only). */
-  sessionAttach?(name: string): Promise<Outcome<SessionAttachLine>>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

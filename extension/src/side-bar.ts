@@ -216,8 +216,17 @@ export function clickLine(session: string, lane: string, o: { readonly tabHere: 
 }
 /** A session row's state is `stopped` (the session module's list): the click opens nothing. */
 export const isStopped = (row: Row): boolean => (row["state"] ?? "") === "stopped";
-/** The module's list says a terminal is attached to the session (its `attached` column). */
-export const attachedOnRow = (row: Row): boolean => (row["attached"] ?? "") === "true";
+/** A cell that says yes: true, "true", "yes", or a count above 0 (cells are strings: true and 1 arrive as "true" and "1"). */
+export const isYes = (v: string | undefined): boolean => {
+  const t = (v ?? "").trim().toLowerCase();
+  return t === "true" || t === "yes" || (/^\d+$/.test(t) && Number(t) > 0);
+};
+/** The module's list says a terminal is attached to the session: its `attached` column says yes, or its state is `attached`. */
+export const attachedOnRow = (row: Row): boolean => isYes(row["attached"]) || (row["state"] ?? "") === "attached";
+/** After this window's terminal of a session closed, Open in a tab reads the rows again this often until the module no longer says attached. */
+export const DETACH_POLL_MS = 500;
+/** ... and at most this long; then it says so and takes nothing. */
+export const DETACH_LIMIT_MS = 10_000;
 
 /** The pick of a row's acts: `<act label> <row label>`, `opens a terminal` for a terminal act, the filled-in CLI line as detail. */
 export function actionPick(rowLabel: string, offered: readonly Offered[]): { title: string; items: PickItem[] } {
@@ -322,7 +331,8 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     rowsById.set(id, row);
     const offered = offeredActs(p, row, ctx.host);
     const hold = p.tree.bySurface ? ctx.scope?.held.get(row[p.tree.bySurface] ?? "") : undefined;
-    const fields = (p.tree.tooltip ?? []).map((c) => `${c}: ${row[c] ?? ""}`);
+    // a column without a value is left out (no bare "owner:")
+    const fields = (p.tree.tooltip ?? []).filter((c) => (row[c] ?? "").trim() !== "").map((c) => `${c}: ${row[c]}`);
     if (hold) fields.push(`${holdText(hold, ctx.scope?.isMe)}${hold.state === "below" && hold.node ? ` (taken on ${hold.node})` : ""}`, HOLD_MEANING);
     // the first act of a state shown in the description wins over the columns' text while it lasts
     let state: NodeState | undefined;
@@ -440,6 +450,8 @@ export interface SideBarDeps {
   attach?: SessionAttach;
   /** a line in the status bar (a click that opens nothing says why) */
   status?(text: string): void;
+  /** a pause between reads (tests: none); default the clock's */
+  wait?(ms: number): Promise<void>;
 }
 
 /** What the side bar needs of the session terminals (src/sessions/attach.ts). */
@@ -709,7 +721,15 @@ export class SideBar {
         this.d.status?.(`${label} has a terminal attached elsewhere: detach it there first`);
         return;
       }
-      if (ours && (await this.d.attach?.detach(session))) this.d.log(`session ${session}: closed the attached terminal of ${session} before opening it in a tab`);
+      if (ours && (await this.d.attach?.detach(session))) {
+        this.d.log(`session ${session}: closed the attached terminal of ${session} before opening it in a tab`);
+        // the module sees the terminal's client go a little later, and refuses an open until then: read the rows until it no longer says attached
+        if (!(await this.untilDetached(slot, nodeId))) {
+          this.d.log(`session ${session}: still attached ${DETACH_LIMIT_MS / 1000} s after its terminal here closed: not opened in a tab`);
+          this.d.status?.(`${label} still has a terminal attached ${DETACH_LIMIT_MS / 1000} s after this window's closed: not opened in a tab`);
+          return;
+        }
+      }
       await tabs.open(session, label, sessionDir(row));
       this.render();
       return;
@@ -718,6 +738,18 @@ export class SideBar {
     const b = sessionButtons(all, { session, clickAttaches: this.d.attach?.available() ?? false, who: this.d.identityName() }).buttons.find((x) => x.token === token);
     if (!b?.offered) return;
     await this.confirmAndRun(slot, nodeId, b.offered, label, row);
+  }
+
+  /** Read the slot's rows every DETACH_POLL_MS until its row no longer says attached (or is gone): false after DETACH_LIMIT_MS. */
+  private async untilDetached(slot: number, nodeId: string): Promise<boolean> {
+    const wait = this.d.wait ?? ((ms: number) => new Promise<void>((r) => void this.clock.setTimeout(r, ms)));
+    for (let waited = 0; ; waited += DETACH_POLL_MS) {
+      await this.refresh(slot);
+      const row = this.slots[slot]?.built?.rows.get(nodeId);
+      if (!row || !attachedOnRow(row)) return true;
+      if (waited >= DETACH_LIMIT_MS) return false;
+      await wait(DETACH_POLL_MS);
+    }
   }
 
   /**
