@@ -696,6 +696,17 @@ test("a decisions variant with other outcomes: an option signs the template's va
   assert.equal(optionOutcome(decides, { input: { fields: [], required: [], consts: {}, defaults: { outcome: ACCEPT } } }), APPROVED, "a default the template does not list is ignored");
 });
 
+test("two controls label one outcome differently: the label of the first control in name order wins (kton-review on #820)", async () => {
+  const { wb } = await window(variant());
+  const loaded = (wb as unknown as { packages: { loaded: { controls: Map<string, Control> } } }).packages.loaded;
+  const decide = controlOf(wb) as Control;
+  // added after "decide", so the map's order is decide, approve; the name order is approve, decide
+  loaded.controls.set("decisions/approve", { ...decide, name: "approve", input: { fields: ["outcome"], required: [], consts: {}, labels: { outcome: { [APPROVED]: "signed off" } } } });
+  assert.deepEqual(controlsOf(wb).map((c) => c.name), ["approve", "decide"]);
+  assert.deepEqual(valueLabels(controlsOf(wb)), { outcome: { [APPROVED]: "signed off", [DECLINED]: "turned down" } }, "approve labels APPROVED first; decide's other label still counts");
+  assert.deepEqual(valueLabels([...controlsOf(wb)].reverse()), { outcome: { [APPROVED]: "approved", [DECLINED]: "turned down" } }, "the order given decides, not the name");
+});
+
 test("a decision template without a free prose field: no note field in the dialog, no Answer differently, and an answer is refused", async () => {
   const v = variant(false);
   const { c, h, wb } = await window(v);

@@ -4784,6 +4784,15 @@ test("review682: a decision intent the check refuses is said to the person", asy
   assert.ok(h.errors.some((e) => /^Not signed: the intent was refused: /.test(e)), `errors: ${JSON.stringify(h.errors)}`);
 });
 
+/** Waits, turn by turn, until `ready` holds; fails naming `what` after `ms` ms, so a lost outcome fails the test instead of hanging the suite. */
+async function waitFor(ready: () => boolean, what: string, ms = 5_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ready()) {
+    if (Date.now() > end) assert.fail(`${what} after ${ms / 1000} s`);
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
 // kton-review on #705: the notice closes when the dialog shows; a click that ends without a dialog closes it and leaves no "Preparing…"
 async function slowClick705() {
   const store = new Map<string, unknown>();
@@ -4806,7 +4815,7 @@ test("the 30 s notice closes when the dialog shows, while the dialog is still op
   fire(30_000);
   assert.equal(h.notices.length, 1);
   release();
-  while (h.dialogs.length === 0) await new Promise((r) => setImmediate(r));
+  await waitFor(() => h.dialogs.length > 0, "no sign dialog");
   assert.equal(h.notices[0]?.closed, true, "closed as the dialog opened, not when signing ended");
   open();
   assert.equal(await out, "signed");
