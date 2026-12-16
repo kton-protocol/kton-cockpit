@@ -1,0 +1,6 @@
+$PK
+CL = THETA(1)*EXP(ETA(1))
+V  = THETA(2)
+$THETA (0, 5) (0, 50)
+$OMEGA 0.1
+$SIGMA 0.1

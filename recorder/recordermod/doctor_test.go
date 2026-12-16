@@ -62,7 +62,7 @@ func put(t *testing.T, path, s string) {
 }
 
 // Linux under WSL with nothing installed, in a project with NONMEM, R and SAS scripts: L1 is missing with
-// the fix, NONMEM has an analyser (L3), R and SAS fall back, L4 works; the answer line says so.
+// the fix, NONMEM and R have an analyser (L3), SAS falls back, L4 works; the answer line says so.
 func TestDoctorOnANewMachineInAProject(t *testing.T) {
 	e := fakeMachine(t, "linux", nil, map[string]string{
 		"/etc/os-release":            "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n",

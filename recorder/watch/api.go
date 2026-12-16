@@ -423,13 +423,18 @@ func (sv *Service) Handler() http.Handler {
 		writeJSON(w, d)
 	})
 	// workspace heuristics (heuristics.go): GET; PUT {name, path} registers (empty path removes);
-	// POST /api/heuristics/run {project, name} → proposals, checked, never stored (the person keeps one as a declared step)
+	// POST /api/heuristics/run {project, name} → proposals of the analyser or script of that name, checked, never
+	// stored (the person keeps one as a declared step)
+	// GET lists the built-in analysers (analyse.go) too, by name, as "built-in analyser (<language>)"
 	mux.HandleFunc("GET /api/heuristics", func(w http.ResponseWriter, r *http.Request) {
-		if sv.Heuristics == nil {
-			writeJSON(w, map[string]string{})
-			return
+		all := map[string]string{}
+		if sv.Heuristics != nil {
+			all = sv.Heuristics.All()
 		}
-		writeJSON(w, sv.Heuristics.All())
+		for _, a := range Analysers() {
+			all[a.Name()] = "built-in analyser (" + a.Language() + ")"
+		}
+		writeJSON(w, all)
 	})
 	mux.HandleFunc("PUT /api/heuristics", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Name, Path string }
@@ -445,7 +450,7 @@ func (sv *Service) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/heuristics/run", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Project, Name string }
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil || sv.Heuristics == nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
 			http.Error(w, "want {project, name}", http.StatusBadRequest)
 			return
 		}
@@ -453,7 +458,7 @@ func (sv *Service) Handler() http.Handler {
 			http.Error(w, "not a recorded folder: "+in.Project, http.StatusBadRequest)
 			return
 		}
-		props, err := sv.Heuristics.Run(r.Context(), in.Name, RepoRoot(in.Project))
+		props, err := sv.Propose(r.Context(), in.Project, in.Name)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
