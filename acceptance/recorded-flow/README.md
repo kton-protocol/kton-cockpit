@@ -45,11 +45,11 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
 | 5 record on | `cockpit recorder record on` | the project admits `describes` and `rationale` |
 | 6 doctor | `cockpit recorder doctor --json` | L1 works, every publish row works |
 | 7 work | `Rscript qc.R` (data/raw.csv → nm_data.csv), `nmfe75 run1.mod run1.lst` (improve: `cockpit improve nmfe75 …`), `Rscript gof.R run1` | each runs |
-| 8 R console | `Rscript -e 'source("eda.R")'` | `check-in eda.csv --json` proposes the eda.R step (the R hook) |
-| 9 preview | `cockpit recorder check-in gof.png --json` | the recording hashed gof.png's write; new steps are exactly qc, run1, gof (improve: qc and gof, run1 is checked in by the nmfe75 shim already); no NONMEM scratch file (INTER, LINK.LNK, PRSIZES.f90, FDATA, gfortran.txt, nmprd4p.mod); gof's inputs come from the steps that wrote them |
+| 8 R console | `Rscript -e 'source("eda.R")'` | the R hook's own lines are in the trace (ENV, TASK, SOURCE of eda.R: L2, not the shim alone); `check-in eda.csv --json` proposes the step that writes eda.csv, from eda.R |
+| 9 preview | `cockpit recorder check-in gof.png --json` | the recording has gof.png's write (closew) with the sha256 of its bytes; new steps are exactly qc, run1, gof (improve: qc and gof, run1 is checked in by the nmfe75 shim already); no NONMEM scratch file (INTER, LINK.LNK, PRSIZES.f90, FDATA, gfortran.txt, nmprd4p.mod); gof's run1.lst and nm_data.csv name the very steps that wrote them |
 | 10 check-in | `check-in gof.png --describe …=… --rationale …=…` per step, push | nothing new is left; `recorder story gof.png` shows every word |
 | 11 ktonwatch story | the extension's view: `/api/story` of gof.png | it names every checked-in record (so the extension does not offer "Check in" again) |
-| 12 checkout | user-b: git clone + own branch + `cockpit keygen user-b`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | gof.png, run1.lst, nm_data.csv are user-a's bytes |
+| 12 checkout | user-b: git clone, own branch at the commit before user-a's check-in (so the files can only come from the checkout), `cockpit keygen user-b`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | before: none of gof.png, run1.lst, nm_data.csv is there; after: they are user-a's bytes |
 | 13 story (user-b) | `cockpit recorder story gof.png --json` | it names user-a, every checked-in record and every word |
 | 14 reproduce | `cockpit recorder reproduce <gof.png's step> --json` | every step of the chain, same |
 | 15 improve tree | improve only: `cockpit improve tree` | run1 is one step (not published twice); gof under run1 under qc; the words on the steps |

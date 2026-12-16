@@ -123,14 +123,38 @@ watch_story() { # watch_story <project> <file> <out>: ktonwatch's /api/story of 
   curl -fsS -G "http://127.0.0.1:$WATCH_PORT/api/story" --data-urlencode "project=$1" --data-urlencode "path=$1/$2" > "$3" || return 1
   python3 -I -c 'import json,sys; c=json.dumps(json.load(open(sys.argv[1])).get("steps",[])); sys.exit(0 if "qc.R" in c and "gof.R" in c else 1)' "$3" || { echo "the story lacks qc.R or gof.R:"; head -c 3000 "$3"; return 1; }
 }
-hashed_write() { # hashed_write <home> <project> <file>: a trace log has the file's write with its hash (closew)
-  local logs=("$1"/.cache/kton-cockpit/trace/*.tsv "$2"/.kton/local/trace*.tsv)
-  grep -h -F "$2/$3" "${logs[@]}" 2>/dev/null | awk -F'\t' '$4=="closew"' | grep -q . && return 0
-  echo "no trace log has a closew (write with its hash) of $3. What the logs say of it:"
+hashed_write() { # hashed_write <home> <project> <file>: a trace log has the file's write with the sha256 of its bytes now
+  local logs=("$1"/.cache/kton-cockpit/trace/*.tsv "$2"/.kton/local/trace*.tsv) sum
+  sum=$(sha256sum "$2/$3" | cut -d' ' -f1)
+  local have=(); for l in "${logs[@]}"; do [ -f "$l" ] && have+=("$l"); done # a glob without a match stays a word
+  [ ${#have[@]} -gt 0 ] && awk -F'\t' -v p="$2/$3" -v h="sha256=$sum" '$4=="closew" && $6==p && $NF==h {f=1} END {exit !f}' "${have[@]}" && return 0
+  echo "no trace log has a closew of $3 with its sha256 ($sum). What the logs say of it:"
   grep -h -F "$2/$3" "${logs[@]}" 2>/dev/null | awk -F'\t' '{print $4, $5, $NF}' | head -5
   echo "trace log headers (hash= is what the shim hashes):"; head -qn1 "${logs[@]}" 2>/dev/null | sort | uniq -c | head -3
   echo "KTON_TRACE_HASH's list ($1/.cache/kton-cockpit/watched): $(cat "$1/.cache/kton-cockpit/watched" 2>&1 | head -3)"
   return 1
+}
+r_hook_saw() { # r_hook_saw <home> <project> <script>: one trace log has the R hook's ENV and TASK lines and its SOURCE of the script
+  local logs=("$1"/.cache/kton-cockpit/trace/*.tsv "$2"/.kton/local/trace*.tsv) l
+  for l in "${logs[@]}"; do
+    [ -f "$l" ] || continue
+    awk -F'\t' -v s="$2/$3" '$4=="ENV"{e=1} $4=="TASK"{t=1} $4=="SOURCE" && $6==s {o=1} END {exit !(e && t && o)}' "$l" && return 0
+  done
+  echo "no trace log has the R hook's ENV, TASK and SOURCE $2/$3 lines; R hook lines seen:"
+  cat "${logs[@]}" 2>/dev/null | awk -F'\t' '$4=="ENV"||$4=="TASK"||$4=="SOURCE"{print $4, $6}' | head -8
+  return 1
+}
+absent_files() { # absent_files <dir> <file...>
+  local d=$1; shift
+  for f in "$@"; do [ ! -e "$d/$f" ] || { echo "$f is already there"; return 1; }; done
+}
+watch_settled() { # watch_settled <project>: wait (at most 30 s) until ktonwatch lists a session of the project and all are closed
+  local i
+  for i in $(seq 1 60); do
+    curl -fsS "http://127.0.0.1:$WATCH_PORT/api/sessions" 2>/dev/null | python3 -I -c 'import json,sys; s=[x for x in json.load(sys.stdin) if x.get("project","").startswith(sys.argv[1])]; sys.exit(0 if s and all(x.get("closed") for x in s) else 1)' "$1" && return 0
+    sleep 0.5
+  done
+  echo "   (ktonwatch lists no closed session of $1 after 30 s)"
 }
 same_files() { # same_files <dir a> <dir b> <file...>
   local a=$1 b=$2; shift 2
@@ -185,7 +209,7 @@ SCRATCH_RE='(^|/)(INTER|LINK\.LNK|PRSIZES\.f90|FSUBS[^/]*|FDATA|gfortran\.txt|nm
 
 # ---------------------------------------------------------------- the flow, for one variant
 flow() {
-  local V=$1 A="user-a-$1" B="user-b-$1"
+  local V=$1 A="user-a-$1" B="user-b-$1" BEFORE_CHECKIN=""
   local PA="$WORK/$V/project-a" PB="$WORK/$V/project-b" ORIGIN="$WORK/$V/origin.git"
   mkdir -p "$WORK/$V"
   new_person "$A" user-a; new_person "$B" user-b
@@ -253,6 +277,7 @@ flow() {
   then_ "$tmplowner" "claims.allowedTemplates admits describes and rationale, and both templates are in .kton/templates" json "$PA/.kton/cockpit.config.json" \
     "{'describes','rationale'} <= set(j.get('claims',{}).get('allowedTemplates',[])) and all(__import__('os').path.exists('$PA/.kton/templates/'+t+'.json') for t in ('describes','rationale'))"
   [ "$BACKEND" = git ] && then_ "kton-cockpit (core)" "commit and push what record on changed" runs_as "$A" "$PA" "git add -A .kton && { git diff --cached --quiet || git commit -qm 'record on'; } && git push -q"
+  [ "$BACKEND" = git ] && BEFORE_CHECKIN=$(git -C "$PA" rev-parse HEAD 2>/dev/null)
   }
   end_
 
@@ -273,7 +298,7 @@ flow() {
   then_ "cockpit-runtime (shim)" "Rscript qc.R writes nm_data.csv" runs_as "$A" "$PA" "Rscript qc.R && test -s nm_data.csv"
   then_ "$( [ "$BACKEND" = improve ] && echo kton-cockpit-improve || echo 'cockpit-runtime (shim) / the stand-in nmfe75')" "$nm writes run1.lst" runs_as "$A" "$PA" "$nm && test -s run1.lst"
   then_ "cockpit-runtime (shim)" "Rscript gof.R run1 writes gof.png" runs_as "$A" "$PA" "Rscript gof.R run1 && test -s gof.png"
-  sleep 4 # ktonwatch closes a session a few seconds after its processes exit
+  watch_settled "$PA" # ktonwatch closes a session a few seconds after its processes exit
   }
   end_
 
@@ -281,8 +306,9 @@ flow() {
   begin "$V.8 R console" "P5 (L2)" "an R-console style source(\"eda.R\") is recorded through the R hook" "$V.7 work" "$V.2 shell"
   blocked || {
   then_ "cockpit-runtime (shim)" "Rscript -e 'source(\"eda.R\")' writes eda.csv" runs_as "$A" "$PA" "Rscript -e 'source(\"eda.R\")' && test -s eda.csv"
+  then_ cockpit-runtime "the R hook wrote its own lines for it: ENV, TASK and SOURCE of eda.R (L2, not only the shim)" r_hook_saw "${PHOME[$A]}" "$PA" eda.R
   then_ cockpit-runtime "check-in eda.csv --json answers" capture "$A" "$PA" "cockpit recorder check-in eda.csv --json" "$WORK/$V-eda.json"
-  then_ cockpit-runtime "it proposes one new step, and that step names eda.R" json "$WORK/$V-eda.json" "len(j.get('new',[]))==1 and 'eda.R' in json.dumps(j['new'][0])"
+  then_ cockpit-runtime "the new step that writes eda.csv is the source of eda.R" json "$WORK/$V-eda.json" "[s for s in j.get('new',[]) if any(f.get('path')=='eda.csv' for f in s.get('outputs',[])) and 'eda.R' in s.get('command','')+json.dumps(s.get('inputs',[]))]"
   }
   end_
 
@@ -315,8 +341,8 @@ for s in j.get("new", []):
 gof = [s for s in j.get("new", []) if "gof.R" in s["command"]]
 if not gof: print("no gof step"); sys.exit(1)
 ins = {f["path"]: f.get("from", "") for f in gof[0].get("inputs", [])}
-bad = [p for p in ("run1.lst", "nm_data.csv") if not ins.get(p)]
-if bad: print("inputs of gof.R without a from:", bad, ins); sys.exit(1)' "$WORK/$V-ci.json"
+bad = [p for p in ("run1.lst", "nm_data.csv") if not ins.get(p) or ins.get(p) != ids.get(p)]
+if bad: print("inputs of gof.R not from the step that wrote them:", bad, ins, ids); sys.exit(1)' "$WORK/$V-ci.json"
   }
   end_
 
@@ -353,12 +379,15 @@ if bad: print("inputs of gof.R without a from:", bad, ins); sys.exit(1)' "$WORK/
   begin "$V.12 checkout" "T5, P2.1" "user-b (own key) checks out gof.png's step" "$V.10 check-in"
   blocked || {
   if [ "$BACKEND" = git ]; then
-    then_ "kton-cockpit (core)" "user-b: clone, own branch, cockpit keygen user-b, push" runs_as "$B" "$WORK/$V" \
-      "git clone -q $(q "$ORIGIN") project-b && cd project-b && git checkout -q -b user-b && cockpit keygen user-b && git add .kton && git commit -qm 'keys of user-b' && git push -q -u origin user-b"
+    # user-b's branch starts at the commit before user-a's check-in (row 5's), so gof.png, run1.lst and
+    # nm_data.csv can only come from the checkout, not from the clone (a git publish commits its outputs)
+    then_ "kton-cockpit (core)" "user-b: clone, own branch at the commit before user-a's check-in, cockpit keygen user-b, push" runs_as "$B" "$WORK/$V" \
+      "test -n '$BEFORE_CHECKIN' && git clone -q $(q "$ORIGIN") project-b && cd project-b && git checkout -q -b user-b '$BEFORE_CHECKIN' && cockpit keygen user-b && git add .kton && git commit -qm 'keys of user-b' && git push -q -u origin user-b"
   else
     then_ "kton-cockpit-improve" "user-b: cockpit improve setup on the same root, rebuild --no-files" runs_as "$B" "$WORK/$V" \
       "cockpit improve setup --server $(q "$IMPROVE_URL") --root $(q "$IROOT") --dir $(q "$PB") --improve $(q "$(improve_settings)") && cd $(q "$PB") && cockpit improve rebuild --no-files"
   fi
+  then_ "(harness)" "before the checkout user-b's folder holds none of gof.png, run1.lst, nm_data.csv" absent_files "$PB" gof.png run1.lst nm_data.csv
   then_ cockpit-runtime "cockpit recorder checkout <gof.png's step>" runs_as "$B" "$PB" "test -n '$GOF' && cockpit recorder checkout '$GOF'"
   then_ cockpit-runtime "gof.png, run1.lst and nm_data.csv are user-a's bytes" same_files "$PA" "$PB" gof.png run1.lst nm_data.csv
   }

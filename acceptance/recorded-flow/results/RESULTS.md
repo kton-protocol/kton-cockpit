@@ -1,6 +1,6 @@
 # Recorded flow (git): acceptance results
 
-Made by `acceptance/recorded-flow/run.sh` from `a2ed844e` on 2026-12-16.
+Made by `acceptance/recorded-flow/run.sh` from `23d7f632` on 2026-12-16.
 Variant A installs with `recorder/install.sh`, variant B with the beta cockpit and `cockpit recorder install --profile`.
 A row fails at the first Then that does not hold; **owner** is the lane that fixes it; BLOCKED rows need a row that
 did not pass. The rules are in README.md: nothing is declared and nothing of the recorder's environment is set by hand.
@@ -79,7 +79,7 @@ does not hold: any(c.get('area')=='L1' and c.get('verdict')=='works' for c in j.
       "area": "install",
       "item": "ktonwatch",
       "verdict": "works",
-      "reason": "answers at http://127.0.0.1:57627"
+      "reason": "answers at http://127.0.0.1:60827"
     },
     {
       "area": "install",
@@ -159,6 +159,6 @@ cockpit recorder — operator commands of the recorder module (CLI only)
 
   cockpit recorder help       : these lines
   cockpit recorder story      <file> [--json]: the steps that made or read this file, what each is based on, its description and rationale, and per input the version used and the version here
-  cockpit recorder checkout   <foton> [--inputs-only] [--keep P]… [--take P]… | --list [--json] | --remove <foton>…: bring a step with the steps it rests on, list what came from where, or put steps back (one commit each)
+  cockpit recorder checkout   <foton>… [--inputs-only] [--keep P]… [--take P]… [--dry-run] [--json] [--as-version-of <my foton>] | --list [--json] | --remove <foton>…: bring steps with the steps they rest on (several in one act, one commit each; --dry-run: whose each file becomes, writes nothing; --as-version-of: record the brought step as a version of mine), list what came from where, or put steps back
 
 ```
