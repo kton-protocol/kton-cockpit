@@ -81,6 +81,9 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 			// the window names its container (docker exec accepts its name or id); its hostname need not be
 			// either (windows run with the host's hostname). Unnamed: no container, never swept.
 			nm.Container = os.Getenv(containerEnv)
+			if nm.Container != "" {
+				nm.ContainerID = ownContainerID(h.mountsPath())
+			}
 		}
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err

@@ -32,6 +32,7 @@ type Host struct {
 	watched  func(string) int           // terminals attached to a session
 	spawn    func(args ...string) error // runs this module's command line in the background
 	docker   dockerFunc                 // runs `docker <args>` (the sweep ends a window's process in its container)
+	mounts   string                     // the mount table a window marker reads its container id from ("" = /proc/self/mountinfo)
 }
 
 // Open reads the instance at home.
@@ -165,6 +166,10 @@ type Marker struct {
 	// KTON_SESSION_CONTAINER), set when the marker is written with KTON_SESSION_NO_START: PID is then a pid of that
 	// container's namespace, and the host's sweep ends it there (docker exec). Empty: never swept.
 	Container string `json:"container,omitempty"`
+	// ContainerID is the full id of the container the marker was written in (from its mount table): a container
+	// recreated under the same name has another id, so the sweep never signals a pid of the new one by the old
+	// marker. Empty when it could not be read.
+	ContainerID string `json:"containerId,omitempty"`
 }
 
 func (h *Host) markerPath(name string) string { return filepath.Join(h.Home, "state", name+".json") }

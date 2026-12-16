@@ -115,6 +115,7 @@ jobs:
           for f in *.js media/*.js; do node --check "$f"; done
           node newrun.test.js
           node recorderverbs.test.js
+          node improvesignin.test.js
           cp "$(python3 pack.py)" "$DIST"/
 
       - name: SHA256SUMS
