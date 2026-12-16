@@ -219,6 +219,7 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 	var steps []*state
 	stepOf := map[int]*state{}
 	prog := map[int]string{} // the program each process runs, by its last exec; a fork runs its parent's
+	inTool := map[int]bool{} // a process under a tool that builds its own program (selfBuilding); inherited
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	escaped := true
@@ -255,6 +256,9 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		if _, ok := prog[e.PID]; !ok {
 			prog[e.PID] = prog[e.PPID]
 		}
+		if inTool[e.PPID] {
+			inTool[e.PID] = true
+		}
 		s := st.s
 		hash := func() string {
 			if h := e.KV("sha256"); h != "" {
@@ -265,6 +269,9 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		switch e.Op {
 		case "exec":
 			prog[e.PID] = program(e.Extra)
+			if selfBuilding(e.Extra) {
+				inTool[e.PID] = true
+			}
 			if e.PID == s.rootPID && s.Command == "" {
 				s.Command, s.Agent = command(e.Extra, s.Agent)
 				if c, ok := rel(e.Path); ok {
@@ -301,7 +308,7 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 				st.writeN = append(st.writeN, p)
 			}
 			st.writes[p] = hash()
-			if buildTools[prog[e.PID]] {
+			if buildTools[prog[e.PID]] && inTool[e.PID] {
 				st.toolWork[p] = true
 			}
 		case "rename":
@@ -324,11 +331,10 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 	}
 	out := make([]*traceStep, 0, len(steps))
 	for _, st := range steps {
-		// what a compiler or linker under the step wrote is the tool's work (NONMEM compiles the control stream
-		// into FSUBS.o and links nonmem), unless the person ran the build itself (gcc -o prog, make)
-		build := buildTools[program(st.s.Command)]
+		// what a compiler or linker wrote under a tool that builds its own program is the tool's work (NONMEM
+		// compiles the control stream into FSUBS.o and links nonmem); a person's own build keeps its result
 		for _, p := range st.writeN {
-			if h, ok := st.writes[p]; ok && !watch.Scratch(p) && (build || !st.toolWork[p]) {
+			if h, ok := st.writes[p]; ok && !watch.Scratch(p) && !st.toolWork[p] {
 				st.s.Writes = append(st.s.Writes, traceFile{p, h})
 			}
 		}
@@ -349,11 +355,35 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 }
 
 // buildTools are the compilers and linkers a tool runs to build its own program (nmfe75 compiles the control
-// stream): what they write under a step that is not itself a build is the tool's work, never the step's result.
+// stream): what they write under such a tool (selfBuilding) is the tool's work, never the step's result.
 var buildTools = map[string]bool{
 	"gfortran": true, "f95": true, "f77": true, "ifort": true, "ifx": true, "gcc": true, "cc": true, "g++": true,
 	"c++": true, "clang": true, "cc1": true, "cc1plus": true, "f951": true, "as": true, "ld": true, "ld.bfd": true,
 	"ld.gold": true, "collect2": true, "make": true, "gmake": true, "ninja": true, "cmake": true,
+}
+
+// selfBuilding says whether a command line runs a tool that compiles and links its own program before it runs
+// it: NONMEM's nmfe*, run directly, as a shell's script (sh nmfe75 …) or as the first word of a shell's -c
+// string. A file argument named nmfe… does not count.
+func selfBuilding(cmdline string) bool {
+	f := toolcall.SplitCmdline(cmdline)
+	if len(f) == 0 {
+		return false
+	}
+	nmfe := func(a string) bool { return strings.HasPrefix(filepath.Base(a), "nmfe") }
+	if nmfe(f[0]) {
+		return true
+	}
+	switch filepath.Base(f[0]) {
+	case "sh", "bash", "dash", "zsh":
+	default:
+		return false
+	}
+	if len(f) >= 3 && f[1] == "-c" {
+		w := toolcall.SplitCmdline(strings.TrimSpace(f[2]))
+		return len(w) > 0 && nmfe(w[0])
+	}
+	return len(f) >= 2 && nmfe(f[1])
 }
 
 // program is the base name of the program a command line runs.
