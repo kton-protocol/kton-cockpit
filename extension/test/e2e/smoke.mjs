@@ -345,8 +345,14 @@ async function views() {
     await page.waitForTimeout(200);
   }
 }
-const row = (text) => page.locator(".monaco-list-row", { hasText: text }).first();
-const rowCount = (text) => page.locator(".monaco-list-row", { hasText: text }).count();
+/**
+ * The rows of every tree but the Decisions view: a decision's title is a row in Home and in the Decisions view, and the
+ * Decisions view's row opens nothing (its options and package views do), so a lookup by text means Home's. The Decisions
+ * view's rows are looked up in its own pane (openReview).
+ */
+const NOT_DECISIONS = "xpath=//div[contains(concat(' ', normalize-space(@class), ' '), ' monaco-list-row ')][not(ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' pane ')][.//div[contains(concat(' ', normalize-space(@class), ' '), ' pane-header ')]//h3[normalize-space()='Decisions']])]";
+const row = (text) => page.locator(NOT_DECISIONS, { hasText: text }).first();
+const rowCount = (text) => page.locator(NOT_DECISIONS, { hasText: text }).count();
 /** Wait until the trees' rows stop changing (bounded): a poll re-renders a tree in place, and VS Code reuses the row
  *  elements, so a row found before the re-render can show another node when the click lands. */
 async function settledRows(ms = PT(5000)) {
@@ -603,10 +609,18 @@ async function frameWithSel(sel, timeout = 30000) {
   }
   throw new Error(`no webview shows ${sel}`);
 }
-/** Click the slot entry row `label` (with `pkg` in its description) under the proposal titled `title`. */
+/** The side-bar pane titled exactly `title` (its header's title, without the badge). */
+const pane = (title) => page.locator(".pane", { has: page.locator(".pane-header .title", { hasText: new RegExp(`^${title}$`) }) }).first();
+/**
+ * Click the slot entry row `label` (with `pkg` in its description) under the proposal titled `title`, in the Decisions view:
+ * a decision's title is a row in Home and in the Decisions view, and Home, the taller tree, may have scrolled its entry out of
+ * the rendered rows. The Decisions view lists the same decisions with the same package views under them.
+ */
 async function openReview(title, label, pkg) {
   await views();
-  const rows = page.locator(".monaco-list-row");
+  const head = pane("Decisions").locator(".pane-header").first();
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  const rows = pane("Decisions").locator(".monaco-list-row");
   await clickRow(async () => {
     const texts = await rows.allTextContents();
     const at = texts.findIndex((t) => t.includes(title));

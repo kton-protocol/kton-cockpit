@@ -282,9 +282,9 @@ test("S1.1: status bar shows who the window is, not checked without an identity 
   assert.ok(!/qa-requestor/.test(s), "no name comes from a claim's signer");
   assert.equal(h.status.get("mode"), "TEST MODE");
   assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
-  // proposals are not inbox messages: their own item, singular/plural, a click shows Home's Decisions waiting
+  // proposals are not inbox messages: their own item, singular/plural, a click shows the Decisions view
   assert.equal(h.status.get("decisions"), "2 unread decisions");
-  assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.home.focus");
+  assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.decisions.focus");
 });
 
 test("S1.3: a signer the view gives no tier for is shown as unknown, never by its label", async () => {
@@ -652,7 +652,7 @@ test("S9: surface switch: same window, the views show only the surface's areas",
 test("the workbench has no tree of its own for surfaces: none is registered or set, and the surface's areas drive the filter", async () => {
   const { h, wb } = await setup();
   await wb.switchSurface("ops");
-  assert.deepEqual(Object.keys(h.trees).sort(), ["home", "inbox"], "only Home and Inbox are ever set");
+  assert.deepEqual(Object.keys(h.trees).sort(), ["decisions", "home", "inbox"], "only Home, Inbox and Decisions are ever set");
   assert.equal(h.trees["lanes"], undefined);
   assert.equal(openIn(h.trees["inbox"]).length, 0, "the surface filters by its areas");
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { views: { ktonWorkbench: Array<{ id: string }> }; viewsWelcome?: Array<{ view: string }>; menus: { [k: string]: Array<{ when?: string }> } } };

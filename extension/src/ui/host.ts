@@ -22,7 +22,7 @@ export interface TreeNode {
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "jobs" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning" | "problems";
-export type ViewId = "home" | "inbox";
+export type ViewId = "home" | "inbox" | "decisions";
 
 import type { LeafViewer, LoadedViewer } from "../packages/model.js";
 
@@ -41,6 +41,8 @@ export interface UiHost {
    */
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void;
   setTree(view: ViewId, nodes: readonly TreeNode[]): void;
+  /** The count badge on a view's title (0: no badge), with what it counts; absent on a host without badges. */
+  setBadge?(view: ViewId, count: number, tooltip: string): void;
   /**
    * Show a panel with HTML. Messages from the page come back through `onMessage`. Pages are untrusted:
    * the controller treats every message as an intent and validates it.
@@ -85,7 +87,8 @@ export interface UiHost {
    * closing the dialog never sign.
    */
   /** `view`: the plan and the shown signer, for the structured dialog; the detail is the same plan as text. */
-  signDialog(dialogId: string, title: string, detail: string, person: string, view?: import("./pages.js").SignView): Promise<boolean>;
+  /** With a note field in `view` (SignView.note): Sign resolves `{ note }`, the text typed into the dialog (maybe empty). */
+  signDialog(dialogId: string, title: string, detail: string, person: string, view?: import("./pages.js").SignView): Promise<boolean | { readonly note: string }>;
   /**
    * What became of the signature the sign dialog `dialogId` asked for, shown in that dialog only (S7.3: a timeout
    * shows as failed there, and the registry decides whether a claim exists).

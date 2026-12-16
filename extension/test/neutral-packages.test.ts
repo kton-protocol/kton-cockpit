@@ -203,7 +203,7 @@ test("ADR-035: one query missing is named alone; the other view reads as before,
   const { h } = await neutralWindow(c);
   assert.equal((h.trees["inbox"] ?? [])[0]?.label, "Messages can't be shown in this window: no admitted package brings the answers query. Once one is admitted, your messages appear here.");
   assert.equal(h.status.get("decisions"), "1 unread decision");
-  assert.equal(h.commands.get("decisions"), "ktonWorkbench.home.focus");
+  assert.equal(h.commands.get("decisions"), "ktonWorkbench.decisions.focus");
   assert.equal((h.trees["home"] ?? []).find((n) => n.id === "decisions")?.description, "1 unread decision");
   assert.deepEqual(c.state.asked.sort(), ["decides", "messages", "proposals"]);
 });

@@ -7,7 +7,7 @@ import type { Row } from "./queries.js";
 import { idOf, kindOf } from "./queries.js";
 import { commitLineText, commitSectionHtml, isCommitField } from "./commits.js";
 import { isProseField, isRefField, refLineText, refLinesHtml, refsSectionHtml, REFS_STYLE, type RefLine } from "./refs.js";
-import type { SignPlan } from "../sign.js";
+import type { NoteAsk, SignPlan } from "../sign.js";
 import type { ShownSigner } from "../identity.js";
 import type { TemplateInfo } from "../transport/port.js";
 
@@ -272,7 +272,8 @@ export interface SignWording {
   readonly statement?: string;
   readonly signed?: string;
 }
-export type SignView = { readonly plan: SignPlan; readonly signer: ShownSigner; readonly wording?: SignWording } | { readonly batch: readonly SignPlan[]; readonly signer: ShownSigner };
+/** With a note: a note field in the dialog itself (a decision's note, or the answer of Answer differently), signed in its field when Sign is pressed. */
+export type SignView = { readonly plan: SignPlan; readonly signer: ShownSigner; readonly wording?: SignWording; readonly note?: NoteAsk } | { readonly batch: readonly SignPlan[]; readonly signer: ShownSigner };
 
 /** The text of a batch dialog: every plan as the single dialog's text shows it, numbered, then the one signer. */
 export function signBatchDetail(plans: readonly SignPlan[], signer: ShownSigner): string {
@@ -483,7 +484,13 @@ ${p.expect.revision ? ln("Package revision", `<span class="mono" title="${esc(p.
 export function signDialogPage(title: string, detail: string, person: string, nonce: string, view?: SignView): string {
   const top = view ? ("batch" in view ? signBatchBody(view.batch, view.signer, title) : signDialogBody(view.plan, view.signer, title, view.wording)) : `<h1>${esc(title)}</h1>
 <pre class="box" data-testid="sign-detail">${esc(detail)}</pre>`;
-  const body = `${top}
+  const note = view && "plan" in view ? view.note : undefined;
+  // the note is part of this one dialog (one step): typed here, signed with the rest when Sign is pressed; Escape or Cancel signs nothing
+  const noteBlock = note
+    ? `<section class="blk dlg" data-testid="sign-note-field"><h2>${note.required ? "Your answer" : "Note"}</h2><label class="field"><span id="note-label">${esc(note.label)}</span><input id="note-text" type="text" data-testid="sign-note-input" aria-labelledby="note-label"${note.required ? " required" : ""}></label>
+<div class="muted">Signed as ${esc(note.field)} with this decision${note.required ? "; Sign stays off until it has text" : "; leave it empty for none"}.</div></section>`
+    : "";
+  const body = `${top}${noteBlock}
 <div class="${view ? "foot dlg" : ""}">
 <label class="confirm"><input type="checkbox" id="iknow" data-testid="sign-confirm"> I know I sign this now as ${esc(person)}</label>
 <div class="actions"><button id="sign" type="button" data-testid="sign-button" disabled>${esc((view && "plan" in view && view.wording?.signLabel) || "Sign")}</button><button id="cancel" type="button" data-testid="sign-cancel">Cancel</button></div>
@@ -493,7 +500,8 @@ export function signDialogPage(title: string, detail: string, person: string, no
 box.checked=false;signBtn.disabled=true;cancelBtn.focus();
 box.addEventListener('change',()=>{signBtn.disabled=!box.checked;});
 document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();}if(e.key==='Escape'){e.preventDefault();vscode.postMessage({type:'cancel'});}},true);
-signBtn.addEventListener('click',()=>{if(box.checked&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true});}});
+${note ? `const note=document.getElementById('note-text');const ready=()=>box.checked&&(!${note.required ? "true" : "false"}||note.value.trim()!=='');box.addEventListener('change',()=>{signBtn.disabled=!ready();});note.addEventListener('input',()=>{signBtn.disabled=!ready();});
+signBtn.addEventListener('click',()=>{if(ready()&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;note.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true,note:note.value});}});` : `signBtn.addEventListener('click',()=>{if(box.checked&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true});}});`}
 cancelBtn.addEventListener('click',()=>vscode.postMessage({type:'cancel'}));
 window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome'){out.textContent='';String(m.text).split(/((?:https:\\/\\/kton\\.dev\\/o\\/|sha256:)[0-9a-f]{64})/).forEach((t,i)=>{if(i%2===0){out.append(t);return;}const h=document.createElement('span');h.className='hash';h.tabIndex=0;h.setAttribute('role','button');h.title=t;h.dataset.copy=t;h.append('sha256:'+t.slice(-64,-56)+'…');const f=document.createElement('span');f.className='hide';f.textContent=' '+t;h.append(f);out.append(h);});out.dataset.state=m.ok?'signed':'failed';const n=document.getElementById('outcome-note');if(m.note&&m.note.text){n.textContent=m.note.text;n.className=m.note.tone==='warning'?'warn':'muted';n.hidden=false;}else{n.hidden=true;}}});`;
   return page(title, body, nonce, script, (view ? DIALOG_STYLE : "") + HASH_STYLE);

@@ -142,7 +142,7 @@ export function plan(
   const shown = { template: tpl.name, expect, subject: intent.about, fields, as: key.keyName, control: `${control.package}/${control.name}`, meaning: meaning ?? null, meaningField: fixed ?? null, scope: intent.scope ?? null, opened: intent.opened ?? [], ...(control.title ? { title: control.title } : {}), ...(control.why ? { why: control.why } : {}), ...(intent.checks ? { checks: intent.checks } : {}) };
   // canonical JSON (keys sorted at every level): a key list as JSON.stringify's replacer would also filter the nested
   // objects' keys, and leave expect.revision and expect.predicate out of the digest
-  const digest = createHash("sha256").update(canonical(shown)).update(JSON.stringify(Object.entries(fields).sort())).digest("hex");
+  const digest = digestOf(shown, fields);
   return {
     ok: true,
     value: {
@@ -167,6 +167,41 @@ export function plan(
       shown,
     },
   };
+}
+
+/** The digest a dialog confirmation is bound to: the shown object and the fields, as plan() makes it. */
+function digestOf(shown: Readonly<Record<string, unknown>>, fields: Readonly<Record<string, string>>): string {
+  return createHash("sha256").update(canonical(shown)).update(JSON.stringify(Object.entries(fields).sort())).digest("hex");
+}
+
+/**
+ * What the sign dialog asks besides the confirmation: a note typed into the dialog itself (a decision's optional note, or
+ * the answer of Answer differently), signed in `field`, a field of the plan's template. One step: the note is part of the
+ * dialog the person confirms, never a box before it.
+ */
+export interface NoteAsk {
+  /** the template field the note is signed in */
+  readonly field: string;
+  /** the label above the note field */
+  readonly label: string;
+  /** Sign stays disabled until the note has text (Answer differently: the answer is the note) */
+  readonly required: boolean;
+}
+
+/**
+ * The plan with the note the person typed into the dialog, signed in the note's field: the same plan otherwise, its shown
+ * object and digest made again as plan() makes them, so the consent is bound to what is signed, the note included. An empty
+ * note leaves the plan as it is; a note field the template does not have is refused.
+ */
+export function withNote(p: SignPlan, field: string, note: string, templates: readonly TemplateInfo[]): Outcome<SignPlan> {
+  const text = note.trim();
+  if (text === "") return { ok: true, value: p };
+  const tpl = templateFor(p.control, templates);
+  if (!tpl?.fields[field]) return refuse("argument", `template ${tpl?.name ?? p.template} has no field ${field}`);
+  if (field === p.meaningField) return refuse("argument", `${field} is fixed by the control's meaning`);
+  const fields = { ...p.fields, [field]: text };
+  const shown = { ...p.shown, fields };
+  return { ok: true, value: { ...p, fields, shown, digest: digestOf(shown, fields) } };
 }
 
 /** JSON with every object's keys sorted, at every level. */

@@ -851,17 +851,26 @@ export class SideBar {
 
   /** Open a lane's terminal by its name (its session or its row's label), as a click on its row: false when no session row names it. */
   async openLane(lane: string): Promise<boolean> {
+    const at = this.laneRow(lane);
+    if (!at) return false;
+    await this.click(at.slot, at.id);
+    return true;
+  }
+
+  /** Whether a Sessions row names this lane (its session or its label): what openLane would click. */
+  hasLane(lane: string): boolean {
+    return this.laneRow(lane) !== undefined;
+  }
+
+  private laneRow(lane: string): { slot: number; id: string } | undefined {
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
       if (!s?.placed.tree.bySurface || !s.built) continue;
       for (const [id, row] of s.built.rows) {
-        if ((row[s.placed.tree.bySurface] ?? "") === lane || (row[s.placed.tree.label] ?? "") === lane) {
-          await this.click(i, id);
-          return true;
-        }
+        if ((row[s.placed.tree.bySurface] ?? "") === lane || (row[s.placed.tree.label] ?? "") === lane) return { slot: i, id };
       }
     }
-    return false;
+    return undefined;
   }
 
   /** Read the slot's rows every DETACH_POLL_MS until its row no longer says attached (or is gone): false after DETACH_LIMIT_MS. */
