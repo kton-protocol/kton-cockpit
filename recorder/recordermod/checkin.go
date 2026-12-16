@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -176,6 +177,29 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			return
 		}
 		seen[k] = true
+		// published says the published steps that made these bytes, as checked in; false when there are none
+		published := func() bool {
+			if hash == "" {
+				return false
+			}
+			ids := producers(ctx, c, hash)
+			if len(ids) == 0 {
+				return false
+			}
+			from[k] = ids[0]
+			for _, id := range ids {
+				if checked[id] {
+					continue
+				}
+				checked[id] = true
+				cs := checkedInStep{ID: id, Path: p}
+				if f, err := fotonOf(ctx, c, id); err == nil && f != nil {
+					cs.Command = f.Cmd
+				}
+				a.CheckedIn = append(a.CheckedIn, cs)
+			}
+			return true
+		}
 		var made *traceStep
 		for i := len(steps) - 1; i >= 0 && hash != ""; i-- {
 			if w, ok := steps[i].wrote(p); ok && sameHash(w, hash) {
@@ -196,6 +220,13 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 				}
 				return
 			}
+			// published already, by another way than a check-in from here (a `cockpit improve` call publishes
+			// itself): a published step of another command holds this file as it is now, so the recorded run is
+			// no new step. The same command publishing the same bytes is a rerun (it signs the same record): it
+			// stays new, so its description and its agent can still be given.
+			if publishedElsewhere(ctx, c, made, p, hash) && published() {
+				return
+			}
 			from[k] = made.ID
 			if fresh[made.ID] == nil {
 				fresh[made.ID] = made
@@ -205,22 +236,8 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			}
 			return
 		}
-		if hash != "" {
-			if ids := producers(ctx, c, hash); len(ids) > 0 {
-				from[k] = ids[0]
-				for _, id := range ids {
-					if checked[id] {
-						continue
-					}
-					checked[id] = true
-					cs := checkedInStep{ID: id, Path: p}
-					if f, err := fotonOf(ctx, c, id); err == nil && f != nil {
-						cs.Command = f.Cmd
-					}
-					a.CheckedIn = append(a.CheckedIn, cs)
-				}
-				return
-			}
+		if published() {
+			return
 		}
 		origins = append(origins, stepFile{Path: p, Hash: hash})
 	}
@@ -292,6 +309,61 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	return a, nil
 }
 
+// publishedElsewhere says whether a published step whose command is not the recorded step's made path's bytes
+// (hash) under the same file name.
+func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, path, hash string) bool {
+	if hash == "" {
+		return false
+	}
+	for _, id := range producers(ctx, c, hash) {
+		f, err := fotonOf(ctx, c, id)
+		if err != nil || f == nil || strings.TrimSpace(f.Cmd) == strings.TrimSpace(s.Command) {
+			continue
+		}
+		for _, file := range f.Files {
+			if sameHash(file.Hash, hash) && filepath.Base(file.Path) == filepath.Base(path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// missingTemplates are the templates the steps' descriptions and rationales need that the project does not allow.
+func missingTemplates(ctx context.Context, c *cockpit.Cockpit, steps []newStep, desc, why map[string]string) []string {
+	need := map[string]bool{}
+	for _, n := range steps {
+		d, ok := desc[n.ID]
+		if !ok {
+			d = n.Description
+		}
+		r, ok := why[n.ID]
+		if !ok {
+			r = n.Rationale
+		}
+		if strings.TrimSpace(d) != "" {
+			need["describes"] = true
+		}
+		if strings.TrimSpace(r) != "" {
+			need["rationale"] = true
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return nil // the publish says what is wrong
+	}
+	var out []string
+	for _, t := range []string{"describes", "rationale"} {
+		if need[t] && !slices.Contains(cfg.Raw.Claims.AllowedTemplates, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // publishCheckIn publishes the plan's new steps, oldest first, with what was described.
 func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAnswer, o *checkInOpts) error {
 	desc, err := byStep(a.New, o.describe, "--describe")
@@ -329,6 +401,12 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 	if len(problems) > 0 {
 		return fmt.Errorf("recorder check-in: %s is not checked in, nothing was written:\n  %s", a.File, strings.Join(problems, "\n  "))
 	}
+	// the descriptions and rationales are signed with the describes and rationale templates: a project that does
+	// not allow them is told how before anything is written
+	if missing := missingTemplates(ctx, c, a.New, desc, why); len(missing) > 0 {
+		return fmt.Errorf("recorder check-in: %s is not checked in, nothing was written: this project does not allow the %s template%s; run `cockpit recorder record on` (it adds them), then check in again",
+			a.File, andList(missing), map[bool]string{true: "s", false: ""}[len(missing) > 1])
+	}
 	local := openCheckInState(root)
 	notes := openDrafts(root)
 	var last string
@@ -347,6 +425,9 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 		}
 		res, err := c.Publish(ctx, req)
 		if err != nil {
+			if strings.Contains(err.Error(), "allowed claim templates") {
+				return fmt.Errorf("recorder check-in: %s (%s): %w; run `cockpit recorder record on` (it adds the recorder's templates), then check in again", n.Key, n.Command, err)
+			}
 			return fmt.Errorf("recorder check-in: %s (%s): %w", n.Key, n.Command, err)
 		}
 		local.Steps[n.ID] = res.FotonID

@@ -352,3 +352,33 @@ func TestHeadingCutsTheWordsNotTheName(t *testing.T) {
 		t.Errorf("heading %q (%d)", h, len([]rune(h)))
 	}
 }
+
+// A recorded run whose output a published step of another command already holds as it is now (a `cockpit
+// improve` call publishes itself) is no new step: check-in shows it as checked in and does not publish the run a
+// second time. The same command's published bytes are a rerun: it stays new.
+func TestCheckInTakesARunPublishedElsewhereAsCheckedIn(t *testing.T) {
+	r, _ := checkInRepo(t)
+	r.Git(t, "add", "-A")
+	r.Git(t, "-c", "user.name=user-a", "-c", "user.email=user-a@example.invalid", "commit", "-q", "-m", "the run")
+	pub := func(cmd string) string {
+		res, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{
+			Inputs: []string{"R/04_gof.R", "figures/qc.csv"}, Outputs: []string{"figures/gof.txt"}, Cmd: cmd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.FotonID
+	}
+	pub("sh R/04_gof.R")
+	if a := checkInJSON(t, "figures/gof.txt"); len(a.New) != 1 {
+		t.Fatalf("the same command published: new %+v, want the rerun as new", a.New)
+	}
+	id := pub("cockpit improve run R/04_gof.R")
+	a := checkInJSON(t, "figures/gof.txt")
+	if len(a.New) != 0 || len(a.CheckedIn) == 0 || !strings.Contains(fmt.Sprint(a.CheckedIn), id) {
+		t.Fatalf("new %+v, checked in %+v; want the published %s", a.New, a.CheckedIn, short(id))
+	}
+	a = checkInJSON(t, "report.html")
+	if len(a.New) != 1 || a.New[0].Command != "sh R/05_report.R" {
+		t.Fatalf("report: new %+v", a.New)
+	}
+}
