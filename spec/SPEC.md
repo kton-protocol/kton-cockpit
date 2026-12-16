@@ -4023,7 +4023,15 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_WithoutRulesAfterPassWorkStillRuns`, `TestListen_OffUntilConfigured`,
   `TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn`,
   `TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce`, `TestListen_AfterPassStopsWithTheListenersContext`,
-  `TestAfterPass_RefusesWhatIsAProgrammingError`.
+  `TestAfterPass_RefusesWhatIsAProgrammingError`, `TestListen_AfterPassRunsAfterAFailedPassToo`.
+- A module MAY instead register work that says what it did, with `listenmod.AfterPassResult(name, every,
+  f func(ctx) (string, error))`; `AfterPass` is this form with no result, and everything above holds for both.
+  The result MUST show in the pass's line as `afterPass`'s `result`, trimmed and cut at `AfterPassResultRunes`
+  (200) characters, the last of them `…`, so a module cannot flood the line; an empty result MUST be left out. A
+  result `f` returns with an error MUST be kept beside the error; a panic or a call that did not return has none.
+  On stderr a call that succeeded with a result writes `listen: after the pass, NAME: RESULT`, and one that failed
+  with a result `listen: after the pass, NAME failed: ERROR (result: RESULT)`, the values terminal-safe (every
+  control, format and bidi character escaped). Checked by `TestListen_AfterPassResultShowsInThePassLine`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the
