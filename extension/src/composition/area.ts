@@ -223,6 +223,8 @@ export class PackagesArea {
   /** the architecture view's tables, by built-in query name: answered here, never by the cockpit */
   private synthetic = new Map<string, unknown>();
   error: string | undefined;
+  /** what the last failed package read threw, as thrown (a transport error keeps its kind: a cockpit that cannot be run names the setting to check) */
+  failure: unknown;
   private listingText = "";
   /** verified member bytes by content hash, kept across polls (content-addressed: never stale) */
   private readonly blobs = new BlobCache();
@@ -318,8 +320,10 @@ export class PackagesArea {
         this.problems?.sync("view:entry:", new Set(this.loaded.entries.flatMap((e) => [`view:entry:${entryKey(e)}`, `view:entry:${entryKey(e)}#record`])));
       }
       this.error = undefined;
+      this.failure = undefined;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
+      this.failure = e;
       this.listingText = "";
       failed = true;
     }

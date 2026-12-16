@@ -553,6 +553,37 @@ test("S4.1: the command palette's say with a decision template opens the one dia
   assert.equal(t.says[0]?.as, "qa-decider");
 });
 
+test("S4.1: the palette's say signs a package's template as that package's (decisions@1's decides), through the dialog", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES.filter((x) => x.name !== "decides"), ...DECISION_TEMPLATES];
+  const { h, wb } = await setup({}, t);
+  h.picks = ["decides"];
+  // about a claim that is no proposal here; then outcome, choice, text, via, thread in the listing's order
+  h.inputs = [sha("9"), "https://schema.org/AcceptAction", "b", "", "", ""];
+  h.confirmAnswer = true;
+  assert.equal(await wb.sayCommand(), "signed", h.errors.join("; "));
+  assert.equal(h.dialogs.length, 1);
+  assert.equal(t.says[0]?.template, "decides");
+  assert.equal(t.says[0]?.as, "qa-decider");
+});
+
+test("S2.6: compose signs a package's template (threads@1's opens) as that package's; Cancel keeps the draft first", async () => {
+  const t = new FakeTransport();
+  const opens: TemplateInfo = { name: "opens", package: "threads", predicate: "https://kton.dev/v/threads/opens", fields: { area: { type: "string", required: true }, title: { type: "string", required: true }, text: { type: "string", required: true }, why: { type: "string" } } };
+  t.templateList = [...TEMPLATES, ...DECISION_TEMPLATES, ...THREAD_TEMPLATES, opens];
+  t.packageFixtures = [DECISIONS(), THREADS()];
+  const { h, wb } = await setup({}, t);
+  await wb.composeCommand("opens");
+  const values = { about: sha("5"), area: "qa", title: "Composed request", text: "Composed." };
+  h.confirmAnswer = false;
+  assert.equal(await wb.onCompose(opens, { kind: "compose", values }), "cancelled", h.errors.join("; "));
+  assert.equal(h.dialogs.length, 1, "the dialog opened");
+  assert.match(h.panels.at(-1)?.html ?? "", /The draft is kept/);
+  h.confirmAnswer = true;
+  assert.equal(await wb.onCompose(opens, { kind: "compose", values }), "signed", h.errors.join("; "));
+  assert.deepEqual(t.says[0], { template: "opens", subject: sha("5"), fields: { area: "qa", title: "Composed request", text: "Composed." }, as: "qa-decider" });
+});
+
 test("O1: a record from the command palette signs with the agent key and needs no dialog", async () => {
   const { t, h, wb } = await setup();
   h.picks = ["announces"];
@@ -722,6 +753,19 @@ test("S7.1: a missing cockpit shows one clear error, not one per poll, and the v
   assert.match(h.errors[0] ?? "", /cannot read the cockpit: cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/);
   assert.deepEqual((h.trees["home"] ?? []).map((n) => n.label), ["No data: the cockpit cannot be read"]);
   assert.deepEqual((h.trees["inbox"] ?? []).map((n) => n.label), ["No data: the cockpit cannot be read"]);
+});
+
+test("S7.1: when the packages cannot be read because the cockpit cannot be run, the poll's error is that one, with the setting to check", async () => {
+  const t = new FakeTransport();
+  t.uiList = async () => { throw new TransportError("cannot run /nonexistent/cockpit: spawn /nonexistent/cockpit ENOENT", null, ""); };
+  const h = new FakeHost();
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES } }, new Scheduler(manualClock));
+  await wb.start();
+  await wb.refresh();
+  assert.equal(h.status.get("poll"), "polling: error · no data");
+  assert.match(h.statusTip.get("poll") ?? "", /cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/);
+  assert.ok(!/not read yet/.test(h.statusTip.get("poll") ?? ""), "not the consequence (no package to ask) but its cause");
+  assert.match(h.errors[0] ?? "", /cannot read the cockpit: cannot run \/nonexistent\/cockpit.*kton\.cockpit\.path/);
 });
 
 test("S7.2: ask answers non-JSON after good data: an error, and the last good data stays, marked stale", async () => {

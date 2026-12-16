@@ -663,7 +663,8 @@ export class Workbench {
     const q = this.cfg.queries;
     const read = async (name: string, missing: string[]): Promise<Row[]> => {
       const pkgs = this.packages.queryProviders(name);
-      if (pkgs === undefined) throw new Error(`the admitted packages are not read yet, so ${name} has no package to ask`);
+      // the packages could not be read: their read's own error is the cause (a cockpit that cannot be run names the setting), not this consequence
+      if (pkgs === undefined) throw this.packages.failure ?? new Error(`the admitted packages are not read yet, so ${name} has no package to ask`);
       if (pkgs.length === 0) {
         missing.push(name);
         return [];
@@ -2898,7 +2899,8 @@ export class Workbench {
       if (v === undefined) return "cancelled";
       if (v !== "") fields[k] = v;
     }
-    const control: ControlInfo = { package: "command palette", name: "say", template: name, kind: this.kindOfTemplate(name) };
+    // a package's template is signed as that package's (templateFor matches a template to its own package's controls)
+    const control: ControlInfo = { package: tpl.package ?? "command palette", name: "say", template: name, kind: this.kindOfTemplate(name) };
     return this.signThroughDialog({ kind: "sign", about, fields }, control, `Sign ${name}`);
   }
 
@@ -3081,7 +3083,8 @@ export class Workbench {
       return "failed";
     }
     const fields = Object.fromEntries(Object.entries(values).filter(([k, v]) => k !== "about" && v !== ""));
-    const control: ControlInfo = { package: "workbench", name: "compose", template: tpl.name, kind: "decision" };
+    // a package's template (threads@1's opens) is signed as that package's, as the noted control does
+    const control: ControlInfo = { package: tpl.package ?? "workbench", name: "compose", template: tpl.name, kind: "decision" };
     const r = await this.signThroughDialog({ kind: "sign", about, fields }, control, `Send ${tpl.name}`);
     if (r === "signed") {
       this.drafts.delete(tpl.name);
