@@ -280,7 +280,7 @@ async function moveOldNotes(context) {
 async function ensureService() {
   try { await getJSON(viewerUrl() + 'api/config'); return true; } catch (e) { /* not running */ }
   const exe = bin('ktonwatch');
-  if (!fs.existsSync(exe)) { vscode.window.showErrorMessage(`kton: ${exe} is missing (recorder/install.sh)`); return false; }
+  if (!fs.existsSync(exe)) { vscode.window.showErrorMessage(`kton: ${exe} is missing (cockpit recorder install puts it in place; from a source checkout, recorder/install.sh)`); return false; }
   // detached: the service outlives this window; the next one finds it running
   // only what had data in the last three days: all of the logs can take gigabytes (11.11.)
   // pruned daily (MH 18.11.): older than 14 days goes, unless kept, with notes, or published from
