@@ -79,6 +79,18 @@ type doctorCheck struct {
 	Fix     string `json:"fix,omitempty"`
 }
 
+// DoctorCheck is one row of doctor: an area, the item looked at, a verdict, why, and how to fix it.
+type DoctorCheck = doctorCheck
+
+// extraChecks are rows a backend adds to doctor (SetDoctorChecks); nil: none.
+var extraChecks func(ctx context.Context, root string) []DoctorCheck
+
+// SetDoctorChecks lets a backend linked into the cockpit add its own rows to doctor, after the recorder's
+// layers (cockpit-improve: the server, sign-in, CLI and tools rows, area "improve"). f is called with the
+// project root (the folder doctor runs in when there is no project). Like doctor, f only reads: it changes no
+// file. A later call replaces an earlier one.
+func SetDoctorChecks(f func(ctx context.Context, root string) []DoctorCheck) { extraChecks = f }
+
 type doctorReport struct {
 	Answer string        `json:"answer"`
 	Place  doctorPlace   `json:"place"`
@@ -87,7 +99,7 @@ type doctorReport struct {
 	Languages map[string]int `json:"languages,omitempty"`
 }
 
-func cmdDoctor(_ context.Context, args []string) error {
+func cmdDoctor(ctx context.Context, args []string) error {
 	o, pos, err := parse("doctor", args)
 	if err != nil {
 		return err
@@ -95,7 +107,7 @@ func cmdDoctor(_ context.Context, args []string) error {
 	if len(pos) != 0 {
 		return usage("doctor")
 	}
-	r := doctor(realDoctorEnv())
+	r := doctorWith(ctx, realDoctorEnv())
 	if o.json {
 		return printJSON(r)
 	}
@@ -228,6 +240,20 @@ func doctor(e doctorEnv) doctorReport {
 	}
 
 	r.Answer = answer(r)
+	return r
+}
+
+// doctorWith is doctor with the rows a backend added (SetDoctorChecks) after the recorder's own.
+func doctorWith(ctx context.Context, e doctorEnv) doctorReport {
+	r := doctor(e)
+	if extraChecks == nil {
+		return r
+	}
+	root := r.Place.Project
+	if root == "" {
+		root = e.dir
+	}
+	r.Checks = append(r.Checks, extraChecks(ctx, root)...)
 	return r
 }
 

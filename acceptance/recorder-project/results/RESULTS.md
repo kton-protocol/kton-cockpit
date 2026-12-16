@@ -1,6 +1,6 @@
-# Recorder whole-project results (2026-12-14, git, seed 1)
+# Recorder whole-project results (2026-12-16, git, seed 1)
 
-From `acceptance/recorder-project/run.sh` on 620675c0. One row per project step: the first Then
+From `acceptance/recorder-project/run.sh` on ea562227. One row per project step: the first Then
 that did not hold, who builds it, and the single-act case (acceptance/recorder-checkout) it maps to.
 
 | step | result | first Then that did not hold | owner | case |
