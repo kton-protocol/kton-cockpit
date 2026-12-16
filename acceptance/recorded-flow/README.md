@@ -95,6 +95,10 @@ Without them every improve row is a SKIP naming what is missing.
 
 `.github/workflows/ci.yml` job `recorded-flow` runs the git backend, both variants, on changes to `recorder/`,
 `extension/`, `cockpit/buildgen/`, `presets/`, this folder and the workflow (and on the schedule). It installs R
-(`r-base-core`) and gcc from Ubuntu's archive. It is not blocking yet (`continue-on-error`); it becomes a required
-check when its rows pass. The improve variant needs a server and two accounts and is run by hand (nightly and before
-a tag), not in CI.
+(`r-base-core`) and gcc from Ubuntu's archive.
+
+**Advisory until its rows pass.** The job runs the gate, writes `results/RESULTS.md` (with what each failing Then
+printed) into the job summary and the artifact `recorded-flow-results`, and passes even when rows fail, with a
+warning: a failing gate must not show as a red check on every PR that touches the recorder or the extension. When its
+rows pass, `RECORDED_FLOW_REQUIRED: "yes"` in the job makes a failing row fail the job, and it becomes a required
+check. The improve variant needs a server and two accounts and is run by hand (nightly and before a tag), not in CI.

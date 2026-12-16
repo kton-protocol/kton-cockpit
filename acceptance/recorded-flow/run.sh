@@ -94,11 +94,27 @@ new_person() { # new_person <id> <name>
   HOME="$h" git config --global init.defaultBranch main
 }
 person_sh() { # person_sh <id> <dir> <command>: in a new login shell of that person
-  local id=$1 d=$2 c=$3 extra=()
+  local id=$1 d=$2 c=$3 extra=() errf
+  errf=$(mktemp "$WORK/person-err.XXXXXX") # one per call: the watcher runs in a person's shell beside the others
   [ -n "${PEXTRA[$id]}" ] && read -r -a extra <<<"${PEXTRA[$id]}"
   env -i HOME="${PHOME[$id]}" USER="$id" LOGNAME="$id" SHELL=/bin/bash TERM=dumb LANG=C.UTF-8 PATH="$BASEPATH" \
     "${GOENV_PASS[@]}" ${WATCH_ENV:+"$WATCH_ENV"} "${extra[@]}" \
-    bash -l -i -c "cd '$d' && { $c ; }" 2> >(grep -v -e 'cannot set terminal process group' -e 'no job control in this shell' >&2)
+    bash -l -i -c "cd '$d' && { $c ; }" 2> "$errf"
+  local rc=$?
+  # bash -i without a terminal says so on stderr; the rest of stderr is the command's, kept whole and in order
+  # (a process substitution here could still be writing when the caller reads the output: an empty failure)
+  grep -v -e 'cannot set terminal process group' -e 'no job control in this shell' "$errf" >&2; rm -f "$errf"
+  return $rc
+}
+# on_path <id>: a new login shell of the person finds a cockpit with the recorder verbs; when not, what that shell has
+on_path() {
+  person_sh "$1" / 'command -v cockpit && cockpit recorder help >/dev/null' > "$WORK/out" 2>&1 && return 0
+  echo "exit $? from: command -v cockpit && cockpit recorder help"; cat "$WORK/out"
+  echo "--- the new login shell of $1:"
+  person_sh "$1" / 'echo "PATH=$PATH"; echo "shell flags: $-"; type cockpit 2>&1; ls -la ~/.local/bin 2>&1 | head -20
+    for f in ~/.bash_profile ~/.bash_login ~/.profile ~/.bashrc; do [ -e "$f" ] && { echo "== $f (non-comment lines with PATH, local, kton, return, exit)"; grep -n -E "PATH|local|kton|return|exit" "$f" | grep -v "^[0-9]*:[[:space:]]*#" | head -20; }; done
+    echo "== /etc/skel"; ls -A /etc/skel 2>&1' 2>&1
+  return 1
 }
 # runs_as <id> <dir> <command>: holds when the command succeeds; its output stays in $WORK/out
 runs_as() { person_sh "$1" "$2" "$3" > "$WORK/out" 2>&1 || { cat "$WORK/out"; return 1; }; }
@@ -229,7 +245,7 @@ flow() {
     then_ "cockpit-runtime (PR #771)" "the beta cockpit has the verb: cockpit recorder install" sh -c "'$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | grep -q -- '-profile' || { '$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | head -5; exit 1; }"
   fi
   then_ cockpit-runtime "the install runs for user-a and user-b" install_both "$A" "$B" "$install_cmd" "$WORK/$V-install.out"
-  then_ cockpit-runtime "a cockpit with the recorder verbs is on the person's PATH in a new login shell" runs_as "$A" / "command -v cockpit && cockpit recorder help >/dev/null"
+  then_ cockpit-runtime "a cockpit with the recorder verbs is on the person's PATH in a new login shell" on_path "$A"
   end_
 
   # 2 the shell
@@ -247,7 +263,7 @@ flow() {
     local i; for i in $(seq 1 40); do [ -s "$WORK/$V-watch.pid" ] && break; sleep 0.25; done
     [ -s "$WORK/$V-watch.pid" ] && WATCH_PIDS+=("$(cat "$WORK/$V-watch.pid")")
     for i in $(seq 1 40); do curl -fsS "http://127.0.0.1:$WATCH_PORT/api/sessions" >/dev/null 2>&1 && break; sleep 0.25; done
-    then_ cockpit-runtime "ktonwatch answers at 127.0.0.1:$WATCH_PORT" sh -c "curl -fsS 'http://127.0.0.1:$WATCH_PORT/api/sessions' >/dev/null || { cat '$WORK/$V-watch.log'; exit 1; }"
+    then_ cockpit-runtime "ktonwatch answers at 127.0.0.1:$WATCH_PORT" sh -c "curl -fsS 'http://127.0.0.1:$WATCH_PORT/api/sessions' >/dev/null || { cat '$WORK/$V-watch.log' '$WORK'/person-err.* 2>/dev/null; exit 1; }"
   }
   end_
 
@@ -482,5 +498,5 @@ for v, ph in ((url, "<IMPROVE_URL>"), (ta, "<IMPROVE_USER_A_TOKEN_FILE>"), (tb, 
         t = t.replace(v, ph)
 open(dst, "w", encoding="utf-8").write(t)
 PY
-echo; sed -n '1,/^## What/p' "$RESULTS"
+echo; cat "$RESULTS"
 grep -q $'\037FAIL\037' "$WORK/results.tsv" && exit 1 || exit 0
