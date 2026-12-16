@@ -36,7 +36,7 @@ var sealedPackages = append(append([]string(nil), neutralPackages...), "steps")
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "3", "decisions": "2", "lane": "1", "member": "1", "steps": "1"}
+var neutralLatest = map[string]string{"threads": "3", "decisions": "2", "lane": "1", "member": "2", "steps": "1"}
 
 // packageKey is the key id of the kton-cockpit package key, which seals listen@1 and these packages.
 const packageKey = "f0e3240cff7089ab"
@@ -141,6 +141,7 @@ func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
 	n.say(t, "", "withdraws", prop, map[string]string{"text": "moot", "thread": root})
 	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
 	n.say(t, "", "member", n.ownAgent, map[string]string{"branch": "member/own"})
+	n.say(t, "", "key", n.peerAg, map[string]string{"person": n.own, "note": "agent key"})
 
 	for _, c := range []struct {
 		template, subject string
@@ -150,6 +151,7 @@ func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
 		{"reviews", root, map[string]string{"verdict": "maybe", "ref": "x"}},
 		{"lane", "urn:kton:lane:beta", map[string]string{"session": "b", "key": n.peer, "branch": "b", "areas": "x", "state": "paused"}},
 		{"member", n.ownAgent, map[string]string{"branch": "b", "state": "gone"}},
+		{"key", n.peerAg, map[string]string{"person": n.own, "state": "gone"}},
 	} {
 		if _, err := n.c.Say(context.Background(), cockpit.SayRequest{Subject: c.subject, Template: c.template, Fields: c.fields}); err == nil {
 			t.Errorf("say %s %v: want the value outside the enum refused", c.template, c.fields)
