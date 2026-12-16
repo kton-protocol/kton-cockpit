@@ -21,6 +21,11 @@ import (
 // fills the reproduces claim from that run folder (ReproducesFromRun) and it is said. Only what gives the same
 // bytes there is signed; every other step says why not. The run folders are the core's: made and run by this
 // binary's own `cockpit run`, so the rerun is the core's record, not the recorder's.
+//
+// A step that gave other bytes here is tried too (MH 15.12., T37; kton-review #641 had it left out): where the
+// project admits steps@1's differs template (`record on` adds it), the core fills the claim for the run folder
+// whose output has other bytes and say signs it as differs (pmx/differs: reproducedBy, the differing paths,
+// ADR-037 section 4). Where it does not, the step is not signed and says that it differs there.
 
 // signOutcome is what --sign did with one step.
 type signOutcome struct {
@@ -29,6 +34,9 @@ type signOutcome struct {
 	Claim     string `json:"claim,omitempty"`     // the reproduces claim's id
 	Line      string `json:"line,omitempty"`      // the core's line for it, sanitized
 	Why       string `json:"why,omitempty"`       // not signed: why
+	// Differs are the step's outputs whose bytes the run folder did not give, when the claim signed is a
+	// differs claim (the core's SayResult.Differs); empty for a reproduces claim.
+	Differs []string `json:"differs,omitempty"`
 }
 
 // executionOn says whether `cockpit run` can run here, and what it runs in.
@@ -47,8 +55,9 @@ func executionOn(ctx context.Context, c *cockpit.Cockpit) (bool, string, error) 
 	return false, "", nil
 }
 
-// signSteps reruns each same-bytes step as a run folder and signs what reproduces there. progress gets one
-// line per step as it starts (nil: none).
+// signSteps reruns each step that ran here (same or differs) as a run folder and signs what it gives there: a
+// reproduces claim for the same bytes, a differs claim for other bytes where the project admits it. progress
+// gets one line per step as it starts (nil: none).
 func signSteps(ctx context.Context, c *cockpit.Cockpit, root string, steps []reproStep, where string, progress io.Writer) {
 	cfg, err := c.Config(ctx)
 	runs := "work"
@@ -58,8 +67,8 @@ func signSteps(ctx context.Context, c *cockpit.Cockpit, root string, steps []rep
 	self, err := cockpitBinary()
 	for i := range steps {
 		s := &steps[i]
-		if s.Result != "same" {
-			continue
+		if s.Result != "same" && s.Result != "differs" {
+			continue // could not run here, or rests on a step that could not: nothing to compare
 		}
 		s.Sign = &signOutcome{}
 		if len(s.Normalized) > 0 {
@@ -101,6 +110,9 @@ func signSteps(ctx context.Context, c *cockpit.Cockpit, root string, steps []rep
 		s.Sign.Signed, s.Sign.Line = true, clean(res.Line)
 		if said != nil {
 			s.Sign.Claim = said.ClaimID
+			for _, d := range said.Differs {
+				s.Sign.Differs = append(s.Sign.Differs, clean(d))
+			}
 		}
 	}
 }

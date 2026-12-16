@@ -40,12 +40,19 @@ var describesTemplate []byte
 //go:embed templates/rationale.json
 var rationaleTemplate []byte
 
+// differsTemplate is steps@1's differs (packages/steps, ADR-037 section 4), byte for byte (kept the same by
+// TestTheRecordersDiffersIsTheStepsPackages): admitted, `reproduce --sign` signs a reproduction whose outputs
+// differ as differs instead of leaving it unsigned (T37, MH 15.12.). The core signs it from its own comparison.
+//
+//go:embed templates/differs.json
+var differsTemplate []byte
+
 // recorderTemplates are the templates record on writes when missing and allows.
 var recorderTemplates = []struct {
 	name string
 	body []byte
 }{{"based-on", basedOnTemplate}, {"note", noteTemplate}, {"reviews", reviewsTemplate},
-	{"describes", describesTemplate}, {"rationale", rationaleTemplate}}
+	{"describes", describesTemplate}, {"rationale", rationaleTemplate}, {"differs", differsTemplate}}
 
 // andList is "a", "a and b", "a, b and c".
 func andList(s []string) string {
@@ -83,7 +90,7 @@ type recordOnAnswer struct {
 	// Template is the based-on template's file when this call wrote it; BasedOn says this call allowed it.
 	Template string `json:"template,omitempty"`
 	BasedOn  bool   `json:"basedOn,omitempty"`
-	// Templates are the recorder's template files this call wrote (based-on, note, reviews, describes, rationale); Allowed are the
+	// Templates are the recorder's template files this call wrote (based-on, note, reviews, describes, rationale, differs); Allowed are the
 	// template names it added to claims.allowedTemplates.
 	Templates []string `json:"templates,omitempty"`
 	Allowed   []string `json:"allowed,omitempty"`
@@ -177,13 +184,17 @@ func cmdRecord(ctx context.Context, args []string) error {
 		}
 		a.Admitted = true
 	}
-	// the recorder's templates (based-on, note, reviews, describes, rationale): each written when missing (a project's own is kept),
-	// then allowed, in one change of the setting
+	// the recorder's templates (based-on, note, reviews, describes, rationale, differs): each written when missing (a project's own
+	// is kept), then allowed, in one change of the setting. differs allowed already and no file of its own: steps@1 installed
+	// brings it, and a second one beside it is not written.
 	tpls := append([]string{}, cfg.Raw.Claims.AllowedTemplates...)
 	var allow []string
 	for _, t := range recorderTemplates {
 		rel := filepath.Join(".kton", "templates", t.name+".json")
 		tpl := filepath.Join(cfg.RepoRoot, rel)
+		if t.name == "differs" && slices.Contains(tpls, t.name) {
+			continue
+		}
 		if _, err := os.Stat(tpl); os.IsNotExist(err) {
 			if err := os.MkdirAll(filepath.Dir(tpl), 0o755); err != nil {
 				return err
@@ -218,7 +229,7 @@ func cmdRecord(ctx context.Context, args []string) error {
 		a.Says = "recorder already admitted in .kton/cockpit.config.json, so publish signs what results are based on"
 	}
 	if added := addedNames(a); len(added) > 0 {
-		a.Says += "; " + andList(added) + " added, so check-in can sign descriptions and rationales, a new version is linked to the one before and notes and reviews can be signed"
+		a.Says += "; " + andList(added) + " added, so check-in can sign descriptions and rationales, a new version is linked to the one before, notes and reviews can be signed and a reproduction that differs is signed as differs"
 	}
 	if a.Admitted || len(a.Templates) > 0 || len(a.Allowed) > 0 {
 		// in git the configuration is shared by committing it; another backend keeps it in this folder (beta)
