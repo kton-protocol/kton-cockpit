@@ -23,6 +23,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const verbs = require('./recorderverbs');
+const si = require('./improvesignin');
 
 const cfg = () => vscode.workspace.getConfiguration('kton.recorder');
 const graphView = () => cfg().get('graphView') || 'pmx';
@@ -38,26 +39,15 @@ const pauseFile = () => path.join(traceDir(), 'PAUSED');
 const viewerUrl = () => (cfg().get('viewerUrl') || 'http://127.0.0.1:8378/').replace(/\/?$/, '/');
 const bin = (name) => cfg().get(name + 'Path') || path.join(home, '.local', 'bin', name);
 
-// The improve backend (repo.mode "improve", kton-cockpit-improve) is signed in through the improve
-// extension: its session (provider improve-auth) goes to the cockpit as IMPROVE_TOKEN, in the
-// environment of that process only, never written anywhere. Other repositories get no token.
-// Without a session the cockpit says it cannot reach improve; publish asks to sign in first.
+// The improve backend (repo.mode "improve", kton-cockpit-improve) keeps the person's sign-in itself:
+// `cockpit-improve login` ("kton: Sign in to improve" runs it) writes it to a store of its own, and every
+// cockpit-improve command reads it from there. This extension handles no improve token; IMPROVE_* variables
+// the person set pass through in process.env untouched.
 // cfgFile: the repository's shared cockpit configuration (ADR-016: under .kton/, its presence marks the root)
 const cfgFile = (repo) => path.join(repo, '.kton', 'cockpit.config.json');
 function repoMode(repo) {
   try { return (JSON.parse(fs.readFileSync(cfgFile(repo), 'utf8')).repo || {}).mode || ''; } catch (e) { return ''; }
 }
-async function improveToken(repo, signIn) {
-  if (!repo || repoMode(repo) !== 'improve') return '';
-  try {
-    const s = await vscode.authentication.getSession('improve-auth', [], signIn ? { createIfNone: true } : { silent: true });
-    return (s && s.accessToken) || '';
-  } catch (e) { return ''; } // no improve extension, or the person declined
-}
-const cockpitEnv = async (repo, signIn) => {
-  const t = await improveToken(repo, signIn);
-  return t ? { ...process.env, IMPROVE_TOKEN: t } : undefined;
-};
 const ktonR = () => cfg().get('ktonRPath') || path.join(home, '.local', 'share', 'kton', 'r', 'kton-R');
 
 let out;      // output channel
@@ -191,8 +181,7 @@ function parseDoctorJSON(stdout, code) {
   return { state: j.ready ? 'ready' : 'not-ready', steps: (j.steps || []).map((x) => ({ must: !!x.must, text: String(x.text || '') })) };
 }
 const doctorRun = async (repo, args) => {
-  const env = await cockpitEnv(repo, false);
-  return new Promise((resolve) => execFile(bin('cockpit'), ['doctor', ...args], { cwd: repo, timeout: 15000, env }, (err, stdout, stderr) =>
+  return new Promise((resolve) => execFile(bin('cockpit'), ['doctor', ...args], { cwd: repo, timeout: 15000 }, (err, stdout, stderr) =>
     resolve({ stdout: String(stdout || ''), stderr: String(stderr || ''), code: err ? (typeof err.code === 'number' ? err.code : 1) : 0 })));
 };
 let doctorRepo = null, doctorLast = null;
@@ -353,7 +342,7 @@ async function publish(repo, text, onProgress = () => {}) {
       steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && ${c} say "$(python3 -c ${sq(claim)} "$KTON_OUT" ${template} ${t})"` });
     } else if (line.trim()) steps.push({ kind: 'comment', cmd: line });
   }
-  if (repoMode(repo) === 'improve') return publishImprove(repo, steps, improveToken, onProgress);
+  if (repoMode(repo) === 'improve') return publishImprove(repo, steps, onProgress);
   // git: one commit per step for the foton and its claims (MH 15.12.): in the publish where the cockpit takes
   // them (publish.claims, kton-cockpit #671), else as one say batch right after it; says about a foton already
   // in kton in a row, as one batch too
@@ -375,15 +364,11 @@ async function publish(repo, text, onProgress = () => {}) {
   return { ok: true, inTerminal: true }; // the typed terminal runs on its own; the story looks again
 }
 
-// publishImprove runs the lines for a repository in improve mode. An improve access token lives
-// five minutes and the backend cannot renew it, so each line gets a fresh one from the improve
-// extension, in its own environment: the lines run one after the other in a terminal this
-// extension drives, which shows each command and its output and stops at the first failure.
-async function publishImprove(repo, steps, signIn = improveToken, onProgress = () => {}) {
-  if (!(await signIn(repo, true))) {
-    vscode.window.showErrorMessage('kton: not signed in to improve. Sign in with the improve extension, then publish again.');
-    return { ok: false, error: 'not signed in to improve' };
-  }
+// publishImprove runs the lines for a repository in improve mode, one after the other, in a terminal this
+// extension drives, which shows each command and its output and stops at the first failure. cockpit-improve
+// reads the person's sign-in itself (`cockpit-improve login`); a person not signed in is asked to sign in first.
+async function publishImprove(repo, steps, onProgress = () => {}) {
+  if (!(await improveReady(repo, 'publish'))) return { ok: false, error: 'not signed in to improve' };
   for (const t of vscode.window.terminals) if (t.name === 'kton cockpit (improve)') t.dispose();
   let finish;
   const finished = new Promise((r) => { finish = r; });
@@ -401,10 +386,8 @@ async function publishImprove(repo, steps, signIn = improveToken, onProgress = (
       if (st.kind === 'comment') continue;
       at++;
       onProgress({ i: at, n: work.length, kind: st.kind, cmd: st.cmd });
-      const token = await signIn(repo, false);
-      if (!token) { say('kton: the improve session ended; sign in again and publish the rest\n'); finish({ ok: false, error: 'the improve session ended' }); return; }
       const code = await new Promise((resolve) => {
-        child = spawn('/bin/bash', ['-c', st.cmd], { cwd: repo, env: { ...process.env, IMPROVE_TOKEN: token, KTON_OUT: last } });
+        child = spawn('/bin/bash', ['-c', st.cmd], { cwd: repo, env: { ...process.env, KTON_OUT: last } });
         let stdout = '';
         child.stdout.on('data', (d) => { stdout += d; say(d); });
         child.stderr.on('data', (d) => say(d));
@@ -720,9 +703,8 @@ const askCockpit = async (repo, q) => {
   if (asking >= 4) await new Promise((r) => askWaiting.push(r));
   asking++;
   try {
-    const env = await cockpitEnv(repo, false);
     return await new Promise((resolve) => {
-      execFile(bin('cockpit'), ['ask', JSON.stringify(q)], { cwd: repo, timeout: 60000, env }, (err, stdout) => {
+      execFile(bin('cockpit'), ['ask', JSON.stringify(q)], { cwd: repo, timeout: 60000 }, (err, stdout) => {
         if (err) return resolve(null);
         try { resolve(JSON.parse(stdout)); } catch (e) { resolve(null); }
       });
@@ -993,7 +975,7 @@ async function planFor(story) {
     drafts.push(req);
   }
   if (!drafts.length) return {};
-  const env = await cockpitEnv(story.repo, false);
+  const env = process.env;
   // git mode: cockpit-improve's plan works without improve from v0.3.4 (backend 327595a: 'version' with
   // parent.foton for a re-run); an older one refuses, and the panel's own previous-version check stands in
   const exe = git ? bin('cockpit-improve') : bin('cockpit');
@@ -1694,8 +1676,8 @@ let extContext; // for what opens a story from outside one (the viewer's actions
 //   cockpit-improve reproduce --workflow <file>|--all --tree <name> [--plan] --json
 // prints JSON lines on stdout: {event:"plan", steps}, {event:"step", i, n, call, state, step, original, …},
 // {event:"result", …}; the result is kept in .kton/local/improve/reproduce/<tree>.json (ADR-016). Exit 0 all reproduce,
-// 1 something differs, 2 could not run. The improve token is the person's, re-read from
-// IMPROVE_ACCESS_TOKEN_FILE for each request (a whole run outlives one five-minute token).
+// 1 something differs, 2 could not run. cockpit-improve acts as the person signed in with `cockpit-improve login`
+// ("kton: Sign in to improve"), reading that sign-in itself.
 function improveTree(repo) {
   try { return ((JSON.parse(fs.readFileSync(cfgFile(repo), 'utf8')).repo || {}).improve || {}).tree || 'kton'; } catch (e) { return 'kton'; }
 }
@@ -1751,18 +1733,15 @@ async function runReproduce(repo, args, env, onProgress) {
 }
 // rerunStep: one step of a kept reproduction again (cockpit-improve reproduce --resume <tree> --step <i>)
 async function rerunStep(repo, tree, i, onProgress = () => {}) {
-  if (!(await improveToken(repo, true))) return { ok: false, error: 'not signed in to improve' };
-  const env = { ...process.env, IMPROVE_ACCESS_TOKEN_FILE: tokenFilePath() };
+  if (!(await improveReady(repo, 'reproduce'))) return { ok: false, error: 'not signed in to improve' };
+  const env = process.env;
   const { end, events } = await runReproduce(repo, ['reproduce', '--resume', tree, '--step', String(i), '--json'], env, onProgress);
   const refused = events.find((e) => e.event === 'error');
   const last = events.filter((e) => e.event === 'step' && e.i === i).pop();
   return { ok: !refused && end.code !== 2 || !!last, state: last && last.state, error: end.error || (refused && (refused.message || refused.code)) || '' };
 }
 async function reproduceWorkflow(repo, target, onProgress = () => {}) {
-  if (!(await improveToken(repo, true))) {
-    vscode.window.showErrorMessage('kton: not signed in to improve. Sign in with the improve extension, then reproduce again.');
-    return { ok: false, error: 'not signed in to improve' };
-  }
+  if (!(await improveReady(repo, 'reproduce'))) return { ok: false, error: 'not signed in to improve' };
   const rel = path.relative(repo, target);
   const which = await vscode.window.showQuickPick([
     { label: `The lineage of ${rel}`, description: 'every step it depends on', all: false },
@@ -1779,7 +1758,7 @@ async function reproduceWorkflow(repo, target, onProgress = () => {}) {
       : fs.existsSync(path.join(reproDir(repo), v + '.json')) ? 'a reproduction with this name exists already' : null),
   });
   if (!tree) return { ok: false, cancelled: true };
-  const env = { ...process.env, IMPROVE_ACCESS_TOKEN_FILE: tokenFilePath() };
+  const env = process.env;
   onProgress({ text: 'Planning the reproduction …' });
   const plan = await new Promise((resolve) => execFile(bin('cockpit'), reproArgs(repo, target, which.all, tree, true), { cwd: repo, env, timeout: 120000, maxBuffer: 16 << 20 },
     (err, stdout, stderr) => resolve({ err, events: jsonLines(stdout), stderr: String(stderr || '') })));
@@ -1886,7 +1865,7 @@ async function acceptFinding(repo, r, step, o) {
   const d = { decision: 'accepted', reason: reason.trim(), path: o.path, call: step.call, at: new Date().toISOString() };
   const subject = (step.step && step.step.foton) || (step.original && step.original.foton);
   if (subject && allowsTemplate(repo, 'note')) {
-    const env = await cockpitEnv(repo, false);
+    const env = process.env;
     const text = `Reproduce ${r.tree}: ${o.path} differs; accepted as an environment difference: ${d.reason}`;
     const said = await new Promise((resolve) => execFile(bin('cockpit'), ['say', JSON.stringify({ template: 'note', subject, fields: { value: text } })], { cwd: repo, env, timeout: 120000 },
       (err, stdout, stderr) => resolve(err ? { error: (String(stderr).trim().split('\n').pop() || err.message) } : { ok: true })));
@@ -1914,71 +1893,118 @@ function workflowReproductions(repo, rel) {
   return out.sort((a, b) => b.at - a.at).map((x) => x.r);
 }
 
-// ------------------------------------------------------------------ the improve sign-in for terminals
-// What runs in a terminal (the nmfe75 shim: NONMEM in improve) acts as the person signed in with
-// the improve extension, not as a test account (kunden 11.11.). A session's access token lives five
-// minutes and the extension hands out no refresh token, so the current one is kept in a file in
-// the user's runtime directory (tmpfs: memory, never disk), mode 0600, refreshed every minute and
-// on every change of the sign-in, and removed when the window closes. New terminals get its path as
-// IMPROVE_ACCESS_TOKEN_FILE; the reader takes the token from it whenever it needs one.
-function tokenFilePath() {
-  const run = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 0}`;
-  return path.join(run, 'kton', 'improve-access-token.json');
+// ------------------------------------------------------------------ the improve sign-in
+// "kton: Sign in to improve" runs `cockpit-improve login --json` (a device code: the person opens the page and
+// enters the code); cockpit-improve keeps the sign-in in a store of its own and every later cockpit-improve
+// command reads it from there, terminals included (no variable, no token file). The status bar entry shows who
+// is signed in, from a cheap `cockpit-improve whoami --json`. All three run in the improve project's root, so
+// that --server defaults to its repo.server. The pure parts are in improvesignin.js.
+let signin;                 // the status bar entry
+let signinRepo = null;      // the improve project it is about
+let signinLast = null;      // the last whoami answer
+let signinQuiet = false;    // "no cockpit-improve with whoami" was logged
+let signingIn = null;       // the running login, one at a time
+// improveRepo: the improve project in front (the active file's cockpit repository), else the first workspace folder in improve mode
+function improveRepo() {
+  const ed = vscode.window.activeTextEditor;
+  const here = ed && ed.document.uri.scheme === 'file' ? cockpitRepoOf(ed.document.uri.fsPath) : null;
+  if (here && repoMode(here) === 'improve') return here;
+  return (vscode.workspace.workspaceFolders || []).map((w) => w.uri.fsPath).find((d) => repoMode(d) === 'improve') || null;
 }
-function startTerminalToken(context) {
-  const file = tokenFilePath();
-  // every window of this user shares the file (ktonwatch reads it too): a window without the sign-in, or one
-  // closing, removes it only when it wrote it itself, never another window's (24.11.: VS Code windows without
-  // the grant removed Positron's token every minute)
-  const drop = () => {
-    try { if (JSON.parse(fs.readFileSync(file, 'utf8')).pid !== process.pid) return; } catch (e) { return; }
-    try { fs.unlinkSync(file); } catch (e) { /* not there */ }
-  };
-  const write = async () => {
-    let s;
-    try { s = await vscode.authentication.getSession('improve-auth', [], { silent: true }); } catch (e) { s = undefined; }
-    if (!s || !s.accessToken) { drop(); return; }
+const whoami = (repo) => new Promise((resolve) => execFile(bin('cockpit-improve'), ['whoami', '--json'], { cwd: repo || home, timeout: 15000 },
+  (err, stdout, stderr) => resolve(si.parseWhoami(stdout, err ? (typeof err.code === 'number' ? err.code : -1) : 0, stderr, err && typeof err.code === 'string' ? err : null))));
+async function refreshSignin() {
+  if (!signin) return;
+  const repo = improveRepo();
+  signinRepo = repo;
+  if (!repo) { signinLast = null; signin.hide(); return; }
+  const w = await whoami(repo);
+  if (repo !== signinRepo) return; // another project came to the front meanwhile
+  signinLast = w;
+  const st = si.statusOf(w);
+  if (!st.visible) {
+    if (w.state === 'error') out.appendLine(`kton: cockpit-improve whoami: ${w.error}`);
+    else if (!signinQuiet) {
+      signinQuiet = true;
+      out.appendLine(`kton: no improve sign-in entry: ${bin('cockpit-improve')} ${w.state === 'missing' ? 'is not there' : 'does not know whoami (an older build)'}${w.error ? ': ' + w.error : ''}`);
+    }
+    signin.hide();
+    return;
+  }
+  signin.text = st.text;
+  signin.tooltip = st.tooltip;
+  signin.backgroundColor = st.warning ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+  signin.show();
+}
+async function signinClicked() {
+  const w = signinLast;
+  if (!w || w.state !== 'signed-in') return improveSignIn();
+  const a = await vscode.window.showInformationMessage(`kton: signed in to improve as ${si.who(w)}${w.server ? ' (' + w.server + ')' : ''}.`, 'Sign out', 'Sign in again');
+  if (a === 'Sign out') return improveSignOut();
+  if (a === 'Sign in again') return improveSignIn();
+}
+// improveReady: before publish or reproduce in improve: a person known not to be signed in is asked to sign in
+// (false); any other answer (signed in, an older cockpit-improve, an error) leaves it to cockpit-improve (true)
+async function improveReady(repo, what) {
+  const w = await whoami(repo);
+  if (w.state !== 'signed-out') return true;
+  const a = await vscode.window.showErrorMessage(`kton: not signed in to improve${w.server ? ' (' + w.server + ')' : ''}. Sign in with "kton: Sign in to improve", then ${what} again.`, 'Sign in to improve');
+  if (a === 'Sign in to improve') improveSignIn();
+  return false;
+}
+async function improveSignIn() {
+  if (signingIn) { vscode.window.showInformationMessage('kton: a sign-in to improve is already waiting for its code to be entered.'); return signingIn; }
+  const repo = improveRepo();
+  const cwd = repo || currentFolder() || home;
+  out.appendLine(`$ (${cwd}) cockpit-improve login --json`);
+  signingIn = vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'kton: signing in to improve', cancellable: true }, (progress, cancel) => new Promise((resolve) => {
+    let child, done = null, cancelled = false, stderr = '';
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ accessToken: s.accessToken, account: (s.account && s.account.label) || '', at: new Date().toISOString(), pid: process.pid }), { mode: 0o600 });
-      fs.renameSync(tmp, file);
-    } catch (e) { out.appendLine(`improve token for terminals: ${e.message}`); }
-  };
-  context.environmentVariableCollection.replace('IMPROVE_ACCESS_TOKEN_FILE', file);
-  write();
-  const every = setInterval(write, 60000);
-  context.subscriptions.push(
-    { dispose: () => { clearInterval(every); drop(); } },
-    vscode.authentication.onDidChangeSessions((e) => { if (e.provider && e.provider.id === 'improve-auth') write(); }),
-  );
-  return { file, write };
+      child = spawn(bin('cockpit-improve'), ['login', '--json'], { cwd, env: { ...process.env, COCKPIT_IMPROVE_NO_BROWSER: '1' } });
+    } catch (e) { resolve({ error: e.message }); return; }
+    cancel.onCancellationRequested(() => { cancelled = true; child.kill(); });
+    const take = si.lines((line) => {
+      const l = si.parseLoginLine(line);
+      if (!l) { if (line.trim()) out.appendLine(line); return; }
+      if (l.kind === 'code') {
+        out.appendLine(`improve sign-in: open ${l.verificationUri} and enter the code ${l.userCode}`);
+        progress.report({ message: `enter the code ${l.userCode} on the sign-in page` });
+        vscode.env.clipboard.writeText(l.userCode).then(() => true, () => false).then((copied) =>
+          vscode.window.showInformationMessage(si.codeText(l, copied), 'Open sign-in page').then((a) => {
+            if (a === 'Open sign-in page') vscode.env.openExternal(vscode.Uri.parse(l.verificationUri));
+          }));
+      } else { done = l; out.appendLine(si.signedInText(l)); }
+    });
+    child.stdout.on('data', (d) => take.push(String(d)));
+    child.stderr.on('data', (d) => { stderr += d; out.append(String(d)); });
+    child.on('error', (e) => resolve({ error: e.code === 'ENOENT' ? `${bin('cockpit-improve')} is not there (set kton.recorder.cockpit-improvePath or install it)` : e.message }));
+    child.on('close', (code) => { take.end(); resolve({ code, done, cancelled, stderr }); });
+  }));
+  let r;
+  try { r = await signingIn; } finally { signingIn = null; }
+  if (r.error) vscode.window.showErrorMessage(`kton: sign-in to improve failed: ${r.error}`);
+  else if (r.cancelled) vscode.window.setStatusBarMessage('kton: sign-in to improve cancelled', 5000);
+  else if (r.code !== 0 || !r.done) vscode.window.showErrorMessage(`kton: sign-in to improve failed: ${si.lastLine(r.stderr) || 'cockpit-improve login exited with ' + r.code}`);
+  else {
+    vscode.window.showInformationMessage(si.signedInText(r.done));
+    doctorRepo = null;
+    runDoctor(true);
+  }
+  refreshSignin();
+  return r;
 }
-
-// askImproveAccess: VS Code hands another extension's sign-in to this one only after the person
-// granted it, and a silent request never asks (MH 11.11.: doctor red, "no improve credentials", no
-// request in the Accounts menu). In a workspace with an improve-mode repository the recorder asks
-// once, visibly; a request also stays in the Accounts menu. Once granted, the silent calls work:
-// doctor runs again and the terminal token is written.
-async function askImproveAccess(token) {
-  const repos = (vscode.workspace.workspaceFolders || []).map((w) => w.uri.fsPath).filter((d) => repoMode(d) === 'improve');
-  if (!repos.length) return;
-  let s;
-  try { s = await vscode.authentication.getSession('improve-auth', [], { silent: true }); } catch (e) { return; } // no improve extension
-  if (s) return;
-  // the Accounts menu entry ("Grant access to improve Repository for kton recorder")
-  vscode.authentication.getSession('improve-auth', [], {}).then(() => granted(token), () => {});
-  const a = await vscode.window.showInformationMessage(
-    'kton recorder needs your improve sign-in for this repository (cockpit doctor, publish, NONMEM in the terminal).', 'Allow');
-  if (a !== 'Allow') return;
-  try { s = await vscode.authentication.getSession('improve-auth', [], { createIfNone: true }); } catch (e) { s = undefined; }
-  if (s) granted(token);
-}
-async function granted(token) {
-  if (token) await token.write();
+async function improveSignOut() {
+  const repo = improveRepo();
+  const cwd = repo || currentFolder() || home;
+  out.appendLine(`$ (${cwd}) cockpit-improve logout`);
+  const r = await new Promise((resolve) => execFile(bin('cockpit-improve'), ['logout'], { cwd, timeout: 30000 },
+    (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
+  out.append(r.stdout + r.stderr);
+  if (r.err) vscode.window.showErrorMessage(`kton: sign-out of improve failed: ${si.lastLine(r.stderr) || si.lastLine(r.stdout) || r.err.message}`);
+  else vscode.window.showInformationMessage(`kton: ${si.lastLine(r.stdout) || 'signed out of improve'}`);
   doctorRepo = null;
   runDoctor(true);
-  out.appendLine('improve sign-in granted to the kton recorder: doctor runs again; open a new terminal for NONMEM in improve');
+  refreshSignin();
 }
 
 function activate(context) {
@@ -1992,12 +2018,20 @@ function activate(context) {
   const syncW = setInterval(readWatched, 30000);
   context.subscriptions.push({ dispose: () => clearInterval(syncW) }, vscode.window.onDidChangeActiveTextEditor(showStatus));
   context.subscriptions.push(out, status, { dispose: () => clearInterval(sync) });
-  const token = startTerminalToken(context);
-  askImproveAccess(token);
+  // older versions handed terminals an improve token file; cockpit-improve reads its own sign-in now
+  context.environmentVariableCollection.delete('IMPROVE_ACCESS_TOKEN_FILE');
   doctor = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
   doctor.command = 'kton.doctor';
   const cfgWatch = vscode.workspace.createFileSystemWatcher('**/.kton/{cockpit.config.json,keys/**/*.pub,templates/*,local/identity.json}');
-  const again = () => runDoctor(true);
+  signin = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
+  signin.command = 'kton.improveSignInStatus';
+  const signinEvery = setInterval(refreshSignin, 5 * 60 * 1000);
+  const again = () => { runDoctor(true); refreshSignin(); };
+  context.subscriptions.push(signin, { dispose: () => clearInterval(signinEvery) },
+    vscode.commands.registerCommand('kton.improveSignIn', improveSignIn),
+    vscode.commands.registerCommand('kton.improveSignOut', improveSignOut),
+    vscode.commands.registerCommand('kton.improveSignInStatus', signinClicked),
+    vscode.window.onDidChangeActiveTextEditor(() => { if (improveRepo() !== signinRepo) refreshSignin(); }));
   context.subscriptions.push(doctor, cfgWatch, cfgWatch.onDidChange(again), cfgWatch.onDidCreate(again), cfgWatch.onDidDelete(again),
     vscode.window.onDidChangeActiveTextEditor(() => runDoctor(false)),
     vscode.workspace.onDidChangeWorkspaceFolders(again),
@@ -2006,6 +2040,7 @@ function activate(context) {
   moveOldNotes(context);
   ensureService().then(() => listenUI(context));
   runDoctor(true);
+  refreshSignin();
   context.subscriptions.push(
     vscode.commands.registerCommand('kton.toggleRecording', toggleRecording),
     vscode.commands.registerCommand('kton.recordingMenu', recordingMenu),
@@ -2053,4 +2088,4 @@ function activate(context) {
 }
 
 function deactivate() {}
-module.exports = { activate, deactivate, _test: { planFor, askImproveAccess, startTerminalToken, tokenFilePath, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, publishText, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
+module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, publishText, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
