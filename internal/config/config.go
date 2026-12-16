@@ -159,6 +159,69 @@ type Verbs struct {
 	// Identity turns on the identity verb (SPEC §12.8): who this checkout, or a key of its keyring,
 	// signs as, each fact checked when asked. Off unless configured (ADR-009).
 	Identity bool `json:"identity,omitempty"`
+	// Modules are the verbs modules bring (ADR-036 section 2), "<module>.<word>" → on: they enter the ceiling
+	// through the module's own configuration (ADR-033 section 1.2, module.Config.Verbs), not by the core
+	// listing them, and each is off unless named here as true.
+	Modules map[string]bool `json:"-"`
+}
+
+// On reports whether the verb of this name is turned on: a core verb by its field, a module's by Modules.
+func (v Verbs) On(name string) bool {
+	switch name {
+	case "publish":
+		return v.Publish
+	case "say":
+		return v.Say
+	case "ask":
+		return v.Ask
+	case "identity":
+		return v.Identity
+	}
+	return v.Modules[name]
+}
+
+// UnmarshalJSON reads the core's verbs into their fields and every other key into Modules; a value there
+// that is not true or false is an error, as it is for the core's.
+func (v *Verbs) UnmarshalJSON(b []byte) error {
+	type core Verbs
+	var c core
+	if err := json.Unmarshal(b, &c); err != nil {
+		return err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(b, &all); err != nil {
+		return err
+	}
+	c.Modules = nil
+	for k, raw := range all {
+		if slices.Contains(CoreVerbs, k) {
+			continue
+		}
+		var on bool
+		if err := json.Unmarshal(raw, &on); err != nil {
+			return fmt.Errorf("verbs.%s is true or false, not %s", k, raw)
+		}
+		if c.Modules == nil {
+			c.Modules = map[string]bool{}
+		}
+		c.Modules[k] = on
+	}
+	*v = Verbs(c)
+	return nil
+}
+
+// MarshalJSON writes the core's verbs and then the modules', so what was read is written back whole.
+func (v Verbs) MarshalJSON() ([]byte, error) {
+	type core Verbs
+	b, err := json.Marshal(core(v))
+	if err != nil || len(v.Modules) == 0 {
+		return b, err
+	}
+	m, err := json.Marshal(v.Modules)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(b[:len(b)-1], ','), m[1:]...), nil
 }
 
 // DefaultScopeBranch is claims.defaultScope's one value: a claim that names no scope goes into the scope
@@ -728,6 +791,7 @@ func Load(ctx context.Context, startDir string) (*Config, error) {
 	if err := validate(&raw); err != nil {
 		return nil, fmt.Errorf("cockpit: cockpit.config.json at %s is invalid: %w", cfgPath, err)
 	}
+	warnUnknown(cfgPath, b)
 
 	id, err := loadIdentity(cfgDir)
 	if err != nil {

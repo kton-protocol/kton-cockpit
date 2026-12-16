@@ -1,0 +1,380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kton-protocol/kton-cockpit/cockpit.config.schema.json",
+  "title": "cockpit.config.json",
+  "description": "Static, per-repo configuration for the kton-cockpit, at .kton/cockpit.config.json (ADR-016). The layout under .kton/ is fixed and not configured here; this checkout's signing identity is in .kton/local/identity.json, never in this shared file. No verb and no MCP tool writes it, and a session never sees or edits it through any MCP tool; the operator changes it, by hand or with the operator commands (cockpit init, keygen, trust add|remove, config, federation add|remove, pin). See projectdocs/kton-cockpit/phases/design/cockpit-config-schema.md for the full design rationale.",
+  "type": "object",
+  "required": [
+    "repo",
+    "verbs",
+    "claims",
+    "trust",
+    "reproduction"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "repo": {
+      "type": "object",
+      "description": "What this config is bound to, and therefore what the anti-wrong-folder guard checks on every call. In \"git\" mode (the default) the repo's actual `git remote get-url origin` and its push URLs must name the configured remote (or, in the GitHub shorthand, owner/repo), the checked-out branch must be the configured branch if one is set, and the config must sit at the repository root (ADR-027). In \"local\" mode there is no git repository and no remote to disagree with, so the anchor is the config's own declared absolute path, which must equal where the config actually is — that catches a directory copied or moved away from the one it was written for. Neither check catches everything: git mode passes a duplicated clone, local mode passes two directories whose paths both look right. See ADR-004. A mode an extension provides (ADR-008) defines further fields of this object itself, so this schema does not close it.",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "description": "Defaults to \"git\" when absent. \"git\" and \"local\" ship with the cockpit; an extension registers further modes (ADR-008, e.g. \"improve\" in cockpit-improve). A mode the running binary has no backend for is refused by name."
+        },
+        "remote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "git mode: origin as given, any form git takes (https, ssh, scp-like, file://, a path relative to the repository root). Required unless the GitHub shorthand owner + name is used; not together with it."
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "description": "git mode, optional: the branch this checkout writes; any other checked-out branch is refused. Absent: the branch checked out."
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "description": "git mode, GitHub shorthand (with name), instead of remote."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "git mode, GitHub shorthand (with owner), instead of remote."
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required in local mode: the absolute path this config belongs to. In local mode there are no commits, no pushes, and fotons carry no locators, because a permalink needs an owner/repo and a commit."
+        }
+      }
+    },
+    "verbs": {
+      "type": "object",
+      "description": "Which verbs are active. A session has no way to enable a disabled verb. publish, say and ask are named always; a verb added later (ADR-009) is off unless named here as true.",
+      "required": [
+        "publish",
+        "say",
+        "ask"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "publish": {
+          "type": "boolean"
+        },
+        "say": {
+          "type": "boolean"
+        },
+        "ask": {
+          "type": "boolean"
+        },
+        "identity": {
+          "type": "boolean",
+          "description": "The identity verb (SPEC §12.8): who this checkout, or a key of its keyring, signs as — name, trust tier, both keys — each fact checked when asked. Reads only. Default false."
+        }
+      }
+    },
+    "federation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Other registries this cockpit reads together with its own (ask, show, search). Read-only: nothing is written back to a source, and trust does not widen — every record still verifies against the configured tiers.",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "required": [
+                  "remote"
+                ]
+              }
+            ],
+            "description": "One source. `kind` selects how it is read: `dir` (built in; `path` holds .kton/plankton and .kton/nekton), `git` (built in; `remote` and optional `branch`, ADR-027; `url` is the older spelling of `remote`; `kind` may be left out when `remote` is given) or a kind an extension registers (e.g. `improve`). The kind's own fields sit beside name and kind.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "remote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "kind git: the repository, any form git takes."
+              },
+              "branch": {
+                "type": "string",
+                "minLength": 1,
+                "description": "kind git: the branch read; absent, the remote's default branch."
+              },
+              "loads": {
+                "type": "boolean",
+                "description": "Whether the files the source loaded (its .kton/loaded.json) are loaded here too, as named graphs of this repository's queries, each read from the source and checked against its hash (ADR-017, section 6). On unless false."
+              }
+            }
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "object",
+      "description": "The claim-template ceiling for cockpit_say. a session can request one of these; it can never invent a new claim shape.",
+      "required": [
+        "allowedTemplates"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "allowedTemplates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 0
+        },
+        "allowedPackages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "description": "Installed packages whose templates and SPARQL queries this cockpit uses, by package id (the hash of the package seed, as `cockpit install` reports it). The operator admits packages, not single templates: a vocabulary package brings its templates, and only its latest sealed revision counts."
+        },
+        "keep": {
+          "type": "string",
+          "enum": [
+            "off"
+          ],
+          "description": "\"off\": a say keeps no bytes of the files it signs about. Absent: it keeps them, a file git tracks into .kton/blobs (shared, pushed with the claim), one git ignores into .kton/local/blobs (this checkout only), so the signed version opens after the working copy changed."
+        },
+        "keepMaxBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The largest file a say keeps; default 64 MiB. A larger one is not kept, and the say says so."
+        },
+        "allowedModules": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "description": "Linked modules whose templates and SPARQL queries this cockpit uses, by module name (ADR-015 section 1), for example \"jobs\". A module's words are compiled into the binary and are the same in every repository; naming the module admits them, as naming a package in allowedPackages admits its own. A module named here that the binary does not link is an error."
+        },
+        "defaultScope": {
+          "type": "string",
+          "enum": [
+            "branch"
+          ],
+          "description": "Where a claim that names no scope goes (ADR-031). Absent (the default): it stands on its own, unscoped, as before. \"branch\": into the scope `branch/<b>` of the branch written on now (repo.branch, else the branch checked out), found by name as any scope (a `branch/<b>` entry in scopes, else the seed of that name the signing key made, else the one the checkout's key made, so a second key of one checkout joins the checkout key's scope and its claims carry the other-writer warning) and seeded with the signing key on first use, in the same commit as the claim. A detached HEAD, or a backend without branches (local), is refused as scope.nobranch before anything is signed; an explicit scope always wins. A rule, not a name: it means the same after a merge. `cockpit init` writes it for a git repository."
+        },
+        "scopes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "description": "The nekton scopes a claim may be chained under, by name. The shape mirrors allowedTemplates for the same reason: the operator fixes the SET, cockpit_say picks one from it by name and can never name a scope that is not here. One repository usually runs several — the notes about a model and the review of it are different conversations, and putting them in one chain would make \"show me the review\" a filtering problem instead of a lookup. Each value is the content hash of a seed already ingested in this repo's nekton registry; seeding is an operator action (`nekton seed <name> --sign <key> --add --print-id`), never a verb, because a scope exists before the session does. A claim written without naming a scope stands on its own, which stays the common case. Neither a branch nor an unresolvable predecessor stops a claim being written — completeness is judged when a seal is relied upon, by `cockpit_ask` query \"scope\"."
+        }
+      }
+    },
+    "trust": {
+      "type": "object",
+      "description": "The trust tiers, by name. A tier's keys are the public keys in .kton/keys/<tier>/ (*.pub, ADR-016): trusting a key is putting its public half into the tier's folder (`cockpit trust add`), and the folder is what a reviewer reads. A tier's keys are read from its folder only, never from a package's keys/. The ceiling for cockpit_ask's filter — a query can narrow within these tiers, never surface a tier or signer outside them.",
+      "required": [
+        "tiers"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tiers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          }
+        }
+      }
+    },
+    "runs": {
+      "type": "object",
+      "description": "Where runs happen in this checkout: `cockpit run`, a workflow run and a reproduction, one folder per run (ADR-016 section 4).",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Repo-relative; default work/. Never inside .kton/ or a folder the backend keeps for itself."
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "description": "Default execution environment for this repo's fotons, for repos whose environment nobody names per call. cockpit_publish takes an `envRef` argument that wins over this, because a session can work across many containers and no configured value would be right for all of them. Omit the block entirely to publish unpinned fotons unless a call names one.",
+      "additionalProperties": false,
+      "properties": {
+        "spectrum": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The qualified env-spectrum id: a content hash in canonical form (sha256: and 64 lowercase hex). It QUALIFIES an environment; it does not name an exact one. Passed as `plankton author --environment`. With it set, on foton/v1, envRef is carried beside the record as signed kton-env/v1 material instead of covered in it (ADR-010)."
+        },
+        "envRef": {
+          "type": "string",
+          "description": "The default exact execution environment: an OCI image digest (oci://<image>@sha256:<digest>), a nix store path, a run-server id. The substrate stores it without interpreting it. An oci:// reference MUST carry a digest — a tag names whatever it points at today, so it pins no environment at all. Overridden by cockpit_publish's envRef argument. Passed as `plankton author --env-ref`."
+        }
+      }
+    },
+    "persist": {
+      "type": "object",
+      "description": "What the backend does with what a verb wrote (ADR-011): make it durable (git: commit; improve: check in) and share it with the place others read (git: push). Both default to true; omit the block to keep that. This does NOT affect the anti-wrong-folder guard, which runs on every call regardless — turning persisting off makes the cockpit stop WRITING to the store, never stop CHECKING which repository it is in.",
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": "boolean",
+          "description": "When false, records are signed and registered but the files they describe are not made durable. The foton stays valid — a foton never implied its bytes were published anywhere — but it carries no locators, because the revision a locator would pin does not exist, and a locator pinned to some other revision points at bytes that are not there. Turning this off turns sharing off with it."
+        },
+        "share": {
+          "type": "boolean",
+          "description": "When false, the cockpit makes writes durable here without sharing them. Locators are still built, because the revision they pin is real and stable; they simply do not resolve until someone shares (cockpit sync). cockpit_publish reports persisted/shared so the caller knows which."
+        },
+        "records": {
+          "type": "object",
+          "description": "Turns on the module mainline (ADR-034, SPEC §12.1): every record this checkout persists on its own branch also goes to the plankton branch of the bound remote, through the plankton kernel's union, committed onto that branch without checking it out and pushed without force. Nekton, kept notes, say's blobs and work files stay on the branch; the blobs a record names when its bytes exist only as blobs (an index query run, a reproduction) go with it; an installed package's records do not (D3). With persist.share false only records whose locators' commits the remote already holds go. Absent: nothing goes anywhere else. A backend without a second ref (local, improve) refuses it as records.unsupported; a binary without the module as module.absent.",
+          "additionalProperties": false,
+          "properties": {
+            "branch": {
+              "type": "string",
+              "description": "The plankton branch. Default main; another one for a host where main takes pull requests only."
+            }
+          }
+        }
+      }
+    },
+    "union": {
+      "type": "object",
+      "description": "Whether this repo also publishes its aggregate as committed files, so the graph is reachable online without anyone running `cockpit show`. The files are the same three a viewer fetches — union.json, keys.json, names.json — regenerated after every record this cockpit writes and committed in the same commit as it, so a published aggregate is never one record behind the registry it summarises. Requires committing to be on: a published union IS a committed file.",
+      "additionalProperties": false,
+      "properties": {
+        "publish": {
+          "type": "boolean",
+          "description": "Off by default. It commits a derived file on every publish, which is real diff noise for a repo nobody views online."
+        },
+        "dir": {
+          "type": "string",
+          "description": "Repo-relative destination. Defaults to docs/data, which GitHub Pages serves without further configuration."
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "description": "Turns cockpit_publish from recording a command into RUNNING one, inside a pinned container (or, with executor \"host\", on the machine). Off unless `image` is set or `executor` names an executor that runs without an image (host, ADR-028). The point is that the environment stops being a declaration: config alone can only assert 'we run in image X' with nothing checking that the command actually ran there, whereas when the cockpit runs it the string handed to the container runtime and the string pinned into the foton are the same string. See ADR-003.",
+      "additionalProperties": false,
+      "properties": {
+        "executor": {
+          "type": "string",
+          "description": "The registered executor that runs the command (ADR-011). Defaults to \"container\", the pinned container of ADR-003 via docker or podman. The release also links \"host\" (ADR-028): the command runs with sh -c on the machine, in a temporary copy of what the step declares, and the record names host:<options.name>; it runs without an image, so naming it turns execution on, and image and environment.envRef are refused with it. An extension binary registers further ones (improve: its run server); a name this build does not have is refused at load."
+        },
+        "options": {
+          "type": "object",
+          "description": "The executor's own settings, handed to it as written (ADR-011). The core does not read them; an executor that validates them refuses a bad block when the configuration is loaded. The container executor takes none; host takes name and env (see below)."
+        },
+        "engine": {
+          "type": "string",
+          "description": "The container runtime executable. Defaults to \"docker\"."
+        },
+        "image": {
+          "type": "string",
+          "description": "The digest-pinned OCI reference to run in, e.g. oci://ghcr.io/org/x@sha256:<digest>. Setting it is what enables execution. A reference without a digest is refused: a tag names whatever it points at today, so running \"in that image\" would pin nothing. If environment.envRef is also set it must be this same value, since the cockpit would otherwise run in one environment and record another."
+        },
+        "network": {
+          "type": "boolean",
+          "description": "Allow the container to reach the network. Default false. A run that reaches the internet depended on something the foton does not pin, so its environment claim is weaker — and inside a sandboxed agent host, where the cockpit is the session's entire surface, it is also the cheapest way out of it. cockpit_publish reports when a run was not isolated."
+        },
+        "entrypoint": {
+          "type": "string",
+          "description": "What the image runs a command with, as the tool definition states (e.g. Rscript). Needed only to extract a ray (ADR-006): a package carries the image as its first line and leaves the interpreter to the tool, so a recorded command line must start with this word, which is dropped."
+        }
+      },
+      "if": {
+        "properties": {
+          "executor": {
+            "const": "host"
+          }
+        },
+        "required": [
+          "executor"
+        ]
+      },
+      "then": {
+        "required": [
+          "options"
+        ],
+        "not": {
+          "required": [
+            "image"
+          ]
+        },
+        "properties": {
+          "options": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                "description": "What every record of this executor says the command ran on: its envRef is host:<name>. Required and never taken from the machine (ADR-028 item 7): it is published with every record, and a hostname is neither chosen nor stable."
+              },
+              "env": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "description": "Names of environment variables passed to the command besides PATH, HOME, LANG and TMPDIR (e.g. SSH_AUTH_SOCK). Every other variable of the cockpit's environment is withheld. The names are traceable here; the values are not recorded."
+              }
+            }
+          }
+        }
+      }
+    },
+    "reproduction": {
+      "type": "object",
+      "description": "The reproduction precondition policy cockpit_say runs itself before writing a reproduces claim's level field — never self-declared by the caller.",
+      "required": [
+        "requiredLevel"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requiredLevel": {
+          "type": "string",
+          "enum": [
+            "L0",
+            "L1"
+          ]
+        },
+        "normalizer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minReproductions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many independent, VERIFIED producers a record must have before this repo will let it be the basis of its own work — the corpus of a publish. Different from requiredLevel, which is about work THIS repo did (did my re-run match); this is about work somebody else did (how many independent parties produced these same bytes before I build on them). A result nobody has reproduced may be perfectly correct; it has simply not been corroborated. Zero, the default, requires nothing. Always the verified count: a self-declared ↻N would make the threshold satisfiable by relabelling a keyid."
+        }
+      }
+    }
+  }
+}

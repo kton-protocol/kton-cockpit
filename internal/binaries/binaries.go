@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/buildgen"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
 	"github.com/kton-protocol/kton-cockpit/internal/vocab"
@@ -1049,9 +1050,9 @@ const providerModule = "packages"
 type ModuleAbsentError struct{ Module string }
 
 func (e *ModuleAbsentError) Error() string {
+	// The templates provider is the catalog's unit vocab (cockpit/packagesmod).
 	return fmt.Sprintf("claims.allowedPackages or claims.allowedModules is set, but this binary does not link the %s module, "+
-		"which brings their templates: import github.com/kton-protocol/kton-cockpit/cockpit/defaults (or the module, "+
-		"cockpit/packagesmod) in the binary that embeds the cockpit", e.Module)
+		"which brings their templates: %s", e.Module, buildgen.NotInThisBuild("vocab"))
 }
 
 // provided asks the registered template provider for the templates the configuration admits beyond the

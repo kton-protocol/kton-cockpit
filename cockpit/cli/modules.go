@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/buildgen"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 )
 
@@ -92,4 +93,14 @@ func moduleUsage() string {
 		fmt.Fprintf(&b, "  cockpit %-8s %s — module (cockpit %s help)\n", m.Name, strings.Join(names, " / "), m.Name)
 	}
 	return b.String()
+}
+
+// catalogUnit reports whether name is a unit of the build catalog (cockpit/buildgen), linked here or not.
+func catalogUnit(name string) bool {
+	c, err := buildgen.Load()
+	if err != nil {
+		return false
+	}
+	_, ok := c.Unit(name)
+	return ok
 }

@@ -15,7 +15,14 @@ func registerT(t *testing.T, m Module) error {
 	t.Helper()
 	err := register(m)
 	if err == nil {
-		t.Cleanup(func() { mu.Lock(); delete(modules, m.Name); mu.Unlock() })
+		t.Cleanup(func() {
+			mu.Lock()
+			delete(modules, m.Name)
+			mu.Unlock()
+			cmu.Lock()
+			delete(configs, m.Name)
+			cmu.Unlock()
+		})
 	}
 	return err
 }

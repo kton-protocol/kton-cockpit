@@ -42,6 +42,7 @@ func init() {
 		},
 		OneShot: true,
 		Notes:   notes,
+		Config:  moduleConfig,
 	})
 }
 

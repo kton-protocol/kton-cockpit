@@ -104,6 +104,19 @@ their entries are in this section too. It carries kernel v0.5.7 (kton, plankton 
   key's own replacement with `cleared: true` (ADR-013 A5); for a tree like mh2 (18 steps) about 25 requests when
   nothing changed and 56 for one new run, against ≈470 for the full walk (scaled from 2,037 requests / 171 s
   measured on a 78-record tree; ADR-037 section 7.4). Nothing in the core changes yet.
+- **Each module owns its configuration section** (SPEC §5.8, ADR-033 section 1.2, MH's cleanup decision 6):
+  `module.Module.Config` (`module.Config{Sections, Verbs}`, and `module.RegisterConfig` for a unit on another
+  port) declares the top-level sections of `cockpit.config.json` a unit owns with their JSON schema fragments, and
+  the verbs it brings under the `verbs` ceiling (`"<module>.<word>": true`, off otherwise, ADR-036 section 2;
+  `config.Verbs.Modules`, `Verbs.On`). `listen`, `index`, `query`, `anchor`, `material` and `shims` moved out of
+  the core's schema (`internal/config/core.schema.json`) into their units' fragments; what a repository writes is
+  unchanged. `cockpit config schema` (Go `config.Schema`) prints the schema of this build, the core's plus its
+  units'; `cockpit.config.schema.json` is the full build's, generated, and a test holds it equal. The catalog names
+  each unit's `sections` and `verbs`, so a binary tells a section of a module it does not link from a typo:
+  `doctor` lists such a section or verb (`configured but absent: …`) and refuses a key nothing declares, naming
+  the nearest known one; every other command warns once on stderr and runs (loading refuses neither).
+  `module.absent`'s reason is now "module X is not in this build", the presets that hold X and
+  `cockpit build --with X`, also for `cockpit <module>` of a catalog module the binary does not link.
 - **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
   foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
   expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,

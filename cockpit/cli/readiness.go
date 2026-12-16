@@ -35,6 +35,19 @@ type nextStep struct {
 func readiness(ctx context.Context, cfg *config.Config) []nextStep {
 	var steps []nextStep
 
+	// What the configuration names that this build does not hold (ADR-033 section 1.2): a key nothing
+	// declares is refused here (every other command only warns); a section or verb of a module this binary
+	// does not link is said with module.absent's reason, and the verbs that do not need it still run.
+	if b, err := os.ReadFile(config.ConfigPath(cfg.RepoRoot)); err == nil {
+		keys := config.CheckKeys(b)
+		for _, u := range keys.Unknown {
+			steps = append(steps, nextStep{true, u.Text() + " — fix or remove it"})
+		}
+		for _, a := range keys.Absent {
+			steps = append(steps, nextStep{false, "configured but absent: " + a.Reason})
+		}
+	}
+
 	// The signing keys, and whether the repository trusts their public halves. Compared by key,
 	// not by file name: a tier entry pointing at a copy is as good as one pointing at the original.
 	trusted := map[string]bool{}

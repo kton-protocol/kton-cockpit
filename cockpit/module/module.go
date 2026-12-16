@@ -18,6 +18,7 @@
 //     package's: only when the configuration names the module in claims.allowedModules.
 //   - Features, stable words for what the module can do (SPEC §6), which `version --json` and serve's
 //     version answers list after the core's, so a frontend can offer a module's command only where it is linked.
+//   - Config, the sections of cockpit.config.json it owns with their schema fragments, and its verbs (config.go).
 //   - Corpus, a proposal of what a publish stands on, asked before the publish signs when the person named
 //     no corpus (SPEC §7.1, ADR-032); only where the configuration names the module in claims.allowedModules.
 //   - Tools, its MCP tools (ADR-033 section 8, SPEC §6.4): `cockpit mcp` serves each as <module>_<name>, only
@@ -91,6 +92,9 @@ type Module struct {
 	// Tools are the module's MCP tools (ADR-033 section 8): `cockpit mcp` serves each as <module>_<name>, only
 	// where the module is on in the repository (SPEC §6.4). Unlike Commands they are for an agent.
 	Tools []Tool
+	// Config is the module's part of cockpit.config.json (ADR-033 section 1.2): the sections it owns with
+	// their schema fragments, and its verbs under the `verbs` ceiling (config.go).
+	Config Config
 }
 
 // Tool is one MCP tool of a module. It is the module's Go API with a schema: Call parses nothing of its own
@@ -319,6 +323,12 @@ func register(m Module) error {
 	if err := checkTools(m); err != nil {
 		return err
 	}
+	cmu.Lock()
+	defer cmu.Unlock()
+	if err := checkConfig(m.Name, m.Config); err != nil {
+		return err
+	}
+	addConfig(m.Name, m.Config)
 	m.Features = slices.Clone(m.Features)
 	modules[m.Name] = m
 	return nil

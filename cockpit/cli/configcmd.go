@@ -7,6 +7,8 @@ package cli
 //	cockpit config persist.share           one value, as JSON
 //	cockpit config persist.share off       set it (on/off, true/false, a number, JSON, or text)
 //	cockpit config execution.network --unset
+//	cockpit config schema                  the schema of cockpit.config.json for this build: the core's
+//	                                       sections and the linked modules' (ADR-033 section 1.2)
 //
 // A change is written, then the configuration is loaded the way every verb loads it. If that
 // refuses — a binding that no longer matches the remote, a private key in a tier — the file is put
@@ -46,6 +48,15 @@ func configShown(cfg *config.Config) (ConfigShown, error) {
 }
 
 func runConfig(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "schema" {
+		// The schema of this build (ADR-033 section 1.2): it needs no repository.
+		b, err := config.Schema()
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(b)
+		return err
+	}
 	cfg, err := config.Load(ctx, ".")
 	if err != nil {
 		return err

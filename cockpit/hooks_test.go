@@ -56,7 +56,7 @@ func TestRecordHooks_WhereTheConfigurationAsksForAMissingModuleIsModuleAbsent(t 
 					t.Errorf("%s: want module.absent, got %v", what, err)
 					continue
 				}
-				if !strings.Contains(ref.Reason, "cockpit/defaults") {
+				if !strings.Contains(ref.Reason, "is not in this build") || !strings.Contains(ref.Reason, "cockpit build --with") {
 					t.Errorf("%s: the reason does not say how a binary links the module: %s", what, ref.Reason)
 				}
 			}

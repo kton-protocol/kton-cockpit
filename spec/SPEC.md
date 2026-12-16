@@ -347,6 +347,38 @@ kernel's loader and decides where a passphrase comes from; it parses no key of i
 > `TestKeys_WrongPassphraseInstallWritesNothing`, `TestKeys_WrongPassphraseScopeSeedAndSealWriteNothing`,
 > `TestReproduce_AWrongPassphraseWritesNothing`.
 
+### 5.8 Each module's configuration section ([ADR-033](../docs/decisions/adr-033-modules-chosen-at-build-time.md) section 1.2)
+
+The core's schema (`internal/config/core.schema.json`) MUST hold only the core's sections. A module owns its
+top-level sections of `cockpit.config.json` and their JSON schema fragments, and the verbs it brings under the
+`verbs` ceiling (`"<module>.<word>"`, off unless `true`, as the core's verbs are; ADR-036 section 2): it declares
+them when it registers (`module.Config`). One key MUST have one owner: a section or verb two units declare, or one
+the core has, MUST be refused. The schema of a build MUST be the core's plus the fragments and verbs of the units
+it links; `cockpit config schema` prints it and needs no repository. `cockpit.config.schema.json` in this
+repository MUST be the full build's.
+
+> **Checked by:** `TestSchema_IsTheCoresPlusTheLinkedUnits`, `TestSchema_RefusesAUnitTakingACoreKey`,
+> `TestConfig_RefusesWhatWouldBeAmbiguous`, `TestConfigs_ListsTheLinkedUnits`, `TestVerbs_ModuleVerbsAreOffUnlessTrue`,
+> `TestFragments_AreSchemasTheirSectionsMeet`, `TestRootSchema_IsTheFullBuilds`,
+> `TestConfigSections_ConfigSchemaPrintsTheBuildsSchema`.
+
+The build catalog (`cockpit/buildgen/catalog.json`) MUST name each unit's sections and verbs as the unit
+declares them, so a binary tells a section of a module it does not link from a typo. Loading the configuration
+MUST refuse neither of the two (a cockpit without a module still reads and writes records where the module is
+configured, `PRINCIPLES.md` principle 6):
+
+- a section or verb of a module the binary does not link MUST be refused at use as `module.absent`, its reason
+  "module X is not in this build" followed by the presets that hold X and `cockpit build --with X` (also for
+  `cockpit X …`), and `doctor` MUST list it with the same reason;
+- a key that neither the core nor any unit of the catalog nor a linked unit declares MUST be refused by `doctor`
+  (not ready), naming the key and the nearest known key; every other command MUST warn of it once on stderr and run.
+
+> **Checked by:** `TestCatalog_SectionsAreWhatTheUnitsRegister`, `TestCatalog_SectionsAndVerbsHaveOneOwner`,
+> `TestCheckKeys_SectionOfAModuleNotInTheBuildIsAbsent`, `TestCheckKeys_AKeyNothingDeclaresIsUnknown`,
+> `TestWarnUnknown_OncePerKey`, `TestNotInThisBuild_NamesThePresetsAndTheBuild`,
+> `TestConfigSections_DoctorRefusesUnknownKeysAndListsAbsentModules`,
+> `TestConfigSections_ACatalogModuleNotLinkedIsModuleAbsent`.
+
 ## 6 The surface
 
 A cockpit MUST expose the verbs `publish`, `say`, `ask`. A further verb MAY be added as
@@ -1215,10 +1247,10 @@ refused by name. A name that a module and an admitted package both bring MUST be
 packages bringing it are.
 
 The templates of installed packages (and of linked modules) come to the core from the packages module,
-when the binary links it (`cockpit/defaults` does, `cockpit/packagesmod` is the module); the core itself
+when the binary links it (`cockpit/defaults` does, `cockpit/packagesmod` is the module, catalog name `vocab`); the core itself
 reads only the repository's own templates (`PRINCIPLES.md`, principles 1 and 4). A configuration that
 admits packages or modules (`claims.allowedPackages`, `claims.allowedModules`) in a binary that links no
-such module MUST be refused as `module.absent`, naming the module and how a binary gets it; a
+such module MUST be refused as `module.absent`, naming the module and how a binary gets it (§5.8); a
 configuration that admits none needs no module.
 
 > **Checked by:** `TestSay_ModuleWordsAreAdmittedByName`, `TestWords_ByKindAndName`,

@@ -52,6 +52,9 @@ func Main() {
 		return
 	}
 	ctx := context.Background()
+	if os.Args[1] != "doctor" { // doctor refuses a key nothing declares; every other command warns once
+		config.Warnings = os.Stderr
+	}
 	enterMode(os.Args[1])
 	jsonMode = wantsJSON(os.Args[1], os.Args[2:])
 	var err error
@@ -63,6 +66,12 @@ func Main() {
 		err = run(ctx, os.Args[2:])
 	default:
 		m, ok := module.Lookup(os.Args[1])
+		if !ok && catalogUnit(os.Args[1]) {
+			// A module of the catalog this binary does not link: module.absent, naming the builds that hold
+			// it, rather than the usage (ADR-033 section 7).
+			err = cockpit.ModuleAbsent(os.Args[1], "cockpit "+os.Args[1])
+			break
+		}
 		if !ok {
 			usage()
 			os.Exit(2)
