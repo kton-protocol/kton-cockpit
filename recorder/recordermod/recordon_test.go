@@ -32,14 +32,14 @@ func TestRecordOnAdmitsTheRecorderThroughCockpitConfig(t *testing.T) {
 	t.Cleanup(func() { cockpitBinary = was })
 	out := capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
 	got, _ := os.ReadFile(argsFile)
-	if string(got) != "config\nclaims.allowedModules\n[\"push\",\"recorder\"]\nconfig\nclaims.allowedTemplates\n"+allowedPlus(raw.Claims.AllowedTemplates, "based-on", "note", "reviews")+"\n" {
+	if string(got) != "config\nclaims.allowedModules\n[\"push\",\"recorder\"]\nconfig\nclaims.allowedTemplates\n"+allowedPlus(raw.Claims.AllowedTemplates, "based-on", "note", "reviews", "describes", "rationale")+"\n" {
 		t.Errorf("cockpit called with %q", got)
 	}
 	if !strings.HasPrefix(out, "recorder admitted in .kton/cockpit.config.json, so publish signs what results are based on") {
 		t.Errorf("said %q", out)
 	}
 	raw.Claims.AllowedModules = []string{"push", "recorder"}
-	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "based-on", "note", "reviews")
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "based-on", "note", "reviews", "describes", "rationale")
 	r.WriteConfig(t, raw)
 	os.Remove(argsFile)
 	out = capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
@@ -68,7 +68,7 @@ func TestRecordOnAddsTheBasedOnTemplate(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &a); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if a.Template != ".kton/templates/based-on.json" || !a.BasedOn || !strings.Contains(a.Says, "based-on, note and reviews added") {
+	if a.Template != ".kton/templates/based-on.json" || !a.BasedOn || !strings.Contains(a.Says, "based-on, note, reviews, describes and rationale added") {
 		t.Fatalf("answer %+v", a)
 	}
 	// in git it says which files to commit, and how (beta: "commit it" alone left testers guessing)
@@ -108,5 +108,70 @@ func TestRecordOnAddsTheBasedOnTemplate(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(tpl); !strings.Contains(string(b), "mine") {
 		t.Fatal("record on replaced the project's own template")
+	}
+}
+
+// A project set up without the describes and rationale templates (neither allowed nor written): check-in with a
+// description refuses before it writes anything and names record on; record on writes and allows both, and lists
+// them in its git add; then check-in signs the description and rationale.
+func TestRecordOnLetsCheckInSignDescriptions(t *testing.T) {
+	self := theCockpit(t)
+	r, _ := checkInRepo(t)
+	raw := r.Config(t).Raw
+	raw.Claims.AllowedTemplates = slices.DeleteFunc(raw.Claims.AllowedTemplates, func(s string) bool { return s == "describes" || s == "rationale" })
+	r.WriteConfig(t, raw)
+	for _, n := range []string{"describes", "rationale"} {
+		os.Remove(filepath.Join(r.Root, ".kton", "templates", n+".json"))
+	}
+	r.Git(t, "add", "-A")
+	r.Git(t, "-c", "user.name=user-a", "-c", "user.email=user-a@example.invalid", "commit", "-q", "-m", "set up without them")
+	ctx := context.Background()
+	head := r.HeadSHA(t)
+	args := []string{"figures/gof.txt", "--describe", "R/04_gof.R=goodness of fit", "--rationale", "R/04_gof.R=to see the fit"}
+	err := cmdCheckIn(ctx, args)
+	if err == nil || !strings.Contains(err.Error(), "describes and rationale templates") || !strings.Contains(err.Error(), "cockpit recorder record on") {
+		t.Fatalf("check-in without the templates: %v", err)
+	}
+	if r.HeadSHA(t) != head {
+		t.Fatal("a refused check-in wrote a commit")
+	}
+	cockpitBinary = func() (string, error) { return self, nil }
+	t.Cleanup(func() { cockpitBinary = os.Executable })
+	var a recordOnAnswer
+	out := capture(t, func() error { return cmdRecord(ctx, []string{"on", "--json"}) })
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if !slices.Contains(a.Allowed, "describes") || !slices.Contains(a.Allowed, "rationale") ||
+		!strings.Contains(a.Says, ".kton/templates/describes.json .kton/templates/rationale.json && git commit") {
+		t.Fatalf("record on: %+v", a)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.Root, ".kton", "templates", "describes.json")); string(b) != string(describesTemplate) {
+		t.Fatalf("describes template: %q", b)
+	}
+	capture(t, func() error { return cmdCheckIn(ctx, args) })
+	log := r.Git(t, "log", "--format=%B", head+"..HEAD")
+	if !strings.Contains(log, "goodness of fit") {
+		t.Fatalf("no step commit with the description:\n%s", log)
+	}
+	if after := checkInJSON(t, "figures/gof.txt"); len(after.New) != 0 {
+		t.Errorf("after the check-in: new %+v", after.New)
+	}
+}
+
+// The recorder's describes and rationale templates are the core's (cockpit init's skeleton) while both exist here.
+func TestTheRecordersTemplatesEqualTheCores(t *testing.T) {
+	for _, n := range []string{"describes", "rationale"} {
+		core, err := os.ReadFile(filepath.Join("..", "..", "cockpit", "cli", "skeleton", "templates", n+".json"))
+		if os.IsNotExist(err) {
+			t.Skipf("the core's %s template is gone: the recorder's stands alone", n)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		mine, _ := os.ReadFile(filepath.Join("templates", n+".json"))
+		if string(core) != string(mine) {
+			t.Errorf("templates/%s.json differs from cockpit/cli/skeleton/templates/%s.json; bring them in step", n, n)
+		}
 	}
 }
