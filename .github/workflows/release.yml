@@ -67,7 +67,7 @@ jobs:
           newest=$(objdump -T "$out" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
           echo "newest glibc symbol: $newest"
           [ "$(printf '%s\n2.28\n' "$newest" | sort -V | tail -1)" = 2.28 ] || { echo "::error::the shim needs glibc $newest"; exit 1; }
-          case "$ARCH" in amd64) m=x86-64 ;; arm64) m=aarch64 ;; esac
+          case "$ARCH" in amd64) m=x86-64 ;; arm64) m="ARM aarch64" ;; # file(1) says "ARM aarch64" (#822) esac
           file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m"
           # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256
           t=$(mktemp -d); printf 'kton doctor probe\n' > "$t/probe.txt"
