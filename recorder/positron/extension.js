@@ -36,6 +36,9 @@ function traceDir() {
 }
 const pauseFile = () => path.join(traceDir(), 'PAUSED');
 const viewerUrl = () => (cfg().get('viewerUrl') || 'http://127.0.0.1:8378/').replace(/\/?$/, '/');
+// the viewer's address (or `rest` under it) as the browser and webviews see it, behind a proxy too (externalurl.js)
+const externalViewer = (rest) => require('./externalurl').external(
+  (u) => vscode.env.asExternalUri(vscode.Uri.parse(u)).then((x) => x.toString(true)), viewerUrl(), rest || '');
 const bin = (name) => cfg().get(name + 'Path') || path.join(home, '.local', 'bin', name);
 
 // The improve backend (repo.mode "improve", kton-cockpit-improve) is signed in through the improve
@@ -305,8 +308,7 @@ async function ensureService() {
 async function openObservations() {
   if (!(await ensureService())) return;
   if (panel) { panel.reveal(); return; }
-  const ext = await vscode.env.asExternalUri(vscode.Uri.parse(viewerUrl()));
-  const src = ext.toString(true);
+  const src = await externalViewer();
   const originOf = new URL(src).origin;
   panel = vscode.window.createWebviewPanel('ktonObservations', 'kton observations', vscode.ViewColumn.Beside,
     { enableScripts: true, retainContextWhenHidden: true });
@@ -466,7 +468,7 @@ async function reproduceInContainers(project, target, sum) {
   out.appendLine(`\n=== Reproduction in containers: ${path.relative(project, target)}`);
   const lines = [];
   const code = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)} in containers` }, () => new Promise((resolve) => {
-    const p = spawn(exe, ['-project', project, '-path', target, '-sha', sum]);
+    const p = spawn(exe, ['-watch', viewerUrl().replace(/\/+$/, ''), '-project', project, '-path', target, '-sha', sum]); // the configured ktonwatch, not kton-repro's default
     const take = (d) => { const t = d.toString(); out.append(t); lines.push(...t.split('\n')); };
     p.stdout.on('data', take); p.stderr.on('data', take);
     p.on('close', resolve);
@@ -1386,11 +1388,12 @@ async function openInKton(project, repo, sum, name, opts) {
   // a repository the MCP tools admitted (an explore repository): its signed records only, nothing recorded
   const p0 = opts.registry ? null : ((await getJSON(viewerUrl() + 'api/projects').catch(() => [])) || []).find((x) => x.path === project);
   const reg = opts.registry || (p0 && p0.registry);
-  const g = '/kton/graph.json?project=' + encodeURIComponent(project);
-  const q = (reg ? 'select=' + encodeURIComponent(`/kton/reg/${reg}/data/select`) + '&' : '') +
+  // relative to the viewer page (web/viewers/graph/): behind a proxy the viewer is not at the host's root
+  const g = '../../../kton/graph.json?project=' + encodeURIComponent(project);
+  const q = (reg ? 'select=' + encodeURIComponent(`../../../kton/reg/${reg}/data/select`) + '&' : '') +
     (opts.registry ? '' : 'graph=' + encodeURIComponent(g) + '&') + 'focus=' + encodeURIComponent('sha256:' + sum) + '&mode=anc&view=' + encodeURIComponent(graphView()) +
     '&sketch=pmx'; // the pmx configuration: its marks, relations and questions, for every view (kton-web ADR-001 step 5)
-  const src = (await vscode.env.asExternalUri(vscode.Uri.parse(viewerUrl() + 'web/viewers/graph/?' + q))).toString(true);
+  const src = await externalViewer('web/viewers/graph/?' + q);
   const originOf = new URL(src).origin;
   let panel = shown && shown.panel;
   if (!panel) {
@@ -1418,7 +1421,7 @@ async function openInKton(project, repo, sum, name, opts) {
   let ready = false; const waiting = [];
   const post = (state) => frame.contentWindow.postMessage({type: 'kton:set', state}, viewer);
   const set = (state) => ready ? post(state) : waiting.push(state);
-  frame.src = ${JSON.stringify(src)} + '&host=' + encodeURIComponent(window.origin);
+  frame.src = ${JSON.stringify(src + require('./externalurl').sep(src))} + 'host=' + encodeURIComponent(window.origin);
   window.addEventListener('message', (e) => {
     if (e.origin === viewer && e.data && e.data.type === 'kton:ready') {
       ready = true;
@@ -1681,7 +1684,7 @@ function listenUI(context) {
 
 async function openInBrowser() {
   if (!(await ensureService())) return;
-  vscode.env.openExternal(await vscode.env.asExternalUri(vscode.Uri.parse(viewerUrl())));
+  vscode.env.openExternal(vscode.Uri.parse(await externalViewer()));
 }
 
 // ------------------------------------------------------------------ activation

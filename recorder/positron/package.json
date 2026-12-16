@@ -221,10 +221,12 @@
       "explorer/context": [
         {
           "command": "kton.storyFile",
+          "when": "!explorerResourceIsFolder",
           "group": "kton@1"
         },
         {
           "command": "kton.reproduceFile",
+          "when": "!explorerResourceIsFolder",
           "group": "kton@2"
         },
         {
