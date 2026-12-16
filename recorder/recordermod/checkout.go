@@ -505,7 +505,11 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 				from = pl.from
 			}
 			step, tree := stepOf(ctx, root, from.ID)
-			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was})
+			base := ""
+			if verb == "base-on" {
+				base = p.root.ID
+			}
+			manifest = append(manifest, entry{Path: w.Path, Step: step, Version: from.ID, Hash: w.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was, Base: base})
 			fmt.Printf("%-9s %s  (%s)\n", w.Action, w.Path, short(fid))
 		}
 	}
@@ -887,6 +891,9 @@ func putBack(ctx context.Context, c *cockpit.Cockpit, ids []string, leaveChanged
 				fmt.Printf("kept      %s  (%s): still rests on %s\n", e.Path, short(e.Version), strings.Join(shorts(left), ", "))
 			}
 			e.By = left
+			if gone[e.Base] {
+				e.Base = ""
+			}
 			stay = append(stay, e)
 		}
 	}

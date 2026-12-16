@@ -36,14 +36,31 @@ type doctorEnv struct {
 	dir          string // where it was asked: the project folder is found upward from here
 	home         string
 	watchUp      func(url string) bool
+	// self is the program that runs (os.Executable, links resolved): the cockpit, whatever it is called
+	// (cockpit, cockpit-improve, cockpit-recorder-linux-amd64 as downloaded); "" when it cannot be told.
+	self     string
+	sameFile func(a, b string) bool
 }
 
 func realDoctorEnv() doctorEnv {
 	wd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
+	self, err := os.Executable()
+	if err == nil {
+		if r, err := filepath.EvalSymlinks(self); err == nil {
+			self = r
+		}
+	} else {
+		self = ""
+	}
 	return doctorEnv{
 		goos: runtime.GOOS, goarch: runtime.GOARCH, getenv: os.Getenv, lookPath: exec.LookPath,
-		readFile: os.ReadFile, dir: wd, home: home,
+		readFile: os.ReadFile, dir: wd, home: home, self: self,
+		sameFile: func(a, b string) bool {
+			sa, err1 := os.Stat(a)
+			sb, err2 := os.Stat(b)
+			return err1 == nil && err2 == nil && os.SameFile(sa, sb)
+		},
 		exists: func(p string) bool { _, err := os.Stat(p); return err == nil },
 		watchUp: func(url string) bool {
 			cl := http.Client{Timeout: time.Second}
@@ -79,6 +96,18 @@ type doctorCheck struct {
 	Fix     string `json:"fix,omitempty"`
 }
 
+// DoctorCheck is one row of doctor: an area, the item looked at, a verdict, why, and how to fix it.
+type DoctorCheck = doctorCheck
+
+// extraChecks are rows a backend adds to doctor (SetDoctorChecks); nil: none.
+var extraChecks func(ctx context.Context, root string) []DoctorCheck
+
+// SetDoctorChecks lets a backend linked into the cockpit add its own rows to doctor, after the recorder's
+// layers (cockpit-improve: the server, sign-in, CLI and tools rows, area "improve"). f is called with the
+// project root (the folder doctor runs in when there is no project). Like doctor, f only reads: it changes no
+// file. A later call replaces an earlier one.
+func SetDoctorChecks(f func(ctx context.Context, root string) []DoctorCheck) { extraChecks = f }
+
 type doctorReport struct {
 	Answer string        `json:"answer"`
 	Place  doctorPlace   `json:"place"`
@@ -87,7 +116,7 @@ type doctorReport struct {
 	Languages map[string]int `json:"languages,omitempty"`
 }
 
-func cmdDoctor(_ context.Context, args []string) error {
+func cmdDoctor(ctx context.Context, args []string) error {
 	o, pos, err := parse("doctor", args)
 	if err != nil {
 		return err
@@ -95,7 +124,7 @@ func cmdDoctor(_ context.Context, args []string) error {
 	if len(pos) != 0 {
 		return usage("doctor")
 	}
-	r := doctor(realDoctorEnv())
+	r := doctorWith(ctx, realDoctorEnv())
 	if o.json {
 		return printJSON(r)
 	}
@@ -148,7 +177,8 @@ func doctor(e doctorEnv) doctorReport {
 	case p.OS != "linux":
 		l1.Verdict, l1.Reason = "no", "the shim needs Linux (WSL and Linux containers count); here the best is L2"
 	case !e.exists(shim):
-		l1.Verdict, l1.Reason, l1.Fix = "missing", "no shim at "+shim, "run recorder/install.sh (or set KTON_PREFIX to where it installed)"
+		l1.Verdict, l1.Reason, l1.Fix = "missing", "no shim at "+shim+"; the released builds do not carry it yet, and L2 to L4 record without it",
+			"none needed for publish and check-out; from a source checkout, recorder/install.sh installs it (or set KTON_PREFIX to where it installed)"
 	default:
 		if why := shimArch(shim, p.Arch); why != "" {
 			l1.Verdict, l1.Reason, l1.Fix = "no", why, "build it on this machine: recorder/install.sh"
@@ -168,13 +198,13 @@ func doctor(e doctorEnv) doctorReport {
 	case inPath(e, "ktonwatch", prefix):
 		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "falls back", Reason: "installed but not running: recordings are kept and shown once it runs", Fix: "ktonwatch serve"})
 	default:
-		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "missing", Reason: "not installed", Fix: "run recorder/install.sh"})
+		// ktonwatch is not in the released builds until ADR-033 folds it into the recorder module (section 5);
+		// a person with a released binary has nothing to install, so the fix says what works without it.
+		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "missing",
+			Reason: "not installed; the released builds do not carry it yet: the kton-recorder extension's live view of recordings needs it, publish, story, check-out and doctor do not",
+			Fix:    "none needed for publish and check-out; from a source checkout, recorder/install.sh installs it"})
 	}
-	if inPath(e, "cockpit", prefix) {
-		add(doctorCheck{Area: "install", Item: "cockpit", Verdict: "works", Reason: "on the path: publish and check-out have their verbs"})
-	} else {
-		add(doctorCheck{Area: "install", Item: "cockpit", Verdict: "missing", Reason: "not on the path", Fix: "add " + filepath.Join(prefix, "bin") + " to PATH"})
-	}
+	add(cockpitCheck(e, prefix))
 
 	add(l1)
 
@@ -228,6 +258,20 @@ func doctor(e doctorEnv) doctorReport {
 	}
 
 	r.Answer = answer(r)
+	return r
+}
+
+// doctorWith is doctor with the rows a backend added (SetDoctorChecks) after the recorder's own.
+func doctorWith(ctx context.Context, e doctorEnv) doctorReport {
+	r := doctor(e)
+	if extraChecks == nil {
+		return r
+	}
+	root := r.Place.Project
+	if root == "" {
+		root = e.dir
+	}
+	r.Checks = append(r.Checks, extraChecks(ctx, root)...)
 	return r
 }
 
@@ -422,6 +466,35 @@ func noexecMount(e doctorEnv, path string) string {
 
 func unescapeMount(s string) string {
 	return strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(s)
+}
+
+// cockpitCheck is the row for the cockpit itself. The program that runs is a cockpit whatever its name (a
+// download keeps cockpit-<preset>-<os>-<arch>, a backend's build may be cockpit-improve), so the row names that
+// program. What it checks is whether it is the cockpit the kton-recorder extension runs: <prefix>/bin/cockpit,
+// unless the extension's setting kton.recorder.cockpitPath names another (extension.js bin()). The extension
+// never looks at PATH, so neither does this row.
+func cockpitCheck(e doctorEnv, prefix string) doctorCheck {
+	c := doctorCheck{Area: "install", Item: "cockpit", Verdict: "works"}
+	ext := filepath.Join(prefix, "bin", "cockpit")
+	const unless = ", unless kton.recorder.cockpitPath is set"
+	there := e.exists(ext)
+	switch {
+	case e.self == "" && there:
+		c.Reason = "the cockpit the kton-recorder extension runs: " + ext + unless + "; publish and check-out have their verbs"
+	case e.self == "":
+		c.Verdict, c.Reason, c.Fix = "missing", "no cockpit at "+ext+", which the kton-recorder extension runs"+unless,
+			"put the cockpit at "+ext+", or set kton.recorder.cockpitPath"
+	case there && e.sameFile != nil && e.sameFile(ext, e.self):
+		c.Reason = e.self + " runs, and is the cockpit the kton-recorder extension runs: " + ext + unless + "; publish and check-out have their verbs"
+	case there:
+		c.Verdict = "falls back"
+		c.Reason = e.self + " runs; the cockpit the kton-recorder extension runs is another program: " + ext + unless
+		c.Fix = "set kton.recorder.cockpitPath to " + e.self + ", or put this program at " + ext
+	default:
+		c.Reason = e.self + " runs: publish and check-out have their verbs; the cockpit the kton-recorder extension runs is " + ext + unless + ", and there is none there"
+		c.Fix = "put this program at " + ext + ", or set kton.recorder.cockpitPath to " + e.self
+	}
+	return c
 }
 
 func inPath(e doctorEnv, prog, prefix string) bool {

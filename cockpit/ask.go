@@ -133,6 +133,10 @@ type RecordVerification struct {
 	ID       string `json:"id"`
 	Tier     string `json:"tier"`
 	Verified bool   `json:"verified"`
+	// Key is the trust file of the key whose signature verified this record (verify.ResolveTier's
+	// verifying key), never a keyid the record declares: a declared keyid is not covered by the
+	// signature. "" when no configured key verified it, and in a scope's answer.
+	Key string `json:"key,omitempty"`
 	// Material is the external evidence attached to this record (kton §8.1), each item carrying
 	// whether this cockpit evaluated it. Present only for INCLUDED records, for the same reason Raw
 	// is redacted: evidence attached to a record that did not verify is content from an untrusted
@@ -465,7 +469,7 @@ func askClaims(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 			return nil, Refuse("kernel", "", "verifying %s failed: %v", c.ID, verr)
 		}
 		verified := tier != verify.Untrusted
-		records = append(records, RecordVerification{ID: c.ID, Tier: tier, Verified: verified})
+		records = append(records, RecordVerification{ID: c.ID, Tier: tier, Verified: verified, Key: verifyingKey})
 
 		if !verified || !filter.keeps(tier, c) {
 			excluded = append(excluded, c.ID)
@@ -630,7 +634,7 @@ func siftFoton(ctx context.Context, cfg *config.Config, r binaries.Reader, id st
 		return false, fmt.Sprintf("verifying %s failed: %v", id, err)
 	}
 	verified := tier != verify.Untrusted
-	out.Records = append(out.Records, RecordVerification{ID: id, Tier: tier, Verified: verified})
+	out.Records = append(out.Records, RecordVerification{ID: id, Tier: tier, Verified: verified, Key: verifyingKey})
 	// A foton carries no level and no scope; those dimensions are claim-shaped, so a lineage answer
 	// is narrowed by tier and signer only. Naming a claim dimension on a lineage query is not an
 	// error — it simply has nothing to act on here, and describe() still reports it, so a reader can
@@ -807,12 +811,12 @@ func askRecord(ctx context.Context, cfg *config.Config, r binaries.Reader, in As
 		return nil, Refuse("kernel", "", "%v", err)
 	}
 
-	tier, _, verr := verify.ResolveTier(ctx, r, cfg, rec.ID, verify.Foton)
+	tier, verifyingKey, verr := verify.ResolveTier(ctx, r, cfg, rec.ID, verify.Foton)
 	if verr != nil {
 		return nil, Refuse("kernel", "", "verifying %s: %v", rec.ID, verr)
 	}
 	verified := tier != verify.Untrusted
-	out.Records = []RecordVerification{{ID: rec.ID, Tier: string(tier), Verified: verified}}
+	out.Records = []RecordVerification{{ID: rec.ID, Tier: string(tier), Verified: verified, Key: verifyingKey}}
 	if verified {
 		out.Included = []string{rec.ID}
 	} else {

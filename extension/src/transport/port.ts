@@ -116,6 +116,11 @@ export function cockpitHasSessionAttach(text: string): boolean {
   return (f?.includes("session.attach") || f?.includes("session.open")) ?? false;
 }
 
+/** The feature word `session.take-refresh` (cockpit-runtime's session module): `session take <node> --refresh [--ttl S] [--as WHO]` refreshes a take, and the host ends a take whose refreshes stopped. */
+export function cockpitHasTakeRefresh(text: string): boolean {
+  return cockpitFeatures(text)?.includes("session.take-refresh") ?? false;
+}
+
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
 export interface SessionOpened {
   readonly dir: string;
@@ -600,6 +605,13 @@ export interface Transport {
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
   sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
+  /**
+   * Optional, a take kept alive while its window lives (feature word session.take-refresh): `session take <node> --as <who> --refresh --ttl <s>`
+   * sets the take's refreshedAt and ttl; the host takes back a session whose take was not refreshed within its ttl. It refuses with
+   * session.not-held (no take of that node) or session.take-other (another owner's take). Without the feature: SESSION_OPEN_UNAVAILABLE, nothing sent.
+   */
+  sessionTakeRefreshAvailable?(): Promise<boolean>;
+  sessionTakeRefresh?(node: string, as: string, ttl: number): Promise<Outcome<unknown>>;
   /** Optional: whether the session module has `session attach` (asked once); none: false. */
   sessionAttachAvailable?(): Promise<boolean>;
   trustList(): Promise<Outcome<Tier[]>>;

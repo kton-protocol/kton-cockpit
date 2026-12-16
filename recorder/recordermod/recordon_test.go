@@ -71,6 +71,10 @@ func TestRecordOnAddsTheBasedOnTemplate(t *testing.T) {
 	if a.Template != ".kton/templates/based-on.json" || !a.BasedOn || !strings.Contains(a.Says, "based-on added") {
 		t.Fatalf("answer %+v", a)
 	}
+	// in git it says which files to commit, and how (beta: "commit it" alone left testers guessing)
+	if !strings.Contains(a.Says, "git add .kton/cockpit.config.json .kton/templates/based-on.json && git commit") {
+		t.Fatalf("the answer does not say what to commit: %q", a.Says)
+	}
 	tpl := filepath.Join(r.Root, ".kton", "templates", "based-on.json")
 	if b, _ := os.ReadFile(tpl); string(b) != string(basedOnTemplate) {
 		t.Fatalf("template file: %q", b)

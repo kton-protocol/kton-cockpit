@@ -60,23 +60,32 @@ const PROPOSALS = [
 ];
 
 /** decisions@1 (its controls and templates) and a lane package that brings the routes and lane queries */
-function packages(lane = true): Fixture[] {
+function packages(lane = true, thread = false): Fixture[] {
   const dir = mkdtempSync(join(tmpdir(), "lane-"));
   mkdirSync(join(dir, "queries"));
   writeFileSync(join(dir, "queries", "routes.rq"), "SELECT ?lane ?session WHERE { }");
   writeFileSync(join(dir, "queries", "lane.rq"), "SELECT ?lane ?session ?state WHERE { }");
   try {
     const decisions = listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions");
-    return lane ? [decisions, listed(dir, "lane")] : [decisions];
+    const out = lane ? [decisions, listed(dir, "lane")] : [decisions];
+    if (thread) {
+      // a threads package whose thread query the dialog's reference check asks
+      const td = mkdtempSync(join(tmpdir(), "thread-"));
+      mkdirSync(join(td, "queries"));
+      writeFileSync(join(td, "queries", "thread.rq"), "SELECT ?c WHERE { }");
+      out.push(listed(td, "threads"));
+      rmSync(td, { recursive: true, force: true });
+    }
+    return out;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 /** a cockpit: named queries answer from `rows`; `routes` maps an area to sessions (AREA bound), `byKey` a key id to sessions (KEY bound) */
-function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean } = {}) {
+function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean; threadNeverAnswers?: boolean } = {}) {
   const state = { says: [] as SayRequest[], asked: [] as string[] };
-  const fx = packages(!o.noLane);
+  const fx = packages(!o.noLane, o.threadNeverAnswers);
   const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [] };
   const no = (): never => {
     throw new Error("not used");
@@ -85,6 +94,8 @@ function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, 
     ask: async (req: AskRequest) => {
       if (req.name !== undefined) state.asked.push(req.name);
       const r = req.name !== undefined ? (rows[req.name] ?? []) : [];
+      // the thread query of a cockpit that does not answer (the parity window waited 13 s for it)
+      if (req.name === "thread" && o.threadNeverAnswers) return new Promise(() => undefined);
       if (req.name === "routes" || req.name === "lane") {
         const by = req.name === "routes" ? "AREA" : "KEY";
         const v = String(req.bindTerms?.[by]?.value ?? req.bind?.[by] ?? "");
@@ -232,7 +243,9 @@ test("Decisions view: the dialog page has the note field in the same dialog: Sig
   const plan = { control: { package: "decisions", name: "decide", template: "decides", kind: "decision" }, template: "decides", subject: `sha256:${HEX("1")}`, fields: { outcome: ACCEPT, choice: "a" }, as: "qa-decider", keyRole: "person", needsDialog: true, footer: "f", rules: "r", expect: {}, digest: "d", shown: {} } as never;
   const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
   const html = signDialogPage("Sign: Build 39 on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Note (optional)", required: false } });
-  assert.match(html, /<section class="blk dlg" data-testid="sign-note-field"><h2>Note<\/h2>/);
+  assert.match(html, /<div class="note-field" data-testid="sign-note-field"><label class="field"><span id="note-label">Note \(optional\)<\/span>/);
+  // in the sticky footer, above the confirmation: never covered by it
+  assert.ok(html.indexOf('class="foot dlg"') < html.indexOf("sign-note-field") && html.indexOf("sign-note-field") < html.indexOf('id="iknow"'), "the note is in the footer, before the confirmation");
   assert.match(html, /<input id="note-text" type="text" data-testid="sign-note-input" aria-labelledby="note-label">/);
   assert.match(html, /Signed as text with this decision; leave it empty for none\./);
   assert.match(html, /vscode\.postMessage\(\{type:'sign',confirmed:true,note:note\.value\}\)/);
@@ -241,7 +254,7 @@ test("Decisions view: the dialog page has the note field in the same dialog: Sig
   assert.match(html, /cancelBtn\.addEventListener\('click',\(\)=>vscode\.postMessage\(\{type:'cancel'\}\)\)/);
   assert.match(html, /const ready=\(\)=>box\.checked&&\(!false\|\|/, "an optional note does not hold Sign back");
   const answer = signDialogPage("Sign: Answer differently on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Your answer", required: true } });
-  assert.match(answer, /<h2>Your answer<\/h2>/);
+  assert.match(answer, /<span id="note-label">Your answer<\/span>/);
   assert.match(answer, /aria-labelledby="note-label" required>/);
   assert.match(answer, /const ready=\(\)=>box\.checked&&\(!true\|\|note\.value\.trim\(\)!==''\)/, "Sign stays off until the answer has text");
   const plain = signDialogPage("t", "", "p", "n", { plan, signer });
@@ -362,4 +375,34 @@ test("Decisions view: the package views that apply to a decision are under it as
   const shown = nodes[0]?.children?.[2];
   assert.deepEqual([shown?.id, shown?.description, shown?.command], [`dv:${review.id}`, "qa", review.command], "the same entry and command as Home's, its own id");
   assert.deepEqual(nodes[1]?.children?.map((n) => n.label), ["No options in this proposal"]);
+});
+
+test("Reject and Answer differently only when the decide template takes that outcome (and, for an answer, a text)", async () => {
+  const dec = TEMPLATES.find((t) => t.name === "decides") as TemplateInfo;
+  const vals = dec.fields["outcome"]?.values as string[];
+  const saved = [...vals];
+  const text = dec.fields["text"];
+  try {
+    vals.splice(0, vals.length, ACCEPT);
+    const a = await window(); a.h.pickAnswer = undefined;
+    assert.equal(await a.wb.decisionActions(`dv:${P1}`), undefined);
+    assert.equal(a.h.picks.length, 0);
+    vals.splice(0, vals.length, ACCEPT, MODIFIED);
+    delete (dec.fields as Record<string, unknown>)["text"];
+    const b = await window(); b.h.pickAnswer = undefined;
+    assert.equal(await b.wb.decisionActions(`dv:${P1}`), undefined);
+    assert.equal(b.h.picks.length, 0);
+  } finally {
+    vals.splice(0, vals.length, ...saved);
+    (dec.fields as Record<string, unknown>)["text"] = text;
+  }
+});
+
+test("Decisions view: an option's dialog does not wait for the reference check when nothing it signs is prose (a thread query that never answers held it)", async () => {
+  const { c, h, wb } = await window({ threadNeverAnswers: true, queries: [...QUERIES, { name: "thread", parameters: [], package: "threads" }] });
+  h.answer = false;
+  const out = await Promise.race([wb.decideOption(P1, "b"), new Promise((r) => setTimeout(() => r("no dialog after 2 s"), 2000))]);
+  assert.equal(out, "cancelled", "the dialog opened at once and was closed");
+  assert.equal(h.dialogs.length, 1);
+  assert.ok(!c.state.asked.includes("thread"), "outcome, choice and thread hold no prose: the thread query is not asked");
 });
