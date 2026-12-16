@@ -32,6 +32,10 @@ type entry struct {
 	// test, 15.12.): "" nothing (the check-out wrote it fresh), "same" these bytes already (it wrote nothing),
 	// or the hash of what --take replaced, a copy of it kept in .kton/local/was/ by that hash.
 	Was string `json:"was,omitempty"`
+	// Base is the foton a base-on asked for when base-on wrote this line: the file is an input of that step,
+	// brought to change and rerun, so a call that reads it unchanged is based on that step (BaseOf). A
+	// check-out that brings the same version keeps the mark; putting the base-on back drops it.
+	Base string `json:"base,omitempty"`
 }
 
 // wasDir is where the files a check-out replaced are kept, by hash, until it is put back.
@@ -112,6 +116,9 @@ func writeManifest(root string, es []entry) error {
 				if !contains(e.By, c) {
 					e.By = append(e.By, c)
 				}
+			}
+			if e.Base == "" {
+				e.Base = old.Base
 			}
 		}
 		byPath[e.Path] = e
