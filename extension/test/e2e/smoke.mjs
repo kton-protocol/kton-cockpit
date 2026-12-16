@@ -406,11 +406,27 @@ async function signInDialog(d) {
   await d.locator("#iknow").check();
   await d.locator("#sign").click();
 }
+/**
+ * Click a tree row whose command opens a webview, and return the frame that shows `text`. A redraw of the tree
+ * between mouse-down and mouse-up (a poll that changed the rows: a signature just before, an age that turned a
+ * minute) loses the click: the row stays selected, so clickRow's check passes, but its command never runs. The row
+ * is clicked again then; a second open of the same panel only reveals it.
+ */
+async function openFromRow(title, text, attempts = 3) {
+  for (let i = 1; ; i++) {
+    await clickRow(title);
+    try {
+      return await frameWith(text, i < attempts ? 8000 : 20000);
+    } catch (e) {
+      if (i >= attempts) throw e;
+      current?.checks?.push({ ok: true, message: `no view showed "${text}" after the click on ${title} (the tree lost the click under a redraw); clicked again` });
+    }
+  }
+}
 /** Open a decision by its title on Home and press Choose <id> in its panel; returns the dialog frame. */
 async function chooseOnPanel(title, choice) {
   await closeEditors();
-  await clickRow(title);
-  const f = await frameWith(title);
+  const f = await openFromRow(title, title);
   await f.locator(`[data-testid="choose-${choice}"]`).click();
   return dialog();
 }
@@ -1068,8 +1084,7 @@ await step("S4", 5, "decides by agent keys do not count, nor does one by a key w
   check(dec.length === 2 && dec.every((d) => d.s !== PERSON) && dec.some((d) => d.s === LOOKALIKE && d.by === "qa-decider-claims"),
     "the seed: an agent key's decides, and the look-alike's (label qa-decider-claims, another key id)", "2, neither by the person key id", seen);
   await row("Decided by an agent key only").waitFor({ timeout: PT(15000) });
-  await clickRow("Decided by an agent key only");
-  const f = await frameWith("An agent signed a decides here.");
+  const f = await openFromRow("Decided by an agent key only", "An agent signed a decides here.");
   const recs = (await f.locator('[data-testid="agent-record"]').allTextContents()).sort();
   check(recs.length === 2 && recs.every((r) => /\(agent\)/.test(r) && /Not a decision/.test(r)) && recs.some((r) => /Recorded by qa-decider-claims \(agent\)/.test(r)),
     "both shown as records, the look-alike too (Q2)", "2 records, one 'Recorded by qa-decider-claims (agent)'", recs);
