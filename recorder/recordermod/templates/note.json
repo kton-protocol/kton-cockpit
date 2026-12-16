@@ -1,0 +1,10 @@
+{
+  "name": "note",
+  "target": "either",
+  "predicate": "https://kton.dev/v/pmx/note",
+  "note": "A person's later note on a published step. An edit names the note it replaces in replaces; the earlier note stays in the record.",
+  "fields": {
+    "value": {"type": "string", "required": true},
+    "replaces": {"type": "ref", "required": false}
+  }
+}
