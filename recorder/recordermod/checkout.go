@@ -38,6 +38,11 @@ type plan struct {
 	fotons map[string]*cockpit.Foton // every foton the plan takes files from, by id
 	order  []string                  // fotons in the order they were reached: root first
 	files  map[string]*planned       // by repo-relative path
+	// doneAs and commitMsg, when set, replace what apply says and commits by its verb (select, restore of a file).
+	doneAs, commitMsg string
+	// carry: a path the manifest knows keeps what it was before the first check-out, and the check-outs resting
+	// on it, with the version it held before replaced by this one (select replaces a version, it is no new check-out).
+	carry bool
 }
 
 func cmdCheckout(ctx context.Context, args []string) error {
@@ -522,10 +527,16 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 	if err != nil {
 		return err
 	}
+	if p.carry {
+		manifest = carryOver(root, old, manifest)
+	}
 	if err := writeManifest(root, append(old, manifest...)); err != nil {
 		return undo(err)
 	}
 	done := map[string]string{"checkout": "checked out", "restore": "restored the inputs of", "base-on": "based on"}[verb]
+	if p.doneAs != "" {
+		done = p.doneAs
+	}
 	if len(written) == 0 {
 		fmt.Printf("%s %s: every file was already here\n", done, p.root.ID)
 		return nil
@@ -540,6 +551,9 @@ func apply(ctx context.Context, c *cockpit.Cockpit, root string, p *plan, o *opt
 		msg = fmt.Sprintf("restore: what foton %s (%s) read", p.root.ID, p.root.Cmd)
 	case "base-on":
 		msg = fmt.Sprintf("base-on: the inputs of foton %s (%s), to change and rerun", p.root.ID, p.root.Cmd)
+	}
+	if p.commitMsg != "" {
+		msg = p.commitMsg
 	}
 	if len(p.order) > 1 {
 		msg += "\n\nwith the steps it rests on:"

@@ -33,6 +33,8 @@ func commandList() []module.Command {
 		{Name: "record", Usage: "on [--json]: turn the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed", Run: cmdRecord},
 		{Name: "doctor", Usage: "[--json]: how work can be recorded here, layer by layer (L1 process, L2 language hooks, L3 file analysis, L4 by hand); changes nothing", Run: cmdDoctor},
 		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
+		{Name: "select", Usage: "<foton> [--keep-as-is | --with-matching | --rerun]: bring back exactly that version of a step, its inputs and outputs and nothing else (one commit); stops first when a later step here read a file it changes", Run: cmdSelect},
+		{Name: "status", Usage: "[--json]: the steps here whose inputs are not here as they read them (changed, missing, or kept as is after a select), each missing file with the step that made it and the restore command; changes nothing", Run: cmdStatus},
 	}
 }
 
@@ -65,6 +67,8 @@ type opts struct {
 	json, list, inputsOnly, sign bool
 	keep, take, remove           []string
 	into                         string
+	// select: what to do with a later step whose inputs the select changes
+	keepAsIs, withMatching, rerun bool
 }
 
 type many struct{ to *[]string }
@@ -85,6 +89,9 @@ func parse(name string, args []string) (*opts, []string, error) {
 	fs.Var(many{&o.keep}, "keep", "")
 	fs.Var(many{&o.take}, "take", "")
 	fs.Var(many{&o.remove}, "remove", "")
+	fs.BoolVar(&o.keepAsIs, "keep-as-is", false, "")
+	fs.BoolVar(&o.withMatching, "with-matching", false, "")
+	fs.BoolVar(&o.rerun, "rerun", false, "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
