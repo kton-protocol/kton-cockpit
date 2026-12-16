@@ -166,6 +166,8 @@ export interface ClaimView {
   readonly after?: { readonly keyId: string; readonly name?: string };
   /** the window's own keys: its other key is named as "your … key" */
   readonly own?: OwnKeys;
+  /** per field, the words its package gives its values (the controls that sign its template: JSON Schema titles) */
+  readonly labels?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 // predicates of the claim itself (not its fields)
@@ -219,10 +221,21 @@ function signedSection(rows: readonly SignedRow[] | undefined): string {
   return `<h2>${esc(T.heading)}</h2>${lines}`;
 }
 
-/** An outcome IRI in words: AcceptAction accepted, RejectAction rejected, any other IRI its last segment with the IRI in a tooltip; text as it is. */
-export function outcomeHtml(v: string): string {
-  if (/^https:\/\/schema\.org\/AcceptAction$/.test(v)) return "accepted";
-  if (/^https:\/\/schema\.org\/RejectAction$/.test(v)) return "rejected";
+/**
+ * Fallback only, for a value its package gives no words for: the two outcome IRIs the shell worded before packages could
+ * (decisions@1 labels none of its values; a template field has no labels, so words come from its controls' input titles).
+ */
+const FALLBACK_WORDS: Readonly<Record<string, string>> = { "https://schema.org/AcceptAction": "accepted", "https://schema.org/RejectAction": "rejected" };
+
+/**
+ * A field value in words: the package's label for it (`labels`, value -> words) with the value in a tooltip; else the
+ * shell's fallback word; else an IRI as its last segment with the IRI in a tooltip; text as it is.
+ */
+export function outcomeHtml(v: string, labels?: Readonly<Record<string, string>>): string {
+  const label = labels?.[v];
+  if (label !== undefined) return `<span title="${esc(v)}">${esc(label)}</span>`;
+  const word = FALLBACK_WORDS[v];
+  if (word !== undefined) return word;
   if (/^https?:\/\/\S+$/.test(v) && !hexOfId(v)) return `<span title="${esc(v)}">${esc(inWords(v))}</span>`;
   return shortenHashes(v);
 }
@@ -258,7 +271,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
       : "";
   const otherLines = byOthers.map((w) => `<div class="muted" data-testid="withdrawal-other">A withdrawal by ${esc(w.from ?? "an unknown signer")}, who is not its proposer${at(w.when)}: it stays as it was</div>`).join("");
   const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
-  const body = bodyName ? `<div class="box" data-testid="claim-body">${bodyName === "outcome" ? outcomeHtml(first(bodyName) ?? "") : shortenHashes(first(bodyName) ?? "")}</div>` : "";
+  const body = bodyName ? `<div class="box" data-testid="claim-body">${bodyName === "outcome" ? outcomeHtml(first(bodyName) ?? "", v.labels?.["outcome"]) : shortenHashes(first(bodyName) ?? "")}</div>` : "";
   // a hash that is one of the claim's signed files is a file, not an unreadable claim: it shows under Signed files only
   const fileHexes = new Set((v.signed ?? []).map((r) => r.hex));
   const aboutAll = byLocal("about")[0];
@@ -275,7 +288,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
     ...refs.map((r) => withChecks(referenceLine(r.label, r.hex, r.f.ref === true, r.f.rt), local(r.f.p), checks.byField)),
     ...answeredBy.map((r) => referenceLine("Answered by", hexOfId(r.x) ?? "", true, claimTitle(r.title, r.pred, r.from))),
   ].join("");
-  const otherHtml = others.map((f) => withChecks(`<div class="ln"><span class="k">${esc(inWords(f.p))}</span><span class="v">${local(f.p) === "outcome" ? outcomeHtml(f.o) : shortenHashes(f.o)}</span></div>`, local(f.p), checks.byField)).join("");
+  const otherHtml = others.map((f) => withChecks(`<div class="ln"><span class="k">${esc(inWords(f.p))}</span><span class="v">${local(f.p) === "outcome" || v.labels?.[local(f.p)] ? outcomeHtml(f.o, v.labels?.[local(f.p)]) : shortenHashes(f.o)}</span></div>`, local(f.p), checks.byField)).join("");
   const all = v.fields.map((f) => `<tr><td><code>${esc(f.p)}</code></td><td>${shortenHashes(f.o)}</td></tr>`).join("");
   const slots = (v.slots ?? []).map((s, i) => `<div><button data-slot="${i}" data-testid="package-view">${esc(s.label)}</button>${s.description ? ` <span class="muted">${esc(s.description)}</span>` : ""}</div>`).join("");
   const page = `<h1 data-testid="claim-title">${esc(title)}</h1>

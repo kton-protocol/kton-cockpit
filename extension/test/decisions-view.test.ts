@@ -6,15 +6,17 @@
 // muted row says the signer has no session here. Nothing is guessed from the area.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Workbench, DEFAULT_CONFIG, CMD } from "../src/ui/controller.js";
+import { Workbench, DEFAULT_CONFIG, CMD, noteFieldOf, optionOutcome, valueLabels } from "../src/ui/controller.js";
+import type { Control } from "../src/packages/model.js";
+import { outcomeHtml } from "../src/ui/claim.js";
 import { Scheduler, type Clock } from "../src/poll.js";
 import type { AskRequest, Outcome, QueryInfo, SayRequest, SayResult, TemplateInfo, Transport } from "../src/transport/port.js";
 import type { TreeNode, UiHost } from "../src/ui/host.js";
 import type { SignView } from "../src/ui/pages.js";
-import { signDialogPage } from "../src/ui/pages.js";
+import { decisionPage, signDialogPage } from "../src/ui/pages.js";
 import type { WindowIdentity } from "../src/identity.js";
 import type { UiListing } from "../src/packages/listing.js";
 import { listed, reader, type Fixture } from "./pkg-helpers.js";
@@ -38,7 +40,7 @@ const identity: WindowIdentity = { hintName: "qa-decider", person: { role: "pers
 const manualClock: Clock = { now: () => 0, setTimeout: () => 0, clearTimeout: () => undefined };
 
 /** decisions@1's templates as the cockpit lists them */
-const TEMPLATES: TemplateInfo[] = [
+const DECISIONS_TEMPLATES: TemplateInfo[] = [
   { name: "proposes", package: "decisions", predicate: PROPOSES, fields: { title: { type: "string", required: true }, text: { type: "string", required: true }, why: { type: "string", required: true }, options: { type: "string", required: true }, recommended: { type: "string" }, decider: { type: "string" }, fullText: { type: "string" } } },
   { name: "decides", package: "decisions", predicate: "https://kton.dev/v/decisions/decides", answers: "proposes", fields: { outcome: { type: "enum", required: true, values: [ACCEPT, REJECT, MODIFIED] }, choice: { type: "string" }, text: { type: "string" }, via: { type: "string" }, thread: { type: "ref" } } },
   { name: "withdraws", package: "decisions", predicate: "https://kton.dev/v/decisions/withdraws", answers: "proposes", fields: { text: { type: "string" }, thread: { type: "ref" } } },
@@ -61,7 +63,7 @@ const PROPOSALS = [
 ];
 
 /** decisions@1 (its controls and templates) and a lane package that brings the routes and lane queries */
-function packages(lane = true, member = false, thread = false): Fixture[] {
+function packages(lane = true, member = false, thread = false, edit?: (path: string, b: Buffer) => Buffer): Fixture[] {
   const dir = mkdtempSync(join(tmpdir(), "lane-"));
   mkdirSync(join(dir, "queries"));
   writeFileSync(join(dir, "queries", "routes.rq"), "SELECT ?lane ?session WHERE { }");
@@ -71,7 +73,7 @@ function packages(lane = true, member = false, thread = false): Fixture[] {
   mkdirSync(join(mdir, "queries"));
   writeFileSync(join(mdir, "queries", "keys.rq"), "SELECT ?person ?key ?keyid ?via ?tier ?by ?note ?when ?link ?back WHERE { }");
   try {
-    const decisions = listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions");
+    const decisions = listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions", "1", edit);
     const out = lane ? [decisions, listed(dir, "lane")] : [decisions];
     if (member) out.push(listed(mdir, "member"));
     if (thread) {
@@ -90,9 +92,10 @@ function packages(lane = true, member = false, thread = false): Fixture[] {
 }
 
 /** a cockpit: named queries answer from `rows`; `routes` maps an area to sessions (AREA bound), `byKey` a key id to sessions (KEY bound) */
-function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; decided?: Array<Record<string, string>>; decidedFrom?: Record<string, Array<Record<string, string>>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean } = {}) {
+function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; decided?: Array<Record<string, string>>; decidedFrom?: Record<string, Array<Record<string, string>>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean; templates?: TemplateInfo[]; edit?: (path: string, b: Buffer) => Buffer } = {}) {
   const state = { says: [] as SayRequest[], asked: [] as string[], keysBound: [] as string[] };
-  const fx = packages(!o.noLane, o.personKeys !== undefined, o.threadNeverAnswers);
+  const fx = packages(!o.noLane, o.personKeys !== undefined, o.threadNeverAnswers, o.edit);
+  const TEMPLATES = o.templates ?? DECISIONS_TEMPLATES;
   const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [], decided: o.decided ?? [], ...Object.fromEntries(Object.entries(o.decidedFrom ?? {}).map(([pkg, r]) => [`${pkg}/decided`, r])) };
   const no = (): never => {
     throw new Error("not used");
@@ -401,7 +404,7 @@ test("Decisions view: the package views that apply to a decision are under it as
 });
 
 test("Reject and Answer differently only when the decide template takes that outcome (and, for an answer, a text)", async () => {
-  const dec = TEMPLATES.find((t) => t.name === "decides") as TemplateInfo;
+  const dec = DECISIONS_TEMPLATES.find((t) => t.name === "decides") as TemplateInfo;
   const vals = dec.fields["outcome"]?.values as string[];
   const saved = [...vals];
   const text = dec.fields["text"];
@@ -616,4 +619,93 @@ test("redraw: a refresh that changes nothing fires neither Home nor Decisions; a
   await wb.refresh();
   await settle();
   assert.equal(fired("decisions"), decisions + 1, "and not again");
+});
+
+// Outcomes and the note field come from the decision template the window signs with (ADR-035, PRINCIPLES 4), not from the shell.
+const FIXTURE = join(process.cwd(), "test", "fixtures", "neutral", "decisions");
+/** a fixture template as the cockpit lists it (say --json): name, predicate, answers and fields as the file declares them */
+const fromFixture = (file: string, edit: (j: Record<string, unknown>) => Record<string, unknown> = (j) => j): TemplateInfo => {
+  const j = edit(JSON.parse(readFileSync(join(FIXTURE, "templates", file), "utf8")) as Record<string, unknown>);
+  return { name: j["name"], package: "decisions", predicate: j["predicate"], answers: j["answers"], fields: j["fields"] } as TemplateInfo;
+};
+const realTemplates = () => ["proposes.json", "decides.json", "withdraws.json"].map((f) => fromFixture(f));
+const APPROVED = "https://example.org/v/verdicts/Approved";
+const DECLINED = "https://example.org/v/verdicts/Declined";
+/** a decisions variant: decides lists other outcomes, and its decide control labels them (JSON Schema oneOf const/title) */
+const variantDecides = (j: Record<string, unknown>, keepText = true): Record<string, unknown> => {
+  const fields = { ...(j["fields"] as Record<string, unknown>), outcome: { type: "enum", required: true, values: [APPROVED, DECLINED] } };
+  if (!keepText) delete (fields as Record<string, unknown>)["text"];
+  return { ...j, fields };
+};
+const variantControl = (j: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ ...j, input: { type: "object", properties: { outcome: { oneOf: [{ const: APPROVED, title: "approved" }, { const: DECLINED, title: "turned down" }], ...extra } } } });
+const variant = (keepText = true, extra: Record<string, unknown> = {}) => ({
+  templates: ["proposes.json", "withdraws.json"].map((f) => fromFixture(f)).concat(fromFixture("decides.json", (j) => variantDecides(j, keepText))),
+  edit: (p: string, b: Buffer) => (p === "templates/decides.json" ? Buffer.from(JSON.stringify(variantDecides(JSON.parse(b.toString("utf8")), keepText))) : p === "controls/decide.json" ? Buffer.from(JSON.stringify(variantControl(JSON.parse(b.toString("utf8")), extra))) : b),
+});
+const controlOf = (wb: Workbench, name = "decide") => (wb as unknown as { packages: { control(p: string, n: string): Control | undefined; controlsSaying(p: string, t: string): Control[] } }).packages.control("decisions", name);
+const controlsOf = (wb: Workbench) => (wb as unknown as { packages: { controlsSaying(p: string, t: string): Control[] } }).packages.controlsSaying("decisions", "decides");
+
+test("real decisions fixture: an option signs AcceptAction, Reject RejectAction, Answer differently Modified, the note goes into text, and outcomes read accepted / rejected", async () => {
+  const { c, h, wb } = await window({ templates: realTemplates() });
+  const decides = realTemplates().find((t) => t.name === "decides");
+  assert.equal(optionOutcome(decides, controlOf(wb)), ACCEPT, "the template's first value; its control sets no default");
+  assert.equal(noteFieldOf(decides, ["outcome", "choice", "thread"]), "text");
+  assert.equal(noteFieldOf(decides, ["outcome", "thread"]), "text", "choice is no prose field");
+  h.answer = { note: "fine" };
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.deepEqual(h.dialogs[0]?.view && "plan" in h.dialogs[0].view ? h.dialogs[0].view.note : undefined, { field: "text", label: "Note (optional)", required: false });
+  assert.deepEqual(c.state.says[0]?.fields, { outcome: ACCEPT, choice: "a", thread: `sha256:${HEX("5")}`, text: "fine" });
+  assert.equal(await wb.chooseOption(P1, "b"), "signed");
+  assert.equal(c.state.says[1]?.fields?.["outcome"], ACCEPT);
+  assert.deepEqual(wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"]);
+  assert.equal(await wb.answerDecision(P1, "reject"), "signed");
+  assert.deepEqual(c.state.says[2]?.fields, { outcome: REJECT, thread: `sha256:${HEX("5")}`, text: "fine" });
+  assert.equal(await wb.answerDecision(P2, "answer"), "signed");
+  assert.deepEqual(c.state.says[3]?.fields, { outcome: MODIFIED, thread: `sha256:${HEX("6")}`, text: "fine" });
+  // words: the package labels nothing, so the shell's fallback words stand, as before
+  const labels = valueLabels(controlsOf(wb));
+  assert.equal(labels, undefined);
+  assert.equal(outcomeHtml(ACCEPT, labels?.["outcome"]), "accepted");
+  assert.equal(outcomeHtml(REJECT, labels?.["outcome"]), "rejected");
+  assert.equal(outcomeHtml(MODIFIED, labels?.["outcome"]), `<span title="${MODIFIED}">Modified</span>`);
+  // the decision page's option buttons post the same outcome
+  assert.match(decisionPage({ ...PROPOSALS[0] }, "n", { optionOutcome: optionOutcome(decides, controlOf(wb)) as string }), /outcome:"https:\/\/schema\.org\/AcceptAction",choice:b\.dataset\.choice/);
+});
+
+test("a decisions variant with other outcomes: an option signs the template's value, the words are the control's labels, and Reject and Answer differently are not offered", async () => {
+  const v = variant();
+  const { c, h, wb } = await window(v);
+  const decides = v.templates.find((t) => t.name === "decides");
+  assert.equal(optionOutcome(decides, controlOf(wb)), APPROVED);
+  h.answer = { note: "ok" };
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.deepEqual(c.state.says[0]?.fields, { outcome: APPROVED, choice: "a", thread: `sha256:${HEX("5")}`, text: "ok" });
+  assert.deepEqual(wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), [], "no role says which value rejects or answers: none is guessed");
+  const labels = valueLabels(controlsOf(wb));
+  assert.deepEqual(labels, { outcome: { [APPROVED]: "approved", [DECLINED]: "turned down" } });
+  assert.equal(outcomeHtml(DECLINED, labels?.["outcome"]), `<span title="${DECLINED}">turned down</span>`);
+  assert.equal(outcomeHtml(ACCEPT, labels?.["outcome"]), "accepted", "a value the package does not label: the fallback word");
+  const html = decisionPage({ ...PROPOSALS[0] }, "n", { optionOutcome: APPROVED });
+  assert.match(html, /outcome:"https:\/\/example\.org\/v\/verdicts\/Approved"/);
+  assert.doesNotMatch(html, /schema\.org/);
+  // the control's default names the value an option signs, when the template lists it
+  const d = await window(variant(true, { default: DECLINED }));
+  d.h.answer = true;
+  assert.equal(await d.wb.decideOption(P1, "b"), "signed");
+  assert.equal(d.c.state.says[0]?.fields?.["outcome"], DECLINED);
+  assert.equal(optionOutcome(decides, { input: { fields: [], required: [], consts: {}, defaults: { outcome: ACCEPT } } }), APPROVED, "a default the template does not list is ignored");
+});
+
+test("a decision template without a free prose field: no note field in the dialog, no Answer differently, and an answer is refused", async () => {
+  const v = variant(false);
+  const { c, h, wb } = await window(v);
+  assert.equal(noteFieldOf(v.templates.find((t) => t.name === "decides"), ["outcome", "choice", "thread"]), undefined, "choice and via are strings, but not prose");
+  h.answer = { note: "ignored" };
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.equal(h.dialogs[0]?.view && "plan" in h.dialogs[0].view ? h.dialogs[0].view.note : undefined, undefined);
+  assert.deepEqual(c.state.says[0]?.fields, { outcome: APPROVED, choice: "a", thread: `sha256:${HEX("5")}` });
+  assert.equal(await wb.answerDecision(P2, "answer"), "failed");
+  assert.match(h.errors.concat(h.infos, h.outcomes.map((o) => o.text)).join("\n"), /decides has no free text field for the answer/);
+  // two prose fields the act leaves open: none is chosen
+  assert.equal(noteFieldOf({ name: "t", fields: { outcome: { type: "enum", values: [APPROVED] }, text: { type: "string" }, why: { type: "string" } } }, ["outcome"]), undefined);
 });

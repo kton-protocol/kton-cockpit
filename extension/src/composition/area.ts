@@ -765,6 +765,11 @@ export class PackagesArea {
     return this.loaded?.controls.get(`${pkg}/${name}`);
   }
 
+  /** One admitted package's controls that say a template, in name order. */
+  controlsSaying(pkg: string, template: string): Control[] {
+    return [...(this.loaded?.controls.values() ?? [])].filter((c) => c.package === pkg && c.template === template).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   controlsOf(pkg: string, kind: Control["kind"]): Control[] {
     return [...(this.loaded?.controls.values() ?? [])].filter((c) => c.package === pkg && c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
   }
