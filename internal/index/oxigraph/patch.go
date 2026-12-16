@@ -986,6 +986,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		return 0
 	}
 	plans := map[string]*scopePlan{}
+	headsOf := map[string][]string{} // the heads each plan's identity names
 	var ids []string
 	for _, s := range touchedList {
 		o := old[s]
@@ -998,6 +999,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 		}
 		pub := identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], "")
 		p := &scopePlan{scope: s, old: o, public: pub, identity: pub}
+		headsOf[s] = hs
 		large := o.graph != "" && claimsIn(o.graph) >= shareMaxClaims
 		if p.private = cross[s] != nil || o.private || large || shareNothing || len(att[s]) == 0; p.private {
 			p.identity = identityOf(d.domain(), in.built.fingerprint, s, hs, att[s], slot)
@@ -1070,6 +1072,15 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 			if busy, err = d.inFlight(ctx, p.old.graph, slot); err != nil {
 				return nil, false, err
 			}
+		}
+		if p.old.graph != "" && elsewhere[p.old.graph] && !p.private && !keepSharingGrowth {
+			// A scope that grows while another reader lists its graph becomes this reader's own: copied once here and
+			// patched in place from then on, as a large one is. Shared, every arrival copied the whole graph for the
+			// others to adopt and dropped the old one (twice the graph in the write-ahead log per claim, ~9 MB for a
+			// scope of 1000 claims); the other reader, left the only one to list the old graph, patches that in place.
+			p.private = true
+			p.identity = identityOf(d.domain(), in.built.fingerprint, s, headsOf[s], att[s], slot)
+			grownPrivate.Add(1)
 		}
 		switch {
 		case p.old.graph == "":

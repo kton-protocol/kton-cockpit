@@ -157,10 +157,12 @@ func (s *sharedWorld) counts() [5]int64 {
 	return [5]int64{a, i, c, b, r}
 }
 
-// ADR-025 D2.3: the first reader of a scope projects it, a second reader with the same effective keys adopts it,
-// and when a claim arrives the first derives the new graph (on a copy: the second lists the old one) and the second
-// adopts that too. The second reader never projects a claim; the old graph goes with its last reader.
-func TestShared_TwoReadersDeriveOnceAndAdopt(t *testing.T) {
+// ADR-025 D2.3: the first reader of a scope projects it, a second reader with the same effective keys adopts it.
+// When a claim arrives, the first derives the new graph on a copy of its own (the second lists the old one), and the
+// second, the only reader left listing the old graph, patches that in place: a growing scope is copied once per
+// reader, never once per claim (shared.go, patch.go). The second reader never projects what was built; neither ever
+// copies the scope again.
+func TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows(t *testing.T) {
 	s := newSharedWorld(t)
 	s1 := s.w.seed("s1", "", 0)
 	a1 := s.w.claim("a1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: s1.id, state: "1"})
@@ -192,34 +194,159 @@ func TestShared_TwoReadersDeriveOnceAndAdopt(t *testing.T) {
 		t.Fatalf("the readers list %q and %q for the scope, want one graph", g0, s.listing(v2, s1).Graph)
 	}
 
-	a2 := s.w.claim("a2", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: a1.id, state: "2"})
-	s.deliver(a2)
-	f0, p0 := oxigraph.Builds()
-	v1 = s.prepare(r1, k)
-	c3 := s.counts()
-	if f1, p1 := oxigraph.Builds(); f1 != f0 || p1 != p0+1 || c3[2] != c2[2]+1 || c3[1] != c2[1] {
-		t.Fatalf("the first reader after a claim: %d full, %d patch, %d in place, %d copies; want a patch deriving on a copy (%q)",
-			f1-f0, p1-p0, c3[1]-c2[1], c3[2]-c2[2], oxigraph.LastFallback())
+	prev := a1.id
+	var g1 string
+	for i := 2; i <= 4; i++ {
+		a := s.w.claim("a"+strconv.Itoa(i), claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: prev, state: strconv.Itoa(i)})
+		prev = a.id
+		s.deliver(a)
+		f0, p0 := oxigraph.Builds()
+		grown := oxigraph.GrownPrivate()
+		c3 := s.counts()
+		v1 = s.prepare(r1, k)
+		c4 := s.counts()
+		f1, p1 := oxigraph.Builds()
+		if f1 != f0 || p1 != p0+1 {
+			t.Fatalf("claim %d, the first reader: %d full, %d patch builds, want a patch (%q)", i, f1-f0, p1-p0, oxigraph.LastFallback())
+		}
+		l1 := s.listing(v1, s1)
+		if i == 2 {
+			// Its own copy, once: the second reader lists the old graph.
+			if c4[2] != c3[2]+1 || c4[1] != c3[1] || oxigraph.GrownPrivate() != grown+1 || l1.Graph == g0 || !l1.Private {
+				t.Fatalf("claim %d, the first reader: %d copies, %d in place, %d made its own, lists %s (private %v); want one copy of its own",
+					i, c4[2]-c3[2], c4[1]-c3[1], oxigraph.GrownPrivate()-grown, l1.Graph, l1.Private)
+			}
+			g1 = l1.Graph
+		} else if c4[1] != c3[1]+1 || c4[2] != c3[2] || l1.Graph != g1 {
+			t.Fatalf("claim %d, the first reader: %d in place, %d copies, lists %s; want %s patched in place", i, c4[1]-c3[1], c4[2]-c3[2], l1.Graph, g1)
+		}
+		v2 = s.prepare(r2, k2)
+		c5 := s.counts()
+		if c5[1] != c4[1]+1 || c5[0] != c4[0] || c5[2] != c4[2] || s.listing(v2, s1).Graph != g0 {
+			t.Fatalf("claim %d, the second reader: %d in place, %d adopted, %d copies, lists %s; want %s patched in place",
+				i, c5[1]-c4[1], c5[0]-c4[0], c5[2]-c4[2], s.listing(v2, s1).Graph, g0)
+		}
+		s.same("the first reader after claim "+strconv.Itoa(i), r1, k, v1)
+		s.same("the second reader after claim "+strconv.Itoa(i), r2, k2, v2)
 	}
-	g1 := s.listing(v1, s1).Graph
-	if g1 == g0 {
-		t.Fatal("the first reader derived the graph the second lists in place")
+}
+
+// A growing scope two readers of different trusted keys shared becomes the reader's own that grows first; neither
+// ever sees a claim of a key only the other trusts. r2 trusts one more key than r1, which signs nothing at first: both
+// list one graph. That key's claim arrives in the scope: r2 derives on a copy of its own, r1 patches the graph it now
+// lists alone, without the claim; a claim of the common key after it lands in both.
+func TestShared_AGrowingScopeOfReadersOfOtherKeysStaysEachOnesOwn(t *testing.T) {
+	s := newSharedWorld(t)
+	s1 := s.w.seed("s1", "", 0)
+	a1 := s.w.claim("a1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: s1.id, state: "1"})
+	// The second key signs in r2's view from the start (a scope of its own), so its claim in s1 is patched in, not
+	// a first signer's full build.
+	s2 := s.w.seed("s2", "", 1)
+	s.deliver(s1, a1, s2)
+	k1, k12 := s.keys(0), s.keys(0, 1)
+	r1, r2 := s.reader("r1"), s.reader("r2")
+	v1, v2 := s.prepare(r1, k1), s.prepare(r2, k12)
+	if g := s.listing(v1, s1).Graph; g == "" || s.listing(v2, s1).Graph != g {
+		t.Fatalf("setup: the readers list %q and %q, want one graph", g, s.listing(v2, s1).Graph)
 	}
-	q2, drops := oxigraph.QuadGraphsRead(), oxigraph.SharedDrops()
-	v2 = s.prepare(r2, k2)
-	c4 := s.counts()
-	if c4[0] != c3[0]+1 || c4[1]+c4[2]+c4[3] != c3[1]+c3[2]+c3[3] || oxigraph.QuadGraphsRead() != q2 {
-		t.Fatalf("the second reader after the claim: %d adopted, %d derived or built, %d claim graphs read; want one adoption and no projection",
-			c4[0]-c3[0], c4[1]+c4[2]+c4[3]-c3[1]-c3[2]-c3[3], oxigraph.QuadGraphsRead()-q2)
+	// holds says whether v's scope graph has it as a claim node (another claim's nk:prev names it, as an object).
+	holds := func(v *oxigraph.PreparedView, it *pitem) bool {
+		t.Helper()
+		node := "<https://kton.dev/o/" + strings.TrimPrefix(it.id, "sha256:") + "> "
+		for _, q := range s.content(s.listing(v, s1).Graph) {
+			if strings.HasPrefix(q, node) {
+				return true
+			}
+		}
+		return false
 	}
-	if s.listing(v2, s1).Graph != g1 {
-		t.Fatalf("the second reader lists %s, the first %s", s.listing(v2, s1).Graph, g1)
+	b1 := s.w.claim("b1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: a1.id, state: "b", key: 1})
+	a2 := s.w.claim("a2", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: b1.id, state: "2"})
+	for _, step := range []struct {
+		it    *pitem
+		in1   bool // whether r1's view holds it
+		order [2]int
+	}{{b1, false, [2]int{2, 1}}, {a2, true, [2]int{1, 2}}} {
+		s.deliver(step.it)
+		for _, r := range step.order {
+			f0, _ := oxigraph.Builds()
+			if r == 1 {
+				v1 = s.prepare(r1, k1)
+			} else {
+				v2 = s.prepare(r2, k12)
+			}
+			if f1, _ := oxigraph.Builds(); f1 != f0 {
+				t.Fatalf("after %s, reader r%d: a full build (%q), want a patch", step.it.name, r, oxigraph.LastFallback())
+			}
+		}
+		if s.listing(v1, s1).Graph == s.listing(v2, s1).Graph {
+			t.Fatalf("after %s the readers list one graph %s, though their keys tell its claims apart", step.it.name, s.listing(v1, s1).Graph)
+		}
+		if holds(v1, step.it) != step.in1 || !holds(v2, step.it) {
+			t.Fatalf("after %s: r1's scope graph holds it %v (want %v), r2's %v (want true)", step.it.name, holds(v1, step.it), step.in1, holds(v2, step.it))
+		}
+		if holds(v1, b1) {
+			t.Fatalf("after %s: r1's scope graph holds b1, which only a key r1 does not trust signed", step.it.name)
+		}
+		s.same("r1 after "+step.it.name, r1, k1, v1)
+		s.same("r2 after "+step.it.name, r2, k12, v2)
 	}
-	if oxigraph.SharedDrops() == drops || len(s.content(g0)) != 0 {
-		t.Errorf("the old graph %s, which no reader lists any more, is still there (%d triples)", g0, len(s.content(g0)))
+}
+
+// What two readers of one growing scope write per claim: before, every claim copied the scope graph for the other to
+// adopt and dropped the old one, twice the graph in the store's write-ahead log; now each reader patches its own in
+// place once the first claim gave the one that grew first a copy of its own. Measured on one scope of 120 claims, the
+// log's growth per claim, the old way and the new.
+func TestShared_AGrowingSharedScopeIsNotCopiedPerClaim(t *testing.T) {
+	s := newSharedWorld(t)
+	defer oxigraph.SetFlushThreshold(1 << 40)()
+	defer oxigraph.SetIdle(time.Hour, time.Hour, time.Hour)()
+	store := filepath.Join(os.Getenv("COCKPIT_INDEX_DIR"), "store")
+	s1 := s.w.seed("s1", "", 0)
+	items := []*pitem{s1}
+	prev := s1.id
+	for i := 0; i < 120; i++ {
+		c := s.w.claim("c"+strconv.Itoa(i), claimArgs{tmpl: "status", subject: "urn:example:c" + strconv.Itoa(i), scope: s1.id, prev: prev, state: "1"})
+		prev = c.id
+		items = append(items, c)
 	}
-	s.same("the first reader", r1, k, v1)
-	s.same("the second reader", r2, k2, v2)
+	s.deliver(items...)
+	k := s.keys(0)
+	k2 := withKey(t, k)
+	r1, r2 := s.reader("r1"), s.reader("r2")
+	v1, v2 := s.prepare(r1, k), s.prepare(r2, k2)
+	if g := s.listing(v1, s1).Graph; g == "" || s.listing(v2, s1).Graph != g {
+		t.Fatalf("setup: the readers list %q and %q, want one graph", g, s.listing(v2, s1).Graph)
+	}
+	n := 0
+	perClaim := func(claims int) int64 {
+		t.Helper()
+		w0 := oxigraph.WALSize(store)
+		for i := 0; i < claims; i++ {
+			n++
+			c := s.w.claim("n"+strconv.Itoa(n), claimArgs{tmpl: "status", subject: "urn:example:n" + strconv.Itoa(n), scope: s1.id, prev: prev, state: "1"})
+			prev = c.id
+			s.deliver(c)
+			v1, v2 = s.prepare(r1, k), s.prepare(r2, k2)
+		}
+		return (oxigraph.WALSize(store) - w0) / int64(claims)
+	}
+	undo := oxigraph.SetKeepSharingGrowth(true)
+	copied := perClaim(3)
+	undo()
+	c0 := s.counts()
+	perClaim(1) // the reader that grows first copies the graph once
+	inPlace := perClaim(3)
+	c1 := s.counts()
+	t.Logf("write-ahead log per claim, both readers: %d B copied per claim, %d B patched in place (%.0fx less)", copied, inPlace, float64(copied)/float64(max(inPlace, 1)))
+	if c1[2] != c0[2]+1 || c1[0] != c0[0] {
+		t.Errorf("four claims: %d copies, %d adoptions; want the one copy of the reader that grew first", c1[2]-c0[2], c1[0]-c0[0])
+	}
+	if inPlace*4 > copied {
+		t.Errorf("the log grew %d B per claim patched in place, %d B copied per claim: want at least 4x less", inPlace, copied)
+	}
+	s.same("r1", r1, k, v1)
+	s.same("r2", r2, k2, v2)
 }
 
 // ADR-025 D2.3, D2.5: a reader derives a scope graph in place only while no other reader's mark lists it; once
@@ -466,6 +593,9 @@ func TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt(t *testing.T) {
 // stays in a reader's union while one of the graphs it lists holds it, however the other moves.
 func TestShared_ARepeatedOtherQuadStaysInTheUnion(t *testing.T) {
 	s := newSharedWorld(t)
+	// A growing scope derived on a public copy (the copy r2 adopts by its recorded edit), as a copy made because a query reads the
+	// graph still is: a growing scope is the reader's own otherwise (TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows).
+	defer oxigraph.SetKeepSharingGrowth(true)()
 	// Two seeds of the same name: each asserts <urn:nekton:scope:same> rdfs:label "same" about the scope's name.
 	sa := s.w.seed("same", "", 0)
 	sb := s.w.seed("same", "", 1)
@@ -665,6 +795,9 @@ func TestScale_SharedProjection(t *testing.T) {
 // query of a reader that listed it is in flight.
 func TestShared_AQueryInFlightKeepsTheGraphsItsViewListed(t *testing.T) {
 	s := newSharedWorld(t)
+	// A growing scope derived on a public copy (a copy the other reader adopts, releasing the graph its query reads), as a copy made because a query reads the
+	// graph still is: a growing scope is the reader's own otherwise (TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows).
+	defer oxigraph.SetKeepSharingGrowth(true)()
 	s1 := s.w.seed("s1", "", 0)
 	a1 := s.w.claim("a1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: s1.id, state: "1"})
 	s.deliver(s1, a1)
@@ -724,6 +857,9 @@ func TestShared_AQueryInFlightKeepsTheGraphsItsViewListed(t *testing.T) {
 // generation of the reader graph, and the query reads the one its dataset names.
 func TestShared_AQueryInFlightFindsItsGraphsByTheirMetadata(t *testing.T) {
 	s := newSharedWorld(t)
+	// A growing scope derived on a public copy (a copy the other reader adopts, moving its scope to another graph), as a copy made because a query reads the
+	// graph still is: a growing scope is the reader's own otherwise (TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows).
+	defer oxigraph.SetKeepSharingGrowth(true)()
 	s1 := s.w.seed("s1", "", 0)
 	a1 := s.w.claim("a1", claimArgs{tmpl: "status", subject: "urn:example:s1", scope: s1.id, prev: s1.id, state: "1"})
 	s.deliver(s1, a1)
