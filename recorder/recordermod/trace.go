@@ -218,8 +218,9 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 	}
 	var steps []*state
 	stepOf := map[int]*state{}
-	prog := map[int]string{} // the program each process runs, by its last exec; a fork runs its parent's
-	inTool := map[int]bool{} // a process under a tool that builds its own program (selfBuilding); inherited
+	prog := map[int]string{}  // the program each process runs, by its last exec; a fork runs its parent's
+	inTool := map[int]bool{}  // a process under a tool that builds its own program (selfBuilding); inherited
+	parentOf := map[int]int{} // the parent each pid was last seen under: a pid seen under another parent is a new process
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	escaped := true
@@ -256,8 +257,9 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		if _, ok := prog[e.PID]; !ok {
 			prog[e.PID] = prog[e.PPID]
 		}
-		if inTool[e.PPID] {
-			inTool[e.PID] = true
+		if pp, ok := parentOf[e.PID]; !ok || pp != e.PPID {
+			parentOf[e.PID] = e.PPID
+			inTool[e.PID] = inTool[e.PPID] // a new process (or a pid used again): what its parent is
 		}
 		s := st.s
 		hash := func() string {
