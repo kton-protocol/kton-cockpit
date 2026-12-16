@@ -515,3 +515,23 @@ func TestTokenFrom_NewFileOldStillRead(t *testing.T) {
 		t.Fatalf("the new file does not win: %q %q", tok, from)
 	}
 }
+
+// An old token file that is empty or too short is not a token: a new one is made in the new place (or a bare
+// "Authorization: Bearer " would match an empty token).
+func TestTokenFrom_AShortOldFileIsNotUsed(t *testing.T) {
+	d := t.TempDir()
+	file, old := filepath.Join(d, "new", "mcp-token"), filepath.Join(d, "old", "mcp-token")
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, short := range []string{"\n", strings.Repeat("a", 31) + "\n"} {
+		if err := os.WriteFile(old, []byte(short), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tok, from, err := TokenFrom(file, old)
+		if err != nil || from != file || len(tok) < 32 {
+			t.Fatalf("TokenFrom with old file %q = %q from %s, %v; want a new token in %s", short, tok, from, err, file)
+		}
+		os.Remove(file)
+	}
+}

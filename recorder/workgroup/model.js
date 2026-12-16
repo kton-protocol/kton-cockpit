@@ -211,13 +211,18 @@ function watchHeaders(url, token) {
 // ktonTokenFile is the file ktonwatch's bearer token is read from when the tokenFile setting is empty: as
 // ktonwatch has it (recorder/ktonmcp TokenFile), <user config folder>/kton-cockpit/mcp-token, else the
 // old ~/.config/kton/mcp-token while only it is there (the same as the recorder extension's tokenfile.js).
-function ktonTokenFile(env, home, platform, exists) {
+// ktonHoldsToken: the old file counts only when it holds a token (at least 32 characters), as ktonwatch takes it.
+function ktonHoldsToken(f) {
+  try { return require('fs').readFileSync(f, 'utf8').trim().length >= 32; } catch { return false; }
+}
+
+function ktonTokenFile(env, home, platform, exists, holds = exists) {
   const p = require('path');
   let cfg = env.XDG_CONFIG_HOME && p.isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : p.join(home, '.config');
   if (platform === 'darwin') cfg = p.join(home, 'Library', 'Application Support');
   if (platform === 'win32') cfg = env.APPDATA || p.join(home, '.config');
   const now = p.join(cfg, 'kton-cockpit', 'mcp-token'), old = p.join(home, '.config', 'kton', 'mcp-token');
-  return !exists(now) && exists(old) ? old : now;
+  return !exists(now) && holds(old) ? old : now;
 }
 
-module.exports = { ktonTokenFile, watchHeaders, loopbackUrl, termKey, wrap, freshDecisions, sessionOf, decideArgs, machineWarning, machineLine, lanesOn, parseKwList, laneIndex, openByLane, sender, fresh, SSE, surfaceSessions, surfaceOfFolder, openFor, doorbell };
+module.exports = { ktonTokenFile, ktonHoldsToken, watchHeaders, loopbackUrl, termKey, wrap, freshDecisions, sessionOf, decideArgs, machineWarning, machineLine, lanesOn, parseKwList, laneIndex, openByLane, sender, fresh, SSE, surfaceSessions, surfaceOfFolder, openFor, doorbell };

@@ -17,10 +17,17 @@ function configDir(env, home, platform) {
 const newTokenFile = (env, home, platform) => path.join(configDir(env, home, platform), 'kton-cockpit', 'mcp-token');
 const oldTokenFile = (home) => path.join(home, '.config', 'kton', 'mcp-token');
 
-// tokenFile: the file to read the token from: the new one, else the old one when only it is there.
-function tokenFile(env, home, platform, exists) {
-  const now = newTokenFile(env, home, platform), old = oldTokenFile(home);
-  return !exists(now) && exists(old) ? old : now;
+// holdsToken: a file that holds a token, as ktonwatch takes the old file (at least 32 characters); an empty or
+// truncated old file is no token, and ktonwatch makes a new one in the new place.
+function holdsToken(f) {
+  try { return require('fs').readFileSync(f, 'utf8').trim().length >= 32; } catch { return false; }
 }
 
-module.exports = { configDir, newTokenFile, oldTokenFile, tokenFile };
+// tokenFile: the file to read the token from: the new one, else the old one when only it is there and holds a
+// token (holds: holdsToken, or exists in a test that gives no content).
+function tokenFile(env, home, platform, exists, holds = exists) {
+  const now = newTokenFile(env, home, platform), old = oldTokenFile(home);
+  return !exists(now) && holds(old) ? old : now;
+}
+
+module.exports = { configDir, newTokenFile, oldTokenFile, tokenFile, holdsToken };

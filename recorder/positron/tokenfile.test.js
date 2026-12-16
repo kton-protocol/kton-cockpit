@@ -21,5 +21,20 @@ assert.strictEqual(t.oldTokenFile(home), old);
 assert.strictEqual(t.tokenFile({}, home, 'linux', only(old)), old, 'the old token still works');
 assert.strictEqual(t.tokenFile({}, home, 'linux', only(old, now)), now, 'the new file wins');
 assert.strictEqual(t.tokenFile({}, home, 'linux', only(now)), now);
+// an empty or truncated old file is no token (ktonwatch makes a new one in the new place), as in Go
+assert.strictEqual(t.tokenFile({}, home, 'linux', only(old), none), now, 'a short old file is not read');
+{
+  const fs = require('fs'), os = require('os');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tokenfile-'));
+  const f = path.join(d, 'mcp-token');
+  fs.writeFileSync(f, '\n');
+  assert.strictEqual(t.holdsToken(f), false, 'an empty file holds no token');
+  fs.writeFileSync(f, 'a'.repeat(31) + '\n');
+  assert.strictEqual(t.holdsToken(f), false, '31 characters are no token');
+  fs.writeFileSync(f, 'a'.repeat(32) + '\n');
+  assert.strictEqual(t.holdsToken(f), true);
+  assert.strictEqual(t.holdsToken(path.join(d, 'missing')), false);
+  fs.rmSync(d, { recursive: true });
+}
 
 console.log('tokenfile ok');

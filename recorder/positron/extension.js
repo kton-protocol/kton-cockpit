@@ -1541,7 +1541,7 @@ async function ktonIntent(project, m) {
 // adds ktonwatch's MCP tools there, in a visible terminal; the token is read from its file by the
 // shell, so it does not show on screen.
 function connectClaude() {
-  const tokenFile = tokenfile.tokenFile(process.env, home, process.platform, fs.existsSync);
+  const tokenFile = tokenfile.tokenFile(process.env, home, process.platform, fs.existsSync, tokenfile.holdsToken);
   if (!fs.existsSync(tokenFile)) { vscode.window.showErrorMessage(`kton: no ${tokenFile} yet: ktonwatch serve makes it (restart it, or open the kton side bar)`); return; }
   if (tokenFile === tokenfile.oldTokenFile(home)) out.appendLine(`kton: the token is read from ${tokenFile}, where it was kept before; its place is now ${tokenfile.newTokenFile(process.env, home, process.platform)}`);
   const url = viewerUrl() + 'mcp';

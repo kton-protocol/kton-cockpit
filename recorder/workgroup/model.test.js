@@ -93,5 +93,21 @@ assert.deepStrictEqual(m.watchHeaders('http://127.0.0.1:8378/v1/watch', ''), { A
   assert.strictEqual(m.ktonTokenFile({ XDG_CONFIG_HOME: '/cfg' }, h, 'linux', only()), '/cfg/kton-cockpit/mcp-token');
   assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old)), old, 'the old token still works');
   assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old, now)), now, 'the new file wins');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old), only()), now, 'a short old file is not read');
+  assert.strictEqual(m.ktonTokenFile({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }, h, 'win32', only()), require('path').join('C:\\Users\\x\\AppData\\Roaming', 'kton-cockpit', 'mcp-token'), 'win32: %AppData%');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'darwin', only()), require('path').join(h, 'Library', 'Application Support', 'kton-cockpit', 'mcp-token'));
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'wg-token-'));
+    const f = path.join(d, 'mcp-token');
+    fs.writeFileSync(f, '\n');
+    assert.strictEqual(m.ktonHoldsToken(f), false, 'an empty file holds no token');
+    fs.writeFileSync(f, 'a'.repeat(31) + '\n');
+    assert.strictEqual(m.ktonHoldsToken(f), false, '31 characters are no token');
+    fs.writeFileSync(f, 'a'.repeat(32) + '\n');
+    assert.strictEqual(m.ktonHoldsToken(f), true);
+    assert.strictEqual(m.ktonHoldsToken(path.join(d, 'missing')), false);
+    fs.rmSync(d, { recursive: true });
+  }
 }
 console.log('model ok');
