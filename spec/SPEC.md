@@ -1705,7 +1705,8 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 is at revision 3, decisions@1 and member@1 at 2, lane@1 at 1; member@1's revision 2 is
+allowed stays (threads@1 and decisions@1 are at revision 3, member@1 at 2, lane@1 at 1; decisions@1's revision 3 is
+`sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d`; member@1's revision 2 is
 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
@@ -1719,6 +1720,11 @@ answers and whether the proposal's own signer signed it (`byProposer`). `proposa
 only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
 or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
 signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
+From revision 3 a `decides` signed by a key linked to the decider counts as the decider's in `open` and `byDecider`:
+linked as member@1's `keys` reads it (the decider's key and the key both signed a current `key` claim about the key
+naming the decider's key, neither `withdrawn`, the key not the decider's own). A one-sided, withdrawn or reversed
+link MUST NOT count, and without member@1 installed both queries MUST answer as if no key were linked. The link is
+read as it stands when the query runs.
 
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
@@ -1749,7 +1755,8 @@ whose `to` names its key, each until the lane's key says something later on that
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
-> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_LaneNewFor`,
+> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
+> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
