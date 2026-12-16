@@ -114,6 +114,19 @@
 
 ### Changed
 
+- **ADR-037 accepted (MH 16.12.), steps@1 sealed** (SPEC §8.12): open questions 1 (`differs` its own template
+  `pmx/differs`, agreed by kton-review and the backend lane) and 3 (the name `steps@1`, agreed by the ktonpkg lane)
+  are settled. `packages/steps@1/` is `packages/steps/` built and sealed with the package key `f0e3240cff7089ab`:
+  package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`, revision 1
+  `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`. The sealed-build test checks it with the
+  four others; the steps tests install the sealed build instead of one built with a throwaway key.
+- **threads@1 revision 3: reply and end ask the person** (ADR-035 section 5, SPEC §8.11): the controls `reply` and
+  `end` are of kind `decision` (were `record` in revision 2). A window picks the key by a control's kind: a `record`
+  is signed with the window's agent key and no dialog, a `decision` with the person's key through the sign dialog,
+  and a person's reply or ending a thread is the person's statement. `posts` and `closes` declare no `answers`, so
+  the two controls stay the Answer dialog's choices and never decide a proposal (that is still decisions@1's
+  `decide`, whose template answers `proposes`). Revision `sha256:2b38fec0cd93800a44795539d76b3095fe93768608271c2afc39d72adc52d180`
+  of the same package (`sha256:fe5e01c3…`), sealed with the package key `f0e3240cff7089ab`.
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.

@@ -29,9 +29,14 @@ import (
 // packages/<name>/, and beside them the sealed build packages/<name>@1/, read from the repository as committed.
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
 
+// sealedPackages are the neutral packages and steps@1 (ADR-037, SPEC §8.12): every sealed build kton-cockpit
+// ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), so it is
+// not one of neutralPackages, which every neutral repository installs.
+var sealedPackages = append(append([]string(nil), neutralPackages...), "steps")
+
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "2", "decisions": "2", "lane": "1", "member": "1"}
+var neutralLatest = map[string]string{"threads": "3", "decisions": "2", "lane": "1", "member": "1", "steps": "1"}
 
 // packageKey is the key id of the kton-cockpit package key, which seals listen@1 and these packages.
 const packageKey = "f0e3240cff7089ab"
@@ -154,7 +159,9 @@ func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
 
 // decisions@1 declares exactly one control of kind decision, decide, which signs decides; withdraw signs
 // withdraws and is not a decision, so a window finds the decide control by its kind alone (ADR-035 section 3).
-// threads@1 declares no control of kind decision: its reply and end controls are records.
+// threads@1's reply and end are of kind decision from revision 3 (the person's own statement, signed with the
+// person key through the sign dialog), but their templates answer no template: they are the Answer dialog's two
+// choices, never a proposal's decision, which stays the control whose template answers proposes.
 func TestNeutralPackages_DecisionsHasOneDecisionControl(t *testing.T) {
 	cs := sealedControls(t, "decisions")
 	var decision []string
@@ -186,9 +193,18 @@ func TestNeutralPackages_DecisionsHasOneDecisionControl(t *testing.T) {
 	if a, _ := scope.TemplateAnswers(ts["proposes"]); a != "" {
 		t.Errorf("proposes answers %q: a proposal answers nothing", a)
 	}
+	tp, err := scope.Open(sealedNeutral(t, "threads"))
+	need(t, err)
+	trev, _, err := tp.Sealed()
+	need(t, err)
+	tts, err := trev.Templates()
+	need(t, err)
 	for name, c := range sealedControls(t, "threads") {
-		if c.EffectiveKind() != scope.ControlRecord {
-			t.Errorf("threads@1 control %s is of kind %s: only decisions brings a decision control", name, c.EffectiveKind())
+		if c.EffectiveKind() != scope.ControlDecision {
+			t.Errorf("threads@1 control %s is of kind %s: want decision, the person's own statement", name, c.EffectiveKind())
+		}
+		if a, err := scope.TemplateAnswers(tts[c.Say.Template]); err != nil || a != "" {
+			t.Errorf("threads@1 control %s signs %s, which answers %q (%v): want it to answer nothing, so it never decides a proposal", name, c.Say.Template, a, err)
 		}
 	}
 	for _, name := range []string{"lane", "member"} {
@@ -240,7 +256,7 @@ func controlFields(t *testing.T, c scope.Control, more map[string]string) map[st
 	return f
 }
 
-// threads@1 brings two controls, both records on the thread in view (ADR-035 section 5, the Answer dialog):
+// threads@1 brings two controls, both of kind decision on the thread in view (ADR-035 section 5, the Answer dialog):
 // reply signs posts with kind answer fixed and text required; end signs closes with outcome required. Every field
 // a control's input names is a field of the template it says, and signing what the input asks for signs.
 func TestNeutralPackages_ThreadsReplyAndEndControls(t *testing.T) {
@@ -257,8 +273,8 @@ func TestNeutralPackages_ThreadsReplyAndEndControls(t *testing.T) {
 		{"end", "closes", []string{"outcome"}, map[string]string{}},
 	} {
 		got, ok := cs[c.control]
-		if !ok || got.Say.Template != c.template || len(got.Say.Templates) != 0 || got.EffectiveKind() != scope.ControlRecord || string(got.About) != `"subject.claim"` {
-			t.Errorf("control %s: want a record saying %s about the claim in view: %+v", c.control, c.template, got)
+		if !ok || got.Say.Template != c.template || len(got.Say.Templates) != 0 || got.EffectiveKind() != scope.ControlDecision || string(got.About) != `"subject.claim"` {
+			t.Errorf("control %s: want a decision saying %s about the claim in view: %+v", c.control, c.template, got)
 			continue
 		}
 		var in controlInput
@@ -413,7 +429,7 @@ func need(t *testing.T, err error) {
 // the templates, queries and controls its sources hold, byte for byte. Each installs as it is; admitting it stays the operator's
 // --allow, as for listen@1 (SPEC §8.1).
 func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *testing.T) {
-	for _, name := range neutralPackages {
+	for _, name := range sealedPackages {
 		p, err := scope.Open(sealedNeutral(t, name))
 		need(t, err)
 		if probs := p.Verify(); len(probs) > 0 {
@@ -503,7 +519,7 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 	r := testrepo.New(t)
 	r.Use(t)
 	c := cockpit.New(cockpit.Start{})
-	for _, name := range neutralPackages {
+	for _, name := range sealedPackages {
 		inst, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: sealedNeutral(t, name)})
 		if err != nil || inst.Allowed {
 			t.Fatalf("install %s@1 without --allow: want it installed, not admitted: %+v %v", name, inst, err)

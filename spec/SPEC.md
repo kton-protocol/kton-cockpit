@@ -1203,7 +1203,7 @@ offered: byte-identical outputs are L0 even when one was, because the substrate 
 consulting it (kton §9). Inferring otherwise mislabels a genuine L0 in any repository with a default
 normalizer, which an L0 policy then rejects.
 
-If the outputs do not reproduce, **no claim is written at all.** (ADR-037, proposed: a `differs` claim instead,
+If the outputs do not reproduce, **no claim is written at all.** (ADR-037: a `differs` claim instead,
 in a follow-up; §8.12.)
 
 `reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`
@@ -1684,7 +1684,7 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 and decisions@1 are at revision 2, lane@1 and member@1 at 1). Each sealed build's latest
+allowed stays (threads@1 is at revision 3, decisions@1 at 2, lane@1 and member@1 at 1). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
@@ -1701,9 +1701,13 @@ signer, unbound). `decided` MUST say of each decision whether it is the named de
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
 `members` and `member` MUST count a member claim only when its subject is its signer.
-threads@1 MUST declare no control of kind `decision`: `reply` signs `posts` with `kind` fixed to `answer` (its input
-a `const`) and `text` required, and `end` signs `closes` with `outcome` required, both of kind `record`, about the
-claim in view; a reply MUST be the one kind of message `messages` sets `answers` on, and an end a row of `answers`.
+threads@1's `reply` signs `posts` with `kind` fixed to `answer` (its input a `const`) and `text` required, and `end`
+signs `closes` with `outcome` required, both about the claim in view and, from revision 3, of kind `decision`: a
+window signs a `record` with its agent key and a `decision` with the person's key through the sign dialog, and a
+person's reply or ending a thread is the person's statement (revision 2 had them as `record`). Their templates MUST
+declare no `answers`, so they are the Answer dialog's two choices and never a proposal's decision, which is the
+decision control whose template answers the claim's template; a reply MUST be the one kind of message `messages`
+sets `answers` on, and an end a row of `answers`.
 From revision 2 every query of threads@1 and decisions@1 whose rows are claims MUST return `type`, the predicate IRI
 of the row's claim, and decisions@1's `decides` and `withdraws` MUST declare that they answer `proposes` (ktonpkg's
 template field `answers`).
@@ -1721,22 +1725,25 @@ whose `to` names its key, each until the lane's key says something later on that
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
-### 8.12 Step words *(proposed, [ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
+### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
 
-kton-cockpit proposes a fifth neutral package, `steps`, for the words a recorder and a repository backend use for
+kton-cockpit ships a fifth neutral package, `steps@1`, for the words a recorder and a repository backend use for
 steps: `based-on`, `parent-step`, the marks `final-model`, `base-model`, `key-step`, `reference-model`,
 `full-model`, and `describes`, `rationale`, `reproduces`, `differs`; queries `marks` and `edges`. Its sources are in
-`packages/steps/` and its README is normative for its fields and columns; it is not sealed and not shipped until
-ADR-037 is accepted, and until then nothing in this specification depends on it. It keeps the predicates
+`packages/steps/` and its README is normative for its fields and columns; its build sealed with the package key
+`f0e3240cff7089ab` is in `packages/steps@1/` (package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`,
+revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`), admitted with
+`claims.allowedPackages` (§8.1) and never built in. Its sealed build MUST be its sources byte for byte, sealed by that
+key alone and carrying only its public key, as §8.11's are. It keeps the predicates
 already signed: `https://kton.dev/v/pmx/`, an existing package-style namespace, for `based-on`, `parent-step` and
 the marks, and the core's for `describes`, `rationale`, `reproduces`; its new words (`reference-model`,
 `full-model`, `differs`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
 It names no IRI outside kton.dev, the standard vocabularies and the ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
-byte, and its `based-on` the recorder's. The sources MUST build into a package that passes ktonpkg's check; each
+byte, and its `based-on` the recorder's. The sealed build MUST pass ktonpkg's check; each
 mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by no
 verb yet: §8.2 still writes no claim when the outputs do not reproduce (ADR-037 section 4, a follow-up).
 
-> **Checked by:** `TestStepsPackage_TheSourcesBuildAndKeepTheIRIsAlreadySigned`,
+> **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestStepsPackage_TheSourcesBuildAndKeepTheIRIsAlreadySigned`,
 > `TestStepsPackage_SharedTemplatesAreTheCoresAndTheRecordersByteForByte`,
 > `TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord`, `TestStepsPackage_MarksAndLineage`.
 

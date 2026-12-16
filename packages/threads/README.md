@@ -1,7 +1,8 @@
 # threads@1
 
 Revision 2 adds the controls `reply` and `end`, and a column `type` to every query whose rows are claims (below);
-templates are those of revision 1.
+templates are those of revision 1. Revision 3 makes `reply` and `end` of kind `decision` (they were `record`):
+templates and queries are those of revision 2.
 
 The one message model (ADR-035 section 1): a thread is opened in an area (`opens`), owned (`takes`, `hands`), talked on
 (`posts`), parked (`waits`, `resumes`) and ended (`closes`). Other packages' messages join a thread through a
@@ -28,17 +29,24 @@ convention.
 | `closes` | claim: the thread root | `outcome` required; `text`, `ref` | the thread is done |
 | `reviews` | claim: the thread root | `verdict` (accept, changes, reject), `ref` required; `as`, `text`, `replaces` (ref) | a review of what `ref` names |
 
-## Controls (revision 2)
+## Controls (revision 2; of kind `decision` from revision 3)
 
 | control | kind | signs | input |
 |---|---|---|---|
-| `reply` | `record` | `posts` with `kind` fixed to `answer` | `text` required |
-| `end` | `record` | `closes` | `outcome` required; `text` |
+| `reply` | `decision` | `posts` with `kind` fixed to `answer` | `text` required |
+| `end` | `decision` | `closes` | `outcome` required; `text` |
 
 Both act on the claim in view (`about: subject.claim`), the thread root: the Answer dialog's two choices (ADR-035
 section 5), reply the default. The input is JSON Schema (ktonpkg's verticle profile); a field it fixes is a
-`const`, which the host fills and the person does not type. Neither is a decision: the one control of kind
-`decision` a window looks for is decisions@1's `decide`.
+`const`, which the host fills and the person does not type.
+
+Both are of kind `decision` because a window picks the key by a control's kind: a `record` is signed with the
+window's agent key, without a dialog; a `decision` with the person's key, through the sign dialog. A person's reply
+and the end of a thread are the person's own statement, so they carry the person's key (revision 2 had them as
+`record`). They do not decide a proposal: `posts` and `closes` declare no `answers`, so a window that takes the
+control named by the applying view's entry, else the decision control whose template answers the claim's
+template, finds decisions@1's `decide` for a proposal and offers `reply` and `end` only as the Answer dialog's
+choices.
 
 ## Queries
 
