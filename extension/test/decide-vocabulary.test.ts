@@ -42,9 +42,12 @@ test("ADR-035: no control answers the proposal's template, or several from other
   const none = chooseDecideControl({}, fields, templates, undefined, { template: "proposes", package: "older", controls: [] });
   assert.equal(none.control, undefined, "never another vocabulary's decides");
   assert.match(none.cannot ?? "", /No admitted package declares a control of kind decision whose template answers proposes/);
-  const two = chooseDecideControl({}, fields, templates, undefined, { template: "proposes", package: "elsewhere", controls: [DECIDE, { ...DECIDE, package: "other", name: "approve" }] });
+  const two = chooseDecideControl({}, fields, templates, undefined, { template: "proposes", package: "decisions", controls: [DECIDE, { ...DECIDE, name: "approve" }] });
   assert.equal(two.control, undefined);
-  assert.match(two.cannot ?? "", /Several controls of kind decision answer proposes \(decisions\/decide, other\/approve\): none of them is chosen by order/);
+  assert.match(two.cannot ?? "", /Several controls of kind decision answer proposes \(decisions\/decide, decisions\/approve\): none of them is chosen by order/);
+  const other = chooseDecideControl({}, fields, templates, undefined, { template: "proposes", package: "older", controls: [DECIDE] });
+  assert.equal(other.control, undefined, "another package's control answers its own package's proposes, not this one");
+  assert.match(other.cannot ?? "", /No admitted package declares a control of kind decision whose template answers proposes/);
   const unknown = chooseDecideControl({}, fields, templates, undefined, { template: undefined, package: "decisions", controls: [] });
   assert.match(unknown.cannot ?? "", /declares the template this proposal is a claim of/);
 });

@@ -1688,8 +1688,10 @@ export class Workbench {
     const fed = this.proposals.find((p) => p["msg"] !== undefined && p["msg"] === row["msg"]);
     const pkg = this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
     const type = row["type"] ?? fed?.["type"];
-    const tpl = this.packages.templateOfType(type, pkg)?.name;
-    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", type)), { template: tpl, package: pkg, controls: tpl === undefined ? [] : this.packages.answeringControls(tpl) });
+    const of = this.packages.templateOfType(type, pkg);
+    const tpl = of?.name;
+    // ktonpkg: a template's answers names a template of its own package, so the package is the proposal template's
+    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", type)), { template: tpl, package: of?.package, controls: tpl === undefined ? [] : this.packages.answeringControls(tpl) });
   }
 
   /**
@@ -1951,6 +1953,12 @@ export class Workbench {
     return t ? this.packages.templateAnswers(t.package, t.name) : undefined;
   }
 
+  /** The package of the template a predicate is the claims of: the listing's, else an admitted package's. */
+  private packageOfPredicate(pred: string | undefined): string | undefined {
+    if (!pred) return undefined;
+    return this.templates.find((t) => t.predicate === pred)?.package ?? this.packages.templateOfType(pred)?.package;
+  }
+
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
   async openClaim(meta: Row): Promise<string> {
     const hex = hexOfId(meta["c"]);
@@ -2002,7 +2010,9 @@ export class Workbench {
       // answered by, where the relation is a decision's: a claim about this one whose template declares it answers this one's (G4)
       const ownTpl = this.templateNameOf(meta["pred"]);
       const gone = new Set(withdrawals.map((w) => w.x));
-      const answeredBy = ownTpl === undefined ? [] : related.filter((r) => r.p.split(/[#/]/).pop() === "about" && !gone.has(r.x) && this.answersOfPredicate(r.pred) === ownTpl);
+      // a template's answers names a template of its own package (ktonpkg), so the package has to match too
+      const ownPkg = this.packageOfPredicate(meta["pred"]);
+      const answeredBy = ownTpl === undefined ? [] : related.filter((r) => r.p.split(/[#/]/).pop() === "about" && !gone.has(r.x) && this.answersOfPredicate(r.pred) === ownTpl && this.packageOfPredicate(r.pred) === ownPkg);
       const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, withdrawals, answeredBy, ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
@@ -3228,7 +3238,8 @@ export function chooseDecideControl(
   const tpl = answering.template;
   if (tpl === undefined) return { fields, cannot: "No admitted package here declares the template this proposal is a claim of, so no decision control is known for it." };
   const own = answering.controls.filter((c) => c.package === answering.package);
-  const pool = own.length ? own : answering.controls;
+  // a template's answers names a template of its own package (ktonpkg): another package's control never answers this one
+  const pool = own;
   const [only, ...more] = pool;
   if (!only) return { fields, cannot: `No admitted package declares a control of kind decision whose template answers ${tpl}: a decision in another vocabulary would not be counted, so none is offered.` };
   if (more.length) return { fields, cannot: `Several controls of kind decision answer ${tpl} (${pool.map((c) => `${c.package}/${c.name}`).join(", ")}): none of them is chosen by order.` };
