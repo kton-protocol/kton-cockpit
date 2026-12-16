@@ -142,7 +142,10 @@ clone_for() {
   local u=$1 d=$2
   person "$u"
   git clone -q "$ORIGIN" "$d" && ( cd "$d" && git checkout -q -B "$u" && { "$COCKPIT" keygen "$u" >/dev/null 2>&1 || true; } \
-    && git add .kton/keys && git commit -q -m "keys of $u" && git push -q -u origin "$u" ) >/dev/null 2>&1
+    && git add .kton/keys && git commit -q -m "keys of $u" ) >/dev/null 2>&1 || return 1
+  # every case starts the user's branch fresh from main: it replaces an earlier case's on origin (else every later push
+  # from this checkout is rejected), and a push that still fails, fails loudly
+  ( cd "$d" && git push -q -f -u origin "$u" ) >/dev/null 2>&1 || { echo "clone_for: the push of $u's branch to origin failed" >&2; return 1; }
 }
 pub() { # pub <dir> <command> --in ... --out ...: run the step, then publish it; prints the foton id
   local d=$1 cmd=$2; shift 2
@@ -532,7 +535,8 @@ if wanted T28; then begin T28 "add a note later"
   fresh_b; person user-b
   then_ core "user-b reviews run2 from their checkout (a review statement, user-b's key)" sh -c "cd '$B' && $COCKPIT say reviews '$RUN2' value='checked' >/dev/null && git push -q"
   person user-a
-  then_ recorder "user-a's folder sees user-b's review" sh -c "cd '$AA' && $COCKPIT federation add user-b '$B' >/dev/null 2>&1; $R story models/run2.lst | grep -qi 'review'"
+  # user-a trusts user-b's key (T19: an untrusted key's claims are left out)
+  then_ recorder "user-a's folder sees user-b's review" sh -c "cd '$AA' && $COCKPIT federation add user-b '$B' >/dev/null 2>&1; $COCKPIT trust add user-b '$B' --yes >/dev/null 2>&1; $R story models/run2.lst | grep -qi 'review'"
   then_ recorder "after user-b's review, user-a's edit is refused" refuses "$AA" $R note "$RUN2" --edit "changed"
   then_ recorder "a new note is added instead, the earlier stays" sh -c "cd '$AA' && $R note '$RUN2' 'second look' >/dev/null && $R story models/run2.lst > '$WORK/s28' && grep -q 'second look' '$WORK/s28' && grep -q 'first look: fine, OFV ok' '$WORK/s28'"
   end_
@@ -540,7 +544,8 @@ fi
 
 if wanted T29; then begin T29 "find a story by content"
   fresh_b; E29="$WORK/e29"; rm -rf "$E29"; mkdir -p "$E29"; cp "$A/figures/eda/ids.txt" "$E29/ids.txt" 2>/dev/null
-  ( cd "$E29" && git init -q && "$COCKPIT" init >/dev/null 2>&1; "$COCKPIT" federation add user-a "$A" >/dev/null 2>&1; "$COCKPIT" trust add user-a "$A" --yes >/dev/null 2>&1 ) >/dev/null 2>&1
+  # the folder gets an origin: cockpit init in a repository without one writes a repo.remote the git backend refuses
+  ( cd "$E29" && git init -q && git remote add origin "$WORK/e29.git" && "$COCKPIT" init >/dev/null 2>&1; "$COCKPIT" federation add user-a "$A" >/dev/null 2>&1; "$COCKPIT" trust add user-a "$A" --yes >/dev/null 2>&1 ) >/dev/null 2>&1
   then_ recorder "story of the file in an empty folder federated to user-a finds EDA by its hash" sh -c "cd '$E29' && $R story ids.txt --json | grep -q '$EDA2\|$EDA1'"
   then_ recorder "a changed byte finds nothing and says so" sh -c "echo x >> '$E29/ids.txt' && cd '$E29' && $R story '$E29/ids.txt' > '$WORK/s29' 2>&1; ! grep -q '$EDA1\|$EDA2' '$WORK/s29' && grep -qi 'no step\|not known\|nothing' '$WORK/s29'"
   end_

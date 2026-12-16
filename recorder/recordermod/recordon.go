@@ -18,6 +18,42 @@ import (
 //go:embed templates/based-on.json
 var basedOnTemplate []byte
 
+// noteTemplate and reviewsTemplate are what `note` signs and what a reviewer says about a step (T28): a note is
+// the person's later sentence on a published step, an edit names the note it replaces; a review is someone
+// else's statement on the step, after which a note is no longer edited, only added.
+//
+//go:embed templates/note.json
+var noteTemplate []byte
+
+//go:embed templates/reviews.json
+var reviewsTemplate []byte
+
+// recorderTemplates are the templates record on writes when missing and allows.
+var recorderTemplates = []struct {
+	name string
+	body []byte
+}{{"based-on", basedOnTemplate}, {"note", noteTemplate}, {"reviews", reviewsTemplate}}
+
+// andList is "a", "a and b", "a, b and c".
+func andList(s []string) string {
+	if len(s) < 2 {
+		return strings.Join(s, "")
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
+}
+
+// addedNames are the template names record on wrote or allowed, once each, in its order.
+func addedNames(a recordOnAnswer) []string {
+	var out []string
+	for _, t := range recorderTemplates {
+		rel := filepath.ToSlash(filepath.Join(".kton", "templates", t.name+".json"))
+		if (slices.Contains(a.Templates, rel) || slices.Contains(a.Allowed, t.name)) && !slices.Contains(out, t.name) {
+			out = append(out, t.name)
+		}
+	}
+	return out
+}
+
 // `cockpit recorder record on` is the operator's act that turns the recorder on in a project (MH 14.12.,
 // through ui-design): it admits the recorder in claims.allowedModules when missing, so publish signs what a
 // result is based on (K3, ADR-032), and says so in one line. Nothing in init, nothing silent. The setting is
@@ -34,7 +70,12 @@ type recordOnAnswer struct {
 	// Template is the based-on template's file when this call wrote it; BasedOn says this call allowed it.
 	Template string `json:"template,omitempty"`
 	BasedOn  bool   `json:"basedOn,omitempty"`
-	Says     string `json:"says"`
+	// Templates are the recorder's template files this call wrote (based-on, note, reviews); Allowed are the
+	// template names it added to claims.allowedTemplates.
+	Templates []string `json:"templates,omitempty"`
+	Allowed   []string `json:"allowed,omitempty"`
+	Resumed   bool     `json:"resumed,omitempty"` // the folder's recording was off and is on again
+	Says      string   `json:"says"`
 }
 
 func cmdRecord(ctx context.Context, args []string) error {
@@ -42,7 +83,7 @@ func cmdRecord(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || pos[0] != "on" {
+	if len(pos) != 1 || (pos[0] != "on" && pos[0] != "off") {
 		return usage("record")
 	}
 	c, err := open(ctx)
@@ -54,6 +95,10 @@ func cmdRecord(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if pos[0] == "off" {
+		return recordOff(cfg.RepoRoot, o.json)
+	}
+	resumed := recordResume(cfg.RepoRoot)
 	a := recordOnAnswer{Config: ".kton/cockpit.config.json"}
 	set := func(key string, v []string) error {
 		b, _ := json.Marshal(v)
@@ -77,28 +122,39 @@ func cmdRecord(ctx context.Context, args []string) error {
 		}
 		a.Admitted = true
 	}
-	// the based-on template: written when missing (a project's own is kept), then allowed
-	rel := filepath.Join(".kton", "templates", "based-on.json")
-	tpl := filepath.Join(cfg.RepoRoot, rel)
-	if _, err := os.Stat(tpl); os.IsNotExist(err) {
-		if err := os.MkdirAll(filepath.Dir(tpl), 0o755); err != nil {
-			return err
-		}
-		tmp := tpl + ".new"
-		if err := os.WriteFile(tmp, basedOnTemplate, 0o644); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, tpl); err != nil {
-			return err
-		}
-		a.Template = filepath.ToSlash(rel)
-	}
+	// the recorder's templates (based-on, note, reviews): each written when missing (a project's own is kept),
+	// then allowed, in one change of the setting
 	tpls := append([]string{}, cfg.Raw.Claims.AllowedTemplates...)
-	if !slices.Contains(tpls, "based-on") {
-		if err := set("claims.allowedTemplates", append(tpls, "based-on")); err != nil {
+	var allow []string
+	for _, t := range recorderTemplates {
+		rel := filepath.Join(".kton", "templates", t.name+".json")
+		tpl := filepath.Join(cfg.RepoRoot, rel)
+		if _, err := os.Stat(tpl); os.IsNotExist(err) {
+			if err := os.MkdirAll(filepath.Dir(tpl), 0o755); err != nil {
+				return err
+			}
+			tmp := tpl + ".new"
+			if err := os.WriteFile(tmp, t.body, 0o644); err != nil {
+				return err
+			}
+			if err := os.Rename(tmp, tpl); err != nil {
+				return err
+			}
+			a.Templates = append(a.Templates, filepath.ToSlash(rel))
+			if t.name == "based-on" {
+				a.Template = filepath.ToSlash(rel)
+			}
+		}
+		if !slices.Contains(tpls, t.name) {
+			allow = append(allow, t.name)
+		}
+	}
+	if len(allow) > 0 {
+		if err := set("claims.allowedTemplates", append(tpls, allow...)); err != nil {
 			return err
 		}
-		a.BasedOn = true
+		a.Allowed = allow
+		a.BasedOn = slices.Contains(allow, "based-on")
 	}
 	switch {
 	case a.Admitted:
@@ -106,15 +162,56 @@ func cmdRecord(ctx context.Context, args []string) error {
 	default:
 		a.Says = "recorder already admitted in .kton/cockpit.config.json, so publish signs what results are based on"
 	}
-	if a.Template != "" || a.BasedOn {
-		a.Says += "; based-on added, so a new version is linked to the one before"
+	if added := addedNames(a); len(added) > 0 {
+		a.Says += "; " + andList(added) + " added, so a new version is linked to the one before and notes and reviews can be signed"
 	}
-	if a.Admitted || a.Template != "" || a.BasedOn {
-		a.Says += " (commit it to keep it)"
+	if a.Admitted || len(a.Templates) > 0 || len(a.Allowed) > 0 {
+		// in git the configuration is shared by committing it; another backend keeps it in this folder (beta)
+		if m := cfg.Raw.Repo.Mode; m == "" || m == "git" {
+			files := strings.Join(append([]string{".kton/cockpit.config.json"}, a.Templates...), " ")
+			a.Says += ". To share it with the others, commit it: git add " + files + " && git commit -m 'record on'"
+		} else {
+			a.Says += ". Nothing to commit: it is kept in this project's .kton folder"
+		}
+	}
+	if resumed {
+		a.Resumed = true
+		a.Says += "; recording here again (it was off)"
 	}
 	if o.json {
 		return printJSON(a)
 	}
 	fmt.Println(a.Says)
 	return nil
+}
+
+// `cockpit recorder record off` stops recording this folder (FLOWS.md part 2, F2): PAUSED beside the folder's trace,
+// which the shim reads before it logs anything, so a run from now on leaves no step. It changes nothing in the
+// folder that is shared: the configuration and every file stay as they are; record on records again.
+func recordOff(root string, asJSON bool) error {
+	dir := traceDir(root)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	_, err := os.Stat(filepath.Join(dir, "PAUSED"))
+	already := err == nil
+	if !already {
+		if err := os.WriteFile(filepath.Join(dir, "PAUSED"), []byte("cockpit recorder record off: nothing run here is recorded until record on\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	says := "recording off in this folder: new runs are not recorded until `cockpit recorder record on`; nothing else changed"
+	if already {
+		says = "recording was off in this folder already; nothing changed"
+	}
+	if asJSON {
+		return printJSON(map[string]any{"recording": "off", "already": already, "says": says})
+	}
+	fmt.Println(says)
+	return nil
+}
+
+// recordResume takes record off back: true when it was off.
+func recordResume(root string) bool {
+	return os.Remove(filepath.Join(traceDir(root), "PAUSED")) == nil
 }
