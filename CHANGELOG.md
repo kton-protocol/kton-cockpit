@@ -10,6 +10,10 @@
   one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
   paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
   naming the file and its foton). `FetchFoton` is the same code with one foton.
+- **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
+  the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
+  `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
+  second folder, and the six things the tester is given.
 - **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
   file whose signature verified the record, never a keyid the record declares (that is not covered by the
   signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
@@ -213,6 +217,13 @@
 
 ### Fixed
 
+- **`cockpit recorder doctor` gives hints a released binary can follow.** The ktonwatch and shim rows no longer
+  send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
+  them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.
+  The cockpit row names the program that runs (`os.Executable`, so `cockpit-improve` or a download's own name
+  counts) instead of requiring one called `cockpit` on the path, and says whether it is the cockpit the
+  kton-recorder extension runs: `<prefix>/bin/cockpit` (`~/.local/bin/cockpit` by default), unless `kton.recorder.cockpitPath`
+  is set; the extension never looks at PATH, so neither does the row.
 - **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
   through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
   dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never

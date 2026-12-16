@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,11 +21,18 @@ import (
 type fakeDocker struct {
 	procs    map[string]map[int]bool // container -> live pids; a container not here is gone
 	stubborn map[int]bool            // pids that ignore TERM
+	ids      map[string]string       // container -> its full id (docker inspect)
 	calls    []string
 }
 
 func (d *fakeDocker) run(_ context.Context, args ...string) (string, error) {
 	d.calls = append(d.calls, strings.Join(args, " "))
+	if len(args) == 4 && args[0] == "inspect" && args[1] == "-f" && args[2] == "{{.Id}}" {
+		if _, ok := d.procs[args[3]]; !ok {
+			return "Error: No such object: " + args[3], fmt.Errorf("exit status 1")
+		}
+		return d.ids[args[3]] + "\n", nil
+	}
 	if len(args) != 5 || args[0] != "exec" || args[2] != "kill" {
 		return "unexpected docker call", fmt.Errorf("exit status 125")
 	}
@@ -52,7 +60,7 @@ func (d *fakeDocker) run(_ context.Context, args ...string) (string, error) {
 func sweepHost(t *testing.T) (*Host, *fakeDocker) {
 	t.Helper()
 	h := treeHost(t)
-	d := &fakeDocker{procs: map[string]map[int]bool{}, stubborn: map[int]bool{}}
+	d := &fakeDocker{procs: map[string]map[int]bool{}, stubborn: map[int]bool{}, ids: map[string]string{}}
 	h.docker = d.run
 	h.sleep = func(float64) {}
 	t.Setenv("USER", "win-user")
@@ -344,9 +352,16 @@ func TestMarkerRecordsTheWindowContainer(t *testing.T) {
 	}
 	os.Remove(h.markerPath("a"))
 	t.Setenv(noStartEnv, "1")
+	t.Setenv(containerEnv, "")
+	hook(t, h, 4244, "", "SessionStart")
+	if m := h.marker("a"); m == nil || m.Container != "" {
+		t.Fatalf("a window that names no container: %+v (its hostname is no container name)", m)
+	}
+	os.Remove(h.markerPath("a"))
+	want := "kton-wb-test"
+	t.Setenv(containerEnv, want)
 	hook(t, h, 4243, "", "SessionStart")
-	want, _ := os.Hostname()
-	if m := h.marker("a"); m == nil || m.Container != want || want == "" {
+	if m := h.marker("a"); m == nil || m.Container != want {
 		t.Fatalf("in a window: %+v, want container %q", m, want)
 	}
 	hook(t, h, 4243, "", "Stop")
@@ -378,5 +393,115 @@ func TestSweepHandsBackOnlyTheWindowsSessions(t *testing.T) {
 	}
 	if _, ok := takeOf(t, h, "g"); ok {
 		t.Fatal("the take was not released")
+	}
+}
+
+// a window's mount table, as docker makes it (the id in the resolv.conf, hostname and hosts mounts)
+const sampleMountinfo = `1207 1110 0:345 / / rw,relatime master:520 - overlay overlay rw,lowerdir=/var/lib/docker/overlay2/l/ABC
+1208 1207 0:347 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+1215 1207 8:32 /var/lib/docker/containers/%[1]s/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/sdc rw
+1216 1207 8:32 /var/lib/docker/containers/%[1]s/hostname /etc/hostname rw,relatime - ext4 /dev/sdc rw
+1217 1207 8:32 /var/lib/docker/containers/%[1]s/hosts /etc/hosts rw,relatime - ext4 /dev/sdc rw
+`
+
+var (
+	oldContainerID = strings.Repeat("a1", 32)
+	newContainerID = strings.Repeat("b2", 32)
+)
+
+func writeMountinfo(t *testing.T, id string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "mountinfo")
+	body := "1 0 0:1 / / rw - overlay overlay rw\n"
+	if id != "" {
+		body = fmt.Sprintf(sampleMountinfo, id)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestContainerIDFromMountinfo(t *testing.T) {
+	if got := ownContainerID(writeMountinfo(t, oldContainerID)); got != oldContainerID {
+		t.Fatalf("id = %q, want %q", got, oldContainerID)
+	}
+	if got := ownContainerID(writeMountinfo(t, "")); got != "" {
+		t.Fatalf("no docker mounts: %q", got)
+	}
+	if got := ownContainerID(filepath.Join(t.TempDir(), "none")); got != "" {
+		t.Fatalf("no mount table: %q", got)
+	}
+}
+
+// A window marker records the id of its container beside its name; none outside a named window container.
+func TestMarkerRecordsTheContainerID(t *testing.T) {
+	h := host(t, fake{})
+	h.mounts = writeMountinfo(t, oldContainerID)
+	if err := h.Adopt("a", t.TempDir(), "11111111-2222-3333-4444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(noStartEnv, "")
+	hook(t, h, 4242, "", "SessionStart")
+	if m := h.marker("a"); m == nil || m.ContainerID != "" {
+		t.Fatalf("on the host: %+v", m)
+	}
+	os.Remove(h.markerPath("a"))
+	t.Setenv(noStartEnv, "1")
+	t.Setenv(containerEnv, "kton-wb-test")
+	hook(t, h, 4243, "", "SessionStart")
+	if m := h.marker("a"); m == nil || m.Container != "kton-wb-test" || m.ContainerID != oldContainerID {
+		t.Fatalf("in a window: %+v", m)
+	}
+	hook(t, h, 4243, "", "Stop")
+	if m := h.marker("a"); m == nil || m.ContainerID != oldContainerID {
+		t.Fatalf("a later hook keeps it: %+v", m)
+	}
+}
+
+// A window container recreated under the same name (another id), with a process of the same pid: the old marker
+// is stale, nothing is signalled, the take goes and the lane comes back. Same id or no id recorded: as before.
+func TestSweepRecreatedContainer(t *testing.T) {
+	for _, tc := range []struct {
+		name, markerID string
+		killed         bool
+	}{{"recreated", oldContainerID, false}, {"same", newContainerID, true}, {"no id", "", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, d := sweepHost(t)
+			d.procs["kton-wb"] = map[int]bool{4242: true}
+			d.ids["kton-wb"] = newContainerID
+			writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "kton-wb", ContainerID: tc.markerID})
+			h.TakeNode("h", "")
+			h.RefreshTake("h", "", 30)
+			expire(t, h, "h", 300)
+			r, err := h.Sweep(context.Background())
+			if err != nil || len(r.Released) != 1 || len(r.Skipped) != 0 {
+				t.Fatalf("report %+v %v", r, err)
+			}
+			s := r.Released[0]
+			how := "term"
+			if !tc.killed {
+				how = "gone"
+			}
+			if len(s.Ended) != 1 || s.Ended[0].How != how || !slices.Equal(s.HandedBack, []string{"b"}) || len(s.Errors) != 0 {
+				t.Fatalf("released %+v", s)
+			}
+			signalled := slices.ContainsFunc(d.calls, func(c string) bool { return strings.HasPrefix(c, "exec ") })
+			if signalled != tc.killed || d.procs["kton-wb"][4242] == tc.killed {
+				t.Fatalf("signalled %v, new window's process alive %v; docker %v", signalled, d.procs["kton-wb"][4242], d.calls)
+			}
+			if inspected := slices.Contains(d.calls, "inspect -f {{.Id}} kton-wb"); inspected != (tc.markerID != "") {
+				t.Fatalf("docker inspect only for a marker with an id: %v", d.calls)
+			}
+			if m := h.marker("b"); m != nil && m.Owner == "panel" {
+				t.Fatalf("the stale marker is left: %+v", m)
+			}
+			if _, ok := takeOf(t, h, "h"); ok {
+				t.Fatal("the take was not released")
+			}
+			if _, _, up := h.pane("b"); !up {
+				t.Fatal("the lane was not handed back")
+			}
+		})
 	}
 }

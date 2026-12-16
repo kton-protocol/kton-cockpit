@@ -313,8 +313,16 @@ ibase
 N7=${P7_RUNS:-60}
 begin P7.1 "P1 at x10: 10 datasets, $N7 models on them, published by user-a" P7
   : > "$WORK/p7.times"; n7=0; before=$(cd "$A" && ci user-a tree | grep -c '^ST-')
+  # The datasets come from a script (a step improve can run: python3 has a tool), not from cp, which has
+  # none: a call with no tool gets no improve step, and the models on its output none either.
+  mkdir -p "$A/py" && cat > "$A/py/mkset.py" <<'MKSET'
+import sys
+d = sys.argv[1]
+src = open("data/derived/pk.csv").read()
+open("data/derived/pk_%s.csv" % d, "w").write(src + "# set %s\n" % d)
+MKSET
   for d in $(seq 1 10); do
-    ipub user-a "$A" "cp data/derived/pk.csv data/derived/pk_$d.csv && echo '# set $d' >> data/derived/pk_$d.csv" data/derived/pk.csv data/derived/pk_$d.csv > /dev/null && n7=$((n7+1))
+    ipub user-a "$A" "python3 py/mkset.py $d" py/mkset.py,data/derived/pk.csv data/derived/pk_$d.csv > /dev/null && n7=$((n7+1))
   done
   for i in $(seq 100 $((99 + N7))); do
     d=$(( (i - 100) % 10 + 1 ))

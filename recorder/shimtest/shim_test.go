@@ -521,3 +521,35 @@ func TestShim_HashPrefixesFromAFile(t *testing.T) {
 		t.Fatalf("the file under a prefix from the file is hashed:\n%s", b)
 	}
 }
+
+// T31: a process an assistant's session started (KTON_AGENT set in its environment) says so in an agent line
+// after its exec; without the variable there is none.
+func TestShim_AnAgentsProcessSaysSo(t *testing.T) {
+	build(t)
+	for _, agent := range []string{"", "assistant"} {
+		dir := t.TempDir()
+		logf := filepath.Join(dir, "trace.tsv")
+		cmd := exec.Command(built.ops, "write", filepath.Join(dir, "x.txt"), "y")
+		cmd.Env = append(os.Environ(), "LD_PRELOAD="+built.lib, "KTON_TRACE_LOG="+logf, "KTON_TRACE_HASH="+dir, "KTON_AGENT="+agent)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		b, _ := os.ReadFile(logf)
+		var execPID, agentPID, said string
+		for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n")[1:] {
+			f := strings.SplitN(l, "\t", 10)
+			switch f[3] {
+			case "exec":
+				execPID = f[1]
+			case "agent":
+				agentPID, said = f[1], f[5]
+			}
+		}
+		if agent == "" && said != "" {
+			t.Errorf("no KTON_AGENT: an agent line %q", said)
+		}
+		if agent != "" && (said != agent || agentPID != execPID) {
+			t.Errorf("KTON_AGENT=%s: agent line %q from pid %s (exec %s)", agent, said, agentPID, execPID)
+		}
+	}
+}
