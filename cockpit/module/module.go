@@ -20,6 +20,9 @@
 //     version answers list after the core's, so a frontend can offer a module's command only where it is linked.
 //   - Corpus, a proposal of what a publish stands on, asked before the publish signs when the person named
 //     no corpus (SPEC §7.1, ADR-032); only where the configuration names the module in claims.allowedModules.
+//   - Tools, its MCP tools (ADR-033 section 8, SPEC §6.4): `cockpit mcp` serves each as <module>_<name>, only
+//     where the module is on. A tool signs nothing, unless it declares Signs: then it is a verb (ADR-009,
+//     ADR-036 section 2), served only where the configuration's verbs names it, and it signs through the core.
 //
 // This package imports nothing of the cockpit, so the core can consult it without a cycle.
 package module
@@ -30,6 +33,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -84,6 +88,57 @@ type Module struct {
 	// and answered with the module's name. An error stops the publish before anything is written: a
 	// *cockpit.Refusal with its code and reason, any other named after the module. nil: proposes nothing.
 	Corpus func(ctx context.Context, ask CorpusAsk) ([]CorpusEntry, error)
+	// Tools are the module's MCP tools (ADR-033 section 8): `cockpit mcp` serves each as <module>_<name>, only
+	// where the module is on in the repository (SPEC §6.4). Unlike Commands they are for an agent.
+	Tools []Tool
+}
+
+// Tool is one MCP tool of a module. It is the module's Go API with a schema: Call parses nothing of its own
+// and decides nothing the Go API does not (PRINCIPLES.md 3).
+type Tool struct {
+	Name        string // the tool is <module>_<Name>; lowercase letters, digits and underscores
+	Description string // what the tool does, for the agent that reads the tool list
+	// Input is a new value of the tool's input type, a pointer to a struct: the tool's input schema is inferred
+	// from it, and a call's arguments are decoded into it strictly (an argument it does not name is refused).
+	// nil: the tool takes no argument.
+	Input func() any
+	// Call runs the tool for the repository at dir with the decoded input (nil when Input is nil). Its answer
+	// is the tool's result; an error is the tool's error, a *cockpit.Refusal with its code as the verbs' are.
+	Call func(ctx context.Context, dir string, in any) (any, error)
+	// Signs declares that Call signs (through the core, with the repository's identity): the tool is then a
+	// verb in ADR-009's sense (ADR-036 section 2), served only where the configuration's verbs names it as
+	// <module>.<Name>, and refused verb.disabled otherwise. A tool that does not declare it signs nothing.
+	Signs bool
+}
+
+// ToolName is the name `cockpit mcp` serves a module's tool under: <module>_<tool>.
+func ToolName(m Module, t Tool) string { return m.Name + "_" + t.Name }
+
+// VerbName is the name the configuration's verbs gives a module's signing tool: <module>.<tool>.
+func VerbName(m Module, t Tool) string { return m.Name + "." + t.Name }
+
+// toolWord is the shape of a tool's name.
+var toolWord = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// checkTools refuses a tool without a plain name or Call, one named twice, and one whose Input is not a
+// pointer to a struct.
+func checkTools(m Module) error {
+	seen := map[string]bool{}
+	for _, t := range m.Tools {
+		if !toolWord.MatchString(t.Name) || t.Call == nil {
+			return fmt.Errorf("module %q: the tool %q needs a plain name (lowercase letters, digits, _) and Call", m.Name, t.Name)
+		}
+		if seen[t.Name] {
+			return fmt.Errorf("module %q: the tool %q is declared twice", m.Name, t.Name)
+		}
+		seen[t.Name] = true
+		if t.Input != nil {
+			if v := reflect.TypeOf(t.Input()); v == nil || v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
+				return fmt.Errorf("module %q: the tool %q's Input must give a pointer to a struct, not %v", m.Name, t.Name, v)
+			}
+		}
+	}
+	return nil
 }
 
 // CorpusAsk is what a module's Corpus is asked about: the publish as the caller gave it, its paths relative
@@ -189,8 +244,8 @@ var (
 
 // Register adds a module. It is called from init, so a mistake is a programming error and panics:
 // a name taken twice or reserved by the core, a command named twice or without Run, a profile claimed
-// by two modules, a feature word that is malformed, the core's or claimed by two modules, or Words that
-// do not read.
+// by two modules, a feature word that is malformed, the core's or claimed by two modules, Words that
+// do not read, or a tool without a plain name or Call, named twice or with an Input that is no struct.
 func Register(m Module) {
 	if err := register(m); err != nil {
 		panic("cockpit module: " + err.Error())
@@ -260,6 +315,9 @@ func register(m Module) error {
 	}
 	if _, _, err := words(m); err != nil {
 		return fmt.Errorf("module %q: %w", m.Name, err)
+	}
+	if err := checkTools(m); err != nil {
+		return err
 	}
 	m.Features = slices.Clone(m.Features)
 	modules[m.Name] = m

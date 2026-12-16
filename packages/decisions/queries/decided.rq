@@ -6,8 +6,9 @@ PREFIX dct:  <http://purl.org/dc/terms/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # The decisions taken, newest first, each with the proposal it answers (?answers) and that proposal's title,
 # thread, area and signer. Every decides is a row: which one counts is the reader's call (?byTier). ?byDecider is
-# true when the proposal names its decider and this decides is that key's or a key's linked to it (member@1's key,
-# signed by both keys, neither withdrawn; without member@1 no key is linked), false when it is another key's, and
+# true when the proposal names its decider and this decides is that key's or a key's linked to it when the decides
+# was made (member@1's key, signed by both keys no later than the decides, neither withdrawn or replaced by then, so a
+# later withdrawal changes nothing; without member@1 no key is linked), false when it is another key's, and
 # unbound when the proposal names no decider.
 # ?type is the row's claim's predicate (dc:decides), what a slot entry's when.type matches.
 SELECT ?d ?answers ?title ?outcome ?choice ?text ?by ?byTier ?byDecider ?s ?when ?thread ?area ?proposedBy ?proposed ?type WHERE {
@@ -18,15 +19,20 @@ SELECT ?d ?answers ?title ?outcome ?choice ?text ?by ?byTier ?byDecider ?s ?when
   OPTIONAL { ?answers lab:decider ?decider }
   # the decider's agent IRI; a proposal naming none gets one no key has, so no link matches it
   BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(COALESCE(?decider, "-"))))) AS ?da)
-  OPTIONAL { SELECT DISTINCT ?da ?s (true AS ?linked) WHERE {  # (person, key): linked by both keys
-      ?link nk:predicate mb:key ; nk:signer ?da ; nk:about ?s ; lab:person ?pid .
-      FILTER (LCASE(STR(?da)) = CONCAT("https://kton.dev/agent/", LCASE(STR(?pid))))
-      ?back nk:predicate mb:key ; nk:signer ?s ; nk:about ?s ; lab:person ?bid .
-      FILTER (LCASE(STR(?bid)) = LCASE(STR(?pid)) && ?s != ?da)
-      MINUS { ?link nk:replacedBy ?laterLink }
-      MINUS { ?back nk:replacedBy ?laterBack }
+  OPTIONAL { SELECT DISTINCT ?d (true AS ?linked) WHERE {  # a decides by a key linked to the decider when it was made
+      ?d nk:predicate dc:decides ; nk:about ?p ; nk:signer ?k ; dct:created ?dw .
+      ?p nk:predicate dc:proposes ; lab:decider ?named .
+      BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?named)))) AS ?dk)
+      # both keys' word, each said no later than the decides: a link made after it does not count
+      ?link nk:predicate mb:key ; nk:signer ?dk ; nk:about ?k ; lab:person ?pid ; dct:created ?lw .
+      FILTER (LCASE(STR(?dk)) = CONCAT("https://kton.dev/agent/", LCASE(STR(?pid))) && ?lw <= ?dw)
+      ?back nk:predicate mb:key ; nk:signer ?k ; nk:about ?k ; lab:person ?bid ; dct:created ?bw .
+      FILTER (LCASE(STR(?bid)) = LCASE(STR(?pid)) && ?k != ?dk && ?bw <= ?dw)
       MINUS { ?link lab:state ?ls FILTER (STR(?ls) = "withdrawn") }
       MINUS { ?back lab:state ?bs FILTER (STR(?bs) = "withdrawn") }
+      # neither replaced (a withdrawal is a replacement) by then: a later withdrawal does not reopen
+      FILTER NOT EXISTS { ?link nk:replacedBy ?laterLink . ?laterLink dct:created ?llw FILTER (?llw <= ?dw) }
+      FILTER NOT EXISTS { ?back nk:replacedBy ?laterBack . ?laterBack dct:created ?lbw FILTER (?lbw <= ?dw) }
   } }
   BIND (IF(BOUND(?decider), LCASE(STR(?s)) = STR(?da) || BOUND(?linked), ?none) AS ?byDecider)
   OPTIONAL { ?d lab:choice ?choice }

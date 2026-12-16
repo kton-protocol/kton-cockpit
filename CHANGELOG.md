@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.5.38 — 2026-12-16
+
+The first tag from `main` since v0.5.31 (MH 16.12.): v0.5.32 to v0.5.37 were cut from commits beside `main`, and
+their entries are in this section too. It carries kernel v0.5.7 (kton, plankton and nekton), ktonpkg at a217d9a
+(v0.12.2 once tagged), and the first release assets per preset (`cockpit-<preset>-<os>-<arch>`, #680).
+
 ### Added
 
 - **Several steps' files in one act** (SPEC §12.3, K1a of the recorder's check-out, T24): Go
@@ -67,6 +73,15 @@
   record is the one a committed input gives, less the locator; unlike `Regenerable` (ADR-030, Go only) nothing claims
   anyone holding the repository writes the bytes again, so whoever checks the record gets them some other way. A path
   that is no input is refused `argument`, and so is `hashOnly` on a ray.
+- **Module tools on the MCP door, and `module.off`** (ADR-033 sections 7 and 8, ADR-036 section 2, SPEC §6.4):
+  `module.Module.Tools` (`module.Tool`: name, description, input type, a handler that calls the module's Go API),
+  served by `cockpit mcp` as `<module>_<name>` only where the module is on (`claims.allowedModules`), asked again on
+  every call; arguments decoded strictly. A tool that declares `Signs` is a verb (ADR-009): served only where
+  `verbs` names `<module>.<name>`, else `verb.disabled`; no configuration can name one until modules own their
+  configuration sections, so every signing tool is off for now. `cockpit.ModuleOff` is the shared `module.off`
+  refusal, naming the line that turns a module on; `cockpit.ModuleToolOff` the ceiling. `cockpit.Record` is the
+  public view of a verified record a module reads (ADR-036's `RecordForm`); the packages module's ray adapter reads it.
+  No module brings tools yet.
 - **Test fixture: `COCKPIT_TEST_KTON`** overrides the kton binary as `COCKPIT_TEST_PLANKTON`/`_NEKTON` do; nothing
   overridden is built, so a test from another module (its root the read-only module cache) can use the fixture.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
@@ -185,6 +200,15 @@
   withdraws exclusions of `open` are MINUS (the decided proposals found once) instead of a per-row FILTER NOT EXISTS.
   Revision `sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d` of the same package (`sha256:8c860c9a…`), sealed with the package key `f0e3240cff7089ab`, built
   with `scope verticle` onto the existing folder.
+- **decisions@1 revision 4: decided while linked** (SPEC §8.11, decided 16.12.): in `open` and `decided`
+  (`byDecider`) a linked key's `decides` counts when the link stood as the decides was made: both `key` claims created
+  no later than the decides, neither withdrawn or replaced by a claim created no later than it. A later withdrawal
+  (by the person or by the key) no longer reopens a proposal or turns `byDecider` false; a link withdrawn before the
+  decides, or made after it by either key, decides nothing. Claim times are whole seconds: a claim in the decides'
+  second counts as before it. Revision 3's other rules stay (the decider's own key, `TIER` for a proposal naming no
+  decider, no member@1 installed). Revision `sha256:158b13733bbc5eddf266802a0b90f434e66b8a3c9c29b813495091860d15fae9` of the same package
+  (`sha256:8c860c9a…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
+  folder.
 - **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
   `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
   earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
@@ -407,6 +431,12 @@
   it do; SPEC §5.6 that anyone who can push can change the tiers; SPEC §8.6 that `when` is the signer's clock. `SECURITY.md`
   names the tier folders as trusted, the private keys outside the repository, the kernels as linked libraries,
   GitHub's private vulnerability reporting as the route, and that keys have no revocation or rotation.
+- **SPEC §12.9 corrected after cockpit-runtime's reading** (SPEC §12.9): `session wake` starts a stopped session
+  (only a flush and a rule's wake leave it alone); the sweep after a pass is registered with its result every 30 s
+  and sweeps `$KTON_SESSION_HOME`, else `~/.local/state/kton-session`, creating no home; `Stop` marks idle the
+  marker of its own process; `session.unknown`, `session.take-refresh` and a home's `HOME` cite what their tests
+  check; the instance's files name the typing lock.
+
 - **SPEC §12.9: the session module** (`cockpit/sessionmod`, ADR-033 section 1.4, planned there "after acceptance"):
   what is built and tested, each statement naming its test: the instance and its files, adopt, start, wake, flush,
   stop, the hook, open and hand-back, a cockpit in a window, the action `session.wake`, `session wakes`, the list and
