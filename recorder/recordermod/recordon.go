@@ -28,11 +28,22 @@ var noteTemplate []byte
 //go:embed templates/reviews.json
 var reviewsTemplate []byte
 
+// describesTemplate and rationaleTemplate are what check-in signs a step's description and rationale with: the
+// core's own (cockpit init writes them from its skeleton; a project set up otherwise may lack them), kept the same
+// by TestTheRecordersTemplatesEqualTheCores.
+//
+//go:embed templates/describes.json
+var describesTemplate []byte
+
+//go:embed templates/rationale.json
+var rationaleTemplate []byte
+
 // recorderTemplates are the templates record on writes when missing and allows.
 var recorderTemplates = []struct {
 	name string
 	body []byte
-}{{"based-on", basedOnTemplate}, {"note", noteTemplate}, {"reviews", reviewsTemplate}}
+}{{"based-on", basedOnTemplate}, {"note", noteTemplate}, {"reviews", reviewsTemplate},
+	{"describes", describesTemplate}, {"rationale", rationaleTemplate}}
 
 // andList is "a", "a and b", "a, b and c".
 func andList(s []string) string {
@@ -70,7 +81,7 @@ type recordOnAnswer struct {
 	// Template is the based-on template's file when this call wrote it; BasedOn says this call allowed it.
 	Template string `json:"template,omitempty"`
 	BasedOn  bool   `json:"basedOn,omitempty"`
-	// Templates are the recorder's template files this call wrote (based-on, note, reviews); Allowed are the
+	// Templates are the recorder's template files this call wrote (based-on, note, reviews, describes, rationale); Allowed are the
 	// template names it added to claims.allowedTemplates.
 	Templates []string `json:"templates,omitempty"`
 	Allowed   []string `json:"allowed,omitempty"`
@@ -122,7 +133,7 @@ func cmdRecord(ctx context.Context, args []string) error {
 		}
 		a.Admitted = true
 	}
-	// the recorder's templates (based-on, note, reviews): each written when missing (a project's own is kept),
+	// the recorder's templates (based-on, note, reviews, describes, rationale): each written when missing (a project's own is kept),
 	// then allowed, in one change of the setting
 	tpls := append([]string{}, cfg.Raw.Claims.AllowedTemplates...)
 	var allow []string
@@ -163,7 +174,7 @@ func cmdRecord(ctx context.Context, args []string) error {
 		a.Says = "recorder already admitted in .kton/cockpit.config.json, so publish signs what results are based on"
 	}
 	if added := addedNames(a); len(added) > 0 {
-		a.Says += "; " + andList(added) + " added, so a new version is linked to the one before and notes and reviews can be signed"
+		a.Says += "; " + andList(added) + " added, so check-in can sign descriptions and rationales, a new version is linked to the one before and notes and reviews can be signed"
 	}
 	if a.Admitted || len(a.Templates) > 0 || len(a.Allowed) > 0 {
 		// in git the configuration is shared by committing it; another backend keeps it in this folder (beta)
