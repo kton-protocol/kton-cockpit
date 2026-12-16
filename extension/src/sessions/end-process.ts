@@ -27,12 +27,6 @@ export function startOfStat(stat: string): string | undefined {
   return v && /^\d+$/.test(v) ? v : undefined;
 }
 
-/** Field 5 of a /proc/<pid>/stat line: the process group. */
-export function groupOfStat(stat: string): number | undefined {
-  const v = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[5 - 3];
-  return v && /^\d+$/.test(v) ? Number(v) : undefined;
-}
-
 const linux: ProcAccess = {
   cmdline: (pid) => {
     try {
@@ -82,39 +76,46 @@ export function endIfMarked(pid: number, mark: string, p: ProcAccess = linux, st
 }
 
 /**
- * End a session's attach terminal that a closed window left: `pid` is the terminal's process (the shell wrapper running
- * `<cockpit> session attach <session>`, whose child is the attach client). Ended only while its command line still has
- * `session attach <session>` as words and, when recorded, the same start time; its whole process group (the wrapper leads it: the
- * client goes with it) when it leads one, else the process alone.
+ * Whether a recorded process still runs (never ends it): "runs" while its command line has `mark` as one of its words and, when
+ * recorded, the same start time; "gone" when there is no such process; "other" when the pid runs something else (or cannot be told).
  */
-export function endAttachTerminal(pid: number, session: string, p: ProcAccess = linux, start?: string): Ended {
-  if (!Number.isInteger(pid) || pid <= 1 || session === "" || !p.readable()) return "other";
+export function processState(pid: number, mark: string, p: ProcAccess = linux, start?: string): "runs" | "gone" | "other" {
+  if (!Number.isInteger(pid) || pid <= 1 || mark === "" || !p.readable()) return "other";
   const line = p.cmdline(pid);
   if (line === undefined) return "gone";
+  if (!line.split("\0").includes(mark)) return "other";
+  return start !== undefined && p.start(pid) !== start ? "other" : "runs";
+}
+
+/** Whether a recorded attach terminal's process (the wrapper running `<cockpit> session attach <session>`) still runs it: never ends it. */
+export function attachRuns(pid: number, session: string, p: ProcAccess = linux, start?: string): boolean {
+  if (!Number.isInteger(pid) || pid <= 1 || session === "" || !p.readable()) return false;
+  const line = p.cmdline(pid);
+  if (line === undefined) return false;
   const words = line.split("\0");
-  const at = words.findIndex((w, i) => w === "attach" && words[i - 1] === "session" && words[i + 1] === session);
-  if (at < 0) return "other";
-  if (start !== undefined && p.start(pid) !== start) return "other";
+  if (!words.some((w, i) => w === "attach" && words[i - 1] === "session" && words[i + 1] === session)) return false;
+  return start === undefined || p.start(pid) === start;
+}
+
+/** Field 5 of a /proc/<pid>/stat line: the process group. */
+export function groupOfStat(stat: string): number | undefined {
+  const v = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[5 - 3];
+  return v && /^\d+$/.test(v) ? Number(v) : undefined;
+}
+
+/**
+ * End this window's own attach terminal (started in this activation) as the window closes: `pid` is the terminal's process (the
+ * wrapper running `<cockpit> session attach <session>`, whose child is the attach client). Only while it still runs that line; its
+ * whole process group (the client with it) when the wrapper leads one, else the wrapper alone.
+ */
+export function endOwnAttach(pid: number, session: string, p: ProcAccess = linux, start?: string): Ended {
+  if (!p.readable() || p.cmdline(pid) === undefined) return "gone";
+  if (!attachRuns(pid, session, p, start)) return "other";
   try {
     if (p.killGroup && p.group?.(pid) === pid) p.killGroup(pid);
     else p.kill(pid);
     return "ended";
   } catch {
     return "gone";
-  }
-}
-
-/** Whether `pid` still runs (as the process that started at `start`, when given). */
-export function runs(pid: number, p: ProcAccess = linux, start?: string): boolean {
-  if (!p.readable() || p.cmdline(pid) === undefined) return false;
-  return start === undefined || p.start(pid) === start;
-}
-
-/** Wait until `pid` no longer runs, polling every `step` ms for at most `ms`: false when it still runs then. */
-export async function untilGone(pid: number, ms: number, p: ProcAccess = linux, start?: string, wait: (ms: number) => Promise<void> = (x) => new Promise((r) => setTimeout(r, x)), step = 100): Promise<boolean> {
-  for (let waited = 0; ; waited += step) {
-    if (!runs(pid, p, start)) return true;
-    if (waited >= ms) return false;
-    await wait(step);
   }
 }

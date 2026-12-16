@@ -167,13 +167,19 @@ export interface UiHost {
   adoptChat?(id: string, pid: number, start?: string): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
   readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
-  /** The attach terminals' processes, in the window's own state: the next start ends those a closed window left. */
+  /** The attach terminals' processes, in the window's own state: the next start adopts those a reload reconnected. */
   readonly attachRecords?: { get(): import("../sessions/attach.js").AttachRecords; set(v: import("../sessions/attach.js").AttachRecords): void };
-  /** End a session's attach terminal process (its client with it) while it still runs that session's attach line. */
-  endAttachTerminal?(pid: number, session: string, start?: string): import("../sessions/open-tabs.js").Ended;
-  /** Wait (a few seconds at most) until a process ended: false when it still runs. */
-  untilProcessGone?(pid: number, start?: string): Promise<boolean>;
-  /** This activation of the window: a recorded terminal of another one is a closed window's. */
+  /** End an attach terminal this activation started (its client with it) as the window closes. */
+  endOwnAttach?(pid: number, session: string, start?: string): import("../sessions/open-tabs.js").Ended;
+  /** Whether a recorded attach terminal's process still runs that session's attach line (never ends it). */
+  attachTerminalRuns?(pid: number, session: string, start?: string): boolean;
+  /** This window's terminal whose process is `pid` (a reload reconnected it), as an attach terminal; undefined when there is none. */
+  reconnectedTerminal?(pid: number): Promise<import("../sessions/attach.js").AttachedTerminal | undefined>;
+  /** Whether a recorded conversation process still runs it (never ends it). */
+  tabProcessState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
+  /** This window's terminal whose process is `pid` (a reload reconnected it), as a session tab; undefined when there is none. */
+  reconnectedTab?(pid: number): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
+  /** This activation of the window: a recorded terminal of another one is an earlier window's. */
   readonly windowMark?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;

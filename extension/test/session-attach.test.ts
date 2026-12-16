@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SessionTerminals, attachCli, type AttachCalls, type AttachExit, type AttachedTerminal, type AttachRecords } from "../src/sessions/attach.js";
-import { endAttachTerminal, groupOfStat, untilGone, type ProcAccess } from "../src/sessions/end-process.js";
+import { attachRuns, endOwnAttach, groupOfStat, type ProcAccess } from "../src/sessions/end-process.js";
 import { sessionHelpHasAttach } from "../src/transport/cli.js";
 import { cockpitHasSessionAttach } from "../src/transport/port.js";
 
@@ -102,54 +102,93 @@ test("the feature words session.attach or session.open say the module has attach
   assert.equal(cockpitHasSessionAttach(JSON.stringify({ features: ["runs"] })), false);
 });
 
-test("orphaned attach terminals: each is recorded with its process and window; the next start ends another window's (its client with it), keeps its own; a closed window ends its own", async () => {
-  let records: AttachRecords = { old: { pid: 900, start: "5", window: "w-old" }, gone: { pid: 901, window: "w-old" }, mine: { pid: 902, window: "w-now" } };
-  const endedCalls: string[] = [];
+test("recorded attach terminals at a start: never ended; one a reload reconnected here is adopted, a gone one dropped, one running elsewhere left; each logged", async () => {
+  let records: AttachRecords = { back: { pid: 900, start: "5", window: "w-old" }, gone: { pid: 901, window: "w-old" }, away: { pid: 903, window: "w-old" }, mine: { pid: 902, window: "w-now" } };
   const logs: string[] = [];
+  const checked: string[] = [];
+  const ended: string[] = [];
   const fs: Array<(e: AttachExit) => void> = [];
+  let shown = 0;
   let closed = 0;
+  const term = (pid: number): AttachedTerminal => ({ pid: Promise.resolve(pid), show: () => void shown++, close: () => void (closed++, fs.forEach((f) => f({ by: "closed" }))), onClosed: (f) => void fs.push(f) });
+  let changed = 0;
   const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
-    openTerminal: () => ({ pid: Promise.resolve(4321), show: () => undefined, close: () => void (closed++, fs.forEach((f) => f({ by: "closed" }))), onClosed: (f) => void fs.push(f) }),
+    openTerminal: () => term(4321),
     status: () => undefined,
     log: (l) => void logs.push(l),
     window: "w-now",
     records: { get: () => records, set: (v) => void (records = v) },
-    endTerminal: (pid, session, start) => (endedCalls.push(`${pid} ${session}${start ? ` @${start}` : ""}`), pid === 901 ? "gone" : "ended"),
+    terminalRuns: (pid, session, start) => (checked.push(`${pid} ${session}${start ? ` @${start}` : ""}`), pid !== 901),
+    reconnected: async (pid) => (pid === 900 ? term(900) : undefined),
+    endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
+    startOf: (pid) => (pid === 4321 ? "77" : undefined),
+  }, () => void changed++, async () => undefined);
+  await t.init();
+  assert.deepEqual(checked, ["900 back @5", "901 gone", "903 away"], "this window's own record is not an earlier window's");
+  assert.deepEqual(ended, [], "nothing of an earlier window is ended");
+  assert.ok(logs.includes("session terminals: 3 recorded from earlier windows"));
+  assert.ok(logs.includes("session back: attach terminal, process 900: alive, reconnected in this window: adopted"));
+  assert.ok(logs.includes("session gone: attach terminal, process 901: gone (record dropped)"));
+  assert.ok(logs.includes("session away: left running: attach terminal, process 903, alive but not in this window (another window may hold it)"));
+  assert.deepEqual(Object.keys(records).sort(), ["away", "back", "mine"]);
+  assert.equal(records["back"]?.window, "w-now", "adopted: this window's now");
+  assert.equal(t.isAttached("back"), true);
+  assert.ok(changed > 0);
+  await t.attach("back", "back");
+  assert.equal(shown, 1, "a click shows the adopted terminal");
+  assert.equal(await t.detach("back"), true, "Background closes it");
+  assert.equal(closed, 1);
+  assert.equal(records["back"], undefined);
+});
+
+test("the window closes: the attach terminals this activation started are closed and their processes ended (the pid is ours); an adopted one is only closed", async () => {
+  let records: AttachRecords = { back: { pid: 900, window: "w-old" } };
+  const logs: string[] = [];
+  const ended: string[] = [];
+  let closed = 0;
+  const term = (pid: number): AttachedTerminal => {
+    const fs: Array<(e: AttachExit) => void> = [];
+    return { pid: Promise.resolve(pid), show: () => undefined, close: () => void (closed++, fs.forEach((f) => f({ by: "closed" }))), onClosed: (f) => void fs.push(f) };
+  };
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => term(4321),
+    status: () => undefined,
+    log: (l) => void logs.push(l),
+    window: "w-now",
+    records: { get: () => records, set: (v) => void (records = v) },
+    terminalRuns: () => true,
+    reconnected: async (pid) => term(pid),
+    endOwn: (pid, session, start) => (ended.push(`${pid} ${session}${start ? ` @${start}` : ""}`), "ended"),
     startOf: (pid) => (pid === 4321 ? "77" : undefined),
   }, () => undefined, async () => undefined);
   await t.init();
-  assert.deepEqual(endedCalls, ["900 old @5", "901 gone"], "this window's own record is left");
-  assert.ok(logs.includes("session old: ended an orphaned attach terminal of old left by a closed window (process 900)"));
-  assert.ok(logs.includes("session gone: the attach terminal a closed window left (process 901) was gone already"));
-  assert.deepEqual(Object.keys(records), ["mine"]);
   await t.attach("a", "a");
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(records["a"], { pid: 4321, start: "77", window: "w-now" });
+  assert.ok(logs.includes("session a: its terminal runs as process 4321 (recorded)"));
   t.dispose();
-  assert.deepEqual(endedCalls.at(-1), "4321 a @77");
-  assert.equal(closed, 1);
-  assert.ok(logs.includes("session a: the window closes: ended its attach terminal (process 4321)"));
-  assert.equal(records["a"], undefined);
+  assert.deepEqual(ended, ["4321 a @77"], "only the terminal this activation started");
+  assert.equal(closed, 2);
+  assert.ok(logs.includes("session a: the window closes: its attach terminal (process 4321) was ended (the lane keeps running)"));
+  assert.ok(logs.includes("session back: the window closes: its attach terminal was closed"));
+  assert.deepEqual(records, {});
+  assert.equal(t.isAttached("a"), false);
 });
 
-test("orphaned attach terminals: only a process still running that session's attach line is ended, with its process group when it leads one", () => {
+test("attach terminal processes: runs only while its command line is that session's attach line; this window's own is ended with its process group when it leads one", () => {
   const killed: string[] = [];
   const proc = (line: string | undefined, group: number | undefined, start = "5"): ProcAccess => ({ cmdline: () => line, readable: () => true, kill: (pid) => void killed.push(`pid ${pid}`), killGroup: (g) => void killed.push(`group ${g}`), group: () => group, start: () => start });
   const wrapper = ["/bin/sh", "-c", "script", "/opt/bin/cockpit", "session", "attach", "core-1"].join("\0");
-  assert.equal(endAttachTerminal(900, "core-1", proc(wrapper, 900)), "ended");
-  assert.equal(endAttachTerminal(900, "core-1", proc(wrapper, 12)), "ended");
+  assert.equal(attachRuns(900, "core-1", proc(wrapper, 900)), true);
+  assert.equal(attachRuns(900, "core-2", proc(wrapper, 900)), false, "another session's attach");
+  assert.equal(attachRuns(900, "core-1", proc("vim\0core-1", 900)), false, "a reused pid");
+  assert.equal(attachRuns(900, "core-1", proc(wrapper, 900, "6"), "5"), false, "another start time");
+  assert.equal(attachRuns(900, "core-1", proc(undefined, undefined)), false);
+  assert.deepEqual(killed, [], "the check ends nothing");
+  assert.equal(endOwnAttach(900, "core-1", proc(wrapper, 900)), "ended");
+  assert.equal(endOwnAttach(900, "core-1", proc(wrapper, 12)), "ended");
   assert.deepEqual(killed, ["group 900", "pid 900"], "the group (wrapper and client) when the wrapper leads it, else the wrapper");
-  assert.equal(endAttachTerminal(900, "core-2", proc(wrapper, 900)), "other", "another session's attach");
-  assert.equal(endAttachTerminal(900, "core-1", proc("vim\0core-1", 900)), "other", "a reused pid");
-  assert.equal(endAttachTerminal(900, "core-1", proc(wrapper, 900, "6"), "5"), "other", "another start time");
-  assert.equal(endAttachTerminal(900, "core-1", proc(undefined, undefined)), "gone");
+  assert.equal(endOwnAttach(900, "core-1", proc("vim\0", 900)), "other");
+  assert.equal(endOwnAttach(900, "core-1", proc(undefined, undefined)), "gone");
   assert.equal(groupOfStat("900 (sh) S 1 900 900 0"), 900);
-});
-
-test("a process ended is waited for until it is gone, at most the given time", async () => {
-  let alive = 2;
-  const p: ProcAccess = { cmdline: () => (alive-- > 0 ? "x" : undefined), readable: () => true, kill: () => undefined, start: () => "1" };
-  assert.equal(await untilGone(5, 1000, p, undefined, async () => undefined), true);
-  const stuck: ProcAccess = { ...p, cmdline: () => "x" };
-  assert.equal(await untilGone(5, 300, stuck, undefined, async () => undefined), false);
 });

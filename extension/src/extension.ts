@@ -3,9 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { endAttachTerminal, endIfMarked, startOf, untilGone } from "./sessions/end-process.js";
-/** How long a start waits for an orphaned conversation it ended to be gone before handing it back. */
-const ORPHAN_WAIT_MS = 5000;
+import { attachRuns, endIfMarked, endOwnAttach, processState, startOf } from "./sessions/end-process.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
@@ -730,8 +728,13 @@ class VsHost implements UiHost {
     // reset PATH: `env NAME=value… program args` execs the program with it, found on that PATH; the process is still the program's own
     const vars = Object.entries(o.env ?? {}).map(([k, v]) => `${k}=${v}`);
     const shellArgs = vars.length ? ["-lc", 'exec env "$@"', "sh", ...vars, o.program, ...o.args] : ["-lc", 'exec "$0" "$@"', o.program, ...o.args];
-    const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion"), isTransient: true });
+    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/open-tabs.ts releaseStale)
+    const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion") });
     term.show();
+    return this.tabOf(term);
+  }
+  /** A terminal of this window as a session tab (its process, close and end). */
+  private tabOf(term: vscode.Terminal): import("./sessions/open-tabs.js").OpenedTab {
     const closed: Array<(exit: import("./sessions/open-tabs.js").TabExit) => void> = [];
     const sub = vscode.window.onDidCloseTerminal((t) => {
       if (t !== term) return;
@@ -783,8 +786,34 @@ class VsHost implements UiHost {
    * A session shown in a terminal of this window (a click on its row): the module's attach line, its error output kept in a file so
    * the status bar can say why when it ends with an error (the terminal keeps the screen; only stderr goes to the file).
    */
+  /** This window's terminal whose process is `pid` (a reload reconnected it); undefined when there is none. */
+  private async terminalOf(pid: number): Promise<vscode.Terminal | undefined> {
+    for (const t of vscode.window.terminals) if ((await Promise.resolve(t.processId).catch(() => undefined)) === pid) return t;
+    return undefined;
+  }
+  async reconnectedTerminal(pid: number): Promise<import("./sessions/attach.js").AttachedTerminal | undefined> {
+    const t = await this.terminalOf(pid);
+    if (!t) return undefined;
+    const env = (t.creationOptions as vscode.TerminalOptions).env;
+    const err = env?.["KTON_ATTACH_ERR"];
+    return this.attachedOf(t, typeof err === "string" && err ? err : undefined);
+  }
+  async reconnectedTab(pid: number): Promise<import("./sessions/open-tabs.js").OpenedTab | undefined> {
+    const t = await this.terminalOf(pid);
+    return t ? this.tabOf(t) : undefined;
+  }
+  endOwnAttach(pid: number, session: string, start?: string): import("./sessions/open-tabs.js").Ended {
+    return endOwnAttach(pid, session, undefined, start);
+  }
+  attachTerminalRuns(pid: number, session: string, start?: string): boolean {
+    return attachRuns(pid, session, undefined, start);
+  }
+  tabProcessState(pid: number, mark: string, start?: string): "runs" | "gone" | "other" {
+    return processState(pid, mark, undefined, start);
+  }
   sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
     const errFile = join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`);
+    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/attach.ts)
     const term = vscode.window.createTerminal({
       name: o.name,
       shellPath: "/bin/sh",
@@ -794,28 +823,35 @@ class VsHost implements UiHost {
       env: { ...o.env, KTON_ATTACH_ERR: errFile },
       ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
       iconPath: new vscode.ThemeIcon("terminal"),
-      isTransient: true,
     });
     term.show();
+    return this.attachedOf(term, errFile);
+  }
+  /** A terminal of this window as a session's attach terminal: its end reads the wrapper's error line and exit code (when it has the files). */
+  private attachedOf(term: vscode.Terminal, errFile: string | undefined): import("./sessions/attach.js").AttachedTerminal {
     const closed: Array<(exit: import("./sessions/attach.js").AttachExit) => void> = [];
     const sub = vscode.window.onDidCloseTerminal((t) => {
       if (t !== term) return;
       sub.dispose();
       let error = "";
       try {
+        if (errFile === undefined) throw new Error("no error file");
         error = (readFileSync(errFile, "utf8").split(/\r?\n/).find((l) => l.trim() !== "") ?? "").trim().slice(0, 300);
       } catch {
         // nothing written: no error
       }
       let code = t.exitStatus?.code;
       try {
+        if (errFile === undefined) throw new Error("no error file");
         const c = Number(readFileSync(`${errFile}.code`, "utf8").trim());
         if (Number.isInteger(c)) code = c;
       } catch {
         // the terminal was closed before the line ended: no code of its own
       }
-      rmSync(errFile, { force: true });
-      rmSync(`${errFile}.code`, { force: true });
+      if (errFile !== undefined) {
+        rmSync(errFile, { force: true });
+        rmSync(`${errFile}.code`, { force: true });
+      }
       const exit = { code, by: t.exitStatus?.reason === vscode.TerminalExitReason.Process ? ("process" as const) : ("closed" as const), ...(error ? { error } : {}) };
       for (const f of closed) f(exit);
     });
@@ -903,15 +939,7 @@ class VsHost implements UiHost {
   tabProcessStart(pid: number): string | undefined {
     return startOf(pid);
   }
-  /** End a session's attach terminal a closed window left (its client with it): only while it still runs that session's attach line. */
-  endAttachTerminal(pid: number, session: string, start?: string): import("./sessions/open-tabs.js").Ended {
-    return endAttachTerminal(pid, session, undefined, start);
-  }
-  /** Wait up to ORPHAN_WAIT_MS until an ended process is gone. */
-  untilProcessGone(pid: number, start?: string): Promise<boolean> {
-    return untilGone(pid, ORPHAN_WAIT_MS, undefined, start);
-  }
-  /** This activation: a terminal recorded by another one was left by a closed window. */
+  /** This activation: a terminal recorded by another one is an earlier window's (never ended here; adopted when a reload reconnected it). */
   readonly windowMark = randomBytes(6).toString("hex");
   /** The attach terminals' processes, in this window's workspace state (never a registry). */
   readonly attachRecords = {
@@ -1215,6 +1243,7 @@ function statusTab(log: (line: string) => void): vscode.Disposable[] {
 }
 
 export function deactivate(): void {
-  wb?.stop();
+  // the window goes (a reload or a closed browser tab): its attach terminals end, its conversation tabs are left for a reload
+  wb?.stop(true);
   stdio?.dispose();
 }

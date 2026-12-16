@@ -351,7 +351,8 @@ export class Workbench {
           ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
           ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
-          ...(host.untilProcessGone ? { untilGone: host.untilProcessGone.bind(host) } : {}),
+          ...(host.tabProcessState ? { processState: host.tabProcessState.bind(host) } : {}),
+          ...(host.reconnectedTab ? { reconnected: host.reconnectedTab.bind(host) } : {}),
           ...(host.sessionChat ? { chat: host.sessionChat.bind(host) } : {}),
           // a session's folder: the session tree's (it is there before any take), else the one its last session open answered
           dirs: {
@@ -385,7 +386,9 @@ export class Workbench {
         log: (l) => host.log(l),
         ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
         ...(host.attachRecords ? { records: host.attachRecords } : {}),
-        ...(host.endAttachTerminal ? { endTerminal: host.endAttachTerminal.bind(host) } : {}),
+        ...(host.attachTerminalRuns ? { terminalRuns: host.attachTerminalRuns.bind(host) } : {}),
+        ...(host.endOwnAttach ? { endOwn: host.endOwnAttach.bind(host) } : {}),
+        ...(host.reconnectedTerminal ? { reconnected: host.reconnectedTerminal.bind(host) } : {}),
         ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
       }, () => this.sideBar?.rescope());
       void this.terminals.init().then((ok) => (ok ? this.sideBar?.rescope() : undefined), () => undefined);
@@ -539,10 +542,13 @@ export class Workbench {
     if (this.cfg.events) void this.listen(this.cfg.events);
   }
 
-  stop(): void {
-    // a window closing hands every open tab back, silently (ui-design 11.12.)
-    this.tabs?.dispose();
-    // and ends its attach terminals' clients (a closed window's pty may keep them running)
+  /**
+   * `closing`: the window goes (deactivate: a reload or a closed browser tab): the attach terminals this activation started end (a
+   * detach; the lane keeps running), the conversation tabs are left (a reload reconnects them and the next start adopts them).
+   * Otherwise (a rebuild in the same window) every open tab is handed back, silently (ui-design 11.12.), and the terminals close.
+   */
+  stop(closing = false): void {
+    if (!closing) this.tabs?.dispose();
     this.terminals?.dispose();
     this.stopped = true;
     this.scheduler.stop();

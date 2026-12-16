@@ -4,9 +4,11 @@
 // A second click shows the same terminal; a window has at most one per session. A terminal that ends with an error closes, and the
 // status bar says the error. Closing the terminal detaches (an attached terminal holds the lane's wakes: `wake` types only when
 // nobody is attached).
-// A window that goes away (a browser closed, the extension host ended) may leave its terminals' processes running in the host's pty:
-// every terminal is recorded with its process and the window (activation) that opened it, and the next start ends the attach clients
-// a closed window left (init); a window closing ends its own (dispose, best effort).
+// Every terminal is recorded with its process and the window (activation) that opened it. The shell never ends a process it did
+// not start in this activation: at a start (init) a recorded terminal that reconnected into this window (a reload) is adopted (it
+// is this window's again), one whose process is gone is dropped, and one that runs elsewhere is left running (another window may
+// hold it). A window closing (a reload or a closed browser tab: deactivate runs for both) ends the attach terminals it started in
+// this activation, their clients with them (dispose): that only detaches, the lane keeps running, and a click attaches again.
 //
 // Pure (no VS Code): the terminal itself is the host's (src/extension.ts).
 
@@ -49,8 +51,12 @@ export interface AttachHost {
   readonly window?: string;
   /** the window's own state (never a registry) */
   records?: { get(): AttachRecords; set(v: AttachRecords): void };
-  /** End a session's attach terminal process (and its client) while it still runs that session's attach line (a pid can be reused). */
-  endTerminal?(pid: number, session: string, start?: string): "ended" | "gone" | "other";
+  /** End this window's own attach terminal process (started in this activation) and its client, as the window closes. */
+  endOwn?(pid: number, session: string, start?: string): "ended" | "gone" | "other";
+  /** Whether a recorded attach terminal's process still runs that session's attach line (the start time, when recorded, the same). */
+  terminalRuns?(pid: number, session: string, start?: string): boolean;
+  /** This window's terminal whose process is `pid` (one a reload reconnected), as a terminal of this module; undefined when there is none. */
+  reconnected?(pid: number): Promise<AttachedTerminal | undefined>;
   /** a process' start time, recorded beside its pid */
   startOf?(pid: number): string | undefined;
 }
@@ -75,9 +81,9 @@ export class SessionTerminals {
     private readonly wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
 
-  /** Ask once whether the session module has attach; the rows offer the click after the answer. The terminals a closed window left are ended first. */
+  /** Ask once whether the session module has attach; the rows offer the click after the answer. The recorded terminals are looked at first. */
   async init(): Promise<boolean> {
-    this.endOrphans();
+    await this.takeUp();
     this.known = (await this.calls().sessionAttachAvailable?.().catch(() => false)) ?? false;
     this.host.log(this.known ? "session attach: offered (a click on a session row opens it in a terminal)" : "session attach: not offered by this cockpit (a click on a session row selects it)");
     return this.known;
@@ -102,17 +108,24 @@ export class SessionTerminals {
     }
     const l = this.line(session);
     const t = this.host.openTerminal({ name: title ?? session, argv: l.argv, env: l.env, ...(l.cwd !== undefined ? { cwd: l.cwd } : {}) });
-    this.open.set(session, t);
     this.host.log(`session ${session}: attached in a terminal (${l.argv.join(" ")})`);
+    this.keep(session, lane, t);
     void t.pid?.then((pid) => {
       if (pid === undefined || this.open.get(session) !== t) return;
-      this.pids.set(session, { pid, ...this.startOf(pid) });
+      this.own.set(session, { pid, ...this.startOf(pid) });
       this.remember(session, pid);
+      this.host.log(`session ${session}: its terminal runs as process ${pid} (recorded)`);
     }, () => undefined);
+    this.changed();
+  }
+
+  /** A terminal of this window for the session: shown on the row, its close forgets it (a failed attach says why). */
+  private keep(session: string, lane: string, t: AttachedTerminal): void {
+    this.open.set(session, t);
     t.onClosed((exit) => {
       if (this.open.get(session) !== t) return;
       this.open.delete(session);
-      this.pids.delete(session);
+      this.own.delete(session);
       this.forget(session);
       const failed = exit.by === "process" && exit.code !== undefined && exit.code !== 0;
       this.host.log(`session ${session}: the terminal ${exit.by === "process" ? "ended" : "was closed"} (exit ${exit.code ?? "unknown"})${exit.error ? `: ${exit.error}` : ""}`);
@@ -123,7 +136,6 @@ export class SessionTerminals {
       }
       this.changed();
     });
-    this.changed();
   }
 
   /** Close this window's terminal of the session (it detaches) and wait until it is gone, at most DETACH_WAIT_MS. False: none was open. */
@@ -134,43 +146,67 @@ export class SessionTerminals {
     t.close();
     await Promise.race([gone, this.wait(DETACH_WAIT_MS)]);
     this.open.delete(session);
-    this.pids.delete(session);
+    this.own.delete(session);
     this.forget(session);
     this.changed();
     return true;
   }
 
-  /** The window closes: its terminals' attach clients are ended (a closed window's pty may keep them running), best effort. */
+  /**
+   * The window closes (deactivate: a reload or a closed tab): each attach terminal it started in this activation is closed and its
+   * process ended (the pid is ours; a host that keeps a terminal's process after the close would leave the client attached, holding
+   * the lane's wakes). Only detaches: the lane keeps running. An adopted terminal (an earlier activation's) is closed, never ended.
+   */
   dispose(): void {
-    for (const [session, t] of this.open) {
-      const p = this.pids.get(session);
-      const ended = p ? this.host.endTerminal?.(p.pid, session, p.start) : undefined;
-      if (p && ended === "ended") this.host.log(`session ${session}: the window closes: ended its attach terminal (process ${p.pid})`);
-      if (ended === "ended" || ended === "gone") this.forget(session);
+    for (const [session, t] of [...this.open]) {
+      const p = this.own.get(session);
+      const ended = p ? this.host.endOwn?.(p.pid, session, p.start) : undefined;
+      if (p) this.host.log(`session ${session}: the window closes: its attach terminal (process ${p.pid}) ${ended === "ended" ? "was ended (the lane keeps running)" : ended === "gone" ? "was gone already" : ended === "other" ? "runs something else now, left alone" : "was closed"}`);
+      else this.host.log(`session ${session}: the window closes: its attach terminal was closed`);
+      this.open.delete(session);
+      this.own.delete(session);
+      this.forget(session);
       t.close();
     }
   }
 
-  /** The attach terminals a closed window (any other activation) left: each one still running that session's attach is ended. */
-  private endOrphans(): void {
+  /**
+   * A start: the terminals recorded by earlier windows (activations) of this folder. One that reconnected into this window (a reload)
+   * is adopted; one whose process is gone is dropped; one that runs but is not here is left running (another window may hold it).
+   * Nothing is ended.
+   */
+  private async takeUp(): Promise<void> {
     const all = this.host.records?.get();
     if (!all) return;
-    let moved = false;
-    const kept: AttachRecords = {};
-    for (const [session, r] of Object.entries(all)) {
-      if (r.window === this.host.window) {
-        kept[session] = r;
-        continue;
-      }
-      moved = true;
-      const ended = this.host.endTerminal?.(r.pid, session, r.start) ?? "other";
-      if (ended === "ended") this.host.log(`session ${session}: ended an orphaned attach terminal of ${session} left by a closed window (process ${r.pid})`);
-      else this.host.log(`session ${session}: the attach terminal a closed window left (process ${r.pid}) ${ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
+    const earlier = Object.entries(all).filter(([, r]) => r.window !== this.host.window);
+    this.host.log(`session terminals: ${earlier.length} recorded from earlier windows`);
+    const drop: string[] = [];
+    const adopt: Array<[string, { pid: number; start?: string }]> = [];
+    for (const [session, r] of earlier) {
+      const runs = this.host.terminalRuns?.(r.pid, session, r.start) ?? false;
+      const here = runs ? await this.host.reconnected?.(r.pid) : undefined;
+      if (!runs) {
+        this.host.log(`session ${session}: attach terminal, process ${r.pid}: gone (record dropped)`);
+        drop.push(session);
+      } else if (here) {
+        if (!this.open.has(session)) {
+          this.keep(session, session, here);
+          adopt.push([session, r]);
+          this.host.log(`session ${session}: attach terminal, process ${r.pid}: alive, reconnected in this window: adopted`);
+        } else this.host.log(`session ${session}: attach terminal, process ${r.pid}: alive, reconnected in this window beside the one open here`);
+      } else this.host.log(`session ${session}: left running: attach terminal, process ${r.pid}, alive but not in this window (another window may hold it)`);
     }
-    if (moved) this.host.records?.set(kept);
+    if (drop.length || adopt.length) {
+      const next: AttachRecords = { ...this.host.records?.get() };
+      for (const s of drop) delete next[s];
+      for (const [s, r] of adopt) next[s] = { pid: r.pid, ...(r.start !== undefined ? { start: r.start } : {}), window: this.host.window ?? "" };
+      this.host.records?.set(next);
+    }
+    if (adopt.length) this.changed();
   }
 
-  private readonly pids = new Map<string, { pid: number; start?: string }>();
+  /** the attach terminals this activation started, by session: their processes are ours to end as the window closes */
+  private readonly own = new Map<string, { pid: number; start?: string }>();
   private startOf(pid: number): { start?: string } {
     const start = this.host.startOf?.(pid);
     return start !== undefined ? { start } : {};

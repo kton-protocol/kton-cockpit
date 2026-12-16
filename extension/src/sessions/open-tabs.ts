@@ -52,10 +52,12 @@ export interface TabHost {
   startOf?(pid: number): string | undefined;
   /** The window's own record of its tab processes (VS Code: workspace state), so the next start finds what a reload left. */
   records?: { get(): TabRecords; set(v: TabRecords): void };
-  /** this window's activation: a record of another one is a closed window's */
+  /** this window's activation: a record of another one is an earlier window's */
   readonly window?: string;
-  /** Wait until a process ended (at most a few seconds): false when it still runs. */
-  untilGone?(pid: number, start?: string): Promise<boolean>;
+  /** Whether a recorded process still runs its conversation (`mark` among its words; the start time, when recorded, the same): never ends it. */
+  processState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
+  /** This window's terminal whose process is `pid` (one a reload reconnected), as a tab; undefined when there is none. */
+  reconnected?(pid: number): Promise<OpenedTab | undefined>;
   /** The agent extension's chat in a second window on the lane's folder (src/sessions/chat-handoff.ts); undefined: none is set here (the terminal tab). */
   chat?(): ChatWindow | undefined;
   /** The folder each session opened in last (the window's own state): the second window opens on it before the take. */
@@ -328,11 +330,15 @@ export class OpenTabs {
     const me = this.identity();
     const left = this.host.records?.get() ?? {};
     let moved = false;
-    // the tab processes a reload left running (a tab is not restored): ended first, so the module's tmux is the only one on the conversation
-    for (const [session, r] of Object.entries(left)) {
-      if (this.open.has(session) || (r.window !== undefined && r.window === this.host.window)) continue;
+    // the conversations earlier windows (activations) recorded: never ended here. One whose terminal reconnected into this window
+    // (a reload) is this window's again; one still running elsewhere is left (another window may hold it); one that is gone is
+    // handed back and its take released (a dying window may not have finished its hand back)
+    const earlier = Object.entries(left).filter(([session, r]) => !this.open.has(session) && !(r.window !== undefined && r.window === this.host.window));
+    this.host.log(`session tabs: ${earlier.length} recorded from earlier windows`);
+    const running = new Set<string>();
+    for (const [session, r] of earlier) {
       const h0 = held.get(session);
-      // a chat that runs on over a reload (in its second window) is this window's again while its process runs: not ended
+      // a chat that runs on over a reload (in its second window) is this window's again while its process runs
       const kept = r.chat && h0?.state === "held" && h0.by === me ? this.host.adoptChat?.(r.mark, r.pid, r.start) : undefined;
       if (kept) {
         this.host.log(`session ${session}: the chat a reload kept (process ${r.pid}) is open here again`);
@@ -340,16 +346,24 @@ export class OpenTabs {
         moved = true;
         continue;
       }
-      const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "gone";
-      if (ended === "ended") {
-        this.host.log(`session ${session}: ended an orphaned conversation of ${session} left by a closed window (process ${r.pid})`);
-        // the hand back below waits on the pid too; waiting here first keeps the module from seeing two processes on the conversation
-        if (this.host.untilGone && !(await this.host.untilGone(r.pid, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs after it was ended: the hand back waits for it`);
-      } else this.host.log(`session ${session}: the conversation process ${r.pid} a closed window left ${ended === "gone" ? "was gone already" : "now runs something else, left alone"}`);
-      // the take still held by this window: the closing window did not finish its hand back (a dying window may not even keep
-      // its record's removal), so it is done now; waiting on the pid only while it was that tab's (a reused pid is not waited on)
+      const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
+      if (state === "runs") {
+        const here = r.chat ? undefined : await this.host.reconnected?.(r.pid);
+        if (here) {
+          this.host.log(`session ${session}: conversation, process ${r.pid}: alive, reconnected in this window: adopted`);
+          this.watch(session, session, here, r.mark, false);
+        } else {
+          this.host.log(`session ${session}: left running: conversation, process ${r.pid}, alive but not in this window (another window may hold it)`);
+          running.add(session);
+        }
+        moved = true;
+        continue;
+      }
+      this.host.log(`session ${session}: conversation, process ${r.pid}: ${state === "gone" ? "gone" : "the pid runs something else now"}: handed back`);
+      // the take still held by this window: the closing window did not finish its hand back, so it is done now; waiting on the pid
+      // only while it was that tab's (a reused pid is not waited on)
       const h = held.get(session);
-      if (h?.state === "held" && h.by === me) await this.handover(session, ended === "other" ? undefined : r.pid);
+      if (h?.state === "held" && h.by === me) await this.handover(session, state === "other" ? undefined : r.pid);
       // a chat the reload did not keep: its second window must not open it any more
       const dir = r.chat ? this.host.dirs?.get(session) : undefined;
       if (dir !== undefined) this.host.chat?.()?.released({ session, dir });
@@ -357,7 +371,8 @@ export class OpenTabs {
       moved = true;
     }
     for (const [session, h] of held) {
-      if (h.state !== "held" || h.by !== me || this.open.has(session)) continue;
+      // a take whose conversation still runs elsewhere is not released under it
+      if (h.state !== "held" || h.by !== me || this.open.has(session) || running.has(session)) continue;
       await this.release(session);
       this.host.log(`session ${session}: a take this window left was released`);
       moved = true;
@@ -366,8 +381,9 @@ export class OpenTabs {
   }
 
   /**
-   * A window closing hands every open tab back, silently. A reload may not wait for the terminal to go: the tab's process is
-   * ended here too (only while it still runs that conversation); its record stays for the next start's hand back.
+   * A rebuild of the workbench in the same window hands every open tab back, silently: the tab's process is ended (only while it
+   * still runs that conversation; it was started in this activation). A window that goes (deactivate) never calls this: a reload
+   * reconnects the tab and the next start adopts it.
    */
   dispose(): void {
     for (const [session, tab] of this.open) {
