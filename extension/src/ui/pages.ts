@@ -101,6 +101,19 @@ export function signerLabel(label: string | undefined, tier: string | undefined)
   return label && tier ? `${label} (${tier})` : "unknown signer";
 }
 
+/** What "linked" means, for the record box's tooltip. */
+export const LINKED_TOOLTIP = "linked = both keys signed that they belong together, not withdrawn";
+
+/**
+ * Why a recorded decides is no decision (decisions@1 revision 3: a person key, the proposal's decider, or a key linked
+ * to the decider decides). With names when the signer and the proposal's decider are known, else the general rule.
+ */
+export function notADecision(signer: string | undefined, decider: string | undefined): string {
+  const d = (decider ?? "").trim();
+  if (signer && d) return `Not a decision: ${signer} is not a person key, and not ${d} or a key linked to it.`;
+  return "Not a decision: only a person key, the decider, or a key linked to the decider decides.";
+}
+
 export const RULES_LABEL = "Rules are shown for information only: they are not enforced until the cockpit's rule gate exists.";
 
 export interface DecisionView {
@@ -131,7 +144,7 @@ export function decisionPage(row: Row, nonce: string, view: DecisionView = {}): 
     )
     .join("");
   const records = (view.records ?? [])
-    .map((r) => `<div class="box" data-testid="agent-record">Recorded by ${esc(signerLabel(r["by"], r["byTier"]))}: <b>${esc(r["choice"] ?? r["outcome"] ?? "")}</b>. <span class="muted">Not a decision: only a person key decides.</span></div>`)
+    .map((r) => `<div class="box" data-testid="agent-record">Recorded by ${esc(signerLabel(r["by"], r["byTier"]))}: <b>${esc(r["choice"] ?? r["outcome"] ?? "")}</b>. <span class="muted" title="${esc(LINKED_TOOLTIP)}">${esc(notADecision(r["by"], row["decider"]))}</span></div>`)
     .join("");
   const body = `<h1>${esc(row["title"] ?? "Decision")}</h1>
 <div class="muted">${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · ${/^(?:https:\/\/kton\.dev\/o\/|sha256:)?[0-9a-f]{64}$/.test(id) ? hashChip(id) : `<code>${esc(id)}</code>`}</div>

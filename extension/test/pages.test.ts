@@ -2,7 +2,7 @@
 // connect-src 'none', no 'unsafe-inline' and no style= attributes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { composePage, csp, decisionPage, hashChip, resultsPage, shortenHashes, signDialogPage, threadPage } from "../src/ui/pages.js";
+import { composePage, csp, decisionPage, hashChip, notADecision, LINKED_TOOLTIP, resultsPage, shortenHashes, signDialogPage, threadPage } from "../src/ui/pages.js";
 
 const N = "n0nce";
 const row = { msg: `https://kton.dev/o/${"1".repeat(64)}`, title: "T", text: "x", options: JSON.stringify([{ id: "a", label: "A" }]) };
@@ -41,4 +41,15 @@ test("a 64-hex hash is shown as 8 hex with the full value in the tooltip and for
   assert.equal((t.match(/class="hash mono"/g) ?? []).length, 2);
   assert.doesNotMatch(t.replace(/<span class="hide">[^<]*<\/span>/g, "").replace(/title="[^"]*"|data-copy="[^"]*"/g, ""), /[0-9a-f]{64}/, "no 64-hex in the visible text");
   assert.match(decisionPage(row, N), /class="hash mono"[^>]*>sha256:11111111…/);
+});
+
+test("a record box says why it is no decision: with the signer and the proposal's decider named, else the rule; linked in the tooltip", () => {
+  const rec = [{ by: "agent-claims", byTier: "agent", choice: "a" }];
+  const named = decisionPage({ msg: "sha256:" + "1".repeat(64), title: "T", options: "", decider: "lead-claims" }, N, { records: rec });
+  assert.match(named, /Not a decision: agent-claims is not a person key, and not lead-claims or a key linked to it\./);
+  assert.match(named, /title="linked = both keys signed that they belong together, not withdrawn"/);
+  const general = decisionPage({ msg: "sha256:" + "1".repeat(64), title: "T", options: "" }, N, { records: rec });
+  assert.match(general, /Not a decision: only a person key, the decider, or a key linked to the decider decides\./);
+  assert.equal(notADecision(undefined, "lead-claims"), "Not a decision: only a person key, the decider, or a key linked to the decider decides.");
+  assert.ok(LINKED_TOOLTIP.includes("not withdrawn"));
 });
