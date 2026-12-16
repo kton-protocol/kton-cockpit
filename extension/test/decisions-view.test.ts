@@ -90,10 +90,10 @@ function packages(lane = true, member = false, thread = false): Fixture[] {
 }
 
 /** a cockpit: named queries answer from `rows`; `routes` maps an area to sessions (AREA bound), `byKey` a key id to sessions (KEY bound) */
-function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; decided?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean } = {}) {
+function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; decided?: Array<Record<string, string>>; decidedFrom?: Record<string, Array<Record<string, string>>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean } = {}) {
   const state = { says: [] as SayRequest[], asked: [] as string[], keysBound: [] as string[] };
   const fx = packages(!o.noLane, o.personKeys !== undefined, o.threadNeverAnswers);
-  const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [], decided: o.decided ?? [] };
+  const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [], decided: o.decided ?? [], ...Object.fromEntries(Object.entries(o.decidedFrom ?? {}).map(([pkg, r]) => [`${pkg}/decided`, r])) };
   const no = (): never => {
     throw new Error("not used");
   };
@@ -124,7 +124,7 @@ function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, 
       return { ok: true, value: { claimId: `sha256:${HEX("9")}`, confirmation: "registered" } };
     },
     templates: async () => ({ ok: true, value: TEMPLATES.map((x) => ({ hash: `sha256:${HEX("e")}`, revision: `sha256:${HEX("f")}`, ...x })) }),
-    list: async () => ({ ok: true, value: { templates: TEMPLATES, queries: o.queries ?? [...QUERIES, ...(o.decided !== undefined ? [{ name: "decided", parameters: [], package: "decisions" }] : []), ...(o.personKeys !== undefined ? [{ name: "keys", parameters: ["PERSON"], package: "member" }] : [])], workflows: [] } }),
+    list: async () => ({ ok: true, value: { templates: TEMPLATES, queries: o.queries ?? [...QUERIES, ...(o.decided !== undefined ? [{ name: "decided", parameters: [], package: "decisions" }] : []), ...Object.keys(o.decidedFrom ?? {}).map((pkg) => ({ name: "decided", parameters: [], package: pkg })), ...(o.personKeys !== undefined ? [{ name: "keys", parameters: ["PERSON"], package: "member" }] : [])], workflows: [] } }),
     uiList: async () => ({ ok: true, value: { packages: fx.map((f) => f.pkg) } as UiListing }),
     uiCat: (pkg: string, h: string) => reader(...fx)(pkg, h),
     publish: no, workflowRun: no, install: no, doctor: no, version: no, federationList: no, trustList: no, configGet: no, indexStatus: no, indexRegistries: no, graph: no,
@@ -562,6 +562,16 @@ test("Decided by the decider: a decided query whose rows have no byDecider (an o
   const byPerson = { ...BY_LEAD, d: iri("9"), answers: iri("4"), s: AGENT(PKID), by: "qa-decider-claims" };
   const person = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [byPerson], decided: [decidedRow(byPerson, "false")] });
   assert.ok(!decisionsTree(person.h).some((n) => n.label === "Person key asked"), "the person's own decides counts whatever byDecider says");
+});
+
+test("Decided by the decider: two packages answer decided for one decides, one byDecider true and one false; true wins in either order, so the proposal is closed in the view, the badge and Home", async () => {
+  for (const [first, second] of [["true", "false"], ["false", "true"]] as const) {
+    const { c, h } = await window({ proposals: forKeys(), personKeys: keysAnswer(), decides: [BY_LEAD], decidedFrom: { "decisions-a": [decidedRow(BY_LEAD, first)], "decisions-b": [decidedRow(BY_LEAD, second)] } });
+    assert.ok(c.state.asked.includes("decisions-a/decided") && c.state.asked.includes("decisions-b/decided"), `both packages' decided are read (${first} first)`);
+    assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"], `closed in the view (${first} first)`);
+    assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 2, tooltip: "2 decisions waiting for you" }, `not counted in the badge (${first} first)`);
+    assert.deepEqual(homeDecisions(h)?.children?.map((n) => n.label), ["Agent key asked", "Person key asked"], `not on Home (${first} first)`);
+  }
 });
 
 test("Decided by the decider: the decides rows stay the source, so their via (and every other column) is kept on the joined row", async () => {
