@@ -10,7 +10,7 @@
 //       hostile-pin       good, pinning a kton-web viewer at a commit with a tree no one has (refused at load)
 //   - s6/: the S6 packages (PR 3): qa.area-one and qa.area-two (two QM areas), qa.register (the document
 //     register), qa.rules (findings). qa.rules-suppliers, which qa.area-two names, is not built (S6.13).
-//   - ../../packages/workbench-architecture/: the architecture view's package (flow A), the seven questions as
+//   - ../../packages/workbench-architecture/: the architecture view's package (flow A), the eight questions as
 //     queries, built in the templates profile like the vocabulary package (build-vocabulary-package.sh).
 //   (flow W's packages, packages/views/qa.owner and packages/workbench/qa.decide, are built by seed-workbench.sh.)
 //

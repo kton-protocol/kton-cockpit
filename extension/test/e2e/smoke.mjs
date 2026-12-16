@@ -29,7 +29,7 @@ page.on("request", (r) => {
 });
 // The surfaces the flows open (their shots): nothing on them scrolls sideways, at the full width and at 400 px
 // (DESIGN principle 8). SHOTS_DIR=<dir> (run.sh mounts it): a PNG of each of them at both widths, named after the shot.
-const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims", "a-branch-scopes", "a-branch-claim-page"]);
+const SURFACES = new Set(["a-branch-joined", "a-branch-joined-claim", "s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims", "a-branch-scopes", "a-branch-claim-page"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
 };
@@ -3283,7 +3283,7 @@ if (selected("A")) {
     const replies = r.stdout.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
     const tools = (replies.find((m) => m.id === 2)?.result?.tools ?? []).map((t) => t.name);
     const mine = tools.filter((n) => /^ask_arch_/.test(n));
-    check(mine.length === 7, "the seven questions are tools (ask_<query name>)", 7, { code: r.code, mine, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 300) });
+    check(mine.length === 8, "the eight questions are tools (ask_<query name>)", 8, { code: r.code, mine, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 300) });
     const call = replies.find((m) => m.id === 3)?.result;
     check(!!call && !call.isError, "one of them answers", "no error", JSON.stringify(call).slice(0, 200));
   });
@@ -3326,7 +3326,8 @@ if (selected("A")) {
     const claims = ((await row.locator('td[data-col="claims"]').textContent()) ?? "").trim();
     check(claims === "2", "its claims are both keys' claims", "2", claims);
     const owner = ((await row.locator('td[data-col="owner"]').textContent()) ?? "").trim();
-    check(/^\S+, \S+$/.test(owner) && owner.includes("qa-requestor") && owner.includes("qa-decider-agent"), "from 560 px the owner names both of the branch's people (newest writer first)", "<name>, <name>", owner);
+    // the window's agent key signed here: it counts as the window's person (named by the person key), its tooltip says which key wrote
+    check(/^\S+, \S+$/.test(owner) && owner.includes("qa-requestor") && /(^|, )qa-decider(-claims)?(,|$)/.test(owner), "from 560 px the owner names both of the branch's people (newest writer first), the window's agent key as the window's person", "<name>, <name>", owner);
     const shared = rowsNamed(/^\s*e2e-shared/);
     check((await shared.count()) === 2, "a name two keys seeded stays two rows", 2, await shared.count());
     // the mark is the row's muted line 2: the tr under it (the rows block's second line), its span of the column "shared"
@@ -3361,7 +3362,8 @@ if (selected("A")) {
           const cell = row?.querySelector('td[data-col="owner"]');
           return { text: (cell?.textContent ?? "").replace(/\s+/g, " ").trim(), tip: cell?.querySelector("[data-tip]")?.getAttribute("data-tip") ?? cell?.getAttribute("data-tip") ?? "" };
         });
-        check(/^\S+ \+1$/.test(owner400.text) && owner400.text.startsWith(owner.split(", ")[0] ?? "-") && owner400.tip === owner, "at 400 px the branch's owner reads <newest writer> +1, with both names in the tooltip", `${owner.split(", ")[0]} +1 (tip ${owner})`, owner400);
+        const tip400 = owner.split(", ").map((n) => (n.startsWith("qa-decider") ? `${n}: agent key` : n)).join("; ");
+        check(/^\S+ \+1$/.test(owner400.text) && owner400.text.startsWith(owner.split(", ")[0] ?? "-") && owner400.tip === tip400, "at 400 px the branch's owner reads <newest writer> +1, the tooltip names each person, the window's with the key that wrote", `${owner.split(", ")[0]} +1 (tip ${tip400})`, owner400);
         check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 0.01), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "the box at least the width the mark needs (fractional)", marks400);
       });
     } finally {
@@ -3383,6 +3385,57 @@ if (selected("A")) {
     const meta = ((await c.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
     check(/ · scope branch e2e-feat$/.test(meta.trim()), "the claim page says scope branch e2e-feat", "… · scope branch e2e-feat", meta);
     await shot("a-branch-claim-page");
+    await closeEditors();
+  });
+
+  await step("A", 7, "ADR-031 item 2: a second key of the window's person in one checkout signs without naming a scope and joins the checkout's branch scope; its answer carries the other-writer warning and the head's signer; the branch row names the window's person once (both keys in the tooltip); the claim page says the person key also wrote (muted)", async () => {
+    // the window's person key and its agent key, each saying with no scope: claims.defaultScope is branch here, so both go to branch/<checked-out branch>
+    // the checkout key (no --as) first, so the branch scope is its; a keyring key that signs after it joins that scope (the cockpit looks up the
+    // signing key's own seed, then the checkout key's), never the other way round
+    // the joining claim is no request or proposal, so open by id shows it as a Claim page with its scope line (a request opens as the message page)
+    const sayNoScope = async (as, fields = ["requests", "https://example.org/workbench-e2e/a7-joined", "area=qa", "title=Joined by the checkout key", "text=t", "why=e2e A.7"]) => {
+      const r = await cockpit(["say", ...fields, ...(as ? ["--as", as] : []), "--json"], undefined, { repo: "repo" });
+      if (r.code !== 0) throw new Error(`say --as ${as}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
+      const j = JSON.parse(r.stdout.slice(r.stdout.indexOf("{")));
+      return { id: String(j.claimId ?? ""), chain: j.chain ?? j.claims?.[0]?.chain ?? {}, stderr: r.stderr };
+    };
+    const first = await sayNoScope(undefined);
+    const second = await sayNoScope("qa-decider-agent", ["responsible", "https://example.org/workbench-e2e/a7-joined", "lane=e2e-joined", "areas=e2e"]);
+    console.log(`A.7 chains: ${JSON.stringify({ first: first.chain, second: second.chain })}`);
+    check(!!first.chain.scope && first.chain.scope === second.chain.scope, "both keys' claims went into one scope (the checkout's branch scope)", "one scope", [first.chain.scope, second.chain.scope]);
+    check(!first.chain.warning, "the checkout key's own claim carries no warning", "none", first.chain.warning);
+    const warned = [second].filter((x) => /was signed by (keyid [0-9a-f]+|another key), not by the key signing now/.test(x.chain.warning ?? ""));
+    check(warned.length === 1, "the agent key, chaining onto the checkout key's head, gets the other-writer warning in its answer", "scope …: its head … was signed by keyid …", second.chain.warning);
+    // the shell's sign result reads chain.headSigner (unit-tested: this say goes through the command line, not the window)
+    // the first claim opened the branch scope (no head signer) or, when earlier flows already wrote there, chained onto the checkout key's own head:
+    // either way its head signer, if any, is the checkout key, the same key the joining claim chained after
+    check(/^[0-9a-f]{16}$/.test(second.chain.headSigner ?? "") && (!first.chain.headSigner || first.chain.headSigner === second.chain.headSigner), "the joining answer names the head's signer (16 hex): the checkout key's, the first claim's own", "chain.headSigner", [first.chain.headSigner, second.chain.headSigner]);
+    await warm("repo");
+    await closeEditors();
+    await runCommand("kton workbench: open the architecture view");
+    const f = await archFrame();
+    const panel = await tab(f, "data");
+    const scopesTable = panel.locator("table[data-area-table]").first();
+    const row = scopesTable.locator("tbody tr[data-row]").filter({ has: f.locator('td[data-col="scope"]', { hasText: /^\s*branch master\s*$/ }) }).first();
+    await until("the branch master row", async () => (await row.count()) === 1, 120000);
+    const owner = ((await row.locator('td[data-col="owner"]').textContent()) ?? "").trim();
+    console.log(`A.7 branch master owner: ${owner}`);
+    // the window's person key and its agent key both signed into it: one person, its tooltip names both keys
+    const ownerTip = (await row.locator('td[data-col="owner"] [data-tip]').first().getAttribute("data-tip", { timeout: 5000 }).catch(() => "")) ?? "";
+    check(/^qa-decider(-claims)?$/.test(owner), "the branch row names the window's person once, not each of its keys", "qa-decider", owner);
+    check(ownerTip === `${owner}: person key, agent key`, "its tooltip names both of the person's keys", `${owner}: person key, agent key`, ownerTip);
+    await shot("a-branch-joined", { sel: "table[data-area-table]", text: "branch master" });
+    // the joining claim's page: after the scope, that the window's person key also wrote (its own other key: muted, no warning colour)
+    await closeEditors();
+    await runCommand("kton workbench: open by id");
+    await inputQuick((warned[0] ?? second).id.replace(/^sha256:/, "").slice(0, 12));
+    const c = await frameWithSel('[data-testid="claim-meta"]', 60000);
+    const meta = ((await c.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
+    console.log(`A.7 claim meta: ${meta.trim()}`);
+    check(/ · scope branch master · also written by your person key$/.test(meta.trim()), "the joining claim's page says scope branch master, also written by your person key", "… · scope branch master · also written by your person key", meta);
+    const noteClass = (await c.locator('[data-testid="claim-meta"] [data-testid="also-written"]').getAttribute("class", { timeout: 5000 }).catch(() => "")) ?? "";
+    check(/\bmuted\b/.test(noteClass) && !/\bwarn\b/.test(noteClass) && /\bnw\b/.test(noteClass), "the note is muted (the window's own key), one unit that does not wrap inside", "nw muted", noteClass);
+    await shot("a-branch-joined-claim");
     await closeEditors();
   });
 }
