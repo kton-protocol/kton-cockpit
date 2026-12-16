@@ -67,8 +67,9 @@ jobs:
           newest=$(objdump -T "$out" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
           echo "newest glibc symbol: $newest"
           [ "$(printf '%s\n2.28\n' "$newest" | sort -V | tail -1)" = 2.28 ] || { echo "::error::the shim needs glibc $newest"; exit 1; }
-          case "$ARCH" in amd64) m=x86-64 ;; arm64) m=aarch64 ;; esac
-          file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m"
+          # file(1) says "x86-64" and "ARM aarch64" (v0.5.38's arm64 job stopped here, on "aarch64")
+          case "$ARCH" in amd64) m=x86-64 ;; arm64) m="ARM aarch64" ;; esac
+          file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m," || { echo "::error::the shim is not an $m shared object"; exit 1; }
           # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256;
           # on a failure it prints the trace and the loader's view
           sh recorder/shim/probe.sh "$out"

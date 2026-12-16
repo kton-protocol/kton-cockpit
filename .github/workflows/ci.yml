@@ -445,6 +445,12 @@ jobs:
           out=$RUNNER_TEMP/libktontrace-linux-$ARCH.so
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/recorder/shim:/src:ro" -v "$RUNNER_TEMP:/out" "$IMAGE" \
             gcc -shared -fPIC -O2 -Wall -Wno-format-truncation -o "/out/libktontrace-linux-$ARCH.so" /src/ktontrace.c -ldl
+          # the release's glibc and architecture checks
+          newest=$(objdump -T "$out" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "newest glibc symbol: $newest"
+          [ "$(printf '%s\n2.28\n' "$newest" | sort -V | tail -1)" = 2.28 ] || { echo "::error::the shim needs glibc $newest"; exit 1; }
+          case "$ARCH" in amd64) m=x86-64 ;; arm64) m="ARM aarch64" ;; esac
+          file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m," || { echo "::error::the shim is not an $m shared object"; exit 1; }
           sh recorder/shim/probe.sh "$out"
 
   kernel-main:
