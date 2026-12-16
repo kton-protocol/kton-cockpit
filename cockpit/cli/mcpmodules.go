@@ -57,12 +57,9 @@ func toolSchema(t module.Tool) (*jsonschema.Schema, error) {
 	if t.Input == nil {
 		return objectSchema(nil, nil), nil
 	}
-	s, err := jsonschema.ForType(reflect.TypeOf(t.Input()).Elem(), nil)
-	if err != nil {
-		return nil, err
-	}
-	s.AdditionalProperties = &jsonschema.Schema{Not: &jsonschema.Schema{}}
-	return s, nil
+	// A struct's schema admits no property it does not name, so the server refuses an unknown argument
+	// before the call; the decoder below refuses it again for a caller that reaches the handler otherwise.
+	return jsonschema.ForType(reflect.TypeOf(t.Input()).Elem(), nil)
 }
 
 // moduleToolCall runs one module tool for the repository the server was started in: the configuration read
@@ -88,8 +85,6 @@ func moduleToolCall(m module.Module, t module.Tool) func(ctx context.Context, ar
 			if err := dec.Decode(in); err != nil {
 				return nil, cockpit.Refuse("argument", "SPEC §6.4", "%s: %v", module.ToolName(m, t), err)
 			}
-		} else if len(args) > 0 {
-			return nil, cockpit.Refuse("argument", "SPEC §6.4", "%s takes no argument", module.ToolName(m, t))
 		}
 		return t.Call(ctx, cfg.RepoRoot, in)
 	}
