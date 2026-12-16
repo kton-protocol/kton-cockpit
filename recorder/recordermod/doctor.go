@@ -5,27 +5,34 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // `cockpit recorder doctor` tells a person how their work can be recorded where they are, layer by layer,
 // best first: L1 process recording (the shim), L2 language hooks (R, Python, Positron), L3 file analysis
-// (an analyser per language proposes steps), L4 declaring a step by hand. It changes nothing: it writes
-// only one temp file in .kton, removed again, and prints fixes as suggestions.
+// (an analyser per language proposes steps), L4 declaring a step by hand. It changes none of the person's
+// files and prints fixes as suggestions. What it does write is temporary: one file in .kton (is it
+// writable?), and a temp folder per probe, removed again. L1 is proved by default: cat of a temp file runs
+// under the shim, with a log of its own (milliseconds). With --probe, R and Python are proved the same way:
+// Rscript with the recorder's R profile, which sources the person's ~/.Rprofile (so their code runs, and a
+// heavy profile is slow), and python3 with the installed IPython startup file.
 //
-// Step 1 of the plan: the place, the recorder's install, L4, the L3 count, the answer line, the table and
-// --json. The L1/L2 probes, the Posit Workbench environment paths and the tool recipes come next.
+// Not yet: the Posit Workbench environment paths, the tool recipes, built-in analysers (L3 is what the
+// registered story heuristics cover).
 
 // doctorEnv is what the doctor reads of the machine; a test fakes it. Its one network read is ktonwatch's
 // /api/sessions at $KTON_WATCH (default the loopback address), with a one-second timeout.
@@ -42,11 +49,23 @@ type doctorEnv struct {
 	// (cockpit, cockpit-improve, cockpit-recorder-linux-amd64 as downloaded); "" when it cannot be told.
 	self     string
 	sameFile func(a, b string) bool
+	cache    string // the user's cache folder: ktonwatch's store, with the registered heuristics
+	// probe runs the L1 probe on a shim; nil: not probed (the row stays "ready").
+	probe func(shim string) probeResult
+	// probeR and probePython run the L2 probes (doctor --probe); nil: not probed.
+	probeR      func(rscript, shim, rdir string) probeResult
+	probePython func(python, shim, startup string) probeResult
+	// hasModule: a module of that name is linked into this program (improve: the beta's backend).
+	hasModule func(string) bool
 }
 
 func realDoctorEnv() doctorEnv {
 	wd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		cache = filepath.Join(home, ".cache")
+	}
 	self, err := os.Executable()
 	if err == nil {
 		if r, err := filepath.EvalSymlinks(self); err == nil {
@@ -57,7 +76,9 @@ func realDoctorEnv() doctorEnv {
 	}
 	return doctorEnv{
 		goos: runtime.GOOS, goarch: runtime.GOARCH, getenv: os.Getenv, lookPath: exec.LookPath,
-		readFile: os.ReadFile, dir: wd, home: home, self: self,
+		readFile: os.ReadFile, dir: wd, home: home, self: self, cache: cache,
+		probe:     func(shim string) probeResult { return probeShim(context.Background(), shim) },
+		hasModule: func(name string) bool { _, ok := module.Lookup(name); return ok },
 		sameFile: func(a, b string) bool {
 			sa, err1 := os.Stat(a)
 			sb, err2 := os.Stat(b)
@@ -65,13 +86,19 @@ func realDoctorEnv() doctorEnv {
 		},
 		exists: func(p string) bool { _, err := os.Stat(p); return err == nil },
 		watchUp: func(url string) bool {
+			// ktonwatch, not whatever answers there: its /api/config is a JSON object with "web"
 			cl := http.Client{Timeout: time.Second}
-			r, err := cl.Get(strings.TrimSuffix(url, "/") + "/api/sessions")
+			r, err := cl.Get(strings.TrimSuffix(url, "/") + "/api/config")
 			if err != nil {
 				return false
 			}
-			r.Body.Close()
-			return r.StatusCode == http.StatusOK
+			defer r.Body.Close()
+			var cfg map[string]any
+			if r.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&cfg) != nil {
+				return false
+			}
+			_, ok := cfg["web"]
+			return ok
 		},
 	}
 }
@@ -93,9 +120,11 @@ type doctorPlace struct {
 type doctorCheck struct {
 	Area    string `json:"area"`    // place, install, L1, L2, L3, L4
 	Item    string `json:"item"`    // what was looked at
-	Verdict string `json:"verdict"` // works, ready (in place, not probed yet), falls back, missing, no
+	Verdict string `json:"verdict"` // works (probed, or nothing to probe), ready (in place, not probed), falls back, missing, no
 	Reason  string `json:"reason"`
 	Fix     string `json:"fix,omitempty"`
+	// Probe is what a probe ran and saw, on the rows a probe decided (L1; L2 with --probe).
+	Probe *probeResult `json:"probe,omitempty"`
 }
 
 // DoctorCheck is one row of doctor: an area, the item looked at, a verdict, why, and how to fix it.
@@ -126,7 +155,12 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	if len(pos) != 0 {
 		return usage("doctor")
 	}
-	r := doctorWith(ctx, realDoctorEnv())
+	e := realDoctorEnv()
+	if o.probe {
+		e.probeR = func(rscript, shim, rdir string) probeResult { return probeR(ctx, rscript, shim, rdir) }
+		e.probePython = func(python, shim, startup string) probeResult { return probePython(ctx, python, shim, startup) }
+	}
+	r := doctorWith(ctx, e)
 	if o.json {
 		return printJSON(r)
 	}
@@ -162,75 +196,94 @@ func doctor(e doctorEnv) doctorReport {
 	}
 	add(doctorCheck{Area: "place", Item: "system", Verdict: "works", Reason: sys + ", " + p.Arch})
 	if p.Container != "" {
-		add(doctorCheck{Area: "place", Item: "container", Verdict: "works", Reason: "in a " + p.Container + " container: a mount with noexec or a seccomp profile can block the shim (probed in a later version)"})
+		add(doctorCheck{Area: "place", Item: "container", Verdict: "works", Reason: "in a " + p.Container + " container: a mount with noexec or a seccomp profile can block the shim; the L1 row's probe shows whether it loads here"})
 	}
 	if p.Workbench != "" {
-		add(doctorCheck{Area: "place", Item: "Posit Workbench", Verdict: "works", Reason: "a Workbench session (" + p.Workbench + ", launcher " + p.Launcher + "); how the environment reaches its sessions is checked in a later version"})
+		add(doctorCheck{Area: "place", Item: "Posit Workbench", Verdict: "works", Reason: "a Workbench session (" + p.Workbench + ", launcher " + p.Launcher + "); not checked: whether the sessions Workbench starts get the recorder's variables (LD_PRELOAD and the KTON_TRACE ones come from the launcher's environment, not from this shell)"})
 	}
 
-	// the install, and L1 as far as the install says
+	// the install, and L1: the shim in place, then a small program run under it
 	prefix := e.getenv("KTON_PREFIX")
 	if prefix == "" {
 		prefix = filepath.Join(e.home, ".local")
 	}
 	shim := filepath.Join(prefix, "lib", "kton", "libktontrace.so")
+	const install = "cockpit recorder install"
 	l1 := doctorCheck{Area: "L1", Item: "process recording"}
 	switch {
+	case p.OS == "darwin":
+		l1.Verdict, l1.Reason = "no", "the shim needs Linux: on macOS, System Integrity Protection strips DYLD_INSERT_LIBRARIES from system programs, and the shim is a Linux library; L3 and L4 work here"
 	case p.OS != "linux":
-		l1.Verdict, l1.Reason = "no", "the shim needs Linux (WSL and Linux containers count); here the best is L2"
+		l1.Verdict, l1.Reason = "no", "the shim needs Linux (WSL and Linux containers count); "+p.OS+" is not supported; L3 and L4 work here"
 	case !e.exists(shim):
-		l1.Verdict, l1.Reason, l1.Fix = "missing", "no shim at "+shim+"; the released builds do not carry it yet, and L2 to L4 record without it",
-			"none needed for publish and check-out; from a source checkout, recorder/install.sh installs it (or set KTON_PREFIX to where it installed)"
+		l1.Verdict, l1.Reason, l1.Fix = "missing", "no shim at "+shim+": nothing is recorded without it (the R and Python hooks write into its log), so only L4, declaring a step by hand, works (and L3 where a story heuristic is registered)",
+			install+" (places the release asset libktontrace-linux-"+p.Arch+".so given with --shim or lying beside this program, else builds the shim with cc), or set KTON_PREFIX to where it is installed"
 	default:
 		if why := shimArch(shim, p.Arch); why != "" {
-			l1.Verdict, l1.Reason, l1.Fix = "no", why, "build it on this machine: recorder/install.sh"
+			l1.Verdict, l1.Reason, l1.Fix = "no", why, install+" (with the release asset for "+p.Arch+", or a C compiler here)"
 		} else if mnt := noexecMount(e, shim); mnt != "" {
-			l1.Verdict, l1.Reason, l1.Fix = "no", "the shim lies on "+mnt+", mounted noexec: it cannot be loaded", "install to a folder on another mount (KTON_PREFIX)"
+			l1.Verdict, l1.Reason, l1.Fix = "no", "the shim lies on "+mnt+", mounted noexec: it cannot be loaded", install+" --prefix <a folder on another mount> (and KTON_PREFIX set to it)"
+		} else if e.probe == nil {
+			l1.Verdict, l1.Reason = "ready", "the shim is installed for "+p.Arch+"; not probed"
 		} else {
-			l1.Verdict, l1.Reason = "ready", "the shim is installed for "+p.Arch+"; not probed yet (a later version runs a small program under it)"
+			pr := e.probe(shim)
+			l1.Probe = &pr
+			switch {
+			case pr.ok:
+				l1.Verdict, l1.Reason = "works", fmt.Sprintf("a program under the shim was recorded (%s, %d ms)", pr.Saw, pr.MS)
+			case pr.timeout:
+				l1.Verdict, l1.Reason = "ready", "the shim is installed for "+p.Arch+", but "+pr.why
+			default:
+				l1.Verdict, l1.Reason, l1.Fix = "no", pr.why, install+" (puts a shim for this machine in place and probes it)"
+			}
 		}
 	}
-	watch := e.getenv("KTON_WATCH")
-	if watch == "" {
-		watch = "http://127.0.0.1:8378"
-	}
+	watch, from := watchURL(e)
 	switch {
 	case e.watchUp(watch):
-		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "works", Reason: "answers at " + watch})
+		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "works", Reason: "ktonwatch answers at " + watch + " (" + from + ")"})
 	case inPath(e, "ktonwatch", prefix):
-		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "falls back", Reason: "installed but not running: recordings are kept and shown once it runs", Fix: "ktonwatch serve"})
+		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "falls back", Reason: "installed, but no ktonwatch answers at " + watch + " (" + from + "): recordings are kept and shown once it runs", Fix: "ktonwatch serve"})
 	default:
-		// ktonwatch is not in the released builds until ADR-033 folds it into the recorder module (section 5);
-		// a person with a released binary has nothing to install, so the fix says what works without it.
 		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "missing",
-			Reason: "not installed; the released builds do not carry it yet: the kton-recorder extension's live view of recordings needs it, publish, story, check-out and doctor do not",
-			Fix:    "none needed for publish and check-out; from a source checkout, recorder/install.sh installs it"})
+			Reason: "no ktonwatch answers at " + watch + " (" + from + ") and none is installed: the extension's live view, the story of a recording and check-in of recorded steps need it (and a recording needs the shim, L1); publish of a declared step, check-out and doctor do not",
+			Fix:    install + " (puts ktonwatch in front of this program's ktonwatch verb; or run: cockpit ktonwatch serve)"})
 	}
 	add(cockpitCheck(e, prefix))
 
 	add(l1)
 
-	// L2: what is there to hook into; the probes come in a later version
-	for _, t := range []struct{ prog, what string }{{"R", "R (ktonrec)"}, {"python3", "Python (ktonrec.py)"}} {
-		if _, err := e.lookPath(t.prog); err == nil {
-			add(doctorCheck{Area: "L2", Item: t.what, Verdict: "ready", Reason: t.prog + " is on the path; not probed yet"})
-		} else {
-			add(doctorCheck{Area: "L2", Item: t.what, Verdict: "no", Reason: t.prog + " is not on the path"})
-		}
-	}
+	// L2: the hooks write their command boundaries into the shim's log, so they need L1
+	share := filepath.Join(prefix, "share", "kton")
+	add(l2R(e, l1, shim, filepath.Join(share, "r")))
+	add(l2Python(e, l1, shim))
 
-	// L3: which languages the project has, and which have an analyser today
-	if p.Project != "" {
-		r.Languages = countLanguages(p.Project)
+	// L3: which languages the folder has (the project, or here before setup), and which a registered story
+	// heuristic reads
+	root := p.Project
+	if root == "" {
+		root = e.dir
+	}
+	if root != "" {
+		r.Languages = countLanguages(root)
 		langs := make([]string, 0, len(r.Languages))
 		for l := range r.Languages {
 			langs = append(langs, l)
 		}
 		sort.Strings(langs)
+		have := analysers(e)
 		for _, l := range langs {
-			c := doctorCheck{Area: "L3", Item: l, Reason: fmt.Sprintf("%d files", r.Languages[l])}
-			if analysers[l] {
+			c := doctorCheck{Area: "L3", Item: l, Reason: plural(r.Languages[l], "file")}
+			if h, ok := have[l]; ok {
+				them := "them"
+				if r.Languages[l] == 1 {
+					them = "it"
+				}
+				c.Verdict, c.Reason = "works", c.Reason+"; the story heuristic "+h+" proposes steps from "+them+" (in the story: Reconstruct with…)"
+			} else if builtinAnalysers[l] {
 				c.Verdict, c.Reason = "works", c.Reason+"; an analyser proposes steps from them"
+			} else if l == "NONMEM" {
+				c.Verdict, c.Reason, c.Fix = "falls back", c.Reason+"; no NONMEM heuristic is registered, so L4 (or L1/L2 while they run)", install+" (registers the nonmem-runs heuristic)"
 			} else {
 				c.Verdict, c.Reason = "falls back", c.Reason+"; no analyser yet, so L4 (or L1/L2 while they run)"
 			}
@@ -240,7 +293,11 @@ func doctor(e doctorEnv) doctorReport {
 
 	// L4: always, given a project to write to
 	if p.Project == "" {
-		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "no", Reason: "not in a kton project (no .kton above " + e.dir + ")", Fix: "cockpit init in the project folder"})
+		fix := "cockpit init in the project folder"
+		if e.hasModule != nil && e.hasModule("improve") {
+			fix = "cockpit improve setup --server <URL> --root <FOLDER>/<your subfolder> --dir <project folder> (it writes .kton; then run doctor there)"
+		}
+		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "no", Reason: "not in a kton project (no .kton above " + e.dir + ")", Fix: fix})
 	} else if err := writable(filepath.Join(p.Project, ".kton")); err != nil {
 		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "no", Reason: ".kton cannot be written: " + err.Error()})
 	} else {
@@ -277,8 +334,138 @@ func doctorWith(ctx context.Context, e doctorEnv) doctorReport {
 	return r
 }
 
-// analysers are the languages L3 reads today, derived from the recorder's analyser registry; the others are planned.
-var analysers = watch.AnalyserLanguages()
+// builtinAnalysers are the languages the recorder's analyser registry reads; the others are planned.
+var builtinAnalysers = watch.AnalyserLanguages()
+
+// heuristicLanguage are the languages of the story heuristics the recorder ships, by their registered name.
+var heuristicLanguage = map[string]string{"nonmem-runs": "NONMEM"}
+
+// analysers are the languages L3 reads here: a story heuristic the recorder knows, registered with ktonwatch
+// (its store, heuristics.json) and executable. Language → the heuristic's name.
+func analysers(e doctorEnv) map[string]string {
+	out := map[string]string{}
+	if e.cache == "" {
+		return out
+	}
+	b, err := e.readFile(heuristicsFile(e.cache))
+	if err != nil {
+		return out
+	}
+	var m map[string]string
+	if json.Unmarshal(b, &m) != nil {
+		return out
+	}
+	for name, script := range m {
+		if l, ok := heuristicLanguage[name]; ok && e.exists(script) {
+			out[l] = name
+		}
+	}
+	return out
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// watchURL is the address ktonwatch is asked at, and where it came from: $KTON_WATCH, else the kton-recorder
+// extension's setting kton.recorder.viewerUrl in a settings file of Positron or VS Code (remote first), else
+// the default.
+func watchURL(e doctorEnv) (string, string) {
+	if w := e.getenv("KTON_WATCH"); w != "" {
+		return w, "KTON_WATCH"
+	}
+	for _, f := range []string{
+		".positron-server/data/Machine/settings.json", ".vscode-server/data/Machine/settings.json",
+		".config/Positron/User/settings.json", ".config/Code/User/settings.json",
+		"Library/Application Support/Positron/User/settings.json", "Library/Application Support/Code/User/settings.json",
+	} {
+		path := filepath.Join(e.home, filepath.FromSlash(f))
+		b, err := e.readFile(path)
+		if err != nil {
+			continue
+		}
+		if m := viewerSetting.FindSubmatch(b); m != nil {
+			return string(m[1]), "kton.recorder.viewerUrl in " + path
+		}
+	}
+	return "http://127.0.0.1:8378", "the default address"
+}
+
+// viewerSetting finds the setting in a settings file (JSON with comments: not parsed, matched).
+var viewerSetting = regexp.MustCompile(`"kton\.recorder\.viewerUrl"\s*:\s*"([^"]+)"`)
+
+// l2R is the R row: R on the path, the R profile installed, and with --probe Rscript run under the shim.
+func l2R(e doctorEnv, l1 doctorCheck, shim, rdir string) doctorCheck {
+	c := doctorCheck{Area: "L2", Item: "R (ktonrec)"}
+	profile := filepath.Join(rdir, "Rprofile-kton.R")
+	rscript, err := e.lookPath("Rscript")
+	switch {
+	case err != nil:
+		c.Verdict, c.Reason = "no", "Rscript is not on the path"
+	case l1.Verdict == "missing":
+		c.Verdict, c.Reason, c.Fix = "missing", "the R hook is not installed, and it writes its command boundaries into the shim's log, so it needs L1 (L1 missing)", "cockpit recorder install"
+	case l1.Verdict != "works" && l1.Verdict != "ready":
+		c.Verdict, c.Reason = "no", "the R hook writes its command boundaries into the shim's log, so it needs L1 (L1 "+l1.Verdict+")"
+	case !e.exists(profile):
+		c.Verdict, c.Reason, c.Fix = "missing", "R is here, the recorder's R profile is not ("+profile+")", "cockpit recorder install"
+	case e.probeR == nil || l1.Verdict != "works":
+		c.Verdict, c.Reason = "ready", "R and the recorder's R profile are here; not probed (doctor --probe runs Rscript under the shim; it runs your ~/.Rprofile)"
+	default:
+		pr := e.probeR(rscript, shim, rdir)
+		c.Probe = &pr
+		switch {
+		case pr.ok:
+			c.Verdict, c.Reason = "works", fmt.Sprintf("Rscript under the shim wrote its command boundaries around the read (%s, %d ms)", pr.Saw, pr.MS)
+		case pr.timeout:
+			c.Verdict, c.Reason = "ready", pr.why
+		default:
+			c.Verdict, c.Reason, c.Fix = "no", pr.why, "cockpit recorder install (puts the R profile in place), then look at your ~/.Rprofile"
+		}
+	}
+	return c
+}
+
+// l2Python is the Python row: the hook loads only in an IPython kernel (Positron's Python console) that runs
+// under the shim, from the startup file install puts in place; plain python3 scripts get L1 alone.
+func l2Python(e doctorEnv, l1 doctorCheck, shim string) doctorCheck {
+	c := doctorCheck{Area: "L2", Item: "Python (ktonrec.py)"}
+	dir := e.getenv("IPYTHONDIR")
+	if dir == "" {
+		dir = filepath.Join(e.home, ".ipython")
+	}
+	startup := filepath.Join(dir, "profile_default", "startup", "50-kton.py")
+	python, err := e.lookPath("python3")
+	switch {
+	case err != nil:
+		c.Verdict, c.Reason = "no", "python3 is not on the path"
+	case l1.Verdict == "missing":
+		c.Verdict, c.Reason, c.Fix = "missing", "the Python hook is not installed, and it writes its command boundaries into the shim's log, so it needs L1 (L1 missing)", "cockpit recorder install"
+	case l1.Verdict != "works" && l1.Verdict != "ready":
+		c.Verdict, c.Reason = "no", "the Python hook writes its command boundaries into the shim's log, so it needs L1 (L1 "+l1.Verdict+")"
+	case !e.exists(startup):
+		c.Verdict, c.Reason, c.Fix = "missing", "python3 is here, the IPython startup file that loads the hook is not ("+startup+"); python scripts are recorded by L1 without command boundaries", "cockpit recorder install"
+	case e.probePython == nil || l1.Verdict != "works":
+		c.Verdict, c.Reason = "ready", "the IPython startup file is here: an IPython kernel (Positron's Python console) under the shim gets command boundaries, a plain python3 script only L1; not probed (doctor --probe)"
+	default:
+		pr := e.probePython(python, shim, startup)
+		c.Probe = &pr
+		switch {
+		case pr.ok && pr.note != "":
+			c.Verdict, c.Reason = "falls back", "the hook works under the shim ("+pr.Saw+"), but "+pr.note
+			c.Fix = "python3 -m pip install ipykernel (or use the Python Positron starts)"
+		case pr.ok:
+			c.Verdict, c.Reason = "works", fmt.Sprintf("an IPython kernel under the shim gets command boundaries (%s, %d ms)", pr.Saw, pr.MS)
+		case pr.timeout:
+			c.Verdict, c.Reason = "ready", pr.why
+		default:
+			c.Verdict, c.Reason, c.Fix = "no", pr.why, "cockpit recorder install (puts the startup file in place)"
+		}
+	}
+	return c
+}
 
 var extLanguage = map[string]string{
 	".r": "R", ".rmd": "Quarto", ".qmd": "Quarto", ".py": "Python", ".ipynb": "Python", ".mod": "NONMEM",
@@ -331,14 +518,15 @@ func answer(r doctorReport) string {
 		where += ", Posit Workbench (" + p.Launcher + ", " + p.Workbench + ")"
 	}
 	var l1, l4 string
+	var l1Probed bool
 	var l2, l3 []string
 	for _, c := range r.Checks {
 		switch {
 		case c.Area == "L1":
-			l1 = c.Verdict
+			l1, l1Probed = c.Verdict, c.Probe != nil && c.Probe.Ran
 		case c.Area == "L4":
 			l4 = c.Verdict
-		case c.Area == "L2" && c.Verdict == "ready":
+		case c.Area == "L2" && (c.Verdict == "ready" || c.Verdict == "works"):
 			l2 = append(l2, strings.Fields(c.Item)[0])
 		case c.Area == "L3" && c.Verdict == "works":
 			l3 = append(l3, c.Item)
@@ -346,20 +534,31 @@ func answer(r doctorReport) string {
 	}
 	var best []string
 	switch {
+	case l1 == "works":
+		best = append(best, "L1 for every program started under it (probed)")
+	case l1 == "ready" && l1Probed:
+		best = append(best, "L1 for every program started under it (installed; the probe timed out)")
 	case l1 == "ready":
-		best = append(best, "L1 for every program started under it (installed, not probed yet)")
+		best = append(best, "L1 for every program started under it (installed, not probed)")
 	case len(l2) > 0:
 		best = append(best, "L2 for "+strings.Join(l2, " and ")+" (L1 "+l1+")")
 	}
 	if len(l3) > 0 {
 		best = append(best, "L3 for "+strings.Join(l3, ", "))
 	}
-	if l4 == "works" {
+	switch {
+	case l4 == "works" && len(best) == 0:
+		best = append(best, "L4 by hand")
+	case l4 == "works":
 		best = append(best, "L4 by hand for the rest")
-	} else {
+	default:
 		best = append(best, "L4 needs a kton project")
 	}
-	return "This place: " + where + ". Best layer: " + strings.Join(best, "; ") + "."
+	line := "This place: " + where + ". Best layer: " + strings.Join(best, "; ") + "."
+	if l1 == "missing" {
+		line += " Recording is not installed: cockpit recorder install."
+	}
+	return line
 }
 
 func place(e doctorEnv) doctorPlace {

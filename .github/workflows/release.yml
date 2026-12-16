@@ -9,7 +9,10 @@ name: release assets
 #                              release's version in `cockpit version` (no "(devel)") and its preset in version --json
 #   cockpit-<os>-<arch>[.exe]  the same bytes as full, for this one release only, then dropped (ADR-033 section 5)
 #   kton-workbench.vsix        extension/, after its unit tests, with the tag as its version
-#   kton-recorder-<v>.vsix     recorder/positron, the recorder's own extension, with its own version (MH 15.12.)
+#   kton-recorder-<v>.vsix     recorder/positron, the recorder's own extension, with its own version
+#   libktontrace-linux-<arch>.so  the recorder's shim (L1, LD_PRELOAD) for amd64 and arm64, built in a glibc 2.28
+#                              image (loads on RHEL 8, Debian 10, Ubuntu 20.04 and newer) and probed on the
+#                              runner; `cockpit recorder install` places it from beside the binary or --shim
 #   SHA256SUMS                 for all of the above
 #
 # After the assets, the job checks the recorder module's tag, recorder/<tag> on the same commit (AGENTS.md,
@@ -32,8 +35,50 @@ permissions:
 # Every action is pinned by commit SHA, as in ci.yml.
 
 jobs:
+  # The shim is C: one build per Linux platform, each on a runner of that architecture, in a manylinux image
+  # with glibc 2.28, since a shim linked against the runner's newer glibc does not load on older systems (a
+  # build on Ubuntu 24.04 needs GLIBC_2.38). Attached here; the assets job takes them into SHA256SUMS.
+  shim:
+    name: the recorder's shim for linux/${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest, image: quay.io/pypa/manylinux_2_28_x86_64 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: quay.io/pypa/manylinux_2_28_aarch64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      ARCH: ${{ matrix.arch }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: build, check its glibc and architecture, probe it, attach it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          out=$RUNNER_TEMP/libktontrace-linux-$ARCH.so
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/recorder/shim:/src:ro" -v "$RUNNER_TEMP:/out" "$IMAGE" \
+            gcc -shared -fPIC -O2 -Wall -Wno-format-truncation -o "/out/libktontrace-linux-$ARCH.so" /src/ktontrace.c -ldl
+          # no symbol newer than glibc 2.28
+          newest=$(objdump -T "$out" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "newest glibc symbol: $newest"
+          [ "$(printf '%s\n2.28\n' "$newest" | sort -V | tail -1)" = 2.28 ] || { echo "::error::the shim needs glibc $newest"; exit 1; }
+          case "$ARCH" in amd64) m=x86-64 ;; arm64) m=aarch64 ;; esac
+          file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m"
+          # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256
+          t=$(mktemp -d); printf 'kton doctor probe\n' > "$t/probe.txt"
+          (cd "$t" && LD_PRELOAD="$out" KTON_TRACE_LOG="$t/trace.tsv" KTON_TRACE_HASH="$t" /bin/cat probe.txt > /dev/null)
+          sum=$(sha256sum "$t/probe.txt" | cut -d' ' -f1)
+          head -1 "$t/trace.tsv" | grep -q "^#ktontrace v3" && grep -P "\topen\tr\t$t/probe.txt\t.*\tsha256=$sum\$" "$t/trace.tsv"
+          gh release upload "$TAG" "$out" --clobber
+
   assets:
     name: build and attach the release assets
+    needs: shim
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -118,6 +163,11 @@ jobs:
           node improvesignin.test.js
           node externalurl.test.js
           cp "$(python3 pack.py)" "$DIST"/
+
+      - name: the shims the shim job attached, into SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --pattern 'libktontrace-linux-*.so' --dir "$DIST" --clobber
 
       - name: SHA256SUMS
         run: cd "$DIST" && sha256sum * | tee SHA256SUMS
