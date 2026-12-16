@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // basedOnTemplate is the template the story editor signs a new version's link with (MH 15.12.: record on adds
@@ -86,7 +88,45 @@ type recordOnAnswer struct {
 	Templates []string `json:"templates,omitempty"`
 	Allowed   []string `json:"allowed,omitempty"`
 	Resumed   bool     `json:"resumed,omitempty"` // the folder's recording was off and is on again
-	Says      string   `json:"says"`
+	// Watched is "added" when this call put the project into the recorder's watched folders, "already" when it was
+	// there: the shim hashes file accesses only under those folders (KTON_TRACE_HASH=@<cache>/kton-cockpit/watched)
+	Watched string `json:"watched"`
+	Says    string `json:"says"`
+}
+
+// watchedRecorded is what record on says once the project is in the watched folders.
+const watchedRecorded = "this folder is recorded from now on in shells and editors started with the recorder"
+
+// watchedRoots are the forms of the project root the watched list holds: the root, and its real path when a
+// link leads to it (the shim sees the working directory as the kernel resolves it).
+func watchedRoots(root string) []string {
+	root = filepath.Clean(root)
+	out := []string{root}
+	if r, err := filepath.EvalSymlinks(root); err == nil && r != root {
+		out = append(out, r)
+	}
+	return out
+}
+
+// watchFolder puts the project root into the recorder's watched folders (on) or takes it out, in the same list
+// and through the same code as ktonwatch's /api/watched and the editor's "kton: Record this folder", so it works
+// whether ktonwatch runs or not (a running one reads the changed file again). It says whether it changed it.
+func watchFolder(root string, on bool) (changed bool, err error) {
+	cache, err := traceCache()
+	if err != nil {
+		return false, fmt.Errorf("the user's cache folder: %w", err)
+	}
+	w := watch.WatchedIn(cache)
+	for _, r := range watchedRoots(root) {
+		if w.Has(r) == on {
+			continue
+		}
+		if err := w.SetFolder(r, on); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	return changed, nil
 }
 
 func cmdRecord(ctx context.Context, args []string) error {
@@ -108,6 +148,10 @@ func cmdRecord(ctx context.Context, args []string) error {
 	}
 	if pos[0] == "off" {
 		return recordOff(cfg.RepoRoot, o.json)
+	}
+	added, err := watchFolder(cfg.RepoRoot, true)
+	if err != nil {
+		return fmt.Errorf("recorder record on: the folder was not added to the recorded folders: %w", err)
 	}
 	resumed := recordResume(cfg.RepoRoot)
 	a := recordOnAnswer{Config: ".kton/cockpit.config.json"}
@@ -189,6 +233,11 @@ func cmdRecord(ctx context.Context, args []string) error {
 		a.Resumed = true
 		a.Says += "; recording here again (it was off)"
 	}
+	a.Watched = "already"
+	if added {
+		a.Watched = "added"
+	}
+	a.Says += "; " + watchedRecorded
 	if o.json {
 		return printJSON(a)
 	}
@@ -204,19 +253,30 @@ func recordOff(root string, asJSON bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	_, err := os.Stat(filepath.Join(dir, "PAUSED"))
+	removed, err := watchFolder(root, false)
+	if err != nil {
+		return fmt.Errorf("recorder record off: the folder was not taken out of the recorded folders: %w", err)
+	}
+	watched := "not watched"
+	if removed {
+		watched = "removed"
+	}
+	_, err = os.Stat(filepath.Join(dir, "PAUSED"))
 	already := err == nil
 	if !already {
 		if err := os.WriteFile(filepath.Join(dir, "PAUSED"), []byte("cockpit recorder record off: nothing run here is recorded until record on\n"), 0o644); err != nil {
 			return err
 		}
 	}
-	says := "recording off in this folder: new runs are not recorded until `cockpit recorder record on`; nothing else changed"
-	if already {
+	says := "recording off in this folder: new runs are not recorded until `cockpit recorder record on`; it is no longer among the recorded folders, nothing shared changed"
+	switch {
+	case already && removed:
+		says = "recording was off in this folder already; it is no longer among the recorded folders"
+	case already:
 		says = "recording was off in this folder already; nothing changed"
 	}
 	if asJSON {
-		return printJSON(map[string]any{"recording": "off", "already": already, "says": says})
+		return printJSON(map[string]any{"recording": "off", "already": already, "watched": watched, "says": says})
 	}
 	fmt.Println(says)
 	return nil
