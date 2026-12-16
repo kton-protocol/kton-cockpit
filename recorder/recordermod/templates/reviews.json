@@ -1,0 +1,10 @@
+{
+  "name": "reviews",
+  "target": "either",
+  "predicate": "https://kton.dev/v/pmx/reviews",
+  "note": "A review of a published step by someone other than its author: what was checked. After it, the author's notes on the step are only added, not edited.",
+  "fields": {
+    "value": {"type": "string", "required": true},
+    "why": {"type": "string", "required": false}
+  }
+}

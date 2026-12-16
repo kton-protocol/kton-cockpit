@@ -19,6 +19,8 @@ type story struct {
 	Steps []storyStep `json:"steps"`
 	// NotRead are the federation sources the answers behind this story could not read: it may be partial.
 	NotRead []unreadSource `json:"notRead"`
+	// Says is the story's one line when no step made or read these bytes.
+	Says string `json:"says,omitempty"`
 	// PublishedAs names, for every record of this story that was rebuilt here under its own id (the improve
 	// steps store), the foton it was published as: the id its publisher and everyone else use. From the
 	// backend's step, not signed here.
@@ -52,6 +54,12 @@ type storyStep struct {
 	// Scopes are where the step's claims were said: a branch scope as "branch <b>", once however many keys
 	// wrote one (ADR-031: a branch/<b> scope per signing key, one label; ui-design Q2), else the scope's label.
 	Scopes []string `json:"scopes,omitempty"`
+	// Notes are the notes on the step in force (`note`), EarlierNotes those an edit replaced (they stay in the
+	// record), SignedReviews the review statements signed about it (git; Reviews are the backend's rounds); each
+	// signed, with who and when.
+	Notes         []storyNote `json:"notes,omitempty"`
+	EarlierNotes  []storyNote `json:"earlierNotes,omitempty"`
+	SignedReviews []storyNote `json:"signedReviews,omitempty"`
 }
 
 type storyInput struct {
@@ -80,19 +88,26 @@ func cmdStory(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	abs, err := filepath.Abs(pos[0])
-	if err != nil {
-		return err
+	// The story is found by the bytes' hash (F7, T29): of a file in this checkout, of a file anywhere (the file
+	// need not be in a checkout: a result someone sent), or of a bare sha256:<hex>.
+	var rel, h string
+	if isHashArg(pos[0]) {
+		h = "sha256:" + strings.ToLower(strings.TrimPrefix(pos[0], "sha256:"))
+	} else {
+		abs, err := filepath.Abs(pos[0])
+		if err != nil {
+			return err
+		}
+		if h, err = fileHash(abs); err != nil {
+			return fmt.Errorf("recorder story: %w", err)
+		}
+		if r, err := filepath.Rel(root, abs); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			rel = filepath.ToSlash(r)
+		} else {
+			rel = filepath.ToSlash(abs) // outside this checkout: found by its bytes alone
+		}
 	}
-	rel, err := filepath.Rel(root, abs)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return fmt.Errorf("recorder story: %s is not in this checkout", pos[0])
-	}
-	h, err := fileHash(abs)
-	if err != nil {
-		return fmt.Errorf("recorder story: %w", err)
-	}
-	s := story{Path: filepath.ToSlash(rel), Hash: h, Steps: []storyStep{}}
+	s := story{Path: rel, Hash: h, Steps: []storyStep{}}
 	seen := map[string]bool{}
 	add := func(id, role string) {
 		if seen[id] {
@@ -113,17 +128,24 @@ func cmdStory(ctx context.Context, args []string) error {
 	}
 	s.NotRead = notRead()
 	s.PublishedAs = publishedAs(ctx, root, s.Steps)
+	if len(s.Steps) == 0 {
+		s.Says = notKnownLine(s.Path, s.Hash)
+	}
 	if o.json {
 		return printJSON(s)
 	}
 	for _, u := range s.NotRead {
 		fmt.Printf("%s; what it holds is missing from this story\n", notReadLine(u))
 	}
-	if len(s.Steps) == 0 {
-		fmt.Printf("%s: no published step made or read it as it is now\n", s.Path)
+	if s.Says != "" {
+		fmt.Println(s.Says)
 		return nil
 	}
-	fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
+	if s.Path == "" {
+		fmt.Println(s.Hash)
+	} else {
+		fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
+	}
 	name := func(id string) string { // a record's short id, and the foton it was published as (the step's word)
 		if p, ok := s.PublishedAs[id]; ok {
 			return short(id) + " (published as " + short(p) + ", from the step)"
@@ -153,6 +175,15 @@ func cmdStory(ctx context.Context, args []string) error {
 		}
 		for _, r := range st.Rationale {
 			fmt.Printf("      rationale  %s%s\n", r, from)
+		}
+		for _, n := range st.Notes {
+			fmt.Printf("      note       %s\n", noteLine(n))
+		}
+		for _, n := range st.EarlierNotes {
+			fmt.Printf("      earlier    %s  (replaced by an edit)\n", noteLine(n))
+		}
+		for _, n := range st.SignedReviews {
+			fmt.Printf("      reviewed   %s\n", noteLine(n))
 		}
 		if len(st.Scopes) > 0 {
 			fmt.Printf("      said in    %s\n", strings.Join(st.Scopes, ", "))
@@ -204,6 +235,9 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 					st.Scopes = append(st.Scopes, l)
 				}
 			}
+			if cl.Predicate == noteIRI || cl.Predicate == reviewsIRI {
+				continue // notes and reviews: below
+			}
 			if cl.Predicate == basedOnIRI {
 				if b := ref(cl.Object); b != "" && b != f.ID && !contains(st.BasedOn, b) && !contains(st.SaidBasedOn, b) {
 					st.SaidBasedOn = append(st.SaidBasedOn, b)
@@ -220,6 +254,8 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 			}
 		}
 	}
+	sn := notesOf(res)
+	st.Notes, st.EarlierNotes, st.SignedReviews = sn.Notes, sn.Earlier, sn.Reviews
 	// A backend that keeps the words on its step (improve) is read when there are no claims here.
 	if w, ok := stepWords(ctx, root, f.ID); ok {
 		if len(st.Description) == 0 && len(st.Rationale) == 0 && (w.Description != "" || w.Rationale != "") {
@@ -240,6 +276,10 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 		st.Reproductions = append(st.Reproductions, w.Reproductions...)
 		st.Reviews = sortedReviews(append(st.Reviews, w.Reviews...))
 	}
+	// the notes and reviews on the versions this step is based on (a based-on step that wrote the same paths),
+	// each marked with the version it is on
+	vn := versionNotes(ctx, c, f, append(append(append([]string{}, st.BasedOn...), st.StepBasedOn), st.SaidBasedOn...))
+	st.Notes, st.EarlierNotes, st.SignedReviews = append(st.Notes, vn.Notes...), append(st.EarlierNotes, vn.Earlier...), append(st.SignedReviews, vn.Reviews...)
 	for _, in := range f.Files {
 		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
 			continue
@@ -385,4 +425,26 @@ func checkedOutFirst(ctx context.Context, c *cockpit.Cockpit, root, rel, hash st
 		}
 	}
 	return ids
+}
+
+// isHashArg says whether a story's argument is a bare content hash, sha256:<64 hex>, not a file.
+func isHashArg(a string) bool {
+	h, ok := strings.CutPrefix(a, "sha256:")
+	if !ok || len(h) != 64 {
+		return false
+	}
+	for _, r := range strings.ToLower(h) {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// notKnownLine says that no step made or read these bytes: the file is not known here, by its content.
+func notKnownLine(path, hash string) string {
+	if path == "" {
+		return fmt.Sprintf("%s: not known here: no step in this checkout or its federation sources made or read these bytes", hash)
+	}
+	return fmt.Sprintf("%s (%s): not known here: no step in this checkout or its federation sources made or read these bytes", path, short(hash))
 }

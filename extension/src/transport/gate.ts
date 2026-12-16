@@ -218,8 +218,11 @@ export class Superseded extends Error {
   }
 }
 
-/** The Transport methods that go through the queue; every method of Transport is in READS or WRITES (test/gate.test.ts). */
-export const READS = ["ask", "templates", "list", "doctor", "version", "uiList", "uiCat", "uiCatMany", "graph", "federationList", "trustList", "configGet", "indexStatus", "indexRegistries", "identity", "sessionWakes", "sessionTree", "federationServed", "runsAvailable", "runsInBackground", "runList", "runStatus", "sessionOpenAvailable", "sessionAttachAvailable"] as const;
+/**
+ * The Transport methods that go through the queue; every method of Transport is in READS or WRITES (test/gate.test.ts). A take's
+ * refresh (sessionTakeRefresh, every 30 s while a tab holds a take) changes no registry: a read, so it never marks the index cold.
+ */
+export const READS = ["ask", "templates", "list", "doctor", "version", "uiList", "uiCat", "uiCatMany", "graph", "federationList", "trustList", "configGet", "indexStatus", "indexRegistries", "identity", "sessionWakes", "sessionTree", "federationServed", "runsAvailable", "runsInBackground", "runList", "runStatus", "sessionOpenAvailable", "sessionAttachAvailable", "sessionTakeRefreshAvailable", "sessionTakeRefresh"] as const;
 /** The Transport methods that pass the queue and mark the index cold. */
 export const WRITES = ["say", "sayBatch", "publish", "install", "workflowRun", "federationPull", "sessionTake", "sessionOpen", "sessionHandover", "sessionRelease"] as const;
 
