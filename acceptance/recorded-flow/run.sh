@@ -175,6 +175,30 @@ watch_settled() { # watch_settled <project>: wait (at most 30 s) until ktonwatch
   done
   echo "   (ktonwatch lists no closed session of $1 after 30 s)"
 }
+key_id() { # key_id <home>: the display key id of the person's signing key, as kton names a signer (plankton
+  # core.KeyIDHex: the first 16 hex of sha256 of the Ed25519 public key), from the .pub their keygen wrote
+  local f
+  for f in "$1"/.kton-keys/*.pub; do case $f in *-claims.pub) continue ;; esac
+    [ -f "$f" ] && python3 -I -c 'import hashlib,sys; print(hashlib.sha256(bytes.fromhex(open(sys.argv[1]).read().strip())).hexdigest()[:16])' "$f" && return 0
+  done
+  return 1
+}
+signed_by() { # signed_by <story.json> <key id> <other key id> <record...>: each record's step names the key id as its signer, not the other
+  local f=$1 want=$2 other=$3; shift 3
+  [ -n "$want" ] || { echo "no key id of the publisher (no .pub of its keygen)"; return 1; }
+  [ $# -ge 1 ] || { echo "no records to look for"; return 1; }
+  python3 -I - "$f" "$want" "$other" "$@" <<'PY2'
+import json, sys
+f, want, other, recs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+steps = {s.get("id"): s for s in json.load(open(f)).get("steps", [])}
+bad = []
+for r in recs:
+    s = steps.get(r)
+    if s is None: bad.append(f"{r}: not a step of the story")
+    elif s.get("signer") != want: bad.append(f"{r}: signer {s.get('signer')!r}, not user-a's {want}" + (" (it is user-b's own key)" if s.get("signer") == other else ""))
+if bad: print("\n".join(bad)); sys.exit(1)
+PY2
+}
 same_files() { # same_files <dir a> <dir b> <file...>
   local a=$1 b=$2; shift 2
   for f in "$@"; do cmp -s "$a/$f" "$b/$f" || { echo "$f is not user-a's"; ls -la "$b"; return 1; }; done
@@ -420,7 +444,9 @@ if bad: print("inputs of gof.R not from the step that wrote them:", bad, ins, id
   begin "$V.13 story (user-b)" "T17" "user-b's story names the publisher's records and words" "$V.12 checkout"
   blocked || {
   then_ cockpit-runtime "cockpit recorder story gof.png --json answers" capture "$B" "$PB" "cockpit recorder story gof.png --json" "$WORK/$V-story-b.json"
-  then_ cockpit-runtime "it names every checked-in record and user-a" names_all "$WORK/$V-story-b.json" user-a $FOTONS
+  then_ cockpit-runtime "it names every record user-a checked in (gof and its upstream steps)" names_all "$WORK/$V-story-b.json" $FOTONS
+  then_ cockpit-runtime "each of those steps is signed by user-a's key (the id of the .pub user-a's keygen wrote), not user-b's" \
+    signed_by "$WORK/$V-story-b.json" "$(key_id "${PHOME[$A]}")" "$(key_id "${PHOME[$B]}")" $FOTONS
   then_ cockpit-runtime "and every description and rationale" has_words "$WORK/$V-story-b.json" "${WORDS[@]}"
   }
   end_

@@ -50,7 +50,7 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
 | 10 check-in | `check-in gof.png --describe …=… --rationale …=…` per step (improve: also for the checked-in qc step, which has no words yet), push | nothing new is left; `recorder story gof.png` shows every word |
 | 11 ktonwatch story | the extension's view: `/api/story` of gof.png | it names every checked-in record (so the extension does not offer "Check in" again) |
 | 12 checkout | user-b: git clone, own branch at the commit before user-a's check-in (so the files can only come from the checkout), `cockpit keygen user-b`, `cockpit federation add user-a <origin> --branch main`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | before: none of gof.png, run1.lst, nm_data.csv is there; after: they are user-a's bytes |
-| 13 story (user-b) | `cockpit recorder story gof.png --json` | it names user-a, every checked-in record and every word |
+| 13 story (user-b) | `cockpit recorder story gof.png --json` | it names every record user-a checked in, each signed by user-a's key id (kton names signers by key: the id of the .pub user-a's keygen wrote, not user-b's), and every word |
 | 14 reproduce | `cockpit recorder reproduce <gof.png's step> --json` | every step of the chain, same |
 | 15 improve tree | improve only: `cockpit improve tree` | run1 is one step (not published twice); gof under run1 under qc; the words on the steps |
 
