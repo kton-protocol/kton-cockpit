@@ -96,8 +96,10 @@ func onOtherBranch(ctx context.Context, c *cockpit.Cockpit, id string) string {
 			url = remote
 		}
 		url = toolcall.ShellJoin([]string{url})
+		// the branch's name is the colleague's text (git allows $( ) ; | & in it): quoted in the command to paste
 		return fmt.Sprintf("it is on branch %s of %s: run `cockpit federation add %s %s --branch %s` (and commit .kton/cockpit.config.json), then check out again",
-			branch, remote, strings.ReplaceAll(branch, "/", "-"), url, branch)
+			branch, remote, toolcall.ShellJoin([]string{strings.ReplaceAll(branch, "/", "-")}), url,
+			toolcall.ShellJoin([]string{branch}))
 	}
 	return ""
 }
