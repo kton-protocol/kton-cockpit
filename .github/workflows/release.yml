@@ -70,9 +70,14 @@ jobs:
           # file(1) says "x86-64" and "ARM aarch64" (v0.5.38's arm64 job stopped here, on "aarch64")
           case "$ARCH" in amd64) m=x86-64 ;; arm64) m="ARM aarch64" ;; esac
           file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m," || { echo "::error::the shim is not an $m shared object"; exit 1; }
-          # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256;
-          # on a failure it prints the trace and the loader's view
-          sh recorder/shim/probe.sh "$out"
+          # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256.
+          # Inline, not recorder/shim/probe.sh: a workflow_dispatch runs this file from main over an older tag.
+          t=$(mktemp -d); printf 'kton doctor probe\n' > "$t/probe.txt"
+          (cd "$t" && LD_PRELOAD="$out" KTON_TRACE_LOG="$t/trace.tsv" KTON_TRACE_HASH="$t" /bin/cat probe.txt > /dev/null)
+          sum=$(sha256sum "$t/probe.txt" | cut -d' ' -f1)
+          if ! { head -1 "$t/trace.tsv" | grep -q "^#ktontrace v3" && grep -P "\topen\tr\t$t/probe.txt\t.*\tsha256=$sum\$" "$t/trace.tsv"; }; then
+            echo "::error::the L1 probe: no open of probe.txt with its sha256 in the trace"; cat "$t/trace.tsv" || true; exit 1
+          fi
           gh release upload "$TAG" "$out" --clobber
 
   assets:
