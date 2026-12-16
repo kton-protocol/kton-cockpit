@@ -171,8 +171,8 @@ func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sw
 
 // Sweep is one pass over the takes: each refreshed one not refreshed within its TTL is released. The window
 // processes of its sessions are ended in their containers and their markers removed, the take is released (kept
-// wakes are flushed), and each session below is handed back to host tmux; one line per released take goes to
-// state/sweep.log. A take with a session open in a panel whose container is unknown (a window from before) is
+// wakes are flushed), and each session whose window process it ended is handed back to host tmux (no other: a
+// stopped session stays stopped); one line per released take goes to state/sweep.log. A take with a session open in a panel whose container is unknown (a window from before) is
 // left held. The sweep is the host's: in a window it is refused.
 func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}}
@@ -250,7 +250,10 @@ func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
 			return s, err.Error()
 		}
 	}
-	for _, name := range sessions {
+	// only the window's open conversations go back to tmux: a session it never opened, or one a person stopped,
+	// stays as it is
+	for _, e := range s.Ended {
+		name := e.Session
 		if err := h.Handover(name, 0); err != nil {
 			s.Errors = append(s.Errors, name+": "+err.Error())
 			continue

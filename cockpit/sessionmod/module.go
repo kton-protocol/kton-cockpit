@@ -41,7 +41,7 @@ func init() {
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
 			{Name: "take", Usage: "<node> [--as WHO] [--refresh [--ttl S]] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take); --refresh: say the take of exactly this node, held by WHO, is still wanted (a window every 30 s); the sweep releases it once not refreshed for S seconds (default 90, or the TTL it has)", Run: cmdTake},
 			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})", Run: cmdRelease},
-			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers, its sessions handed back to tmux; one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
+			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers and those sessions handed back to tmux (no other session is started); one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
 		Methods: methods(),

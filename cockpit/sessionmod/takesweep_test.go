@@ -354,3 +354,29 @@ func TestMarkerRecordsTheWindowContainer(t *testing.T) {
 		t.Fatalf("a later hook keeps it: %+v", m)
 	}
 }
+
+// A group take: only the session the window had open goes back to tmux; a stopped session below stays stopped.
+func TestSweepHandsBackOnlyTheWindowsSessions(t *testing.T) {
+	h, d := sweepHost(t)
+	d.procs["c0ffee"] = map[int]bool{4242: true}
+	writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "c0ffee"})
+	h.TakeNode("g", "") // a (stopped, never opened) and b (open in the window) below
+	h.RefreshTake("g", "", 30)
+	expire(t, h, "g", 300)
+	r, err := h.Sweep(context.Background())
+	if err != nil || len(r.Released) != 1 {
+		t.Fatalf("report %+v %v", r, err)
+	}
+	if s := r.Released[0]; !slices.Equal(s.HandedBack, []string{"b"}) || len(s.Errors) != 0 {
+		t.Fatalf("released %+v", s)
+	}
+	if _, _, up := h.pane("b"); !up {
+		t.Fatal("the window's session was not handed back")
+	}
+	if _, _, up := h.pane("a"); up {
+		t.Fatal("a stopped session was started")
+	}
+	if _, ok := takeOf(t, h, "g"); ok {
+		t.Fatal("the take was not released")
+	}
+}
