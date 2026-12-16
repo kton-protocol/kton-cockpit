@@ -12,7 +12,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 )
 
-// Working sets (WORKSETS.md §2, COVERAGE T34, T35): a short named list of steps, gathered from anywhere this
+// Working sets (WORKSETS.md part 2, COVERAGE T34, T35): a short named list of steps, gathered from anywhere this
 // checkout can read, kept in .kton/local/sets.json (this checkout's own, never shared). `set add` names steps,
 // nothing is copied; `set checkout` brings a set's steps as one check-out of several steps (checkoutmany.go):
 // a clash between its steps, or with a file here, is said before anything is written. Switching from the set
