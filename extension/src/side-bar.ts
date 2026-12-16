@@ -188,7 +188,7 @@ export const hasConversation = (row: Row): boolean => !("id" in row) || (row["id
 /**
  * The buttons of a session row, in order: Open in terminal (it runs and the click can attach), Background (this window's terminal of
  * it is open), Start (not started, and the package's `start` act is offered), Open conversation (the cockpit can open a session, the
- * row has a conversation, and it is not open in a tab here). Nothing else: no act of the package but Start is on a session row.
+ * lane is up, the row has a conversation, and it is not open in a tab here). Nothing else: no act of the package but Start is on a session row.
  */
 export function sessionButtons(offered: readonly Offered[], o: { readonly session: string; readonly row: Row; readonly clickAttaches: boolean; readonly ours: boolean; readonly tabs: boolean; readonly tabHere: boolean; readonly who: string }): RowButton[] {
   const out: RowButton[] = [];
@@ -197,7 +197,8 @@ export function sessionButtons(offered: readonly Offered[], o: { readonly sessio
   if (o.ours) out.push({ token: "background", title: ROW_BUTTONS.background.title, does: "closes this window's terminal: the lane keeps running" });
   const start = offered.find((x) => x.act.id === "start");
   if (stopped && start) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
-  if (o.tabs && !o.tabHere && hasConversation(o.row)) out.push({ token: "conversation", title: ROW_BUTTONS.conversation.title, cli: tabCli(o.session, false, o.who) });
+  // only on a lane that is up (a not-started one has nothing to hand over)
+  if (o.tabs && !o.tabHere && !stopped && hasConversation(o.row)) out.push({ token: "conversation", title: ROW_BUTTONS.conversation.title, cli: tabCli(o.session, false, o.who) });
   return out;
 }
 /** What a click on a session row does, as its tooltip's last line says; a not-started row has no click (undefined). */
@@ -213,7 +214,9 @@ export function runStateText(row: Row): string | undefined {
   if (st === "") return undefined;
   if (st === "stopped") return "— not started";
   // the module's word stays beside it when it says more than running (busy, prompt, held, attached, or a state it adds later)
-  return st === "idle" || st === "running" ? "● running" : `● running · ${st}`;
+  if (st === "idle" || st === "running") return "● running";
+  // the module's prompt: the lane waits at a dialog a person must answer
+  return st === "prompt" ? "● running · waiting for you" : `● running · ${st}`;
 }
 /** The host a row's lane runs on, when the row or the session tree names one other than this machine. */
 export function otherHost(row: Row, treeMachine: string | undefined, here: string | undefined): string | undefined {

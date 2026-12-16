@@ -618,12 +618,12 @@ const sessionTree = (o: { attach?: SessionAttach; tabs?: SessionTabs; rows?: unk
 
 test("session rows: only the workgroup's buttons, each where it applies (Open in terminal: running; Background: our terminal open; Start: not started; Open conversation), never Stop, Hand back or More", () => {
   const b = sessionTree({ attach: attachOf({ attached: ["a"] }).a });
-  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["session open-terminal background conversation click", "session open-terminal conversation click", "session start conversation"]);
+  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["session open-terminal background conversation click", "session open-terminal conversation click", "session start"]);
   assert.deepEqual(b.nodes[0]?.command, { id: ATTACH_CMD, args: [b.nodes[0]?.id] }, "a click (or Enter) on a running lane opens it in a terminal");
   assert.equal(b.nodes[2]?.command, undefined, "a not-started row has no click");
   assert.equal(b.nodes[0]?.accessibilityLabel, "a, ● running · attached; actions: Open in terminal, Background, Open conversation");
   const noAttach = sessionTree({ attach: attachOf({ available: false }).a });
-  assert.deepEqual(noAttach.nodes.map((n) => n.contextValue), ["session conversation", "session conversation", "session start conversation"], "no attach: no terminal button, no click; the package's own Attach is never a button");
+  assert.deepEqual(noAttach.nodes.map((n) => n.contextValue), ["session conversation", "session conversation", "session start"], "no attach: no terminal button, no click; the package's own Attach is never a button");
   const here = sessionTree({ attach: attachOf().a, tabs: tabsOf(["a"]) });
   assert.equal(here.nodes[0]?.contextValue, "session open-terminal click", "open in a tab here: no second Open conversation; the click shows the tab");
   assert.ok(!b.nodes.some((n) => /(^| )(acts|act-stop|tab-back|more)( |$)/.test(n.contextValue ?? "")));
@@ -640,6 +640,7 @@ test("session rows: the tooltip lists each button with its CLI line (Background:
   assert.equal(tip.split("\n").pop(), "Click: open in terminal · CLI: cockpit session attach a");
   const d = b.nodes[2]?.tooltip ?? "";
   assert.ok(d.includes("Start\nCLI: run start d"));
+  assert.ok(!d.includes("Open conversation"), "not on a lane that is not up");
   assert.ok(!/Click:/.test(d), "no click on a not-started row");
   const noAttach = sessionTree({ attach: attachOf({ available: false }).a });
   assert.equal(noAttach.nodes[0]?.tooltip?.split("\n").pop(), "Click: selects the row (this cockpit has no session attach)");
@@ -651,6 +652,11 @@ test("session rows: the row text says the state (● running / — not started),
   assert.equal(runStateText({ state: "idle" }), "● running");
   assert.equal(runStateText({ state: "busy" }), "● running · busy");
   assert.equal(runStateText({ state: "stopped" }), "— not started");
+  assert.equal(runStateText({ state: "prompt" }), "● running · waiting for you");
+  assert.equal(runStateText({ state: "held" }), "● running · held");
+  const pr = sessionTree({ rows: [{ name: "p", state: "prompt" }], attach: attachOf().a });
+  assert.equal(pr.nodes[0]?.description, "● running · waiting for you");
+  assert.ok((pr.nodes[0]?.tooltip ?? "").includes("state: prompt"), "the tooltip keeps the module's word");
   assert.equal(runStateText({}), undefined);
   assert.equal(otherHost({ host: "box2" }, undefined, "box1"), "box2");
   assert.equal(otherHost({ host: "box1.example" }, undefined, "BOX1"), undefined, "this machine: nothing");
