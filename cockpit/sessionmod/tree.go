@@ -81,6 +81,11 @@ type Take struct {
 	Node  string `json:"node"`
 	By    string `json:"by,omitempty"`
 	Since string `json:"since"`
+	// RefreshedAt is when the window holding it last said it is still there (take --refresh, every 30 s), TTL how
+	// many seconds that counts: the host's sweep releases a take not refreshed within its TTL and hands its
+	// sessions back (takesweep.go). A take never refreshed is never swept (windows from before).
+	RefreshedAt string `json:"refreshedAt,omitempty"`
+	TTL         int    `json:"ttl,omitempty"`
 }
 
 const defaultRoot = "local"
