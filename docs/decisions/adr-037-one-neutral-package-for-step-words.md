@@ -1,5 +1,5 @@
 ---
-title: "One neutral package for step words; a repository backend's rebuilt records are signed by a per-machine ingest key"
+title: "One neutral package for step words; a repository backend's ingested records are signed by a per-machine ingest key"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-15
@@ -18,6 +18,11 @@ backend use for steps live in one package both adopt. The list of words is the b
 cockpit-verticleformat agree which package holds it, kton-review reviews. This ADR names `steps@1` as kton-cockpit's
 proposal for where it lives. The sources are in `packages/steps/`; they are sealed once this ADR is accepted.
 Builds on ADR-035 (neutral packages), ADR-036 (improve as one source; its open question on the foton record form).
+
+Changed 2026-12-16 after MH 16.12. (on the acceptance proposal: "modify, change first"): the ingest is incremental,
+with a full rebuild only on demand and at the switch; a changed step's old claims are retired by the ingest key's
+own replacement; the watermark is derived from the ingest claims; the expected requests and time are in section
+7.4. Still proposed.
 
 ## Context
 
@@ -95,8 +100,8 @@ where the template comes from. An IRI is a name: `pmx/` claims no domain, and th
   (SPEC §8.6: taking a claim back is the substrate's supersession, not an inference); decisions@1's `withdraw` is a
   control of kind record that signs its own template, which a mark does not need. Each mark template has
   `replace: previous`: a newer mark by the same signer on the same step replaces the earlier one, and one with
-  `cleared: true` ends it. The kernel has no boolean, so `cleared` is an enum `true`/`false`. The ingest, a
-  cache rebuilt from scratch, never writes `cleared` (section 7).
+  `cleared: true` ends it. The kernel has no boolean, so `cleared` is an enum `true`/`false`. The ingest
+  writes `cleared` to retire its own mark when the backend unset it or the step has a new run (section 7.2).
 - `value` of every mark is optional (improve's marks carry no name); `key-step` keeps `value` because claims
   carry it today.
 
@@ -127,13 +132,17 @@ They are improve artefacts (where an improve step is; the improve run server's t
 words. They leave the core skeleton for the improve backend's own package, which the backend lane builds,
 **after** that package exists, so nothing breaks: until then the skeleton keeps them and SPEC §8.8 stands.
 
-### 7 Ingest: derived from the backend, signed by a per-machine key in tier `ingest`
+### 7 Ingest: derived from the backend, incremental, signed by a per-machine key in tier `ingest`
+
+*Changed after MH 16.12. (answer to the acceptance proposal: "modify, change first"): the ingest is incremental,
+not a rebuild from scratch each time. The earlier text rebuilt the cache on every ingest, so that a removed mark
+disappeared with the old cache.*
 
 The improve backend's ingest derives `located-at`, `based-on`, `parent-step` and the marks from the backend;
 publish, the shim and reproduce on that backend stop writing them, so the local kton there is a pure cache (the
 backend lane builds this).
 
-- **Who signs.** Until improve signs its own records, what a machine rebuilt from the backend is signed by that
+- **Who signs.** Until improve signs its own records, what a machine derived from the backend is signed by that
   machine's own **ingest key**. Its private key lives in the machine's untracked local folder,
   `.kton/local/ingest/<host>.key`; its `.pub` is listed in a trust tier of its own named `ingest`
   (`.kton/keys/ingest/`, the committed public-key layout). An ingested claim's `by` is the ingest key's identity
@@ -143,15 +152,127 @@ backend lane builds this).
   backend's own run result or the hashes it recorded: that would be a level the cockpit did not measure, which
   say refuses (SPEC §8.2). The ingest gets the level, or the differing files, through say's own comparison on bytes
   it fetched from the backend (the same rule say follows for anyone); where it cannot fetch them, it signs neither.
-- **Rebuilt, not edited.** The store is append-only, so the ingest does not end what improve removed by signing
-  more: each ingest rebuilds the cache from scratch, and a mark removed in improve disappears because the rebuilt
-  cache no longer has it. `cleared` is for git and for the backend's own nekton later, never written by the ingest.
 - **Ingested claims never travel.** Claims in tier `ingest` are this machine's cache: they are not pushed, not
-  published, and not unioned into a federation. Another machine rebuilds its own.
+  published, and not unioned into a federation. Another machine ingests its own.
 - Later the backend's per-user keys replace the ingest tier: a change of source, not a migration.
-- The local store is a rebuildable cache. Claim ids change with the signer (nekton `claim.ClaimID` hashes the
-  statement including `by`); foton ids do not (plankton `foton.FotonID`). At the switch the cache is dropped and
-  rebuilt, not migrated: the fotons come back with the same ids, the claims under the new signers.
+
+#### 7.1 Incremental by default; a full rebuild only on demand and at the switch
+
+An ingest reads what changed in the backend since the last one, and for each changed step signs only the
+difference between what the backend says now and what the ingest key already says about that step:
+
+1. **Find the changed steps** (the backend gives no "changed since" listing, and a step's own version and
+   modification time do not move on runs, text edits or marks; measured by the backend lane, 16.12.). One listing
+   of the root's trees; per tree its audit trail (runs, new step versions, new steps) and its listing of steps (a
+   step that is gone); per step it already knows, the step's own audit trail (marks, set and unset, and text
+   edits appear only there). Each trail is read newest first and cut at the watermark (7.3).
+2. **Read the changed steps** as the full walk does: the step, its inventory and metadata, and the files of a
+   new run that are not here yet.
+3. **Compare and sign the difference**, in one batch with `unlessSaid` (SPEC §8.10): what the backend says and the
+   ingest key does not, it signs; what the ingest key says and the backend no longer does, it retires (7.2); what
+   both say, it leaves (a repeat is not signed again). An ingest in which nothing changed signs and commits nothing.
+
+A **full rebuild** drops the local store and ingests every step, as the earlier text did on every ingest. It runs
+only on demand (a person or a check asks for it; it also compacts the retired claims away) and at the switch to the
+backend's own nekton, where the cache is dropped and rebuilt, not migrated (claim ids change with the signer:
+nekton `claim.ClaimID` hashes the statement including `by`; foton ids do not: plankton `foton.FotonID`). A machine
+with no ingest claim yet, or whose store was deleted, has no watermark, so its first ingest is a full one.
+
+#### 7.2 Retiring a changed step's old claims: the signer's own replacement
+
+The stores are append-only: the ingest cannot drop a claim, so it retires one the way the core already lets a
+signer retire its own claim. A retiring claim has the **same template** and **subject**, is signed by the **same
+ingest key**, names the old claim in `replaces` and carries `cleared: true`. The core projects that as
+`nk:replacedBy` on the old claim (ADR-013 A5: same template, every signer of the replaced claim, a shared
+subject), and `cleared: true` ends the line. One retiring claim per retired claim (`replaces` names one claim).
+
+What a step change makes false, and what it does not:
+
+| the backend changed | what the ingest signs |
+|---|---|
+| a mark set | the mark about the step's current foton (`replace: previous` names an earlier cleared one) |
+| a mark unset (the step's trail says `value=false`) | the mark with `cleared: true`, replacing the standing one |
+| a new run of the step (a new foton) | `located-at` and the step's marks about the new foton; for the old foton, `located-at` and each standing mark with `cleared: true`, replacing them |
+| a step removed | `located-at` and each standing mark of its foton with `cleared: true` |
+| a new step | its claims, as the full walk would |
+
+`based-on` and `parent-step` are **not** retired: they are facts of one run (a foton's inputs are part of its id,
+and a step's parent is fixed when it is created), true of the old foton after a new run as before. If the backend
+lane finds an edge that can change under the same foton, that template gets `replaces` and `cleared` the same way,
+in the package's sources before they are sealed. `reproduces` and `differs` are measurements of bytes and are never
+retired.
+
+So the marks already end through the core (section 3), and `located-at` needs the same two fields: the backend's
+own package (section 6) carries `located-at` with `replace: previous` and an optional `cleared`, under the same
+predicate. The ingest runs on that package, so it waits for it as section 6 does.
+
+**Rejected:**
+
+- **(a) A scope per step**, its newest head winning. A scope's name must be configured and its seed is an operator
+  act (SPEC §8.5); a step tree would need a seed per step. A head orders a chain but retires nothing in it: a
+  reader would still have to tell the newest ingest round of the scope from the earlier ones by position, in every
+  query. Leaving scopes out of a read (ADR-023) is for closed scopes, not for superseded rounds.
+- **(b) A cache generation field** (readers keep the latest generation per step). Every template the ingest signs
+  would need a generation field and the backend's step id, `located-at` and the core's own templates among them,
+  and steps@1's shared templates must stay the core's and the recorder's byte for byte (section 5). Every reader
+  would need a "newest generation of this signer for this step" filter that only ingest-aware readers know, and a
+  removed step would still need a tombstone, since no newer generation comes for it.
+- **(c′) A separate withdrawal** (a control of kind record signing its own template, as decisions@1's
+  `withdraw`). Every reader would join one more predicate; the replacement above is the core's and readers already
+  honour it.
+
+**What readers do.** `marks` is unchanged: it already leaves out a replaced or cleared mark, so a mark unset in the
+backend disappears with the next ingest that sees it. `edges` is unchanged and returns the edges of every run, the
+earlier ones included; a reader that wants only the backend's current tree keeps the subjects with a standing
+`located-at` (not replaced, not cleared), one join. A step's current foton is the one whose `located-at` stands.
+Nothing reads the ingest's watermark or any other state of it.
+
+#### 7.3 The watermark lives in the ingest claims themselves
+
+The time to cut the audit trails at is derived, not kept: the newest `when` among the claims this machine's ingest
+key signed in the local store, minus an overlap (proposed: 15 minutes) for the length of an ingest round and the
+clocks of the machine and the backend server, which differ. Re-reading the overlap costs no extra request (a trail
+is one request however far back it is read) and signs nothing twice (the comparison and `unlessSaid` find the
+repeats). An ingest that found nothing leaves no claim, so the next one cuts at the same, older point: correct,
+only a little more to read. The core keeps no state for it (SPEC §13): the claims are its state, and deleting the
+store resets the watermark with the cache. The backend lane's own step cache (`.cockpit-improve/`) is not needed for
+it.
+
+#### 7.4 Expected requests and time
+
+From the backend lane's measurements (16.12., read-only, improve 4.4.6 test server): a tree's audit trail is one
+request (~180 ms), a step's own trail one request (~150 ms); the full walk today costs about 4 GETs per step on
+4.4.6 (resource, child listing, parent step, metadata) and about 3 on 5.0, plus one content GET per file fetched.
+The T37 acceptance root (5 trees, ~36 steps, 6 records) took 144 requests / 16.4 s without files and 163 / 18.7 s
+with them (19 content GETs), i.e. ~0.115 s per request.
+
+The "25-minute mh2 run" (12.11.) was the old publish design (registry files kept in improve folders): 5,689
+requests / 1,012 s, 550 s of them folder listings. It has no ingest count; it is the size of tree, not of work, that
+is taken from it.
+
+Assumed for a tree like mh2 (assumptions marked *): **S = 18 steps** (the backend dry run of mh2 had 18 steps; mh3c
+17 records), **T = 3 trees** (*; T37 has ~7 steps per tree), **F = 6 files fetched per new run** (*; T37 fetched ~3
+per record, NONMEM runs write more), **0.115–0.18 s per request** (T37's average; mh2's old run, 1,012 s / 5,689).
+
+| case | requests | arithmetic | time |
+|---|---|---|---|
+| change check, nothing changed | 25 | 1 root listing + 2·T (trail, listing) + S step trails = 1 + 6 + 18 | 2.9–4.5 s |
+| marks or texts changed on some steps, no new run | 25 | as above: the step trail already says what changed | 2.9–4.5 s |
+| 1 step with a new run | 34 | 25 + 3 (step, inventory, metadata) + F | 3.9–6.1 s |
+| 10 % (2 steps with a new run) | 43 | 25 + 2·(3 + 6) | 4.9–7.7 s |
+| full rebuild, 5.0, records only | 54 | 3·S | 6.2–9.7 s |
+| full rebuild, 4.4.6, records only | 72 | 4·S | 8.3–13 s |
+| full rebuild, 5.0, with files (fresh machine) | 162 | 3·S + F·S = 54 + 108 | 19–29 s |
+| full rebuild, 4.4.6, with files (fresh machine) | 180 | 4·S + F·S = 72 + 108 | 21–32 s |
+
+Local work comes on top and is not measured here: a full rebuild re-signs every claim (about 4 per step, ~72) and
+rebuilds the index's view of the store; an incremental ingest signs only the difference (none when nothing changed,
+so no commit and no index work). The 5.0 full-rebuild time on mh3c is pending from the backend lane.
+
+**How it scales.** The change check costs 1 request per step (its own trail), the full walk 3–4 per step plus the
+files: at 200 steps in 20 trees, ~241 requests (~28–43 s) against ~600–800 without files and ~1,800–2,000 with
+them. The per-step trails are needed only because marks and text edits are in no tree's trail; if the backend puts
+them there or offers a "changed since" listing, the check falls to 1 + 2·T requests (7 for mh2, under 1.3 s).
 
 ## Consequences
 
@@ -160,6 +281,8 @@ backend lane builds this).
   marks gain `replace: previous`, `cleared` and an optional `value`).
 - A differing reproduction becomes a signed claim under its own predicate once say signs it.
 - `ask producer` tells ingested records from a person's by the tier.
+- An ingest costs about one request per step when nothing changed, and the full walk only for the steps with a
+  new run (section 7.4). The local store grows by the retiring claims; a full rebuild on demand compacts it.
 
 ## Open questions
 
@@ -169,3 +292,6 @@ backend lane builds this).
 2. **The backend adopting the package**, and the foton record form it writes (ADR-036 section 8.2 point 2: form
    (a), the person's call, or form (b), the tool's).
 3. **The package's name**, `steps@1`, for kton-cockpit and cockpit-verticleformat to agree.
+4. **Marks and texts in the tree's trail:** they are only in each step's own trail today (backend lane, 16.12.), so
+   the change check reads one trail per step. A tree-level source for them would cut it to a few requests per tree.
+5. **The overlap of the watermark** (15 minutes proposed) and the 5.0 full-rebuild time on mh3c (pending).

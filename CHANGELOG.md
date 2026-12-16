@@ -11,8 +11,12 @@
   `marks` and `edges`. The IRIs already signed are kept (`https://kton.dev/v/pmx/…`, the core's), so adopting the
   package is a change of source, not a translation; the new words (`reference-model`, `full-model`, `differs`) go
   under `pmx/` beside their siblings, none into kton's own namespace. The ADR's ingest signs with a per-machine key
-  in tier `ingest`, measures reproductions through say's comparison on fetched bytes, rebuilds its cache from
-  scratch and never lets ingested claims travel. Nothing in the core changes yet.
+  in tier `ingest`, measures reproductions through say's comparison on fetched bytes and never lets ingested
+  claims travel. Changed after MH 16.12.: the ingest is incremental (the steps the backend's audit trails show
+  changed since the newest ingest claim, less an overlap; a full rebuild only on demand and at the switch), and a
+  changed step's old `located-at` and marks are retired by the ingest key's own replacement with `cleared: true`
+  (ADR-013 A5); for a tree like mh2 (18 steps) about 25 requests when nothing changed, 34 for one new run, against
+  54–180 for the full walk (ADR-037 section 7.4). Nothing in the core changes yet.
 - **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
   foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
   expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,
