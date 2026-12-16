@@ -284,6 +284,7 @@
 
 ### Fixed
 
+- `cockpit build --from` (buildgen) no longer writes the checkout's absolute path into the binary: the build module sits in a directory inside the checkout and replaces its modules by `..`-relative paths, so `go version -m` names no machine folder (`-trimpath` does not cover replace targets). The revision is read before that directory exists, so it is not marked dirty.
 - **`cockpit recorder doctor` gives hints a released binary can follow.** The ktonwatch and shim rows no longer
   send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
   them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.

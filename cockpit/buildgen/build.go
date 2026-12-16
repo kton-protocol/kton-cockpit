@@ -103,7 +103,20 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 		return nil, err
 	}
 
-	dir, err := os.MkdirTemp("", "cockpit-build-")
+	rev := ""
+	if from != "" {
+		rev = revision(ctx, from) // before the build directory below exists in the checkout
+	}
+	// From a checkout, the build module sits in a directory inside it and replaces its modules by paths relative
+	// to it ("..", "../recorder"): the binary's build information then names no machine path (-trimpath does not
+	// cover replace targets). It is removed after the build unless kept.
+	dir, modFrom := "", ""
+	if from != "" {
+		dir, err = os.MkdirTemp(from, ".cockpit-build-")
+		modFrom = ".."
+	} else {
+		dir, err = os.MkdirTemp("", "cockpit-build-")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +130,7 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), MainSource(r), 0o644); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(c.GoMod(r, required, from)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(c.GoMod(r, required, modFrom)), 0o644); err != nil {
 		return nil, err
 	}
 	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "CGO_ENABLED=0")
@@ -140,10 +153,6 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 	}
 	if err := run(nil, "mod", "tidy"); err != nil {
 		return nil, err
-	}
-	rev := ""
-	if from != "" {
-		rev = revision(ctx, from)
 	}
 	ldflags := fmt.Sprintf("-X %s=%s", varVersion, version)
 	if rev != "" {
