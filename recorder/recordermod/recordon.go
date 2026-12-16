@@ -110,7 +110,16 @@ func cmdRecord(ctx context.Context, args []string) error {
 		a.Says += "; based-on added, so a new version is linked to the one before"
 	}
 	if a.Admitted || a.Template != "" || a.BasedOn {
-		a.Says += " (commit it to keep it)"
+		// in git the configuration is shared by committing it; another backend keeps it in this folder (beta)
+		if m := cfg.Raw.Repo.Mode; m == "" || m == "git" {
+			files := ".kton/cockpit.config.json"
+			if a.Template != "" {
+				files += " " + a.Template
+			}
+			a.Says += ". To share it with the others, commit it: git add " + files + " && git commit -m 'record on'"
+		} else {
+			a.Says += ". Nothing to commit: it is kept in this project's .kton folder"
+		}
 	}
 	if o.json {
 		return printJSON(a)
