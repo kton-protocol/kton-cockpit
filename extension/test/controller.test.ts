@@ -947,7 +947,7 @@ test("review check 7: a decides signed by an agent key is not shown as a decisio
   assert.deepEqual(wb.openDecisions().map((d) => d["msg"]), [P1, P2]);
   assert.equal((h.trees["home"] ?? [])[0]?.description, "2 unread decisions");
   wb.openDecision(P2);
-  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="agent-record">Recorded by qa-decider-agent-claims \(agent\): <b>a<\/b>\. <span class="muted">Not a decision/);
+  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="agent-record">Recorded by qa-decider-agent-claims \(agent\): <b>a<\/b>\. <span class="muted"[^>]*>Not a decision/);
   // a decides by this window's person key closes it
   t.answers["N decides"] = [...(t.answers["N decides"] ?? []), { d: iri("9"), answers: P2, outcome: "https://schema.org/AcceptAction", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self" }];
   await wb.refresh();
