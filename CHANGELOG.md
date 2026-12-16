@@ -177,6 +177,7 @@
 
 ### Changed
 
+- **ktonpkg is pinned at a217d9a, v0.12.2 once tagged** (was v0.12.1; root and `recorder/`): ktonpkg's naming error texts use `com.example` as their example publisher, so no company domain is in a cockpit binary.
 - **decisions@1 revision 3: a decider's linked keys decide** (SPEC §8.11, decided 16.12.): in `open` and `decided`
   (`byDecider`) a proposal naming its `decider` is decided by a `decides` of that key or of any key linked to it by
   member@1 revision 2 (both keys signed the link, neither withdrew it); a one-sided, withdrawn or reversed link and an
