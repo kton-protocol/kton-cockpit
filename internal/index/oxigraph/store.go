@@ -1203,10 +1203,14 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 // off while it was read counts as dropped too (a query's rows stream: the restart can kill the daemon between
 // the first and the last of them). A write that is not sent again fails as errDropped once the restart is
 // done, so the build that is done again from the start does not meet the daemon still away.
+//
+// A free query's timeout (a budget, budget.go) runs only while the request is with the daemon: the wait for
+// busy.lock and for a restart are not counted, and a wait for busy.lock longer than the timeout is ErrBusy.
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	// In flight until its answer is read: an idle flush waits for it, and it waits for an idle flush's restart
 	// (idleflush.go).
-	done, err := d.busy(req.Context())
+	b := budgetOf(req.Context())
+	done, err := d.waitBusy(req.Context())
 	if err != nil {
 		return nil, err
 	}
@@ -1220,19 +1224,19 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	if dropWrite != nil && req.URL.Path != "/query" && dropWrite() {
 		return nil, fmt.Errorf("%w: dropped by a test", errDropped)
 	}
-	body, status, err := send(req)
+	body, status, err := sendCounted(b, req)
 	if err != nil {
 		// Out of flight before waiting for a restart: the restart waits for busy.lock while it holds the daemon
 		// lock, and this would wait for the daemon lock while holding busy.lock (kton-review N1 on #689).
 		done()
 		done = func() {}
 		if again := d.afterRestart(req, err); again != nil {
-			againDone, berr := d.busy(again.Context())
+			againDone, berr := d.waitBusy(again.Context())
 			if berr != nil {
 				return nil, berr // done is the no-op set above: the deferred call must not meet a nil func
 			}
 			done = againDone
-			body, status, err = send(again)
+			body, status, err = sendCounted(b, again)
 		} else if req.URL.Path != "/query" && req.Context().Err() == nil {
 			d.waitForRestart(req.Context())
 			err = fmt.Errorf("%w: %w", errDropped, err)
@@ -1254,6 +1258,16 @@ var requestHook func(req *http.Request, sent time.Time)
 type httpStatus struct {
 	code int
 	text string
+}
+
+// sendCounted is send with the query's budget, if it has one, counting while it is sent and its answer read.
+func sendCounted(b *budget, req *http.Request) ([]byte, httpStatus, error) {
+	if b == nil {
+		return send(req)
+	}
+	b.run()
+	defer b.pause()
+	return send(req)
 }
 
 // send sends req and reads its whole answer: an error is one of either.
