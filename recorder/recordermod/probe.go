@@ -89,7 +89,7 @@ func (s shimRun) run(ctx context.Context) probeResult {
 	r.MS = time.Since(start).Milliseconds()
 	if ctx.Err() == context.DeadlineExceeded {
 		r.timeout = true
-		r.why = fmt.Sprintf("%s did not finish in %s; not probed", s.what, s.budget)
+		r.why = fmt.Sprintf("the probe timed out (%s did not finish in %s)", s.what, s.budget)
 		return r
 	}
 	errLine := oneLine(stderr.String())

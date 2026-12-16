@@ -204,6 +204,12 @@ func TestDoctorSeesAPositWorkbenchSession(t *testing.T) {
 		if !strings.Contains(r.Answer, "Posit Workbench ("+c.launcher+", "+c.ide+")") {
 			t.Fatalf("answer %q", r.Answer)
 		}
+		if w := check(t, r, "place", "Posit Workbench"); !strings.Contains(w.Reason, "not checked: whether the sessions Workbench starts get the recorder's variables") || strings.Contains(w.Reason, "later version") {
+			t.Fatalf("Workbench row %+v", w)
+		}
+	}
+	if c := check(t, doctor(fakeMachine(t, "linux", nil, map[string]string{"/.dockerenv": ""})), "place", "container"); !strings.Contains(c.Reason, "the L1 row's probe shows whether it loads here") || strings.Contains(c.Reason, "later version") {
+		t.Fatalf("container row %+v", c)
 	}
 	if r := doctor(fakeMachine(t, "linux", map[string]string{"RSTUDIO": "1"}, nil)); r.Place.Workbench != "" {
 		t.Fatalf("desktop RStudio taken for Workbench: %+v", r.Place)

@@ -62,10 +62,14 @@ func TestDoctorL1IsWhatTheProbeSaw(t *testing.T) {
 	}
 
 	e.probe = func(string) probeResult {
-		return probeResult{Ran: true, MS: 3000, timeout: true, why: "/bin/cat did not finish in 3s; not probed"}
+		return probeResult{Ran: true, MS: 3000, timeout: true, why: "the probe timed out (/bin/cat did not finish in 3s)"}
 	}
-	if c := check(t, doctor(e), "L1", "process recording"); c.Verdict != "ready" || c.Fix != "" || !strings.Contains(c.Reason, "did not finish") {
+	r = doctor(e)
+	if c := check(t, r, "L1", "process recording"); c.Verdict != "ready" || c.Fix != "" || !strings.Contains(c.Reason, "the probe timed out") {
 		t.Fatalf("probe over its budget %+v", c)
+	}
+	if !strings.Contains(r.Answer, "L1 for every program started under it (installed; the probe timed out)") {
+		t.Fatalf("answer after a timeout %q", r.Answer)
 	}
 }
 
@@ -112,13 +116,13 @@ func TestDoctorL2RowsAndTheirProbes(t *testing.T) {
 	}
 	e.probePython = func(string, string, string) probeResult { return probeResult{Ran: true, ok: true, Saw: "ENV…"} }
 	e.probeR = func(string, string, string) probeResult {
-		return probeResult{Ran: true, MS: 10000, timeout: true, why: "Rscript did not finish in 10s; not probed"}
+		return probeResult{Ran: true, MS: 10000, timeout: true, why: "the probe timed out (Rscript did not finish in 10s)"}
 	}
 	r = doctor(e)
 	if c := check(t, r, "L2", "Python (ktonrec.py)"); c.Verdict != "works" {
 		t.Fatalf("Python probed %+v", c)
 	}
-	if c := check(t, r, "L2", "R (ktonrec)"); c.Verdict != "ready" || !strings.Contains(c.Reason, "did not finish") {
+	if c := check(t, r, "L2", "R (ktonrec)"); c.Verdict != "ready" || !strings.Contains(c.Reason, "the probe timed out") {
 		t.Fatalf("R over its budget %+v", c)
 	}
 	// a failed L1 probe: the L2 probes do not run, and the rows say why
@@ -145,7 +149,7 @@ func TestDoctorBeforeSetup(t *testing.T) {
 		t.Fatalf("L4 without improve %+v", c)
 	}
 	e.hasModule = func(name string) bool { return name == "improve" }
-	if c := check(t, doctor(e), "L4", "declare by hand"); !strings.HasPrefix(c.Fix, "cockpit improve setup --server") {
+	if c := check(t, doctor(e), "L4", "declare by hand"); !strings.HasPrefix(c.Fix, "cockpit improve setup --server <URL> --root <FOLDER>/<your subfolder>") {
 		t.Fatalf("L4 with improve %+v", c)
 	}
 }

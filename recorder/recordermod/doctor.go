@@ -195,10 +195,10 @@ func doctor(e doctorEnv) doctorReport {
 	}
 	add(doctorCheck{Area: "place", Item: "system", Verdict: "works", Reason: sys + ", " + p.Arch})
 	if p.Container != "" {
-		add(doctorCheck{Area: "place", Item: "container", Verdict: "works", Reason: "in a " + p.Container + " container: a mount with noexec or a seccomp profile can block the shim (probed in a later version)"})
+		add(doctorCheck{Area: "place", Item: "container", Verdict: "works", Reason: "in a " + p.Container + " container: a mount with noexec or a seccomp profile can block the shim; the L1 row's probe shows whether it loads here"})
 	}
 	if p.Workbench != "" {
-		add(doctorCheck{Area: "place", Item: "Posit Workbench", Verdict: "works", Reason: "a Workbench session (" + p.Workbench + ", launcher " + p.Launcher + "); how the environment reaches its sessions is checked in a later version"})
+		add(doctorCheck{Area: "place", Item: "Posit Workbench", Verdict: "works", Reason: "a Workbench session (" + p.Workbench + ", launcher " + p.Launcher + "); not checked: whether the sessions Workbench starts get the recorder's variables (LD_PRELOAD and the KTON_TRACE ones come from the launcher's environment, not from this shell)"})
 	}
 
 	// the install, and L1: the shim in place, then a small program run under it
@@ -292,7 +292,7 @@ func doctor(e doctorEnv) doctorReport {
 	if p.Project == "" {
 		fix := "cockpit init in the project folder"
 		if e.hasModule != nil && e.hasModule("improve") {
-			fix = "cockpit improve setup --server <URL> --root <improve folder> --dir <project folder> (it writes .kton; then run doctor there)"
+			fix = "cockpit improve setup --server <URL> --root <FOLDER>/<your subfolder> --dir <project folder> (it writes .kton; then run doctor there)"
 		}
 		add(doctorCheck{Area: "L4", Item: "declare by hand", Verdict: "no", Reason: "not in a kton project (no .kton above " + e.dir + ")", Fix: fix})
 	} else if err := writable(filepath.Join(p.Project, ".kton")); err != nil {
@@ -512,11 +512,12 @@ func answer(r doctorReport) string {
 		where += ", Posit Workbench (" + p.Launcher + ", " + p.Workbench + ")"
 	}
 	var l1, l4 string
+	var l1Probed bool
 	var l2, l3 []string
 	for _, c := range r.Checks {
 		switch {
 		case c.Area == "L1":
-			l1 = c.Verdict
+			l1, l1Probed = c.Verdict, c.Probe != nil && c.Probe.Ran
 		case c.Area == "L4":
 			l4 = c.Verdict
 		case c.Area == "L2" && (c.Verdict == "ready" || c.Verdict == "works"):
@@ -529,6 +530,8 @@ func answer(r doctorReport) string {
 	switch {
 	case l1 == "works":
 		best = append(best, "L1 for every program started under it (probed)")
+	case l1 == "ready" && l1Probed:
+		best = append(best, "L1 for every program started under it (installed; the probe timed out)")
 	case l1 == "ready":
 		best = append(best, "L1 for every program started under it (installed, not probed)")
 	case len(l2) > 0:
