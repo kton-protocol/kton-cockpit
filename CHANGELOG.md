@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Several steps' files in one act** (SPEC §12.3, K1a of the recorder's check-out, T24): Go
+  `Cockpit.FetchFotons(ctx, FetchFotonsRequest{Fotons: []FetchFotonRequest{…}, Dir, Base})` fetches the files of
+  several fotons, checks each against its record's hash and places them all or nothing, as `FetchFoton` does for
+  one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
+  paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
+  naming the file and its foton). `FetchFoton` is the same code with one foton.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
