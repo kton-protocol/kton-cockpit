@@ -4,6 +4,16 @@
 
 ### Added
 
+- **A reproduction that differs is signed** (SPEC §8.2, ADR-037 section 4, the recorder's T37): where the
+  repository admits a `differs` template (steps@1 installed and allowed), `say reproduces` whose outputs do not
+  match signs a `differs` claim (`https://kton.dev/v/pmx/differs`) instead of nothing: `reproducedBy` the
+  reproducing record, `differs` the subject's outputs whose bytes the reproduction did not give (a JSON array),
+  `normalizer` when one was offered, no level. The answer carries `differs` (Go `SayResult.Differs`), the
+  command line prints `says differs` and a `differs` line, and the commit's subject names the reproduction and
+  the files. `ReproducesFromRun` fills such a claim for a run folder whose output has the record's name and other
+  bytes (`ReproducesFromRunResult.Differs`), so `say reproduces <folder>` and a module's `reproduce --sign` sign
+  it. `say differs`, `SayIn` and a batch refuse the template: it is say's measurement. Without the template,
+  nothing changes (`reproduction.not-met`, `reproduces.nomatch`).
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without

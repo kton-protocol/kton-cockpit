@@ -43,7 +43,8 @@ The marks are `replace: previous`: a newer mark by the same signer on the same s
 one with `cleared` `true` ends it. `not-followed` is in no package (ADR-037).
 
 `reproduces` and `differs` are signed by `say` from its own comparison, never with values a caller supplies
-(SPEC §8.2). Until `say` signs `differs` (ADR-037, a follow-up), the template is in the sources only.
+(SPEC §8.2): where this package is installed and allowed, a reproduction whose outputs do not match is signed as
+`differs` (ADR-037 section 4).
 
 ## Queries
 

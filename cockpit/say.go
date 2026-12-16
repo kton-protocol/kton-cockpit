@@ -68,6 +68,10 @@ type SayRequest struct {
 type SayResult struct {
 	ClaimID string `json:"claimId"`
 	Level   string `json:"level,omitempty"`
+	// Differs is set when a reproduces comparison did not match and say signed a differs claim instead
+	// (ADR-037 section 4, SPEC §8.2): the subject's outputs whose bytes the reproducing run did not give, as
+	// the claim's differs field names them. Level is then empty.
+	Differs []string `json:"differs,omitempty"`
 	// Via is the normaliser potential a reproduces comparison was offered, and ViaFrom where it came
 	// from: "call", "spectrum <id> in <package>", or "reproduction.normalizer". Set for reproduces
 	// only, whether or not the match needed it (an L0 never does).
@@ -148,12 +152,19 @@ type preparedSay struct {
 	expect       binaries.Expect
 	sets         map[string]string
 	via, viaFrom string
+	// differs is set when the reproduction did not match and the claim is the differs template's: the
+	// subject's outputs whose bytes differ.
+	differs []string
 }
 
 // prepareSay makes the checks say makes before it takes the claims lock: the template ceiling, the
 // subject, the identity, the vocabulary, the expectations, the fields, and the reproduction
 // precondition for reproduces.
 func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in SayRequest) (*preparedSay, error) {
+	if in.Template == DiffersTemplate {
+		return nil, Refuse("argument", "SPEC §8.2", "a differs claim is signed by say from its own comparison, never with fields a caller fills in: "+
+			"say reproduces, and when the outputs do not match it signs differs")
+	}
 	// The Runner's template set: resolved once for the call, the ceiling and the signature read the same set.
 	if ok, verr := r.TemplateAllowed(in.Template); verr != nil {
 		return nil, Refuse("vocabulary", "SPEC §8.1", "%v", verr)
@@ -239,11 +250,24 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 			return nil, Refuse("reproduction.normalizer", "SPEC §8.2", "%v", verr)
 		}
 		in.Via = via
-		level, err := determineReproductionLevel(ctx, cfg, r, in)
+		level, differs, err := determineReproductionLevel(ctx, cfg, r, in)
+		p.via, p.viaFrom = via, viaFrom
+		if differs && err != "" {
+			// The outputs do not match: the difference is signed, from the comparison say just ran, when the
+			// repository admits a differs template (steps@1, ADR-037 section 4); otherwise nothing is.
+			if !differsUsable(r) {
+				return nil, Refuse("reproduction.not-met", "SPEC §8.2", "%s (no claim is written: this repository admits no differs template — install steps@1 to sign the difference)", err)
+			}
+			p.differs = differingOutputs(ctx, r, in)
+			p.in.Template = DiffersTemplate
+			p.in.Via = via
+			p.sets = differsFields(r, in.ReproducedFotonID, via, p.differs)
+			fillIdentity(r, cfg, DiffersTemplate, in.As, p.sets)
+			return p, nil
+		}
 		if err != "" {
 			return nil, Refuse("reproduction.not-met", "SPEC §8.2", "%s", err)
 		}
-		p.via, p.viaFrom = via, viaFrom
 		var hasNormalizer bool
 		if serr == nil {
 			if t, ok := set.Get(in.Template); ok {
@@ -367,7 +391,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 	// replace: previous fills replaces with this signer's own previous claim (ADR-013 A1/A5, M2),
 	// unless the request names one; the answer says which.
 	var replacedPrev string
-	if in.Template != "reproduces" && sets["replaces"] == "" {
+	if in.Template != "reproduces" && p.differs == nil && sets["replaces"] == "" {
 		prev, perr := previousOwn(ctx, cfg, r, in.Template, in.Subject, signKey)
 		if perr != nil {
 			return nil, Refuse("kernel", "", "finding the claim this one replaces: %v", perr)
@@ -478,7 +502,11 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		}
 		registryPaths = append(registryPaths, written...)
 	}
-	_, persistWarning, recordsPending, perr := persistStrictWarned(ctx, cfg, registryPaths, ClaimMessage(r, in.Template, in.Subject, in.Fields))
+	message := ClaimMessage(r, in.Template, in.Subject, in.Fields)
+	if p.differs != nil {
+		message = differsMessage(in.Subject, p.differs)
+	}
+	_, persistWarning, recordsPending, perr := persistStrictWarned(ctx, cfg, registryPaths, message)
 	tr.Mark("persist (commit, push)")
 	pending, err := PendingIfBusy(perr, "the claim "+claimID)
 	if err != nil {
@@ -511,6 +539,7 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		Replaces:     replacedPrev,
 		Kept:         kept,
 		Warnings:     refsFound.warnings(refs),
+		Differs:      p.differs,
 	}
 	if persistWarning != "" {
 		out.Warnings = append(out.Warnings, persistWarning)
@@ -644,25 +673,27 @@ func environmentNormalizer(ctx context.Context, cfg *config.Config, class string
 
 // determineReproductionLevel runs the reproduction precondition itself (never trusting a
 // self-declared level from the caller) and returns either the achieved level ("L0"/"L1") or, as
-// its second return value, a non-empty error message.
-func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *binaries.Runner, in SayRequest) (level string, errMsg string) {
+// its third return value, a non-empty error message. differs says the comparison ran and the outputs
+// do not match (the substrate's verdict), as against a call that could not be compared or a level the
+// repository's policy does not take.
+func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *binaries.Runner, in SayRequest) (level string, differs bool, errMsg string) {
 	if in.SubjectOutputHash == "" || in.ReproducedOutput == "" || in.ReproducedFotonID == "" {
-		return "", "reproduces requires subjectOutputHash, reproducedOutput, and reproducedFotonId"
+		return "", false, "reproduces requires subjectOutputHash, reproducedOutput, and reproducedFotonId"
 	}
 
 	candHash, err := r.Hash(ctx, in.ReproducedOutput)
 	if err != nil {
-		return "", "plankton hash of reproducedOutput failed: " + err.Error()
+		return "", false, "plankton hash of reproducedOutput failed: " + err.Error()
 	}
 
 	via := in.Via // chosen by reproductionVia
 
 	verdict, err := r.Reproduces(ctx, in.SubjectOutputHash, candHash, via)
 	if err != nil {
-		return "", "plankton reproduces failed: " + err.Error()
+		return "", false, "plankton reproduces failed: " + err.Error()
 	}
 	if !verdict.Matched {
-		return "", fmt.Sprintf(
+		return "", true, fmt.Sprintf(
 			"reproduction precondition failed — the outputs do not match: %s does not reproduce %s",
 			candHash, in.SubjectOutputHash)
 	}
@@ -673,13 +704,13 @@ func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *bina
 	// reproduction that was correct.
 	achieved := verdict.Level
 	if achieved == "" {
-		return "", "plankton reported a match without a level, which is not an answer this can record"
+		return "", false, "plankton reported a match without a level, which is not an answer this can record"
 	}
 
 	if cfg.Raw.Reproduction.RequiredLevel == "L0" && achieved != "L0" {
-		return "", fmt.Sprintf("this repo's policy requires L0; this reproduction only reached %s", achieved)
+		return "", false, fmt.Sprintf("this repo's policy requires L0; this reproduction only reached %s", achieved)
 	}
-	return achieved, ""
+	return achieved, false, ""
 }
 
 // SayIn writes a claim from an allowed template into a scope of this repository, through the same path
@@ -691,8 +722,8 @@ func determineReproductionLevel(ctx context.Context, cfg *config.Config, r *bina
 // fills in (SPEC §8.2), so reproduces is refused as an argument.
 func SayIn(ctx context.Context, cfg *config.Config, r *binaries.Runner, signKey, subject, template string,
 	fields map[string]string, scopeName string) (string, error) {
-	if template == "reproduces" {
-		return "", Refuse("argument", "SPEC §8.2", "SayIn writes no reproduces claim: Say runs the reproduction and records its level and normalizer")
+	if template == "reproduces" || template == DiffersTemplate {
+		return "", Refuse("argument", "SPEC §8.2", "SayIn writes no %s claim: Say runs the reproduction and records what it measured", template)
 	}
 	if signKey == "" {
 		signKey = cfg.NektonKey
