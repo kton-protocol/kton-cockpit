@@ -432,7 +432,10 @@ type Skipped struct {
 
 // PassResult is one pass: where the next starts, what it ran and what it skipped.
 type PassResult struct {
-	Cursor  string    `json:"cursor"`
+	Cursor string `json:"cursor"`
+	// Rules counts the rules the pass followed; 0 also when listen.rules names no scope and the listener only
+	// does the work modules registered with AfterPass (SPEC §12.7).
+	Rules   int       `json:"rules"`
 	Ran     []Ran     `json:"ran"`
 	Skipped []Skipped `json:"skipped"`
 	// RanBefore counts the matches whose run the jobs journal already holds: a listener that starts from the
@@ -449,6 +452,9 @@ type PassResult struct {
 	// (SPEC §9.8): their claims are not in this pass, and the cursor keeps their place, so they come in the pass that
 	// can read them.
 	UnreadSources []binaries.UnreadSource `json:"unreadSources,omitempty"`
+	// AfterPass are the calls of work modules registered with AfterPass that this pass made after it, each with
+	// the error it returned or the panic it raised (SPEC §12.7); none when no registration was due.
+	AfterPass []AfterPassRun `json:"afterPass,omitempty"`
 }
 
 // Listener holds the rules between passes and where it started; the rules are read again in a pass that
@@ -537,6 +543,7 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 		}
 		if only == nil {
 			out.Note = l.rules.Note
+			out.Rules = len(l.rules.Rules)
 			return out, nil
 		}
 	}
@@ -973,6 +980,9 @@ func runDir(cfg *config.Config, r Rule, s said) string {
 // DefaultPullEvery is how often a listener pulls its pullable sources when ListenRequest.PullEvery is 0.
 const DefaultPullEvery = 30 * time.Second
 
+// afterOnlyNote is the note of a pass without listen.rules that only drives the work registered with AfterPass.
+const afterOnlyNote = "listen.rules names no scope: no rules are read; the passes only do the work modules registered after a pass"
+
 // pullSources is the listener's pull; a test counts it.
 var pullSources = func(ctx context.Context, c *cockpit.Cockpit) ([]cockpit.Synced, error) {
 	return c.PullSources(cockpit.PulledBy(ctx, cockpit.PulledByListen), "")
@@ -1005,15 +1015,22 @@ var pullClock = time.Now
 var PullTimeout = 20 * time.Second
 
 // Listen makes passes until ctx ends (or one, with Once), handing each to report: its result, or the error
-// that made it fail, after which the next pass starts from the same cursor.
+// that made it fail, after which the next pass starts from the same cursor. After each pass it calls the work
+// registered with AfterPass that is due. It refuses listen.off without listen.rules unless such work is
+// registered; then its passes only do that work.
 func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report func(*PassResult, error)) error {
 	cfg, err := c.Config(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err := ruleScopes(cfg); err != nil {
-		return err
+	after := afterPasses.start()
+	_, off := ruleScopes(cfg)
+	if off != nil && len(after) == 0 {
+		return off
 	}
+	// Without listen.rules but with work registered after a pass, the listener only drives that work: each pass
+	// reads nothing, pulls nothing and runs nothing (rules 0), and the configuration is not looked at again.
+	afterOnly := off != nil
 	if in.As != "" {
 		if err := cockpit.UnlockIdentity(cfg, in.As); err != nil {
 			return err
@@ -1039,7 +1056,7 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 	for {
 		var pulled []cockpit.Synced
 		var pullErr error
-		if pullEvery > 0 && (lastPull.IsZero() || pullClock().Sub(lastPull) >= pullEvery) {
+		if !afterOnly && pullEvery > 0 && (lastPull.IsZero() || pullClock().Sub(lastPull) >= pullEvery) {
 			// Before the pass, not inside it: the pull holds the sources' cache alone, the pass's reads share it.
 			pctx, cancel := context.WithTimeout(source.NonInteractive(ctx), PullTimeout)
 			pulled, pullErr = pullSources(pctx, c)
@@ -1049,7 +1066,12 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 			cancel()
 			lastPull = pullClock()
 		}
-		res, err := l.Pass(ctx, cursor)
+		var res *PassResult
+		if afterOnly {
+			res, err = &PassResult{Cursor: cursor, Ran: []Ran{}, Skipped: []Skipped{}, Note: afterOnlyNote}, nil
+		} else {
+			res, err = l.Pass(ctx, cursor)
+		}
 		if err == nil {
 			cursor = res.Cursor
 			for _, s := range pulled {
@@ -1062,6 +1084,12 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 			}
 		} else if pullErr != nil {
 			err = fmt.Errorf("%w (the pull before the pass failed too: %v)", err, pullErr)
+		}
+		// After the pass, also one that failed: the work registered does not depend on the feed.
+		if runs := runAfterPass(ctx, after); err == nil {
+			res.AfterPass = runs
+		} else if s := afterPassError(runs); s != "" {
+			err = fmt.Errorf("%w (after the pass: %s)", err, s)
 		}
 		if ctx.Err() != nil {
 			return nil

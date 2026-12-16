@@ -29,6 +29,15 @@
 - **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
   file whose signature verified the record, never a keyid the record declares (that is not covered by the
   signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
+- **Modules run work after a listener's pass** (SPEC §12.7): `listenmod.AfterPass(name string, every time.Duration,
+  f func(ctx context.Context) error)`, called from a module's `init`. `listen run` calls each `f` after a pass, at
+  most once per `every` (the first time after its first pass), one after the other, never two calls of one name at
+  once, under the listener's context bounded by `min(every, AfterPassCap)` (20 s). An error or panic shows in the
+  pass's line (`afterPass: [{name, error}]`, and a stderr line) and never stops the listener; a duplicate name or
+  a registration after a listener started panics. Without `listen.rules`, `listen run` starts anyway when work is
+  registered, and its passes only do that work (no rules read, no pull, nothing run; `rules: 0` and a note); with
+  neither it refuses `listen.off` as before. Every pass line now carries `rules`, the number of rules it followed.
+  No module registers any work yet.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
