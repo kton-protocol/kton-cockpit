@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.5.38 — 2026-12-16
+
+The first tag from `main` since v0.5.31 (MH 16.12.): v0.5.32 to v0.5.37 were cut from commits beside `main`, and
+their entries are in this section too. It carries kernel v0.5.7 (kton, plankton and nekton), ktonpkg at a217d9a
+(v0.12.2 once tagged), and the first release assets per preset (`cockpit-<preset>-<os>-<arch>`, #680).
+
 ### Added
 
 - **Several steps' files in one act** (SPEC §12.3, K1a of the recorder's check-out, T24): Go
