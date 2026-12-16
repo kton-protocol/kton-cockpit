@@ -6,8 +6,10 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # Every thread, oldest first: its root, who owns it now and in which role, whether it is handed on, waiting or
 # closed, and its last activity. The owner is the signer of the latest takes; a hands after it names who it goes
 # to. Stale = now > the owner's last claim + window, unless the thread waits; the reader decides.
-SELECT ?thread ?title ?area ?window ?ref ?opener ?opened ?owner ?ownerAs ?taken ?handedTo ?handedAs ?waitingOn ?last ?closed WHERE {
+# ?type is the row's claim's predicate (th:opens), what a slot entry's when.type matches.
+SELECT ?thread ?title ?area ?window ?ref ?opener ?opened ?owner ?ownerAs ?taken ?handedTo ?handedAs ?waitingOn ?last ?closed ?type WHERE {
   ?thread nk:predicate th:opens ; lab:title ?title ; lab:area ?area ; nk:signer ?os ; dct:created ?opened .
+  BIND (th:opens AS ?type)
   OPTIONAL { ?thread lab:window ?window }
   OPTIONAL { ?os rdfs:label ?opener }
   OPTIONAL { ?thread lab:ref ?ref }

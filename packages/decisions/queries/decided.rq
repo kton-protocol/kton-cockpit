@@ -7,8 +7,10 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # thread, area and signer. Every decides is a row: which one counts is the reader's call (?byTier). ?byDecider is
 # true when the proposal names its decider and this decides is that key's, false when it names another key, and
 # unbound when the proposal names no decider.
-SELECT ?d ?answers ?title ?outcome ?choice ?text ?by ?byTier ?byDecider ?s ?when ?thread ?area ?proposedBy ?proposed WHERE {
+# ?type is the row's claim's predicate (dc:decides), what a slot entry's when.type matches.
+SELECT ?d ?answers ?title ?outcome ?choice ?text ?by ?byTier ?byDecider ?s ?when ?thread ?area ?proposedBy ?proposed ?type WHERE {
   ?d nk:predicate dc:decides ; nk:about ?answers ; lab:outcome ?outcome ; nk:signer ?s ; dct:created ?when .
+  BIND (dc:decides AS ?type)
   ?answers nk:predicate dc:proposes ; lab:title ?title ; nk:about ?thread ; nk:signer ?ps ; dct:created ?proposed .
   OPTIONAL { ?thread lab:area ?area }
   OPTIONAL { ?answers lab:decider ?decider }

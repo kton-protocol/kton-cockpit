@@ -8,13 +8,15 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # ?area the thread's area. Optional: ?postKind (a post's question/answer/info), ?to, ?about (what the claim is
 # about), ?answers (the thread root, for a post of kind answer), ?closes (the claim that closed the thread, one if there are several) and
 # ?evidence (the id a post cites). The closing claims themselves are the query answers.
-SELECT ?msg ?kind ?thread ?area ?title ?text ?why ?to ?postKind ?from ?fromTier ?s ?when ?about ?answers ?closes ?evidence WHERE {
+# ?type is the row's claim's predicate (as ?kind), what a slot entry's when.type matches.
+SELECT ?msg ?kind ?thread ?area ?title ?text ?why ?to ?postKind ?from ?fromTier ?s ?when ?about ?answers ?closes ?evidence ?type WHERE {
   {
     ?msg nk:predicate th:opens . BIND (?msg AS ?thread)
   } UNION {
     VALUES ?k { th:posts th:waits } ?msg nk:predicate ?k ; nk:about ?thread . ?thread nk:predicate th:opens .
   }
   ?msg nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  BIND (?kind AS ?type)
   OPTIONAL { ?thread lab:area ?area }
   OPTIONAL { ?msg lab:title ?title }
   OPTIONAL { ?msg lab:text ?text }

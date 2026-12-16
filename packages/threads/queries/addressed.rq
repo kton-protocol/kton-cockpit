@@ -6,8 +6,10 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # Messages addressed to one key (to = $TO, the label of the key that signs; plain --bind), on open and closed
 # threads (?closed): unhandled first, then newest first. ?handled = the addressee has said something on that
 # thread after this message.
-SELECT ?c ?kind ?thread ?from ?when ?handled ?closed ?text WHERE {
+# ?type is the row's claim's predicate (as ?kind), what a slot entry's when.type matches.
+SELECT ?c ?kind ?thread ?from ?when ?handled ?closed ?text ?type WHERE {
   ?c lab:to $TO ; nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  BIND (?kind AS ?type)
   { ?c nk:about ?thread . ?thread nk:predicate th:opens } UNION { ?c lab:thread ?thread }
   OPTIONAL { ?s rdfs:label ?from }
   OPTIONAL { ?c lab:text ?text }

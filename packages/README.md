@@ -6,13 +6,15 @@ admit it like any other package: `cockpit install packages/lane@1 --allow` (`cla
 Predicates under `https://kton.dev/v/<package>/`, no person, product, company or workgroup in them.
 
 Each package sits as listen does: its sources in `packages/<name>/` (`templates/`, `queries/` and, for
-decisions, `controls/`, with the README that lists its columns), and beside them the sealed build in
-`packages/<name>@1/`, the folder to install.
+decisions and threads, `controls/`, with the README that lists its columns), and beside them the sealed build in
+`packages/<name>@1/`, the folder to install. A changed source is a new revision of the same package, built into
+that folder (as listen@1 gained revision 2): the package id an operator allowed stays, and installing the folder
+installs its latest revision.
 
-| sources | sealed build | package, revision 1 | what it says | queries |
+| sources | sealed build | package, revisions | what it says | queries |
 |---|---|---|---|---|
-| [`threads/`](threads/README.md) | `threads@1/` | package `sha256:fe5e01c3c379fa739b3799c86127d9188b785a1c016223c9acd5a9fc8228c7ff`, revision `sha256:c2a2ee37e6393d7825fab2a227689c9869974c9f45a4b7e98ab2047181bc1b2c` | the one message model: a thread opened in an area, owned, talked on, parked, ended | `messages`, `answers`, `threads`, `thread`, `addressed` |
-| [`decisions/`](decisions/README.md) | `decisions@1/` | package `sha256:8c860c9a4e10bc74b79fa30bcc60af7d689e1405041b006265bb628c4464af53`, revision `sha256:9a27cef03ef6629992ab2f9013560c32e4daab7cdde670db3b2929bc8e42f7af` | a proposal on a thread, its decision or withdrawal | `proposals`, `decides`, `open`, `decided` |
+| [`threads/`](threads/README.md) | `threads@1/` | package `sha256:fe5e01c3c379fa739b3799c86127d9188b785a1c016223c9acd5a9fc8228c7ff`; revision 1 `sha256:c2a2ee37e6393d7825fab2a227689c9869974c9f45a4b7e98ab2047181bc1b2c`, revision 2 `sha256:89dbf0f450a2be414c0fc1c19dfb57d706b60089174336a45ec8448702d54200` (the controls `reply` and `end`, `type` columns) | the one message model: a thread opened in an area, owned, talked on, parked, ended | `messages`, `answers`, `threads`, `thread`, `addressed` |
+| [`decisions/`](decisions/README.md) | `decisions@1/` | package `sha256:8c860c9a4e10bc74b79fa30bcc60af7d689e1405041b006265bb628c4464af53`; revision 1 `sha256:9a27cef03ef6629992ab2f9013560c32e4daab7cdde670db3b2929bc8e42f7af`, revision 2 `sha256:2d046744a62e99eab1744a4f2cf2b4d75f0c383998593040f4346d4aa6dbefc9` (the query `withdrawals`, `type` columns, `answers: proposes`) | a proposal on a thread, its decision or withdrawal | `proposals`, `decides`, `open`, `decided`, `withdrawals` |
 | [`lane/`](lane/README.md) | `lane@1/` | package `sha256:758de84fb419bf1d5f2fcf3ed29df9d17cd60efa9a75646f4f83aabaf6971d59`, revision `sha256:5e145ca83013cfd1d0de64b3cb4bf680c1031477c60bd0dfdfaf8bd7cb3d8549` | a lane: its session, key, branch, listen rules and areas | `lanes`, `lane`, `routes`, `new-for` |
 | [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`, revision `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461` | a member and the branch they write on: the read list for recorder users | `members`, `member` |
 
@@ -21,8 +23,8 @@ words a recorder and a repository backend share (`based-on`, `parent-step`, the 
 `reproduces`, `differs`; queries `marks`, `edges`). It is built and sealed as the others once the ADR is accepted;
 `cockpit/indexmod/steps*_test.go` build it with a throwaway key meanwhile.
 
-The tests in `cockpit/indexmod/neutralpackages*_test.go` check that each sealed build is its sources, byte for
-byte, sealed by `f0e3240cff7089ab`; install every sealed build; sign with each template; and ask each query.
+The tests in `cockpit/indexmod/neutralpackages*_test.go` check that each sealed build's latest revision is its
+sources, byte for byte, every revision sealed by `f0e3240cff7089ab`; install every sealed build; sign with each template; and ask each query.
 
 ## Building and sealing
 
@@ -37,4 +39,14 @@ bin/scope templates packages/lane@1    lane 1    --templates packages/lane/templ
 bin/scope templates packages/member@1  member 1  --templates packages/member/templates  --queries packages/member/queries  --key <package key>
 bin/scope verticle  packages/decisions@1 decisions 1 --src packages/decisions --key <package key>
 bin/scope inspect packages/<name>@1                      # no problems, one sealed revision
+```
+
+Revision 2 of threads and decisions was built onto the existing folders (ktonpkg's `BuildVerticle` opens a package
+of the same name and adds the revision; the label must be new), after committing the sources, so each revision
+names a clean source commit. threads is a verticle from revision 2, for its controls:
+
+```sh
+bin/scope verticle packages/threads@1   threads 2   --src packages/threads   --key <package key>
+bin/scope verticle packages/decisions@1 decisions 2 --src packages/decisions --key <package key>
+bin/scope inspect packages/<name>@1                      # no problems, revisions 1 and 2, each sealed
 ```
