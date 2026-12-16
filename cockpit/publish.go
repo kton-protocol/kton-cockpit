@@ -97,6 +97,13 @@ type PublishRequest struct {
 	// such as the folder of a git range (ADR-030), so committing them would add nothing a reproduction
 	// needs. Go only: a caller that stages such files says so (workflowmod).
 	Regenerable []string `json:"-"`
+	// HashOnly names inputs, each one of Inputs, that the record names by hash but that are not committed and get
+	// no locator, as Regenerable's are, without Regenerable's claim: nobody says anyone holding the repository can
+	// write the bytes again. A file the caller keeps out of the repository (one git ignores, data that is not to be
+	// shared) is named by what it was, and whoever wants to check the record must get the bytes some other way.
+	// Nothing about it is written into the record; it is what it would be with the file committed, less the
+	// locator (SPEC §7.1). A person may want it as much as a module, so it is on every surface (--hash-only).
+	HashOnly []string `json:"hashOnly,omitempty" jsonschema:"optional: inputs (each one of inputs) the record names by hash that are not committed and get no locator, e.g. git-ignored files; the record says nothing of where their bytes are"`
 	// Claims are claims about the foton this publish records (SPEC §7.9): a description, a rationale, what the
 	// step is based on. Each is what say takes, without a subject: the subject is the new foton. They are
 	// checked before anything runs or is written, signed once the foton is, and committed in the foton's commit,
@@ -255,6 +262,9 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		if len(in.Conditions) > 0 {
 			return nil, Refuse("argument", "SPEC §7", "conditions mark a foton (kton SPEC §6.2), not a ray")
 		}
+		if len(in.HashOnly) > 0 {
+			return nil, Refuse("argument", "SPEC §7.1", "hashOnly names inputs of a foton; a ray has none")
+		}
 		pk, err := linkedPkgs.get("publish ray")
 		if err != nil {
 			return nil, err
@@ -324,11 +334,14 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		words[i] = saidText{Template: p.in.Template, Text: claimText(r, p.in.Template, p.in.Fields)}
 	}
 	allPaths := append(append([]string{}, in.Inputs...), in.Outputs...)
-	if len(in.Regenerable) > 0 {
-		for _, p := range in.Regenerable {
-			if !slices.Contains(in.Inputs, p) {
-				return nil, Refuse("argument", "SPEC §7.5", "regenerable %s is not one of the inputs", p)
-			}
+	for _, p := range in.Regenerable {
+		if !slices.Contains(in.Inputs, p) {
+			return nil, Refuse("argument", "SPEC §7.5", "regenerable %s is not one of the inputs", p)
+		}
+	}
+	for _, p := range in.HashOnly {
+		if !slices.Contains(in.Inputs, p) {
+			return nil, Refuse("argument", "SPEC §7.1", "hash-only %s is not one of the inputs", p)
 		}
 	}
 
@@ -497,10 +510,10 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 	// A rejected push is NOT a failed publish. The commit is made, its sha is real, and the
 	// permalinks built from it will resolve the moment somebody pushes — so the record is still
 	// worth writing, and throwing it away also throws away the container run that produced it.
-	// A regenerable input passed the path check above with every other path; it is recorded by hash and
-	// left out of the commit (ADR-030).
+	// A regenerable or hash-only input passed the path check above with every other path; it is recorded by
+	// hash and left out of the commit, and so gets no locator (ADR-030, SPEC §7.1).
 	allPaths = slices.DeleteFunc(allPaths, func(p string) bool {
-		return slices.Contains(in.Regenerable, p) && !slices.Contains(in.Outputs, p)
+		return (slices.Contains(in.Regenerable, p) || slices.Contains(in.HashOnly, p)) && !slices.Contains(in.Outputs, p)
 	})
 	rev, err := Persist(ctx, cfg, allPaths, stepMessage("files", in.Heading, in.Cmd, words))
 	if err != nil {
@@ -996,7 +1009,8 @@ func resolveBase(cfg *config.Config, in *PublishRequest) (string, error) {
 		}
 		return out
 	}
-	in.Inputs, in.Outputs, in.Regenerable = mapAll(in.Inputs), mapAll(in.Outputs), mapAll(in.Regenerable)
+	in.Inputs, in.Outputs = mapAll(in.Inputs), mapAll(in.Outputs)
+	in.Regenerable, in.HashOnly = mapAll(in.Regenerable), mapAll(in.HashOnly)
 	for _, d := range []*string{&in.OutputDir, &in.OutputsIn} {
 		if *d != "" {
 			if j := mapAll([]string{*d}); len(j) == 1 {

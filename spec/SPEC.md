@@ -729,6 +729,20 @@ caller of publish (a workflow step, `run`, serve) follows the same rule.
 > `TestPublish_NoModuleCorpusSignsNoCorpus`, `TestPublish_AModulesRefusalOrErrorStopsThePublish`,
 > `TestShellPublish_SignsAndPrintsWhatAModuleProposes`, `TestShellPublish_AModulesRefusalStopsIt`.
 
+An input MAY be known by hash only: `hashOnly` (Go `PublishRequest.HashOnly`, MCP `cockpit_publish`'s `hashOnly`,
+serve's `publish`, `publish --hash-only FILE`, repeatable, which also makes FILE an input) names inputs the record
+names by hash that MUST NOT be committed and MUST get no locator, such as a file git ignores or data its owner does
+not share. Each MUST be one of the inputs, else `argument`; a ray takes none (`argument`). Nothing about it is written
+into the record: its entry is a path and a hash as a committed input's, and the record differs from the one the same
+call with the file committed gives only by that file's locator. Unlike `Regenerable` (§7.5, Go only), whose files
+anyone holding the repository writes again byte for byte, a hash-only input carries no such claim: whoever checks
+the record has to get its bytes some other way, and the store holds nothing of it (`status`: `untracked`, unless it
+was committed before). It is on every surface because a person keeping a file out of the repository is as likely
+as a module.
+
+> **Checked by:** `TestPublish_AHashOnlyInputIsNamedByHashNeverCommitted`, `TestPublish_ARayWithHashOnlyIsRefused`,
+> `TestMCPWire_PublishTakesHashOnly`, `TestShellPublish_HashOnlyIsAnInputNeverCommitted`.
+
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement

@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Inputs known by hash only** (SPEC §7.1): `publish` takes inputs the record names by hash that are never committed
+  and get no locator (Go `PublishRequest.HashOnly`, MCP `cockpit_publish`'s `hashOnly`, serve's `publish`,
+  `publish --hash-only FILE`, repeatable, which is also an input): a file git ignores, data not to be shared. The
+  record is the one a committed input gives, less the locator; unlike `Regenerable` (ADR-030, Go only) nothing claims
+  anyone holding the repository writes the bytes again, so whoever checks the record gets them some other way. A path
+  that is no input is refused `argument`, and so is `hashOnly` on a ray.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
