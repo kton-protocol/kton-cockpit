@@ -82,7 +82,10 @@ GOENV_PASS=(GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" GOPRIV
 declare -A PHOME PEXTRA
 new_person() { # new_person <id> <name>
   local h="$WORK/home-$1"; mkdir -p "$h"
-  if [ -f /etc/skel/.profile ]; then cp -r /etc/skel/. "$h/"
+  # the distribution's three shell files only: a CI image adds its own (GitHub's runner puts a .bash_profile, .cargo,
+  # .nvm … into /etc/skel), and a ~/.bash_profile makes a login bash skip ~/.profile, so neither ~/.local/bin nor
+  # ~/.bashrc would be read: not what a new account on the distribution gets
+  if [ -f /etc/skel/.profile ]; then for f in .profile .bashrc .bash_logout; do [ -f "/etc/skel/$f" ] && cp "/etc/skel/$f" "$h/"; done
   else
     printf '%s\n' 'if [ -n "$BASH_VERSION" ] && [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi' \
       'if [ -d "$HOME/bin" ]; then PATH="$HOME/bin:$PATH"; fi' 'if [ -d "$HOME/.local/bin" ]; then PATH="$HOME/.local/bin:$PATH"; fi' > "$h/.profile"
