@@ -101,8 +101,8 @@ func TestANoteIsEditedUntilSomeoneElseReviews(t *testing.T) {
 	if len(st.Notes) != 2 || st.Notes[0].Text != "first look: fine, OFV ok" || st.Notes[1].Text != "second look" || len(st.EarlierNotes) != 1 {
 		t.Fatalf("after the review: notes %+v earlier %+v", st.Notes, st.EarlierNotes)
 	}
-	if len(st.Reviews) != 1 || st.Reviews[0].By != "user-b" || st.Reviews[0].Own || st.Reviews[0].Text != "checked" {
-		t.Fatalf("reviews %+v", st.Reviews)
+	if len(st.SignedReviews) != 1 || st.SignedReviews[0].By != "user-b" || st.SignedReviews[0].Own || st.SignedReviews[0].Text != "checked" {
+		t.Fatalf("reviews %+v", st.SignedReviews)
 	}
 	text := capture(t, func() error { return cmdStory(ctx, []string{"models/run2.lst"}) })
 	for _, w := range []string{"note       first look: fine, OFV ok", "note       second look", "earlier    first look: fine  (", "reviewed   checked  (user-b"} {
@@ -123,7 +123,7 @@ func TestANoteIsEditedUntilSomeoneElseReviews(t *testing.T) {
 	}
 	c.Close()
 	st = storyOf(t, "models/run2.lst").Steps[0]
-	if st.ID != v2 || len(st.Notes) != 2 || st.Notes[1].Text != "second look" || st.Notes[1].On != id || len(st.Reviews) != 1 || st.Reviews[0].On != id {
+	if st.ID != v2 || len(st.Notes) != 2 || st.Notes[1].Text != "second look" || st.Notes[1].On != id || len(st.SignedReviews) != 1 || st.SignedReviews[0].On != id {
 		t.Fatalf("v2's story: %+v", st)
 	}
 	if text := capture(t, func() error { return cmdStory(ctx, []string{"models/run2.lst"}) }); !strings.Contains(text, "second look  (") ||

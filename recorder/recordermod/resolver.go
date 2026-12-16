@@ -107,6 +107,8 @@ type StepWords struct {
 	Published   string
 	// Reproductions are the reruns of this step the backend keeps (improve: its reproduce child steps).
 	Reproductions []Reproduction
+	// Reviews are the rounds of the backend's own review of this step (improve: its review), in any order.
+	Reviews []ReviewWord
 }
 
 // Reproduction is one rerun of a step and what it gave, in reproduce's words.

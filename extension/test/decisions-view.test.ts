@@ -363,3 +363,24 @@ test("Decisions view: the package views that apply to a decision are under it as
   assert.deepEqual([shown?.id, shown?.description, shown?.command], [`dv:${review.id}`, "qa", review.command], "the same entry and command as Home's, its own id");
   assert.deepEqual(nodes[1]?.children?.map((n) => n.label), ["No options in this proposal"]);
 });
+
+test("Reject and Answer differently only when the decide template takes that outcome (and, for an answer, a text)", async () => {
+  const dec = TEMPLATES.find((t) => t.name === "decides") as TemplateInfo;
+  const vals = dec.fields["outcome"]?.values as string[];
+  const saved = [...vals];
+  const text = dec.fields["text"];
+  try {
+    vals.splice(0, vals.length, ACCEPT);
+    const a = await window(); a.h.pickAnswer = undefined;
+    assert.equal(await a.wb.decisionActions(`dv:${P1}`), undefined);
+    assert.equal(a.h.picks.length, 0);
+    vals.splice(0, vals.length, ACCEPT, MODIFIED);
+    delete (dec.fields as Record<string, unknown>)["text"];
+    const b = await window(); b.h.pickAnswer = undefined;
+    assert.equal(await b.wb.decisionActions(`dv:${P1}`), undefined);
+    assert.equal(b.h.picks.length, 0);
+  } finally {
+    vals.splice(0, vals.length, ...saved);
+    (dec.fields as Record<string, unknown>)["text"] = text;
+  }
+});

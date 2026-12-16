@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -48,14 +49,17 @@ type storyStep struct {
 	Published   string   `json:"published,omitempty"`
 	// Reproductions: the reruns of this step and what they gave (improve: the step's reproduce child steps).
 	Reproductions []Reproduction `json:"reproductions,omitempty"`
+	// Reviews: the rounds of the backend's review of this step, oldest first (improve: its review).
+	Reviews []ReviewWord `json:"reviews,omitempty"`
 	// Scopes are where the step's claims were said: a branch scope as "branch <b>", once however many keys
 	// wrote one (ADR-031: a branch/<b> scope per signing key, one label; ui-design Q2), else the scope's label.
 	Scopes []string `json:"scopes,omitempty"`
 	// Notes are the notes on the step in force (`note`), EarlierNotes those an edit replaced (they stay in the
-	// record), Reviews the review statements about it; each signed, with who and when.
-	Notes        []storyNote `json:"notes,omitempty"`
-	EarlierNotes []storyNote `json:"earlierNotes,omitempty"`
-	Reviews      []storyNote `json:"reviews,omitempty"`
+	// record), SignedReviews the review statements signed about it (git; Reviews are the backend's rounds); each
+	// signed, with who and when.
+	Notes         []storyNote `json:"notes,omitempty"`
+	EarlierNotes  []storyNote `json:"earlierNotes,omitempty"`
+	SignedReviews []storyNote `json:"signedReviews,omitempty"`
 }
 
 type storyInput struct {
@@ -178,7 +182,7 @@ func cmdStory(ctx context.Context, args []string) error {
 		for _, n := range st.EarlierNotes {
 			fmt.Printf("      earlier    %s  (replaced by an edit)\n", noteLine(n))
 		}
-		for _, n := range st.Reviews {
+		for _, n := range st.SignedReviews {
 			fmt.Printf("      reviewed   %s\n", noteLine(n))
 		}
 		if len(st.Scopes) > 0 {
@@ -186,6 +190,9 @@ func cmdStory(ctx context.Context, args []string) error {
 		}
 		for _, r := range st.Reproductions {
 			fmt.Printf("      %s  (from the step)\n", reproductionLine(r)) // the backend's state, not a signed claim
+		}
+		for _, r := range st.Reviews {
+			fmt.Printf("      %s  (from the review)\n", reviewLine(r)) // the backend's review, not a signed claim
 		}
 		for _, in := range st.Inputs {
 			line := fmt.Sprintf("      in %s", in.Path)
@@ -249,7 +256,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	}
 	names := keyNames(ctx, c)
 	sn := notesOf(res, names)
-	st.Notes, st.EarlierNotes, st.Reviews = sn.Notes, sn.Earlier, sn.Reviews
+	st.Notes, st.EarlierNotes, st.SignedReviews = sn.Notes, sn.Earlier, sn.Reviews
 	// A backend that keeps the words on its step (improve) is read when there are no claims here.
 	if w, ok := stepWords(ctx, root, f.ID); ok {
 		if len(st.Description) == 0 && len(st.Rationale) == 0 && (w.Description != "" || w.Rationale != "") {
@@ -268,11 +275,12 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 			st.Published = w.Published
 		}
 		st.Reproductions = append(st.Reproductions, w.Reproductions...)
+		st.Reviews = sortedReviews(append(st.Reviews, w.Reviews...))
 	}
 	// the notes and reviews on the versions this step is based on (a based-on step that wrote the same paths),
 	// each marked with the version it is on
 	vn := versionNotes(ctx, c, f, append(append(append([]string{}, st.BasedOn...), st.StepBasedOn), st.SaidBasedOn...), names)
-	st.Notes, st.EarlierNotes, st.Reviews = append(st.Notes, vn.Notes...), append(st.EarlierNotes, vn.Earlier...), append(st.Reviews, vn.Reviews...)
+	st.Notes, st.EarlierNotes, st.SignedReviews = append(st.Notes, vn.Notes...), append(st.EarlierNotes, vn.Earlier...), append(st.SignedReviews, vn.Reviews...)
 	for _, in := range f.Files {
 		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
 			continue
@@ -390,6 +398,12 @@ func reproductionLine(r Reproduction) string {
 		line += " (" + strings.Join(r.Differs, ", ") + ")"
 	}
 	return line
+}
+
+// sortedReviews puts a step's review rounds oldest first.
+func sortedReviews(rs []ReviewWord) []ReviewWord {
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i].When.Before(rs[j].When) })
+	return rs
 }
 
 // checkedOutFirst puts first, of the steps that made these bytes, the one the check-out manifest says this file
