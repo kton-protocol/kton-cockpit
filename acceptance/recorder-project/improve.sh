@@ -179,7 +179,7 @@ begin P2.3 "parallel: user-a revises the derivation and reruns run2; user-b trie
   ( cd "$A" && sed -i 's/","\$3","/","int(\$3*10)\/10","/' R/01_derive.R && grep -q 'int(' R/01_derive.R )
   DERIVE2=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
   RUN2V2=$(inm user-a "$A" run2)
-  ( cd "$B" && printf '; based_on: run2\n$PROBLEM run2b\n$DATA ../data/derived/pk.csv\n$THETA 2\n' > models/run2b.mod )
+  ( cd "$B" && printf '; based_on: run2\n$PROBLEM run2b\n$DATA data/derived/pk.csv\n$THETA 2\n' > models/run2b.mod )
   RUN2B=$(inm user-b "$B" run2b)
   then_ "$IMP" "user-a's derive v2 and run2 v2, user-b's run2b are published" sh -c "[ -n '$DERIVE2' ] && [ -n '$RUN2V2' ] && [ -n '$RUN2B' ]"
   then_ "$IMP" "  (derive v2 under derive)" descends "$A" user-a "$(step_of "$DERIVE2")" "$(step_of "$DERIVE")"
@@ -318,7 +318,7 @@ begin P7.1 "P1 at x10: 10 datasets, $N7 models on them, published by user-a" P7
   done
   for i in $(seq 100 $((99 + N7))); do
     d=$(( (i - 100) % 10 + 1 ))
-    ( cd "$A" && printf '; based_on: run2\n$PROBLEM run%s\n$DATA ../data/derived/pk_%s.csv\n$THETA %s\n' "$i" "$d" "$i" > "models/run$i.mod" )
+    ( cd "$A" && printf '; based_on: run2\n$PROBLEM run%s\n$DATA data/derived/pk_%s.csv\n$THETA %s\n' "$i" "$d" "$i" > "models/run$i.mod" )
     t0=$(date +%s)
     ipub user-a "$A" "nmfe75 models/run$i.mod models/run$i.lst" "models/run$i.mod,data/derived/pk_$d.csv" "models/run$i.lst,models/run$i.ext" > /dev/null && n7=$((n7+1))
     echo "publish run$i $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"

@@ -1213,10 +1213,14 @@ no level. The answer's `differs` lists those paths and its `level` is empty; the
 reproduction and the files (`claim: differs on <subject> (its rerun reproduces other bytes: <paths>)`). Where
 no such template is admitted, no claim is written at all (`reproduction.not-met`). Only a comparison whose
 outputs do not match is a difference: a call that cannot be compared (a field missing, a hash that fails) or a
-level the repository's policy does not take stays `reproduction.not-met`. `say differs` itself, `SayIn` and a
+level the repository's policy does not take stays `reproduction.not-met`. A difference MUST be grounded in the records, never
+in what the caller names: the compared hash an output of the subject, the reproducing record one a key of the
+trust tiers verified, and the reproduced file's bytes one of its outputs; otherwise say MUST refuse
+`reproduction.not-met` naming which, and sign nothing (kton-review #754). `say differs` itself, `SayIn` and a
 batch refuse the template (`argument`).
 
 > **Checked by:** `TestReproducesFromRun_ARunThatDiffersIsSignedAsDiffers`, `TestSay_DiffersIsSignedOnlyFromSaysOwnComparison`,
+> `TestSay_DiffersOnlyComparesTheSubjectsOwnOutput`, `TestSay_DiffersIsGroundedInTheRecords`,
 > `TestStepsPackage_AReproductionThatDiffersIsSignedWithItsDiffers`.
 
 `reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`

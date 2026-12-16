@@ -12,8 +12,13 @@
   command line prints `says differs` and a `differs` line, and the commit's subject names the reproduction and
   the files. `ReproducesFromRun` fills such a claim for a run folder whose output has the record's name and other
   bytes (`ReproducesFromRunResult.Differs`), so `say reproduces <folder>` and a module's `reproduce --sign` sign
-  it. `say differs`, `SayIn` and a batch refuse the template: it is say's measurement. Without the template,
+  it. A difference is grounded in the records: the compared hash is an output of the subject, and the
+  reproducing record is verified by a trust tier and names the reproduced file's bytes, else `reproduction.not-met`.
+  `say differs`, `SayIn` and a batch refuse the template: it is say's measurement. Without the template,
   nothing changes (`reproduction.not-met`, `reproduces.nomatch`).
+- **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
+  file whose signature verified the record, never a keyid the record declares (that is not covered by the
+  signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
@@ -331,6 +336,28 @@
   `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
+
+## v0.5.37 — 2026-12-16
+
+v0.5.36 plus #722, #727, #729 and #730, for the workbench window's slow polls (MH 16.12.). kton stays pinned at
+v0.5.6, ktonpkg at v0.12.0. #727's numbering checks are left out: this line numbers no checkout's stores. Each PR
+reviewed by kton-review.
+
+### Added
+
+- **A slow ask says where its time went** (#727): an `ask` over 5 s prints one stderr line with its phases.
+
+### Changed
+
+- **Closing a chat tab in a window hands the session back to tmux on the host** (#722, session module).
+- **The query timeout counts only the engine** (#727): a wait for another process's flush or restart is not the
+  query's time; past the same bound the refusal is `index.busy`, not `query.timeout`. The index daemon starts with
+  `serve --timeout-s 120`, so a query the cockpit gave up on no longer keeps running (from the daemon's next start).
+  Parallel asks share `fetch.lock` when nothing has to be fetched.
+- **A moved federation source projects only its new lines** (#729): a source read through git (every pull a read
+  from 0) no longer re-projects and re-checks every record; 42 s → 4.5 s per ask at 25,000 claims on a test machine.
+- **A growing shared scope is patched in place, not copied per claim** (#730): index write-ahead log per claim with
+  two views of the same keys 9.2 MB → 0.11 MB.
 
 ## v0.5.36 — 2026-12-16
 

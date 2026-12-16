@@ -24,14 +24,15 @@ COCKPIT="$WORK/bin/cockpit"
 R="$COCKPIT recorder"
 export PATH="$WORK/bin:$PATH" GIT_CONFIG_NOSYSTEM=1
 
-# The fake NONMEM: nmfe75 <model.mod> <out.lst>, reading $DATA beside the model. The objective value is a function
+# The fake NONMEM: nmfe75 <model.mod> <out.lst>, reading $DATA relative to where it runs, the project root
+# (as real NONMEM does, and the improve backend binds it). The objective value is a function
 # of the model's and the data's bytes, so a rerun on the same inputs gives the same .lst and .ext.
 cat > "$WORK/bin/nmfe75" <<'SH'
 #!/bin/sh
 mod=$1; lst=$2; dir=$(dirname "$mod"); base=$(basename "$mod" .mod)
 data=$(sed -n 's/^\$DATA[[:space:]]*\([^[:space:]]*\).*/\1/p' "$mod")
-[ -r "$dir/$data" ] || { echo "nmfe75: cannot open $data" >&2; exit 1; }
-ofv=$(cat "$mod" "$dir/$data" | cksum | awk '{printf "%d.%03d", $1 % 1000, $2 % 1000}')
+[ -r "$data" ] || { echo "nmfe75: cannot open $data" >&2; exit 1; }
+ofv=$(cat "$mod" "$data" | cksum | awk '{printf "%d.%03d", $1 % 1000, $2 % 1000}')
 { echo "model $base"; echo "data $data"; echo "OBJECTIVE FUNCTION VALUE: $ofv"; } > "$lst"
 printf 'ITERATION OBJ\n0 %s\n' "$ofv" > "$dir/$base.ext"
 SH
@@ -235,7 +236,7 @@ begin P2.3 "parallel: user-a revises the derivation and reruns run2; user-b trie
   ( cd "$A" && sed -i 's/","\$3","/","int(\$3*10)\/10","/' R/01_derive.R && grep -q 'int(' R/01_derive.R )
   DERIVE2=$(pub "$A" "sh R/01_derive.R" --in data/raw/pk.csv --in R/01_derive.R --out data/derived/pk.csv)
   RUN2V2=$(nm "$A" run2); push_a
-  ( cd "$B" && printf '; based_on: run2\n$PROBLEM run2b\n$DATA ../data/derived/pk.csv\n$THETA 2\n' > models/run2b.mod )
+  ( cd "$B" && printf '; based_on: run2\n$PROBLEM run2b\n$DATA data/derived/pk.csv\n$THETA 2\n' > models/run2b.mod )
   RUN2B=$(nm "$B" run2b); ( cd "$B" && git push -q ) >/dev/null 2>&1
   then_ core "user-a's derive v2 and run2 v2, user-b's run2b are published" sh -c "[ -n '$DERIVE2' ] && [ -n '$RUN2V2' ] && [ -n '$RUN2B' ]"
   inv "$A"; inv "$B"
