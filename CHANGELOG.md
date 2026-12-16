@@ -170,6 +170,14 @@
   (`sha256:3da81c9e…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
   folder. threads@1 also has a `reviews` (another predicate): where both packages are allowed, `say reviews` refuses
   `template.collision` naming both (SPEC §9.11), and each is said as `steps/reviews` or `threads/reviews`.
+- **member@1 revision 2: the keys of one person** (SPEC §8.11): the template `key` (target either, predicate
+  `https://kton.dev/v/member/key`, `replace: previous`; fields `person` required, the key id of the person's key,
+  `state` `active`/`withdrawn` and `note`), whose subject is a key's agent IRI, and the query `keys` (`PERSON`, a key
+  id): the person's own key first, then every key linked to it by two current `key` claims, one the person's key
+  signed and one the key itself signed, neither withdrawn. A one-sided claim is no link. A window reads it with
+  `ask sparql --name keys --bind PERSON=<keyid>` and counts every key of the answer as that person, instead of
+  extra key ids in a window setting. Revision `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` of the same package (`sha256:435734c0…`), sealed with the
+  package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing folder.
 - **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
   module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
   (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),

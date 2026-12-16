@@ -1698,13 +1698,15 @@ kton-cockpit ships four neutral packages as files in `packages/`, as it ships li
 `thread`, `addressed`; controls `reply` and `end`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
 proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`, `withdrawals`), `lane@1` (template
 `lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
-(template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
+(template `member`: a member's branch, the read list for recorder users, and from revision 2 `key`, which links one
+person's keys; queries `members`, `member` and, from revision 2, `keys`). Each
 package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
 not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 is at revision 3, decisions@1 at 2, lane@1 and member@1 at 1). Each sealed build's latest
+allowed stays (threads@1 is at revision 3, decisions@1 and member@1 at 2, lane@1 at 1; member@1's revision 2 is
+`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
@@ -1721,6 +1723,11 @@ signer, unbound). `decided` MUST say of each decision whether it is the named de
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
 `members` and `member` MUST count a member claim only when its subject is its signer.
+member@1's `key` (revision 2) says its subject, a key's agent IRI, is a key of the person its `person` names (a key
+id); a `key` claim MUST replace its signer's previous one about the same key. `keys`, bound to a person's key id
+(`PERSON`, case-insensitive), MUST return that key first and then each key for which both the person's key and the
+key itself signed a current `key` claim about the key naming that person, neither `withdrawn`; a link only one side
+signed, or one either side withdrew, MUST NOT be returned. That both keys sign is traceability by keys, nothing more.
 threads@1's `reply` signs `posts` with `kind` fixed to `answer` (its input a `const`) and `text` required, and `end`
 signs `closes` with `outcome` required, both about the claim in view and, from revision 3, of kind `decision`: a
 window signs a `record` with its agent key and a `decision` with the person's key through the sign dialog, and a
@@ -1742,7 +1749,7 @@ whose `to` names its key, each until the lane's key says something later on that
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
-> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
+> `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_LaneNewFor`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
