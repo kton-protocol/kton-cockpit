@@ -1,0 +1,91 @@
+# The recorded flow, as a person gets it (git and improve)
+
+A gate for the one thing the recorder exists for: a person installs it, works as usual in R and NONMEM, and the
+recorder finds the steps, checks them in with the person's words, and a colleague checks them out and reproduces
+them. Every other acceptance harness here declares inputs and outputs by hand (`cockpit publish --in/--out`) or sets
+the trace variables into the project by hand (`traced()` in `recorder-checkout/run.sh`), so none of them notices
+when the path a person actually takes breaks. This one takes only that path.
+
+```
+acceptance/recorded-flow/run.sh                       git backend, variants A and B; no network but Go's module proxy
+VARIANTS=B acceptance/recorded-flow/run.sh            one variant
+BACKEND=improve acceptance/recorded-flow/run.sh       improve backend (variant B), the server from the environment
+SRC=<a kton-cockpit tree> acceptance/recorded-flow/run.sh   install from another tree (e.g. main with an open PR merged)
+```
+
+Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work/` and into `results/`.
+
+## The rules (hard)
+
+- **Nothing is declared.** No `cockpit publish` with files, no `recorder link`, no draft written by the test.
+- **Nothing of the recorder's environment is set by the test.** It never sets `KTON_TRACE_LOG`, `LD_PRELOAD`,
+  `KTON_TRACE_HASH` or `R_PROFILE_USER`, and never edits `cockpit.config.json` or the allowed templates.
+- **The environment is what a person gets.** Each person is a fresh HOME (what `/etc/skel` gives a new account) with
+  a git identity. The recorder is installed there as a person installs it:
+  - **variant A**: `sh recorder/install.sh` from the source tree (README of `recorder/`);
+  - **variant B**, the beta way: the `cockpit` binary built as the release builds it (`buildgen --preset recorder`,
+    for improve `--with improve=…/improvemod@…` as kton-cockpit-improve's `release/beta-build.sh`), put in
+    `~/.local/bin`, then `cockpit recorder install --profile` (BETA.md section 1).
+- Every command a person types runs in a **new login shell** (`env -i … bash -l -i`): it has the base PATH and only
+  what that shell sources from the HOME, i.e. exactly what the install wrote. The harness passes nothing else in but
+  the Go caches (so install.sh builds offline), the improve sign-in (below), the stand-in NONMEM's folder on git
+  ("NONMEM is installed") and, where port 8378 is taken on the machine, `KTON_WATCH` naming the watcher's port.
+- `ktonwatch serve` is started as the recorder's README says (the extension starts it the same way), and stopped
+  at the end; the harness stops only the watchers it started.
+- **No workaround for a failure.** A row that fails stays failed until the lane named in its owner column fixes it.
+
+## The steps (one row each, per variant)
+
+| row | what a person does | what must hold |
+|---|---|---|
+| 1 install | install as above, for user-a and user-b | a cockpit with the recorder verbs is on the PATH of a new login shell (B: the beta cockpit has `recorder install`) |
+| 2 shell | open a new login shell | it sources what install wrote; the shim is preloaded and `KTON_TRACE_LOG` set |
+| 3 ktonwatch | `ktonwatch serve` | it answers |
+| 4 project | git: clone a bare origin, `cockpit init`, `cockpit keygen user-a`, push; improve: `cockpit improve setup` in a new root | it works |
+| 5 record on | `cockpit recorder record on` | the project admits `describes` and `rationale` |
+| 6 doctor | `cockpit recorder doctor --json` | L1 works, every publish row works |
+| 7 work | `Rscript qc.R` (data/raw.csv → nm_data.csv), `nmfe75 run1.mod run1.lst` (improve: `cockpit improve nmfe75 …`), `Rscript gof.R run1` | each runs |
+| 8 R console | `Rscript -e 'source("eda.R")'` | `check-in eda.csv --json` proposes the eda.R step (the R hook) |
+| 9 preview | `cockpit recorder check-in gof.png --json` | the recording hashed gof.png's write; new steps are exactly qc, run1, gof (improve: qc and gof, run1 is checked in by the nmfe75 shim already); no NONMEM scratch file (INTER, LINK.LNK, PRSIZES.f90, FDATA, gfortran.txt, nmprd4p.mod); gof's inputs come from the steps that wrote them |
+| 10 check-in | `check-in gof.png --describe …=… --rationale …=…` per step, push | nothing new is left; `recorder story gof.png` shows every word |
+| 11 ktonwatch story | the extension's view: `/api/story` of gof.png | it names every checked-in record (so the extension does not offer "Check in" again) |
+| 12 checkout | user-b: git clone + own branch + `cockpit keygen user-b`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | gof.png, run1.lst, nm_data.csv are user-a's bytes |
+| 13 story (user-b) | `cockpit recorder story gof.png --json` | it names user-a, every checked-in record and every word |
+| 14 reproduce | `cockpit recorder reproduce <gof.png's step> --json` | every step of the chain, same |
+| 15 improve tree | improve only: `cockpit improve tree` | run1 is one step (not published twice); gof under run1 under qc; the words on the steps |
+
+A row fails at the first Then that does not hold; `results/RESULTS.md` (git) and `results/RESULTS-improve.md` list
+it with the **owner**, the lane that fixes it (cockpit-runtime: the recorder, its install, shim, ktonwatch and
+extension; kton-cockpit-improve: the improve module; kton-cockpit: the core and buildgen), and the case of the other
+harnesses it corresponds to. A row whose earlier row did not pass is **BLOCKED** (no owner of its own). Below the
+table, the results keep what each failing Then printed. Machine paths, the server and token files are replaced by
+placeholders there.
+
+The fixture (`project/`) is synthetic: six subjects of made-up concentrations, a real NONMEM control stream (it runs
+on improve's NONMEM tool), and small R scripts. On git, `nonmem/nmfe75` stands in for NONMEM (no licence in CI): it
+reads the control stream and its `$DATA`, writes the listing and `.ext`, and leaves NONMEM's scratch files behind
+like the real one, so row 9 sees whether check-in keeps them out.
+
+## The improve variant
+
+Only variant B (install.sh builds no improve module). Nothing about the server is in this repository; it comes from
+the environment, as for `recorder-checkout/improve.sh`:
+
+| variable | what |
+|---|---|
+| `IMPROVE_URL` | the repository API root |
+| `IMPROVE_PARENT` | an existing folder; each run creates a new root `recorded-flow-<UTC time>` below it, which stays |
+| `IMPROVE_USER_A_TOKEN_FILE`, `IMPROVE_USER_B_TOKEN_FILE` | improve-login token files of two people, given to each person's shell as `IMPROVE_ACCESS_TOKEN_FILE`/`IMPROVE_TOKEN_FILE`; read in place, never copied, one run at a time. Without B's, rows 12-14 SKIP |
+| `IMPROVE_CLI` | the improve CLI the server's version speaks |
+| `IMPROVE_TOOLS` | `repo.improve.tools` as JSON: `Rscript` and `nmfe75` to run-server tools (`nmfe75` with `"variables": {"dataset": "$DATA"}`) |
+| `IMPROVE_MODULE` | optional: the improve module to build in (default `github.com/gitmick/kton-cockpit-improve/improvemod@main`; private, fetched with your git credentials) |
+
+Without them every improve row is a SKIP naming what is missing.
+
+## CI
+
+`.github/workflows/ci.yml` job `recorded-flow` runs the git backend, both variants, on changes to `recorder/`,
+`extension/`, `cockpit/buildgen/`, `presets/`, this folder and the workflow (and on the schedule). It installs R
+(`r-base-core`) and gcc from Ubuntu's archive. It is not blocking yet (`continue-on-error`); it becomes a required
+check when its rows pass. The improve variant needs a server and two accounts and is run by hand (nightly and before
+a tag), not in CI.
