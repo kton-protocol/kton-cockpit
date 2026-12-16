@@ -114,6 +114,13 @@
 
 ### Changed
 
+- **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
+  module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
+  (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),
+  `● running · held` or `— not started` (state `stopped`), `attached` when a terminal has it, `N open` for its
+  pending wakes. Those waiting for you first, then busy, running, held, not started, each by name; every line fits
+  80 columns. Go: `sessionmod.WriteTable(w, states, at)`. **A caller that parses `session list` must add
+  `--json`**; serve's `session/list` and the read-only `list.json` are unchanged.
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
