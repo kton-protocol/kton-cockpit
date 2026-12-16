@@ -13,7 +13,7 @@ import (
 )
 
 // `cockpit recorder note <file|step> --draft --description '…' [--rationale '…'] [--json]`: a draft of a step's
-// words, written by an assistant (VIEWS V2, FLOWS §11), into kton_note's store for the steps traced here. It is
+// words, written by an assistant (VIEWS V2, FLOWS.md part 11), into kton_note's store for the steps traced here. It is
 // marked as drafted, names who drafted it, and nothing is signed or committed: check-in refuses it until the
 // person confirms it or gives their own words.
 

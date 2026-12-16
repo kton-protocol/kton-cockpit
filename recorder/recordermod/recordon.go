@@ -128,7 +128,7 @@ func cmdRecord(ctx context.Context, args []string) error {
 	return nil
 }
 
-// `cockpit recorder record off` stops recording this folder (FLOWS §2, F2): PAUSED beside the folder's trace,
+// `cockpit recorder record off` stops recording this folder (FLOWS.md part 2, F2): PAUSED beside the folder's trace,
 // which the shim reads before it logs anything, so a run from now on leaves no step. It changes nothing in the
 // folder that is shared: the configuration and every file stay as they are; record on records again.
 func recordOff(root string, asJSON bool) error {

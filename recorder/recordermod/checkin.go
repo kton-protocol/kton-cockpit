@@ -18,14 +18,14 @@ import (
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
-// `cockpit recorder check-in <file>` keeps a result with its story on the person's branch (FLOWS §4, VIEWS V1):
+// `cockpit recorder check-in <file>` keeps a result with its story on the person's branch (FLOWS.md part 4, VIEWS V1):
 // it starts from the result, walks back through the folder's trace to the steps that made it, and lists the
 // unpublished ones (new), the published ones it rests on (checked in), and the files that changed here but are
 // not part of it. Without --json it publishes the new steps, oldest first, each through the core's own publish
 // with its description and rationale as claims: one step, its two commits, on the branch. A step whose files
 // changed since it ran is not checked in (MH 15.12.: rerun it first); a field an assistant drafted is not signed
 // until the person confirms it (VIEWS V2); an input the repository ignores is recorded by its hash and never
-// committed (FLOWS §2).
+// committed (FLOWS.md part 2).
 
 type checkInOpts struct {
 	json, confirm bool
