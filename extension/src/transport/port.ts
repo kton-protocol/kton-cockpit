@@ -110,6 +110,12 @@ export function cockpitHasSessionOpen(text: string): boolean {
   return f?.includes("session.open") ?? false;
 }
 
+/** The feature words that say the session module has `session attach`: session.attach, or session.open (attach is older than open). */
+export function cockpitHasSessionAttach(text: string): boolean {
+  const f = cockpitFeatures(text);
+  return (f?.includes("session.attach") || f?.includes("session.open")) ?? false;
+}
+
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
 export interface SessionOpened {
   readonly dir: string;
@@ -594,6 +600,8 @@ export interface Transport {
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
   sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
+  /** Optional: whether the session module has `session attach` (asked once); none: false. */
+  sessionAttachAvailable?(): Promise<boolean>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

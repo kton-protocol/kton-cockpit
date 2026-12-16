@@ -147,6 +147,16 @@ export interface UiHost {
   warning?(text: string): void;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
   sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("../sessions/open-tabs.js").OpenedTab;
+  /** A toast with one button: true when the person chose it. */
+  toast?(text: string, button: string): Promise<boolean>;
+  /** Show the Inbox view. */
+  openInbox?(): void;
+  /** Whether the window runs in a browser (VS Code's uiKind Web, code-server): nothing may open a browser tab or a new window. */
+  isWeb?(): boolean;
+  /** The chat on a conversation in THIS window (the configured chat open command), its process watched; throws when it did not resume. */
+  sessionChatHere?(id: string, session: string): Promise<import("../sessions/open-tabs.js").OpenedTab>;
+  /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */
+  sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("../sessions/attach.js").AttachedTerminal;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */
   endTabProcess?(pid: number, mark: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** A session tab's process start time (recorded beside its pid). */
@@ -158,7 +168,25 @@ export interface UiHost {
   /** A chat that ran on over a reload, watched again while its process (same start time) still resumes the conversation. */
   adoptChat?(id: string, pid: number, start?: string): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
-  readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
+  readonly tabRecords?: NonNullable<import("../sessions/open-tabs.js").TabHost["records"]>;
+  /** The attach terminals' processes, in the window's own state: the next start adopts those a reload reconnected. */
+  readonly attachRecords?: NonNullable<import("../sessions/attach.js").AttachHost["records"]>;
+  /** End an attach terminal this activation started (its client with it) as the window closes. */
+  endOwnAttach?(pid: number, session: string, start?: string): import("../sessions/open-tabs.js").Ended;
+  /** Whether a recorded attach terminal's process still runs that session's attach line (never ends it). */
+  attachTerminalRuns?(pid: number, session: string, start?: string): boolean;
+  /** This window's terminal whose process is `pid` (a reload reconnected it), as an attach terminal; undefined when there is none. */
+  reconnectedTerminal?(pid: number, session: string, name?: string): Promise<import("../sessions/attach.js").AttachedTerminal | undefined>;
+  /** Whether a recorded conversation process still runs it (never ends it). */
+  tabProcessState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
+  /** This window's terminal whose process is `pid` (a reload reconnected it), as a session tab; undefined when there is none. */
+  reconnectedTab?(pid: number, mark: string): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
+  /** A sample of a process and its descendants, to tell a turn by what they do (src/sessions/activity.ts). */
+  sampleActivity?(pid: number): import("../sessions/activity.js").ActivitySample | undefined;
+  /** A diagnostic line appended at once to the session records' events log (src/sessions/events-log.ts). */
+  trace?(line: string): void;
+  /** This activation of the window: a recorded terminal of another one is an earlier window's. */
+  readonly windowMark?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }

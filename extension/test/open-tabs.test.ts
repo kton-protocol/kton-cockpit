@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { chatWindow, handoffName, releasedSince, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
-import { endIfMarked, startOf, startOfStat, type ProcAccess } from "../src/sessions/end-process.js";
+import type { ActivitySample } from "../src/sessions/activity.js";
+import { endIfMarked, processState, startOf, startOfStat, type ProcAccess } from "../src/sessions/end-process.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -26,6 +27,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   const tabs: Array<{ o: Parameters<TabHost["openTab"]>[0]; close: () => void; exit: (e: TabExit) => void; closed: boolean }> = [];
   const logs: string[] = [];
   const ended: string[] = [];
+  const checked: string[] = [];
   const infos: string[] = [];
   const dirs: Record<string, string> = { ...(over.dirs ?? {}) };
   const adopted: string[] = [];
@@ -41,11 +43,54 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     warn: (s) => warned.push(s),
     status: (s) => status.push(s),
     log: (l) => logs.push(l),
-    endProcess: (pid, mark, start) => (ended.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.ends?.[pid] ?? "ended"),
+    endProcess: (pid, mark, start) => {
+      ended.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`);
+      const how = over.ends?.[pid] ?? "ended";
+      // a process ended goes (the next check sees it gone)
+      if (how === "ended" && over.states?.[pid] === "runs") over.states[pid] = "gone";
+      return how;
+    },
     startOf: (pid) => (pid === 4242 ? "9001" : undefined),
-    records: { get: () => records, set: (v) => void (records = v) },
+    records: {
+      get: () => records,
+      set: (v) => void (records = v),
+      ...(over.files ? {
+        earlier: () => Object.entries(over.files ?? {}).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: over.alive?.[from], ...(over.closing?.includes(from) ? { closing: true } : {}) }))),
+        dropEarlier: (from: string, key: string) => {
+          const files = over.files ?? {};
+          const { [key]: _gone, ...rest } = files[from] ?? {};
+          if (Object.keys(rest).length) files[from] = rest;
+          else delete files[from];
+        },
+      } : {}),
+    },
+    ...(over.busy ? { busy: (session: string) => (calls.push(`busy? ${session}`), (over.busy as string[]).includes(session)) } : {}),
+    wait: async (ms: number) => void calls.push(`wait ${ms}`),
+    ...(over.lookMs !== undefined ? { lookMs: () => over.lookMs as number } : {}),
+    ...(over.samples ? { sampleActivity: (pid: number) => (calls.push(`sample ${pid}`), (over.samples as Array<ActivitySample | undefined>).shift()) } : {}),
+    ...(over.window !== undefined ? { window: over.window } : {}),
+    processState: (pid, mark, start) => (checked.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.states?.[pid] ?? "gone"),
+    reconnected: async (pid) => {
+      if (!over.reconnect?.includes(pid)) return undefined;
+      let onClosed: ((e: TabExit) => void) | undefined;
+      const t = { o: { title: `reconnected ${pid}`, tooltip: "", cwd: "", program: "(reconnected)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
+      tabs.push(t);
+      return { pid: Promise.resolve(pid), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f), show: () => undefined };
+    },
     dirs: { get: (session) => dirs[session], set: (session, dir) => void (dirs[session] = dir) },
     ...(over.info ? { info: (x: string) => void infos.push(x) } : {}),
+    ...(over.web !== undefined ? { web: () => over.web as boolean } : {}),
+    ...(over.folder !== undefined ? { folder: () => over.folder } : {}),
+    ...(over.chatHere ? {
+      chatHere: async (id: string, session: string): Promise<OpenedTab> => {
+        calls.push(`chat here ${id} ${session}`);
+        if (over.chatHere === "throws") throw new Error("the chat did not resume it (not resumed)");
+        let onClosed: ((e: TabExit) => void) | undefined;
+        const t = { o: { title: `chat ${id}`, tooltip: "", cwd: "", program: "(chat)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
+        tabs.push(t);
+        return { pid: Promise.resolve(6161), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
+      },
+    } : {}),
     ...(over.chat ? {
       chat: (): ChatWindow => typeof over.chat === "object" ? over.chat : {
         openWindow: async (dir) => {
@@ -77,7 +122,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   };
   let changes = 0;
   const ct = new OpenTabs(() => c, host, () => "window-a", () => changes++, () => clock);
-  return { ct, calls, warned, status, tabs, logs, ended, infos, dirs, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
+  return { ct, calls, warned, status, tabs, logs, ended, checked, infos, dirs, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
 }
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -381,39 +426,67 @@ test("the tab's process is remembered in the window while it is open, and forgot
   assert.deepEqual(f.records(), {});
 });
 
-test("on start, a process a reload left is ended (still its conversation), handed back after it, and its take released", async () => {
+test("on start, a conversation an earlier window left whose process is gone is handed back after it and its take released; nothing is ended", async () => {
   const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee" } } });
   await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
-  assert.deepEqual(f.ended, ["777 c0ffee"]);
+  assert.deepEqual(f.ended, [], "the shell never ends an earlier window's process");
+  assert.deepEqual(f.checked, ["777 c0ffee"]);
   assert.deepEqual(f.calls, ["handover s-left --wait-pid 777", "release s-left"]);
   assert.deepEqual(f.records(), {});
-  assert.ok(f.logs.includes("session s-left: the tab process 777 a reload left was ended"));
+  assert.ok(f.logs.includes("session tabs: 1 recorded from earlier windows: s-left (process 777)"));
+  assert.ok(f.logs.includes("session s-left: conversation, process 777: gone: handed back"));
   assert.ok(f.changes() > 0, "the rows are read again");
 });
 
-test("on start, a take still held after a reload is handed back whatever became of the process: after it when it was gone, without waiting on a reused pid", async () => {
-  for (const [ends, call] of [["gone", "handover s-left --wait-pid 777"], ["other", "handover s-left"]] as const) {
-    const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee" } }, ends: { 777: ends } });
+test("on start, a take still held is handed back whatever became of the process: after it when it was gone, without waiting on a reused pid", async () => {
+  for (const [state, call] of [["gone", "handover s-left --wait-pid 777"], ["other", "handover s-left"]] as const) {
+    const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee" } }, states: { 777: state } });
     await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
-    assert.deepEqual(f.calls, [call, "release s-left"], ends);
-    assert.deepEqual(f.records(), {}, ends);
+    assert.deepEqual(f.calls, [call, "release s-left"], state);
+    assert.deepEqual(f.records(), {}, state);
   }
 });
 
-test("on start, a remembered process whose take is gone already (the closing window finished) is only ended: no hand back, no release", async () => {
-  const f = fake({ records: { "s-done": { pid: 779, mark: "c0ffee" } }, ends: { 779: "gone" } });
-  await f.ct.releaseStale(new Map());
+test("on start, a conversation still running but not in this window is left running: not ended, not handed back, its take not released, its record kept", async () => {
+  const f = fake({ records: { "s-x": { pid: 778, mark: "c0ffee" } }, states: { 778: "runs" } });
+  await f.ct.releaseStale(new Map([["s-x", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, []);
   assert.deepEqual(f.calls, []);
-  assert.deepEqual(f.records(), {});
-  assert.ok(f.logs.includes("session s-done: the tab process 779 a reload left was gone already"));
+  assert.deepEqual(Object.keys(f.records()), ["s-x"]);
+  assert.ok(f.ct.isOpen("s-x") === false);
+  assert.ok(f.logs.includes("session s-x: left running: conversation, process 778, alive but not in this window (another window may hold it)"));
 });
 
-test("on start, a remembered process whose take is no longer this window's is ended but not handed back or released", async () => {
-  const f = fake({ records: { "s-x": { pid: 778, mark: "c0ffee" } } });
+test("on start, a conversation whose terminal a reload reconnected into this window is adopted: open here, recorded for this window, its close hands back", async () => {
+  const f = fake({ window: "w-new", records: { "s-r": { pid: 779, mark: "c0ffee", window: "w-old" } }, states: { 779: "runs" }, reconnect: [779] });
+  await f.ct.releaseStale(new Map([["s-r", { by: "window-a", state: "held" }]]));
+  await settle();
+  assert.ok(f.ct.isOpen("s-r"));
+  assert.deepEqual(f.calls, [], "the take stays: it is this window's again");
+  assert.deepEqual(f.records()["s-r"]?.window, "w-new");
+  assert.ok(f.logs.includes("session s-r: conversation, process 779: alive, reconnected in this window: adopted"));
+  f.tabs[0]?.close();
+  await settle();
+  await settle();
+  assert.deepEqual(f.calls, ["handover s-r --wait-pid 779", "release s-r"]);
+});
+
+test("on start, a gone process whose take is no longer this window's is only forgotten: no hand back, no release", async () => {
+  const f = fake({ records: { "s-done": { pid: 779, mark: "c0ffee" } } });
   await f.ct.releaseStale(new Map([["s-x", { by: "someone", state: "held" }]]));
-  assert.deepEqual(f.ended, ["778 c0ffee"]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.records(), {});
+});
+
+test("records name the window that opened them; this window's own records are not looked at as an earlier window's", async () => {
+  const f = fake({ window: "w-now" });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.deepEqual(f.records(), { "s-a": { pid: 4242, mark: "c0ffee", start: "9001", window: "w-now" } });
+  const g = fake({ window: "w-new", records: { "s-mine": { pid: 778, mark: "beef", window: "w-new" } } });
+  await g.ct.releaseStale(new Map());
+  assert.deepEqual(g.checked, []);
+  assert.ok(g.logs.includes("session tabs: 0 recorded from earlier windows"));
 });
 
 test("a window closing ends its open tabs' processes and closes the tabs", async () => {
@@ -455,7 +528,7 @@ test("session open's env (kton-cockpit #655): a map of names to strings goes to 
 });
 
 test("kton-review 649: on start, a remembered process under a take shown below is ended, not handed back or released", async () => {
-  const f = fake({ records: { "s-b": { pid: 780, mark: "c0ffee" } }, ends: { 780: "gone" } });
+  const f = fake({ records: { "s-b": { pid: 780, mark: "c0ffee" } } });
   await f.ct.releaseStale(new Map([["s-b", { by: "window-a", state: "below" }]]));
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.records(), {});
@@ -464,7 +537,7 @@ test("kton-review 649: on start, a remembered process under a take shown below i
 test("a recorded start time goes with the pid to the next start's check", async () => {
   const f = fake({ records: { "s-left": { pid: 777, mark: "c0ffee", start: "4711" } } });
   await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
-  assert.deepEqual(f.ended, ["777 c0ffee @4711"]);
+  assert.deepEqual(f.checked, ["777 c0ffee @4711"]);
 });
 
 test("ending a remembered process: a pid on the same conversation that started at another time is another process, left alone", () => {
@@ -645,7 +718,7 @@ test("on start, a chat a reload kept is this window's again while its process ru
 });
 
 test("on start, a chat whose process is gone (or another's take) is not adopted: handed back and released as any tab a reload left", async () => {
-  const f = fake({ records: { "s-c": { pid: 5151, mark: "c0ffee", chat: true } }, adopt: false, ends: { 5151: "gone" } });
+  const f = fake({ records: { "s-c": { pid: 5151, mark: "c0ffee", chat: true } }, adopt: false });
   await f.ct.releaseStale(new Map([["s-c", { by: "window-a", state: "held" }]]));
   assert.deepEqual(f.calls, ["handover s-c --wait-pid 5151", "release s-c"]);
   assert.ok(!f.ct.isOpen("s-c"));
@@ -659,4 +732,160 @@ test("review682: on start, a chat the reload did not keep is marked released for
   const f = fake({ chat: "window", adopt: false, dirs: { "s-c": "/w/lane-c" }, records: { "s-c": { pid: 7, mark: "conv-c", chat: true } } });
   await f.ct.releaseStale(new Map([["s-c", { by: "window-a", state: "held" }]]));
   assert.ok(f.calls.includes("released s-c /w/lane-c"), `calls: ${f.calls.join(", ")}`);
+});
+
+const settled = () => new Promise((r) => setImmediate(r));
+
+test("in a browser (code-server) Open conversation never opens a second window: a session in this window's folder opens its chat here", async () => {
+  const f = fake({ chat: "window", web: true, folder: "/work/lane-a", chatHere: "ok" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"], "no window, no hand-off");
+  assert.equal(f.ct.isOpen("s-a"), true);
+  assert.ok(f.logs.some((l) => /its conversation opens in the chat here \(c0ffee in \/work\/lane-a/.test(l)));
+  // closing the chat hands it back as a tab does
+  f.tabs[0]?.close();
+  await settled();
+  await settled();
+  assert.deepEqual(f.calls.slice(3), ["handover s-a --wait-pid 6161", "release s-a"]);
+});
+
+test("in a browser, a session in another folder opens in a terminal tab here, named '<surface> conversation', in the session's folder; a chat that does not resume here falls back to it", async () => {
+  const f = fake({ chat: "window", web: true, folder: "/work/other", chatHere: "ok" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a"]);
+  assert.equal(f.tabs[0]?.o.title, "Core conversation");
+  assert.equal(f.tabs[0]?.o.cwd, "/work/lane-a");
+  assert.equal(f.tabs[0]?.o.program, "agent");
+  const g = fake({ web: true, folder: "/work/lane-a", chatHere: "throws" });
+  await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"]);
+  assert.equal(g.tabs.at(-1)?.o.title, "lane-a conversation", "no surface known: the lane's name");
+  assert.ok(g.logs.some((l) => /the chat did not open here, a terminal tab instead/.test(l)));
+});
+
+test("on the desktop the second window path stays (a window on the session's folder before the take)", async () => {
+  const f = fake({ chat: "window", web: false, folder: "/work/other", chatHere: "ok" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.equal(f.calls[0], "window /work/lane-a");
+  assert.ok(!f.calls.some((c) => c.startsWith("chat here")));
+});
+
+test("a recorded conversation process: runs while its command line names the conversation (and the start time matches); never ended by the check", () => {
+  const killed: number[] = [];
+  const p: ProcAccess = { cmdline: (pid) => (pid === 10 ? "agent\0--resume\0c0ffee\0" : pid === 11 ? "vim\0" : undefined), readable: () => true, kill: (pid) => void killed.push(pid), start: () => "5" };
+  assert.equal(processState(10, "c0ffee", p), "runs");
+  assert.equal(processState(10, "c0ffee", p, "5"), "runs");
+  assert.equal(processState(10, "c0ffee", p, "6"), "other");
+  assert.equal(processState(11, "c0ffee", p), "other");
+  assert.equal(processState(12, "c0ffee", p), "gone");
+  assert.deepEqual(killed, []);
+});
+
+test("conversation records in other activations' files: a gone one is dropped from its file after the hand back, an adopted one moves into this window's own, one running elsewhere stays", async () => {
+  const files: Record<string, TabRecords> = { old: { "s-gone": { pid: 777, mark: "c0ffee" }, "s-back": { pid: 779, mark: "beef" } }, tab1: { "s-live": { pid: 6831, mark: "f00d" } } };
+  const f = fake({ window: "now", files, states: { 779: "runs", 6831: "runs" }, reconnect: [779], alive: { tab1: new Date(1_000_000).toISOString(), old: new Date(1_000_000).toISOString() } });
+  await f.ct.releaseStale(new Map([["s-gone", { by: "window-a", state: "held" }]]));
+  await settle();
+  assert.deepEqual(files, { tab1: { "s-live": { pid: 6831, mark: "f00d" } } });
+  assert.deepEqual(Object.keys(f.records()), ["s-back"], "adopted: in this window's own records");
+  assert.deepEqual(f.calls, ["handover s-gone --wait-pid 777", "release s-gone"]);
+  assert.ok(f.ct.isOpen("s-back") && !f.ct.isOpen("s-live"));
+});
+
+const OLD = new Date(1_000_000 - 31_000).toISOString();
+const NOW = new Date(1_000_000).toISOString();
+
+test("closed window's conversation: a stale heartbeat and no terminal here within the adoption window: ended, waited for, handed back and released; a live window's is left", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-orphan": { pid: 9640, mark: "c0ffee" } }, live: { "s-live": { pid: 6831, mark: "f00d" } } };
+  const f = fake({ window: "now", files, states: { 9640: "runs", 6831: "runs" }, alive: { gone: OLD, live: NOW } });
+  await f.ct.releaseStale(new Map([["s-orphan", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, [], "one idle look ends nothing");
+  assert.ok(f.logs.includes("session s-orphan: idle 1 of 2 (process 9640): looked at again later"));
+  f.tick(60);
+  await f.ct.sweepClosed(new Map([["s-orphan", { by: "window-a", state: "held" }]]));
+  assert.ok(f.logs.includes("session s-orphan: idle 2 of 2: ending (process 9640)"));
+  assert.deepEqual(f.ended, ["9640 c0ffee"], "only the closed window's");
+  assert.deepEqual(f.calls, ["handover s-orphan --wait-pid 9640", "release s-orphan"]);
+  assert.deepEqual(files, { live: { "s-live": { pid: 6831, mark: "f00d" } } });
+  assert.ok(f.logs.includes("session s-orphan: ended a conversation left by a closed window (process 9640), handed back"));
+  assert.ok(f.logs.some((l) => l.startsWith("session s-live: left running: conversation, process 6831: window live is alive")));
+});
+
+test("closed window's conversation: a window that said closing but whose terminal a reload reconnects is adopted, never ended", async () => {
+  const files: Record<string, TabRecords> = { prev: { "s-r": { pid: 779, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 779: "runs" }, alive: { prev: NOW }, closing: ["prev"], reconnect: [779] });
+  await f.ct.releaseStale(new Map([["s-r", { by: "window-a", state: "held" }]]));
+  await settle();
+  assert.deepEqual(f.ended, []);
+  assert.deepEqual(f.calls, []);
+  assert.ok(f.ct.isOpen("s-r"));
+  assert.deepEqual(files, {});
+  const g = fake({ window: "now", files: { prev: { "s-c": { pid: 780, mark: "beef" } } }, states: { 780: "runs" }, alive: { prev: NOW }, closing: ["prev"] });
+  await g.ct.releaseStale(new Map());
+  g.tick(60);
+  await g.ct.sweepClosed(new Map());
+  assert.deepEqual(g.ended, [], "closing: its closing write is not older than the adoption window at the start; idle 1 of 2 a minute later");
+  g.tick(60);
+  await g.ct.sweepClosed(new Map());
+  assert.deepEqual(g.ended, ["780 beef"], "closing and not adopted: ended (after two idle looks)");
+});
+
+test("closed window's conversation: never ended while busy: it waits, and the next look (a minute later) ends and hands it back once idle", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-turn": { pid: 9640, mark: "c0ffee" } } };
+  const busy = ["s-turn"];
+  const f = fake({ window: "now", files, states: { 9640: "runs" }, alive: { gone: OLD }, busy });
+  await f.ct.releaseStale(new Map([["s-turn", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, [], "busy: not ended");
+  assert.ok(f.logs.includes("session s-turn: waiting: busy (process 9640; its row says busy), left by a closed window; looked at again later"));
+  assert.ok(f.calls.every((c) => !c.startsWith("handover") && !c.startsWith("release")), "its take stays");
+  await f.ct.sweepClosed(new Map());
+  assert.deepEqual(f.ended, [], "within the minute: not looked at again");
+  busy.length = 0;
+  f.tick(60);
+  await f.ct.sweepClosed(new Map([["s-turn", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, [], "idle 1 of 2");
+  f.tick(60);
+  await f.ct.sweepClosed(new Map([["s-turn", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, ["9640 c0ffee"]);
+  assert.deepEqual(f.calls.filter((c) => !c.startsWith("busy?")), ["handover s-turn --wait-pid 9640", "release s-turn"]);
+  assert.ok(f.logs.includes("session s-turn: ended a conversation left by a closed window (process 9640), handed back"));
+});
+
+test("closed window's conversation: two samples 5 s apart decide each look; a child or heavy io waits; two idle looks in a row end it; a busy look in between resets the count", async () => {
+  const sample = (o: { wchar?: number; ticks?: number; pids?: number[] } = {}): ActivitySample => ({ pids: new Set(o.pids ?? [9640]), ticks: o.ticks ?? 100, ...(o.wchar !== undefined ? { wchar: o.wchar, rchar: 10 } : {}) });
+  const files: Record<string, TabRecords> = { gone: { "s-x": { pid: 9640, mark: "c0ffee" } } };
+  const samples: Array<ActivitySample | undefined> = [sample({ wchar: 100 }), sample({ wchar: 9000 })];
+  const f = fake({ window: "now", files, states: { 9640: "runs" }, alive: { gone: OLD }, samples });
+  const held = new Map([["s-x", { by: "window-a", state: "held" }]]);
+  const look = async (...next: ActivitySample[]) => {
+    samples.push(...next);
+    f.tick(60);
+    await f.ct.sweepClosed(held);
+  };
+  await f.ct.releaseStale(held);
+  assert.deepEqual(f.calls.filter((c) => /^(sample|wait)/.test(c)), ["sample 9640", "wait 5000", "sample 9640"], "two samples 5 s apart");
+  assert.ok(f.logs.includes("session s-x: waiting: busy (process 9640; io +8900 bytes (wchar +8900, rchar +0), cpu +0 ticks, children 0 (new 0)), left by a closed window; looked at again later"));
+  await look(sample(), sample());
+  assert.ok(f.logs.includes("session s-x: idle 1 of 2 (process 9640): looked at again later"));
+  await look(sample({ pids: [9640, 9700] }), sample({ pids: [9640, 9700] }));
+  assert.ok(f.logs.some((l) => l.includes("children 1 (new 0)), left by a closed window; looked at again later")), "a child present: busy");
+  await look(sample(), sample({ ticks: 101 }));
+  assert.deepEqual(f.ended, [], "the busy look reset the count: this is idle 1 of 2 again");
+  assert.equal(f.logs.filter((l) => l === "session s-x: idle 1 of 2 (process 9640): looked at again later").length, 2);
+  await look(sample(), sample());
+  assert.ok(f.logs.includes("session s-x: idle 2 of 2: ending (process 9640)"));
+  assert.deepEqual(f.ended, ["9640 c0ffee"]);
+  assert.ok(f.calls.includes("handover s-x --wait-pid 9640") && f.calls.includes("release s-x"));
+});
+
+test("closed window's conversation: the look interval follows the setting (kton.sessions.orphanLookSeconds)", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-y": { pid: 9640, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 9640: "runs" }, alive: { gone: OLD }, lookMs: 1000 });
+  const held = new Map([["s-y", { by: "window-a", state: "held" }]]);
+  await f.ct.releaseStale(held);
+  await f.ct.sweepClosed(held);
+  assert.deepEqual(f.ended, [], "within the interval: no second look");
+  f.tick(1);
+  await f.ct.sweepClosed(held);
+  assert.deepEqual(f.ended, ["9640 c0ffee"], "1 s later: the second idle look ends it");
 });

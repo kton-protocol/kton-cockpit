@@ -41,7 +41,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasFederationPull, cockpitHasSessionOpen, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
@@ -416,6 +416,18 @@ export class CliTransport implements Transport {
     );
     return this.sessionOpenKnown;
   }
+  private attachKnown: Promise<boolean> | undefined;
+  /**
+   * Whether this cockpit's session module has `session attach` (asked once): a click on a session row attaches. The feature words
+   * session.attach or session.open say so (attach is older than open in the module), else the line "attach" in `session help`.
+   */
+  sessionAttachAvailable(): Promise<boolean> {
+    this.attachKnown ??= this.readVersion().then(
+      (v) => cockpitHasSessionAttach(v.facts),
+      () => false,
+    ).then(async (yes) => yes || sessionHelpHasAttach((await this.run(["session", "help"]).catch(() => ({ stdout: "", stderr: "" }))) as { stdout: string; stderr: string }));
+    return this.attachKnown;
+  }
   private async sessionCall<T>(args: readonly string[], check: (v: unknown) => T, silent?: { readonly value: T }): Promise<Outcome<T>> {
     if (!(await this.sessionOpenAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot open a session in a tab (no feature session.open)" } };
     try {
@@ -746,6 +758,11 @@ export function parseSessionOpened(v: unknown): SessionOpened {
 export function sessionRefusal(stderr: string): { code: string; reason: string } | undefined {
   const m = /^(?:cockpit:\s*)?(session\.[a-z][a-z-]*):\s*(.*)$/m.exec(stderr);
   return m ? { code: m[1] ?? "", reason: (m[2] ?? "").trim() } : undefined;
+}
+
+/** `cockpit session help` lists the command attach (a line "cockpit session attach ..." or one starting with "attach"). */
+export function sessionHelpHasAttach(r: { stdout: string; stderr: string }): boolean {
+  return /^\s*(?:cockpit\s+session\s+)?attach\b/m.test(`${r.stdout}\n${r.stderr}`);
 }
 
 /** `cockpit session help` lists the command open: a line "cockpit session open ..." (or one starting with "open"), in its output or its usage on stderr. */

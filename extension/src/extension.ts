@@ -3,7 +3,8 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { endIfMarked, startOf } from "./sessions/end-process.js";
+import { attachRuns, endIfMarked, endOwnAttach, processState, startOf } from "./sessions/end-process.js";
+import { findReconnected } from "./sessions/reconnect.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
@@ -38,7 +39,13 @@ import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
 import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { activationRecords, HEARTBEAT_MS } from "./sessions/record-file.js";
+import { eventsLog } from "./sessions/events-log.js";
+import { linuxProc, sampleTree } from "./sessions/activity.js";
+import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
+const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
@@ -683,6 +690,12 @@ class VsHost implements UiHost {
   input(prompt: string, value?: string): Promise<string | undefined> {
     return Promise.resolve(vscode.window.showInputBox(value === undefined ? { prompt } : { prompt, value }));
   }
+  toast(text: string, button: string): Promise<boolean> {
+    return Promise.resolve(vscode.window.showInformationMessage(text, button)).then((a) => a === button);
+  }
+  openInbox(): void {
+    void vscode.commands.executeCommand("ktonWorkbench.inbox.focus");
+  }
   info(text: string): void {
     void vscode.window.showInformationMessage(text);
   }
@@ -722,8 +735,14 @@ class VsHost implements UiHost {
     // reset PATH: `env NAME=value… program args` execs the program with it, found on that PATH; the process is still the program's own
     const vars = Object.entries(o.env ?? {}).map(([k, v]) => `${k}=${v}`);
     const shellArgs = vars.length ? ["-lc", 'exec env "$@"', "sh", ...vars, o.program, ...o.args] : ["-lc", 'exec "$0" "$@"', o.program, ...o.args];
-    const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion"), isTransient: true });
+    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/open-tabs.ts releaseStale)
+    const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion") });
+    this.ownTerminals.add(term);
     term.show();
+    return this.tabOf(term);
+  }
+  /** A terminal of this window as a session tab (its process, close and end). */
+  private tabOf(term: vscode.Terminal): import("./sessions/open-tabs.js").OpenedTab {
     const closed: Array<(exit: import("./sessions/open-tabs.js").TabExit) => void> = [];
     const sub = vscode.window.onDidCloseTerminal((t) => {
       if (t !== term) return;
@@ -731,7 +750,142 @@ class VsHost implements UiHost {
       const exit = { code: t.exitStatus?.code, by: t.exitStatus?.reason === vscode.TerminalExitReason.Process ? ("process" as const) : ("closed" as const) };
       for (const f of closed) f(exit);
     });
-    return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
+    return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f), show: () => term.show() };
+  }
+  isWeb(): boolean {
+    return vscode.env.uiKind === vscode.UIKind.Web;
+  }
+  /** The chat on a conversation in this window (the window is on the session's folder): as a chat window opens a handed-off one. */
+  async sessionChatHere(id: string, session: string): Promise<import("./sessions/open-tabs.js").OpenedTab> {
+    const cs = chatSettings();
+    if (!cs) throw new Error("no chat is set in this window (kton.sessions.chat)");
+    // watched before the open: what resumes the conversation now is never the chat's own
+    const tab = chatWindow({ files: chatHandoffs(this.ctx), openFolder: async () => undefined, kill: (pid, i) => void endIfMarked(pid, i), log: (l) => this.log(l), now: () => Date.now() }).watch(id);
+    const r = await this.openChat(cs, id, session);
+    if (r !== "resumed" && r !== "already open") {
+      tab.close();
+      throw new Error(`the chat did not resume it (${r})`);
+    }
+    return tab;
+  }
+  /** Open the chat on a conversation here: activate the chat's extension, wait for its command, run it, check a process resumes the id. */
+  private openChat(cs: { extension: string; open: string; settleMs: number }, id: string, session: string, handedBack?: () => boolean): ReturnType<typeof openChatWhenReady> {
+    return openChatWhenReady({
+      id,
+      session,
+      ...(handedBack ? { handedBack } : {}),
+      extension: cs.extension,
+      activate: async (x) => {
+        const ext = vscode.extensions.getExtension(x);
+        if (!ext) return false;
+        await ext.activate();
+        return true;
+      },
+      command: cs.open,
+      commands: () => vscode.commands.getCommands(true),
+      // the call shape of the chat's open command: the conversation id, no prompt, the chat where it prefers to open
+      run: () => vscode.commands.executeCommand(cs.open, id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" }),
+      log: (l) => this.log(l),
+      say: (text) => this.info(text),
+      timings: { settleMs: cs.settleMs },
+    });
+  }
+  /**
+   * A session shown in a terminal of this window (a click on its row): the module's attach line, its error output kept in a file so
+   * the status bar can say why when it ends with an error (the terminal keeps the screen; only stderr goes to the file).
+   */
+  /** the terminals this activation opened or adopted: a reconnected one is never matched against them */
+  private readonly ownTerminals = new WeakSet<vscode.Terminal>();
+  /** This window's terminal that is a recorded one (a reload reconnected it, maybe after the start): src/sessions/reconnect.ts. */
+  private terminalOf(pid: number, what: string, name: string | undefined): Promise<vscode.Terminal | undefined> {
+    return findReconnected<vscode.Terminal>({ pid, name, what }, {
+      terminals: () => vscode.window.terminals,
+      pidOf: (t) => Promise.resolve(t.processId),
+      nameOf: (t) => t.name,
+      onOpen: (f) => vscode.window.onDidOpenTerminal(f),
+      ours: (t) => this.ownTerminals.has(t),
+      setTimer: (f, ms) => {
+        const h = setTimeout(f, ms);
+        return { cancel: () => clearTimeout(h) };
+      },
+      log: (l) => this.log(l),
+    });
+  }
+  async reconnectedTerminal(pid: number, session: string, name?: string): Promise<import("./sessions/attach.js").AttachedTerminal | undefined> {
+    const t = await this.terminalOf(pid, `session ${session}: attach terminal`, name);
+    if (!t) return undefined;
+    this.ownTerminals.add(t);
+    const env = (t.creationOptions as vscode.TerminalOptions).env;
+    const err = env?.["KTON_ATTACH_ERR"];
+    return this.attachedOf(t, typeof err === "string" && err ? err : undefined);
+  }
+  async reconnectedTab(pid: number, mark: string): Promise<import("./sessions/open-tabs.js").OpenedTab | undefined> {
+    const t = await this.terminalOf(pid, `conversation ${mark}`, undefined);
+    if (!t) return undefined;
+    this.ownTerminals.add(t);
+    return this.tabOf(t);
+  }
+  /** End this activation's own attach terminal as the window closes (synchronous; its command line is not checked: the pid is ours). */
+  endOwnAttach(pid: number, session: string, start?: string): import("./sessions/open-tabs.js").Ended {
+    this.trace(`session ${session}: end own attach process ${pid} (start ${start ?? "unrecorded"}): signalling`);
+    const r = endOwnAttach(pid, undefined, start);
+    const line = `session ${session}: SIGTERM to ${r.signalled.length ? r.signalled.join(", ") : "nothing"} (${r.ended}${r.error ? `: ${r.error}` : ""})`;
+    this.trace(line);
+    this.log(line);
+    return r.ended;
+  }
+  attachTerminalRuns(pid: number, session: string, start?: string): boolean {
+    return attachRuns(pid, session, undefined, start);
+  }
+  tabProcessState(pid: number, mark: string, start?: string): "runs" | "gone" | "other" {
+    return processState(pid, mark, undefined, start);
+  }
+  sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
+    const errFile = join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`);
+    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/attach.ts)
+    const term = vscode.window.createTerminal({
+      name: o.name,
+      shellPath: "/bin/sh",
+      // the wrapper ends with 0 and keeps the line's exit code in a file: a terminal whose process failed would stay open on VS Code's
+      // exit notice, and its close would come only when the person dismisses it
+      shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...o.argv],
+      env: { ...o.env, KTON_ATTACH_ERR: errFile },
+      ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
+      iconPath: new vscode.ThemeIcon("terminal"),
+    });
+    this.ownTerminals.add(term);
+    term.show();
+    return this.attachedOf(term, errFile);
+  }
+  /** A terminal of this window as a session's attach terminal: its end reads the wrapper's error line and exit code (when it has the files). */
+  private attachedOf(term: vscode.Terminal, errFile: string | undefined): import("./sessions/attach.js").AttachedTerminal {
+    const closed: Array<(exit: import("./sessions/attach.js").AttachExit) => void> = [];
+    const sub = vscode.window.onDidCloseTerminal((t) => {
+      if (t !== term) return;
+      sub.dispose();
+      let error = "";
+      try {
+        if (errFile === undefined) throw new Error("no error file");
+        error = (readFileSync(errFile, "utf8").split(/\r?\n/).find((l) => l.trim() !== "") ?? "").trim().slice(0, 300);
+      } catch {
+        // nothing written: no error
+      }
+      let code = t.exitStatus?.code;
+      try {
+        if (errFile === undefined) throw new Error("no error file");
+        const c = Number(readFileSync(`${errFile}.code`, "utf8").trim());
+        if (Number.isInteger(c)) code = c;
+      } catch {
+        // the terminal was closed before the line ended: no code of its own
+      }
+      if (errFile !== undefined) {
+        rmSync(errFile, { force: true });
+        rmSync(`${errFile}.code`, { force: true });
+      }
+      const exit = { code, by: t.exitStatus?.reason === vscode.TerminalExitReason.Process ? ("process" as const) : ("closed" as const), ...(error ? { error } : {}) };
+      for (const f of closed) f(exit);
+    });
+    return { pid: Promise.resolve(term.processId), show: () => term.show(), close: () => term.dispose(), onClosed: (f) => void closed.push(f) };
   }
   /**
    * The agent extension's chat in a second window (a new browser tab) on the lane's folder: the hand-off file tells that window
@@ -797,6 +951,8 @@ class VsHost implements UiHost {
         : undefined,
       say: (text) => this.info(text),
       log: (l) => this.log(l),
+      // the window was opened for this chat only: once the reason has been shown, it closes instead of staying open, empty
+      close: (ms) => void setTimeout(() => void vscode.commands.executeCommand("workbench.action.closeWindow"), ms),
     });
     return w;
   }
@@ -813,11 +969,49 @@ class VsHost implements UiHost {
   tabProcessStart(pid: number): string | undefined {
     return startOf(pid);
   }
-  /** The session tabs' processes, in this window's workspace state (never a registry). */
-  readonly tabRecords = {
-    get: (): import("./sessions/open-tabs.js").TabRecords => (this.ctx.workspaceState.get("kton.sessionTabs") as import("./sessions/open-tabs.js").TabRecords | undefined) ?? {},
-    set: (v: import("./sessions/open-tabs.js").TabRecords): void => void this.ctx.workspaceState.update("kton.sessionTabs", v),
-  };
+  /** This activation: a terminal recorded by another one is an earlier window's (never ended here; adopted when a reload reconnected it). */
+  readonly windowMark = randomBytes(6).toString("hex");
+  /** The session records' folder under the extension's storage; the window folder they belong to. */
+  private recordsDir = (): string => join(this.ctx.globalStorageUri.fsPath, "session-records");
+  private recordsFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  /** The attach terminals' processes: this activation's own file, the folder's other files read at a start (src/sessions/record-file.ts). */
+  /** A sample of a process and its descendants from /proc (src/sessions/activity.ts). */
+  sampleActivity(pid: number): import("./sessions/activity.js").ActivitySample | undefined {
+    return sampleTree(pid, linuxProc);
+  }
+  /** The records files' heartbeat (every HEARTBEAT_MS, also with no records): other windows tell a live window from a closed one by it. */
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  startHeartbeat(): void {
+    const beat = (): void => {
+      try {
+        // this window's own records whose process is gone leave its file here (no other window rewrites a live window's file)
+        this.attachRecords.beat((session, r) => this.attachTerminalRuns(r.pid, session, r.start));
+        this.tabRecords.beat((_session, r) => this.tabProcessState(r.pid, r.mark, r.start) === "runs");
+      } catch (e) {
+        this.trace(`heartbeat failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
+    beat();
+    this.heartbeat = setInterval(beat, HEARTBEAT_MS);
+    this.trace(`heartbeat: every ${HEARTBEAT_MS / 1000} s (activation ${this.windowMark})`);
+  }
+  /** The window goes: no more heartbeat; each records file says closing (synchronous). */
+  closeRecords(): void {
+    if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    for (const [what, r] of [["attach", this.attachRecords], ["tabs", this.tabRecords]] as const) {
+      try {
+        r.close();
+      } catch (e) {
+        this.trace(`records ${what}: closing not written: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+  /** The session records' events log: appended at once, so the lines of a host that exits right after are kept. */
+  readonly trace = eventsLog(() => join(this.recordsDir(), "events.log"));
+  readonly attachRecords = activationRecords<import("./sessions/attach.js").AttachRecords[string]>(this.recordsDir, this.recordsFolder, "attach", this.windowMark, (l) => (this.trace(l), this.log(l)), (l) => this.trace(l));
+  /** The session tabs' processes, as the attach terminals'. */
+  readonly tabRecords = activationRecords<import("./sessions/open-tabs.js").TabRecords[string]>(this.recordsDir, this.recordsFolder, "tabs", this.windowMark, (l) => (this.trace(l), this.log(l)), (l) => this.trace(l));
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }
@@ -828,6 +1022,13 @@ class VsHost implements UiHost {
   }
 }
 
+/** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
+void SESSION_HOST_MEMBERS;
+/** The events log of the session records (set at activate): deactivate writes its steps to it. */
+let traceNow: ((line: string) => void) | undefined;
+/** The records files' closing write (set at activate): deactivate stops the heartbeat with it. */
+let closeRecordsNow: (() => void) | undefined;
 let wb: Workbench | undefined;
 let stdio: StdioTransport | undefined;
 /** The viewers vendored from kton-web, read and tree-hashed once (src/packages/vendored.ts). */
@@ -860,6 +1061,8 @@ async function build(host: VsHost): Promise<void> {
   const timeout = Math.max(1, cfg.get<number>("cockpit.timeoutSeconds") ?? 120);
   // the command line (default), or the frontend protocol: cockpit serve --stdio (SPEC §12.5, cockpit v0.5.6)
   const opts = { executable, cwd: folder, timeoutMs: timeout * 1000 };
+  // the Status button's bare `cockpit` is this one
+  statusCockpit = { executable, cwd: folder };
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
   const gate = new AskGate();
   // change events (SPEC §12.5) on the frontend protocol only; kton.poll.events: false keeps the poll
@@ -933,6 +1136,10 @@ async function build(host: VsHost): Promise<void> {
     personName: personNameOf(cfg.get<string>("identity.personName")),
     openedRefs,
     sideBarHide: (cfg.get<string[]>("sideBar.hide") ?? []).filter((x) => typeof x === "string"),
+    cockpit: { executable: opts.executable, cwd: opts.cwd },
+    hostName: hostname(),
+    bringForward: (cfg.get<string[]>("sessions.bringForward") ?? []).filter((x) => typeof x === "string" && x !== ""),
+    orphanLookSeconds: cfg.get<number>("sessions.orphanLookSeconds") ?? 60,
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
@@ -979,6 +1186,10 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   vendored = loadVendored(join(ctx.extensionUri.fsPath, "media", "kton-web"));
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
   const host = new VsHost(ctx);
+  traceNow = (l) => host.trace(l);
+  closeRecordsNow = () => host.closeRecords();
+  host.startHeartbeat();
+  host.trace(`activate (activation ${host.windowMark})`);
   // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once. Such a
   // window runs no workbench: found at the start, it never starts; found later (up to 120 s), the running one stops.
   let activated = false;
@@ -1051,6 +1262,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
     vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused)),
+    ...statusTab((l) => host.log(l)),
     // an approved file edited, created or deleted: the approval markers are asked again once the changes stop (.kton/ and .git/ are the controller's to ignore)
     ...((): vscode.Disposable[] => {
       const changed = (u: vscode.Uri) => wb?.workspaceFileChanged(vscode.workspace.asRelativePath(u, false));
@@ -1065,7 +1277,64 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   await build(host);
 }
 
+/**
+ * The Sessions view's Status button: kton.sessions.statusCommand (an argv) run in the window's folder, its output read-only in an editor
+ * tab titled Status, whose Refresh runs it again (src/sessions/status-command.ts). An empty setting hides the button.
+ */
+/** The window's cockpit as the last build set it up (kton.cockpit.path): a bare `cockpit` in kton.sessions.statusCommand runs it. */
+let statusCockpit: StatusCockpit | undefined;
+function statusTab(log: (line: string) => void): vscode.Disposable[] {
+  const uri = vscode.Uri.from({ scheme: STATUS_SCHEME, path: "Status" });
+  const changed = new vscode.EventEmitter<vscode.Uri>();
+  let text = "";
+  const argvNow = (): string[] | undefined => statusArgv(vscode.workspace.getConfiguration("kton.sessions").get<unknown>("statusCommand"));
+  const shown = (): void => void vscode.commands.executeCommand("setContext", "kton.sessionsStatus", argvNow() !== undefined);
+  shown();
+  const run = async (): Promise<void> => {
+    const argv = argvNow();
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!argv || !folder) return;
+    text = `$ ${argv.join(" ")}    (running…)\n`;
+    changed.fire(uri);
+    const line = statusRun(argv, folder, statusCockpit);
+    const r = await runStatus(line.argv, line.cwd, undefined, line.env);
+    text = statusText(line.argv, r, new Date());
+    changed.fire(uri);
+    log(`status: ${line.argv.join(" ")} (in ${line.cwd}): ${r.why ?? `exit ${r.code ?? "?"}`}${r.cut ? " (output cut at 1 MB)" : ""}`);
+  };
+  return [
+    changed,
+    vscode.workspace.registerTextDocumentContentProvider(STATUS_SCHEME, { onDidChange: changed.event, provideTextDocumentContent: () => text }),
+    vscode.commands.registerCommand("ktonWorkbench.sessionsStatus", async () => {
+      const done = run();
+      await vscode.window.showTextDocument(uri, { preview: false });
+      await done;
+    }),
+    vscode.commands.registerCommand("ktonWorkbench.sessionsStatusRefresh", () => run()),
+    vscode.workspace.onDidChangeConfiguration((e) => (e.affectsConfiguration("kton.sessions.statusCommand") ? shown() : undefined)),
+  ];
+}
+
 export function deactivate(): void {
-  wb?.stop();
-  stdio?.dispose();
+  // the window goes (a reload or a closed browser tab): its attach terminals end, its conversation tabs are left for a reload.
+  // All synchronous (the host exits within milliseconds): no await, promise or timer before the end of the attach processes.
+  traceNow?.(`deactivate entered (workbench ${wb ? "set" : "not set"})`);
+  try {
+    wb?.stop(true);
+  } catch (e) {
+    traceNow?.(`deactivate: stop threw: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  traceNow?.("deactivate: workbench stopped");
+  try {
+    closeRecordsNow?.();
+    traceNow?.("deactivate: records say closing");
+  } catch (e) {
+    traceNow?.(`deactivate: closing the records threw: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    stdio?.dispose();
+  } catch {
+    // a transport that is going away
+  }
+  traceNow?.("deactivate done");
 }

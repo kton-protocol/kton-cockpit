@@ -222,6 +222,7 @@ fi
 # while $WORK/faults/session-open exists, \`session help\` lists open, and take, open, handover and release answer in the module's shapes (handover prints nothing, as the module does)
 # (each logged to faults/session.log); with faults/session-open-refuse, open says no as the module does (exit 1, its error line).
 # The tab's program keeps the conversation id as a word of its command line (sh -c SCRIPT c0ffee stays the process), as the agent resumed with that id does;
+# it then waits in the shell's own read (no child process), so a closed window's conversation it stands for looks idle (an idle agent has no child);
 # open answers an env (kton-cockpit #655) and the program writes the variable it got to faults/tab-env.
 if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
@@ -231,7 +232,7 @@ if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
     take) printf '{"take":"t1","node":"%s","by":"%s","since":"now"}\\n' "\$3" "\$5"; exit 0;;
     open) if [ -e "$WORK/faults/session-open-refuse" ]; then echo "cockpit: session.busy: \$3 is in a turn; left running" >&2; exit 1; fi
-      printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; printf %%s \\"\$KTON_TAB_PROBE\\" > %s/faults/tab-env; sleep 600","c0ffee"],"env":{"KTON_TAB_PROBE":"from-session-open"}}\\n' "$WORK/repo-w" "$WORK"; exit 0;;
+      printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; printf %%s \\"\$KTON_TAB_PROBE\\" > %s/faults/tab-env; read _","c0ffee"],"env":{"KTON_TAB_PROBE":"from-session-open"}}\\n' "$WORK/repo-w" "$WORK"; exit 0;;
     handover) exit 0;;
     release) printf '{"released":"%s","free":["%s"],"kept":{"%s":2}}\\n' "\$3" "\$3" "\$3"; exit 0;;
   esac
@@ -264,6 +265,7 @@ cat > "$WORK/cs/data/User/settings.json" <<EOF
   "kton.identity.agentKey": "qa-decider-agent",
   "kton.identity.personTiers": [],
   "kton.poll.seconds": $POLL_SECONDS,
+  "kton.sessions.orphanLookSeconds": 1,
   "kton.sources.dir": "$WORK/mirrors",
   "kton.sideBar.hide": ["qa.hostacts/waiting"],
   "kton.artifacts.dir": "$WORK/artifacts",
