@@ -4268,27 +4268,30 @@ for it is not built, and this section says nothing of it.
   `TestTheCoreDoesNotImportReferenceModules`); the build catalog lists it as the unit `session`, a package that
   registers a module and whose needs close over what it imports (checked by
   `TestCatalog_EveryUnitIsAPackageOfItsModuleAndItsNeedsClose`), and the `lanes` preset links it. A build that
-  links it MUST list the features
-  `session.open` and `session.take-refresh` in `version --json` (checked by `TestTheLanesPresetSaysSessionOpen`,
-  `TestTakeRefreshIsAFeature`).
+  links it MUST list the feature
+  `session.open` in `version --json` (checked by `TestTheLanesPresetSaysSessionOpen`), and the module MUST declare
+  the feature `session.take-refresh` among its features (checked by `TestTakeRefreshIsAFeature`).
 - **The instance.** Its state lives in a home folder, `--home` or else `$KTON_SESSION_HOME`, else
   `~/.local/state/kton-session`: `config.json` (the sessions, each a name, a folder, the program's session id and
   the ids it had before; `protected`; `look`; `tree`; `env`; `tmux`, the tmux server, default `kton-session`),
   and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each), the
-  deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
+  lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
   `sweep.log`. These are machine-local and unsigned.
 - **Adopt and start.** `session adopt <name> <dir> [id]` MUST refuse a name that is not plain (letters, digits,
   `_`, `-`) with `session.name` (checked by `TestPlainNamesAndFlatWakes`); without an id it MUST take the folder's
   newest conversation (checked by `TestStartRefusesUnknownConversationsAndUntrusted`). `session start` MUST refuse a
   folder that has conversations the session does not know (`session.conversations`), a folder the program would ask
-  to trust (`session.untrusted`) and a session that runs already (`session.running`), and MUST refuse an unknown
-  name with `session.unknown` (checked by `TestStartRefusesUnknownConversationsAndUntrusted`,
-  `TestStartWakeArrives`, `TestAttachArgv`). The program MUST run with the home's `env` in tmux, and `open` MUST hand
+  to trust (`session.untrusted`) and a session that runs already (`session.running`) (checked by
+  `TestStartRefusesUnknownConversationsAndUntrusted`, `TestStartWakeArrives`). `session attach` and `session who`
+  MUST refuse a name the instance does not have with `session.unknown` (checked by `TestAttachArgv`,
+  `TestReadOnlyReaderShowsTheHostsList`). The program MUST run with the home's `env` in tmux, and `open` MUST hand
   that env to the window (checked by `TestTheHomesEnvGoesToTheSession`); where the home's env sets `HOME`, the
-  adapter MUST look for the program's transcripts under it (checked by `TestReview655_AHomesHOMEIsWhereTheAdapterLooks`).
+  adapter MUST look for the program's transcript under it (checked by `TestReview655_AHomesHOMEIsWhereTheAdapterLooks`).
   `session fresh` MUST start it over with a new program session id and keep the old one in `previous` (checked by
   `TestFreshKeepsOldID`).
-- **Wake.** `session wake <name> <text>` MUST type the text, flattened to one line, only into a session that runs
+- **Wake.** When the session's program does not run, `session wake <name> <text>` starts it first; when that start
+  is refused, the wake MUST be kept and answered `queued: could not start: …` (checked by
+  `TestAWindowNeverStartsASession`). It MUST type the text, flattened to one line, only into a session that runs
   idle in tmux with nobody attached, and answer `arrived` only when the text shows in the program's transcript (the
   path its hook reported); otherwise the wake MUST be kept for the session's next turn and the answer says why
   (`queued: …`) (checked by `TestStartWakeArrives`, `TestPlainNamesAndFlatWakes`, `TestWakeNotArrivedIsKept`,
@@ -4303,8 +4306,8 @@ for it is not built, and this section says nothing of it.
   as not sent when it still does not go (checked by `TestRetryNeverInterruptsATurn`, `TestUnsentTextGetsOneEnter`,
   `TestStillUnsentIsKeptNotRetyped`).
 - **Flush.** `session flush` MUST deliver the kept wakes as one, only to a session that runs idle and unwatched and
-  is not held by a take; a stopped session MUST keep them for its next start (no wake starts a session a person
-  stopped), and a flush that fails MUST keep them again (checked by `TestBusyKeepsWakeUntilTurnOrFlush`,
+  is not held by a take; a stopped session MUST keep them for its next start (a flush, and so a rule's wake, never
+  starts a session a person stopped; only `session wake` does), and a flush that fails MUST keep them again (checked by `TestBusyKeepsWakeUntilTurnOrFlush`,
   `TestFlushKeepsForStopped`, `TestFlushKeepsWakesOnError`, `TestTakeHoldsBelowAndRelease`). A flush typed into a
   turn that starts without visible arrival MUST be recorded as delivered, typed and unconfirmed, not kept again
   (checked by `TestFlushRecordsTypedUnconfirmed`).
@@ -4317,9 +4320,10 @@ for it is not built, and this section says nothing of it.
   marker MUST stay, except that a panel opening a session that runs in the terminal ends the terminal side and owns
   it (checked by `TestHookConflictAndUnknown`, `TestPanelTakesBack`). The wakes kept for the session MUST be handed
   over as the hook's context at the first `SessionStart` or `UserPromptSubmit`, once (checked by
-  `TestStartTellsWhatWasKept`, `TestBusyKeepsWakeUntilTurnOrFlush`). `Stop` and `StopFailure` MUST mark it idle and,
-  when wakes that wait for a turn are kept, start a flush in the background; a wake typed that did not arrive MUST NOT
-  be typed again from a `Stop`, and goes as context at the next prompt (checked by `TestStopHookFlushesKept`,
+  `TestStartTellsWhatWasKept`, `TestBusyKeepsWakeUntilTurnOrFlush`). `Stop` and `StopFailure` from the process the
+  marker names MUST mark the session idle and, when wakes that wait for a turn are kept, start a flush in the
+  background; a wake typed that did not arrive MUST NOT be typed again from a `Stop`, and goes as context at the
+  next prompt (checked by `TestStopHookFlushesKept`,
   `TestATurnEndingOnAnAPIErrorFreesTheSession`, `TestNotArrivedIsNotRetypedEachTurn`). The hook settings `adopt
   --hooks` writes MUST ask for `StopFailure` (checked by `TestATurnEndingOnAnAPIErrorFreesTheSession`). tmux's detach
   hook MUST pass paths with `$`, `"` and `` ` `` unchanged, and a path with a single quote gets no hook (checked by
@@ -4388,11 +4392,16 @@ for it is not built, and this section says nothing of it.
   `TestSweep_AProcessThatCannotBeEndedLeavesTheTakeHeld`, `TestSweepAnInspectThatFailsLeavesTheTakeHeld`,
   `TestSweepRecreatedContainer`). In a window the sweep MUST be refused with `session.sweep-window` (checked by
   `TestSweepRefusedInAWindow`).
-- **After a listener's pass** (§12.7) the module MUST register the sweep as `session.sweep`, on the home
-  `$KTON_SESSION_HOME` names; it says its counts, reports a take left held as an error naming why, never
-  panics, and in a window does nothing (checked by `TestSweepIsRegisteredAfterAPass`,
-  `TestAfterPassSweepReleasesAnExpiredTake`, `TestAfterPassSweepKeepsAFreshTake`, `TestAfterPassSweepResultText`,
-  `TestAfterPassSweepReportsATakeLeftHeld`, `TestAfterPassSweepNeverPanics`, `TestAfterPassSweepDoesNothingInAWindow`).
+- **After a listener's pass** (§12.7) the module MUST register the sweep with a result (`listenmod.AfterPassResult`)
+  as `session.sweep`, every 30 s, so that the pass line says `released N, left held M`; the listener runs it at most
+  once per that interval (checked by `TestSweepIsRegisteredWithItsResultEvery30s`, `TestSweepIsRegisteredAfterAPass`,
+  `TestAfterPassSweepResultText`, `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`). It MUST sweep the home
+  `$KTON_SESSION_HOME` names, else `~/.local/state/kton-session`, and a home that does not exist MUST be swept as
+  nothing, without creating it (checked by `TestAfterPassSweepReleasesAnExpiredTake`,
+  `TestHostSweepWithoutASessionHomeCreatesNothing`). A sweep that fails, or one that leaves an expired take held,
+  MUST be reported as the pass's error, with the counts and why; it never panics, keeps a fresh take, and in a window
+  does nothing (checked by `TestAfterPassSweepReportsTheSweepsError`, `TestAfterPassSweepReportsATakeLeftHeld`,
+  `TestAfterPassSweepNeverPanics`, `TestAfterPassSweepKeepsAFreshTake`, `TestAfterPassSweepDoesNothingInAWindow`).
 
 The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
 adapter; `TestClaudeAdapter`, `TestClaudeWorkingIdle` and `TestClaudeDialog` check what Claude Code's adapter reads
@@ -4427,6 +4436,8 @@ from a pane and writes to its settings.
 > `TestSweepRecreatedContainer`, `TestSweepRefusedInAWindow`, `TestSweepIsRegisteredAfterAPass`,
 > `TestAfterPassSweepReleasesAnExpiredTake`, `TestAfterPassSweepKeepsAFreshTake`, `TestAfterPassSweepResultText`,
 > `TestAfterPassSweepReportsATakeLeftHeld`, `TestAfterPassSweepNeverPanics`, `TestAfterPassSweepDoesNothingInAWindow`,
+> `TestSweepIsRegisteredWithItsResultEvery30s`, `TestAfterPassSweepReportsTheSweepsError`,
+> `TestHostSweepWithoutASessionHomeCreatesNothing`, `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
 > `TestClaudeAdapter`, `TestClaudeWorkingIdle`, `TestClaudeDialog`.
 
 ## 13 What a cockpit does not do
