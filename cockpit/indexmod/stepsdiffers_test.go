@@ -21,9 +21,11 @@ func TestStepsPackage_AReproductionThatDiffersIsSignedWithItsDiffers(t *testing.
 		t.Fatalf("install steps --allow: %+v %v", inst, err)
 	}
 	pub := publishOne(t, n.r)
-	n.r.Write(t, "data/rerun.csv", "id,result\n1,85\n")
+	// the rerun is a published record of its own whose output has other bytes (kton-review #754: a differs claim
+	// rests on records, not on what a caller names)
+	rerun := publishRerun(t, n, "id,result\n1,85\n")
 	said, err := n.c.Say(ctx, cockpit.SayRequest{Subject: pub.FotonID, Template: "reproduces",
-		SubjectOutputHash: pub.OutputHashes["data/out.csv"], ReproducedOutput: "data/rerun.csv", ReproducedFotonID: pub.FotonID})
+		SubjectOutputHash: pub.OutputHashes["data/out.csv"], ReproducedOutput: "data/rerun.csv", ReproducedFotonID: rerun})
 	if err != nil {
 		t.Fatalf("a reproduction that differs: %v", err)
 	}
@@ -39,14 +41,24 @@ func TestStepsPackage_AReproductionThatDiffersIsSignedWithItsDiffers(t *testing.
 			claim = string(b)
 		}
 	}
-	if !strings.Contains(claim, stepsPredicates["differs"]) || !strings.Contains(claim, pub.FotonID) || !strings.Contains(claim, `data/out.csv`) {
+	if !strings.Contains(claim, stepsPredicates["differs"]) || !strings.Contains(claim, rerun) || !strings.Contains(claim, `data/out.csv`) {
 		t.Errorf("the differs claim: %s", claim)
 	}
 
-	n.r.Write(t, "data/rerun.csv", "id,result\n1,84\n")
+	again := publishRerun(t, n, "id,result\n1,84\n")
 	same, err := n.c.Say(ctx, cockpit.SayRequest{Subject: pub.FotonID, Template: "reproduces",
-		SubjectOutputHash: pub.OutputHashes["data/out.csv"], ReproducedOutput: "data/rerun.csv", ReproducedFotonID: pub.FotonID})
+		SubjectOutputHash: pub.OutputHashes["data/out.csv"], ReproducedOutput: "data/rerun.csv", ReproducedFotonID: again})
 	if err != nil || same.Level != "L0" || len(same.Differs) != 0 {
 		t.Fatalf("a reproduction with the same bytes: %+v %v", same, err)
 	}
+}
+
+// publishRerun writes data/rerun.csv and publishes the rerun that wrote it, from the subject's inputs.
+func publishRerun(t *testing.T, n *neutralRepo, out string) string {
+	t.Helper()
+	n.r.Write(t, "data/rerun.csv", out)
+	pub, err := n.c.Publish(context.Background(), cockpit.PublishRequest{Inputs: []string{"data/in.csv", "data/analyse.py"},
+		Outputs: []string{"data/rerun.csv"}, Cmd: "python data/analyse.py data/in.csv > data/rerun.csv # " + out})
+	need(t, err)
+	return pub.FotonID
 }

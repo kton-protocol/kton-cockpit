@@ -258,6 +258,9 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 			if !differsUsable(r) {
 				return nil, Refuse("reproduction.not-met", "SPEC §8.2", "%s (no claim is written: this repository admits no differs template — install steps@1 to sign the difference)", err)
 			}
+			if why := differsGrounded(ctx, r, in); why != "" {
+				return nil, Refuse("reproduction.not-met", "SPEC §8.2", "%s (no differs claim is written: %s)", err, why)
+			}
 			p.differs = differingOutputs(ctx, r, in)
 			p.in.Template = DiffersTemplate
 			p.in.Via = via

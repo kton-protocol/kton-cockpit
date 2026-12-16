@@ -86,3 +86,34 @@ func differsMessage(subject string, differs []string) string {
 	}
 	return "claim: differs on " + termsafe.Graphic(subject) + " (its rerun reproduces other bytes: " + strings.Join(files, ", ") + ")"
 }
+
+// differsGrounded says why a comparison that did not match is no difference between the subject and the
+// reproducing record ("" when it is one), checked from the records, never from what the caller says
+// (kton-review #754): the compared hash must be an output of the subject, the reproducing record must be one a
+// key of the trust tiers verified, and it must name the bytes of the reproduced file as one of its outputs.
+// Without that, "the outputs do not match" compares unrelated things, and a differs claim against the subject
+// would rest on fields the caller gave.
+func differsGrounded(ctx context.Context, r *binaries.Runner, in SayRequest) string {
+	theirs, err := r.FotonByID(ctx, in.Subject)
+	if err != nil {
+		return "the subject " + in.Subject + " cannot be read: " + err.Error()
+	}
+	if !slices.ContainsFunc(theirs.Outputs, func(o binaries.FotonFile) bool { return o.Hash == in.SubjectOutputHash }) {
+		return in.SubjectOutputHash + " is no output of " + in.Subject
+	}
+	mine, err := r.FotonByID(ctx, in.ReproducedFotonID)
+	if err != nil {
+		return "the reproducing record " + in.ReproducedFotonID + " cannot be read: " + err.Error()
+	}
+	if mine.SignerKeyID == "" {
+		return "the reproducing record " + in.ReproducedFotonID + " is signed by no key in this repository's trust tiers"
+	}
+	h, err := r.Hash(ctx, in.ReproducedOutput)
+	if err != nil {
+		return "hashing " + in.ReproducedOutput + ": " + err.Error()
+	}
+	if !slices.ContainsFunc(mine.Outputs, func(o binaries.FotonFile) bool { return o.Hash == h }) {
+		return in.ReproducedFotonID + " does not record " + in.ReproducedOutput + " as an output with its bytes"
+	}
+	return ""
+}

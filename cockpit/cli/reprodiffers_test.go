@@ -2,6 +2,9 @@ package cli
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"kton.dev/plankton/core"
+
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
 
 // writeDiffers puts steps@1's differs template into the repository as its own, not allowed yet.
@@ -126,4 +132,86 @@ func TestSay_DiffersIsSignedOnlyFromSaysOwnComparison(t *testing.T) {
 	if strings.Contains(string(out), "claim:") {
 		t.Errorf("a refused say committed a claim: %s", out)
 	}
+}
+
+// kton-review #754: a differs claim is signed only from say's own comparison — so the comparison must be about the
+// subject and the reproducing record. A hash that is no output of the subject, and a "reproducing" record that does
+// not exist, compare as "not matching" and must not become a signed differs claim against the subject.
+func TestSay_DiffersOnlyComparesTheSubjectsOwnOutput(t *testing.T) {
+	r, theirs := reproRunFixture(t)
+	admitDiffers(t, r)
+	ctx := context.Background()
+	r.Write(t, "unrelated.csv", "anything\n")
+	c := cockpit.New(cockpit.Start{})
+	said, err := c.Say(ctx, cockpit.SayRequest{Subject: theirs.FotonID, Template: "reproduces",
+		SubjectOutputHash: "sha256:" + "ab" + "0000000000000000000000000000000000000000000000000000000000000000"[2:],
+		ReproducedOutput:  "unrelated.csv",
+		ReproducedFotonID: "sha256:" + "1111111111111111111111111111111111111111111111111111111111111111"})
+	if err == nil {
+		t.Fatalf("a hash that is no output of the subject and a record that does not exist were signed as differs: %+v", said)
+	}
+}
+
+// Each grounding of a differs claim is checked on its own (kton-review #754): the compared hash an output of the
+// subject, the reproducing record there and verified by a key of the trust tiers, and the reproduced file's bytes
+// one of its outputs. Each failure is reproduction.not-met naming why, and nothing is signed.
+func TestSay_DiffersIsGroundedInTheRecords(t *testing.T) {
+	r, theirs := reproRunFixture(t)
+	admitDiffers(t, r)
+	ctx := context.Background()
+	if err := runNew(ctx, []string{"other", "--from", theirs.FotonID}); err != nil {
+		t.Fatal(err)
+	}
+	mine := reproRunOnce(t, r, "other", "id,result\n1,85\n")
+	r.Write(t, "unrecorded.csv", "id,result\n1,86\n")
+
+	// a record of the same run signed by a key no trust tier holds
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strangerKey := filepath.Join(t.TempDir(), "stranger.key")
+	if err := os.WriteFile(strangerKey, []byte(hex.EncodeToString(priv.Seed())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := r.Config(t)
+	r.Write(t, "work/other/out/strange.csv", "id,result\n1,87\n")
+	a, err := binaries.New(cfg).Author(ctx, binaries.AuthorInput{Inputs: []string{"work/other/inputs/data/in.csv"},
+		Outputs: []string{"work/other/out/strange.csv"}, Cmd: "cd work/other && sh run.sh strange", SignKey: strangerKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out := theirs.OutputHashes["data/out.csv"]
+	c := cockpit.New(cockpit.Start{})
+	for _, tc := range []struct {
+		name, subjectOutput, file, by, says string
+	}{
+		{"the input, not an output", inputHash(t, r, "data/in.csv"), "work/other/out/out.csv", mine, "is no output of"},
+		{"no such record", out, "work/other/out/out.csv", "sha256:" + strings.Repeat("1", 64), "cannot be read"},
+		{"a record no tier verifies", out, "work/other/out/strange.csv", a.ID, "signed by no key"},
+		{"a file the record does not name", out, "unrecorded.csv", mine, "does not record unrecorded.csv"},
+	} {
+		_, err := c.Say(ctx, cockpit.SayRequest{Subject: theirs.FotonID, Template: "reproduces",
+			SubjectOutputHash: tc.subjectOutput, ReproducedOutput: tc.file, ReproducedFotonID: tc.by})
+		if refusalCode(err) != "reproduction.not-met" || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: want reproduction.not-met saying %q, got %v", tc.name, tc.says, err)
+		}
+	}
+	log, err := exec.Command("git", "-C", r.Root, "log", "--format=%s").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "claim: differs") {
+		t.Errorf("an ungrounded difference was committed: %s", log)
+	}
+}
+
+func inputHash(t *testing.T, r *testrepo.Repo, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.Root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return core.HashBytes(b)
 }
