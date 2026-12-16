@@ -39,7 +39,7 @@ import { VsHostActions } from "./host-actions-vscode.js";
 import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { inside, writeTree } from "./packages/store.js";
@@ -731,6 +731,44 @@ class VsHost implements UiHost {
     });
     return { pid: Promise.resolve(term.processId), close: () => term.dispose(), onClosed: (f) => void closed.push(f), show: () => term.show() };
   }
+  isWeb(): boolean {
+    return vscode.env.uiKind === vscode.UIKind.Web;
+  }
+  /** The chat on a conversation in this window (the window is on the session's folder): as a chat window opens a handed-off one. */
+  async sessionChatHere(id: string, session: string): Promise<import("./sessions/open-tabs.js").OpenedTab> {
+    const cs = chatSettings();
+    if (!cs) throw new Error("no chat is set in this window (kton.sessions.chat)");
+    // watched before the open: what resumes the conversation now is never the chat's own
+    const tab = chatWindow({ files: chatHandoffs(this.ctx), openFolder: async () => undefined, kill: (pid, i) => void endIfMarked(pid, i), log: (l) => this.log(l), now: () => Date.now() }).watch(id);
+    const r = await this.openChat(cs, id, session);
+    if (r !== "resumed" && r !== "already open") {
+      tab.close();
+      throw new Error(`the chat did not resume it (${r})`);
+    }
+    return tab;
+  }
+  /** Open the chat on a conversation here: activate the chat's extension, wait for its command, run it, check a process resumes the id. */
+  private openChat(cs: { extension: string; open: string; settleMs: number }, id: string, session: string, handedBack?: () => boolean): ReturnType<typeof openChatWhenReady> {
+    return openChatWhenReady({
+      id,
+      session,
+      ...(handedBack ? { handedBack } : {}),
+      extension: cs.extension,
+      activate: async (x) => {
+        const ext = vscode.extensions.getExtension(x);
+        if (!ext) return false;
+        await ext.activate();
+        return true;
+      },
+      command: cs.open,
+      commands: () => vscode.commands.getCommands(true),
+      // the call shape of the chat's open command: the conversation id, no prompt, the chat where it prefers to open
+      run: () => vscode.commands.executeCommand(cs.open, id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" }),
+      log: (l) => this.log(l),
+      say: (text) => this.info(text),
+      timings: { settleMs: cs.settleMs },
+    });
+  }
   /**
    * A session shown in a terminal of this window (a click on its row): the module's attach line, its error output kept in a file so
    * the status bar can say why when it ends with an error (the terminal keeps the screen; only stderr goes to the file).
@@ -976,6 +1014,7 @@ async function build(host: VsHost): Promise<void> {
     openedRefs,
     sideBarHide: (cfg.get<string[]>("sideBar.hide") ?? []).filter((x) => typeof x === "string"),
     cockpit: { executable: opts.executable, cwd: opts.cwd },
+    hostName: hostname(),
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,

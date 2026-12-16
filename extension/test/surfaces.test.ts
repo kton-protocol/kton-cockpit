@@ -169,13 +169,13 @@ const ok = (rows: typeof ROWS): TreeRows => ({ ok: true, rows });
 test("sessions tree: under a surface only its sessions show; under all, every row; held rows say by whom, read only", () => {
   const { surfaces, held } = surfacesOfTree(tree());
   const qa = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: new Set(surfaces[0]?.sessions), held } });
-  assert.deepEqual(qa.nodes.map((n) => [n.label, n.description]), [["qa-main", "idle · taken by alice"], ["qa-deep", "busy · taken by bob"]]);
-  assert.equal(qa.nodes[1]?.tooltip, "taken by bob (taken on qa)\nAutomatic wakes are kept for it: they arrive with the next prompt typed in it, or after the release when it runs idle.\nClick: selects the row (this cockpit has no session attach)");
-  assert.equal(qa.nodes[0]?.tooltip, "taken by alice\nAutomatic wakes are kept for it: they arrive with the next prompt typed in it, or after the release when it runs idle.\nClick: selects the row (this cockpit has no session attach)");
+  assert.deepEqual(qa.nodes.map((n) => [n.label, n.description]), [["qa-main", "● running · taken by alice"], ["qa-deep", "● running · busy · taken by bob"]]);
+  assert.equal(qa.nodes[1]?.tooltip, "taken by bob (taken on qa)\nAutomatic wakes are kept for it: they arrive with the next prompt typed in it, or after the release when it runs idle.\nstate: busy\nClick: selects the row (this cockpit has no session attach)");
+  assert.equal(qa.nodes[0]?.tooltip, "taken by alice\nAutomatic wakes are kept for it: they arrive with the next prompt typed in it, or after the release when it runs idle.\nstate: idle\nClick: selects the row (this cockpit has no session attach)");
   // a take of this window's person reads "by you"
   const mine = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: undefined, held, isMe: (by) => by === "alice" } });
-  assert.equal(mine.nodes[0]?.description, "idle · taken by you");
-  assert.equal(mine.nodes[1]?.description, "busy · taken by bob");
+  assert.equal(mine.nodes[0]?.description, "● running · taken by you");
+  assert.equal(mine.nodes[1]?.description, "● running · busy · taken by bob");
   assert.equal(qa.nodes[0]?.contextValue, undefined, "no act: take and release are not offered");
   const all = buildTree(0, placed("name"), ok(ROWS), { me: "", scope: { sessions: undefined, held } });
   assert.deepEqual(all.nodes.map((n) => n.label), ["qa-main", "qa-deep", "ops-1", "loose"]);
@@ -216,7 +216,7 @@ test("side bar: a changed scope draws the trees again from the rows they have, w
   const before = reads;
   scope = { sessions: new Set(["ops-1"]), held: new Map([["ops-1", { by: "carol", state: "held" }]]) };
   sb.rescope();
-  assert.deepEqual(shown.at(-1)?.[0]?.nodes.map((n) => [n.label, n.description]), [["ops-1", "stopped · taken by carol"]]);
+  assert.deepEqual(shown.at(-1)?.[0]?.nodes.map((n) => [n.label, n.description]), [["ops-1", "— not started · taken by carol"]]);
   assert.equal(reads, before, "no new read of the rows");
 });
 
@@ -274,4 +274,16 @@ test("a session node's dir (kton-cockpit #697) is kept: the surface source gives
   answer = { ok: false, refusal: { code: "x", reason: "no", spec: "" } } as unknown as Outcome<SessionTree>;
   await src.surfaces();
   assert.equal(src.dirs().size, 0);
+});
+
+test("the session tree says each session's surface (its nearest group but the root) and its machine", () => {
+  const t = { root: "local", problems: [], nodes: [
+    { node: "local", label: "local", kind: "group" as const },
+    { node: "core", label: "Core", parent: "local", kind: "group" as const },
+    { node: "core-1", label: "core-1", parent: "core", kind: "session" as const, session: "core-1", machine: "box" },
+    { node: "loose", label: "loose", parent: "local", kind: "session" as const, session: "loose" },
+  ] };
+  const r = surfacesOfTree(t);
+  assert.deepEqual([...r.surfaceOf], [["core-1", "Core"]], "a session right under the root has no surface");
+  assert.deepEqual([...r.machines], [["core-1", "box"]]);
 });

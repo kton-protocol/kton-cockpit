@@ -1,5 +1,5 @@
 // A session shown in a terminal of this window: a click on a session row (a side-bar tree that names its session column) opens a
-// terminal named after the session, running `cockpit session attach <name>` itself (the cockpit the transport runs, with its folder
+// terminal named `<surface> · <lane>`, running `cockpit session attach <name>` itself (the cockpit the transport runs, with its folder
 // and environment), so the person sees it start at once; the module's attach then shows the session (never tmux guessed here).
 // A second click shows the same terminal; a window has at most one per session. A terminal that ends with an error closes, and the
 // status bar says the error. Closing the terminal detaches (an attached terminal holds the lane's wakes: `wake` types only when
@@ -76,15 +76,15 @@ export class SessionTerminals {
     return this.open.has(session);
   }
 
-  /** Show the session in a terminal: the one already attached here, else a new one running the cockpit's attach, opened at once. */
-  async attach(session: string, lane: string): Promise<void> {
+  /** Show the session in a terminal: the one already attached here, else a new one running the cockpit's attach, opened at once, named `title` (else the session). */
+  async attach(session: string, lane: string, title?: string): Promise<void> {
     const had = this.open.get(session);
     if (had) {
       had.show();
       return;
     }
     const l = this.line(session);
-    const t = this.host.openTerminal({ name: session, argv: l.argv, env: l.env, ...(l.cwd !== undefined ? { cwd: l.cwd } : {}) });
+    const t = this.host.openTerminal({ name: title ?? session, argv: l.argv, env: l.env, ...(l.cwd !== undefined ? { cwd: l.cwd } : {}) });
     this.open.set(session, t);
     this.host.log(`session ${session}: attached in a terminal (${l.argv.join(" ")})`);
     t.onClosed((exit) => {

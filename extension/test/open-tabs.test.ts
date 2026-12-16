@@ -9,7 +9,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws" }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -46,6 +46,18 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     records: { get: () => records, set: (v) => void (records = v) },
     dirs: { get: (session) => dirs[session], set: (session, dir) => void (dirs[session] = dir) },
     ...(over.info ? { info: (x: string) => void infos.push(x) } : {}),
+    ...(over.web !== undefined ? { web: () => over.web as boolean } : {}),
+    ...(over.folder !== undefined ? { folder: () => over.folder } : {}),
+    ...(over.chatHere ? {
+      chatHere: async (id: string, session: string): Promise<OpenedTab> => {
+        calls.push(`chat here ${id} ${session}`);
+        if (over.chatHere === "throws") throw new Error("the chat did not resume it (not resumed)");
+        let onClosed: ((e: TabExit) => void) | undefined;
+        const t = { o: { title: `chat ${id}`, tooltip: "", cwd: "", program: "(chat)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
+        tabs.push(t);
+        return { pid: Promise.resolve(6161), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
+      },
+    } : {}),
     ...(over.chat ? {
       chat: (): ChatWindow => typeof over.chat === "object" ? over.chat : {
         openWindow: async (dir) => {
@@ -659,4 +671,40 @@ test("review682: on start, a chat the reload did not keep is marked released for
   const f = fake({ chat: "window", adopt: false, dirs: { "s-c": "/w/lane-c" }, records: { "s-c": { pid: 7, mark: "conv-c", chat: true } } });
   await f.ct.releaseStale(new Map([["s-c", { by: "window-a", state: "held" }]]));
   assert.ok(f.calls.includes("released s-c /w/lane-c"), `calls: ${f.calls.join(", ")}`);
+});
+
+const settled = () => new Promise((r) => setImmediate(r));
+
+test("in a browser (code-server) Open conversation never opens a second window: a session in this window's folder opens its chat here", async () => {
+  const f = fake({ chat: "window", web: true, folder: "/work/lane-a", chatHere: "ok" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"], "no window, no hand-off");
+  assert.equal(f.ct.isOpen("s-a"), true);
+  assert.ok(f.logs.some((l) => /its conversation opens in the chat here \(c0ffee in \/work\/lane-a/.test(l)));
+  // closing the chat hands it back as a tab does
+  f.tabs[0]?.close();
+  await settled();
+  await settled();
+  assert.deepEqual(f.calls.slice(3), ["handover s-a --wait-pid 6161", "release s-a"]);
+});
+
+test("in a browser, a session in another folder opens in a terminal tab here, named '<surface> conversation', in the session's folder; a chat that does not resume here falls back to it", async () => {
+  const f = fake({ chat: "window", web: true, folder: "/work/other", chatHere: "ok" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a"]);
+  assert.equal(f.tabs[0]?.o.title, "Core conversation");
+  assert.equal(f.tabs[0]?.o.cwd, "/work/lane-a");
+  assert.equal(f.tabs[0]?.o.program, "agent");
+  const g = fake({ web: true, folder: "/work/lane-a", chatHere: "throws" });
+  await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"]);
+  assert.equal(g.tabs.at(-1)?.o.title, "lane-a conversation", "no surface known: the lane's name");
+  assert.ok(g.logs.some((l) => /the chat did not open here, a terminal tab instead/.test(l)));
+});
+
+test("on the desktop the second window path stays (a window on the session's folder before the take)", async () => {
+  const f = fake({ chat: "window", web: false, folder: "/work/other", chatHere: "ok" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.equal(f.calls[0], "window /work/lane-a");
+  assert.ok(!f.calls.some((c) => c.startsWith("chat here")));
 });

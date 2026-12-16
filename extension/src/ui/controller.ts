@@ -115,6 +115,8 @@ export interface WorkbenchConfig {
   readonly inboxAreas?: readonly string[];
   /** kton.sideBar.hide: placed compositions (<package>/<composition>) left out of the side bar */
   readonly sideBarHide?: readonly string[];
+  /** this machine's name: a session row of a lane on another host says @host */
+  readonly hostName?: string;
   /** the cockpit as the transport runs it (kton.cockpit.path, the window's folder): a session's terminal runs `<it> session attach <name>` */
   readonly cockpit?: { readonly executable: string; readonly cwd: string; readonly env?: Readonly<Record<string, string>> };
   /**
@@ -217,6 +219,9 @@ export class Workbench {
   private proposals: Row[] = [];
   private decides: Row[] = [];
   private messages: Row[] = [];
+  /** the open messages per lane (to or lane column), as the last render saw them */
+  private openByLane: ReadonlyMap<string, readonly Row[]> = new Map();
+  private openByLaneKey = "[]";
   private answers: Row[] = [];
   private templates: TemplateInfo[] = [];
   private surface: string;
@@ -332,6 +337,9 @@ export class Workbench {
             set: (s: string, d: string) => host.sessionDirs?.set(s, d),
           },
           ...(host.adoptChat ? { adoptChat: host.adoptChat.bind(host) } : {}),
+          web: () => host.isWeb?.() ?? false,
+          folder: () => this.cfg.cockpit?.cwd,
+          ...(host.sessionChatHere ? { chatHere: host.sessionChatHere.bind(host) } : {}),
         },
         () => this.identity.hintName,
         () => this.sessionsMoved(),
@@ -353,10 +361,10 @@ export class Workbench {
       void this.terminals.init().then((ok) => (ok ? this.sideBar?.rescope() : undefined), () => undefined);
     }
     const terminals = this.terminals;
-    const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string) => terminals.attach(s, lane), detach: (s: string) => terminals.detach(s) } : undefined;
+    const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string, title?: string) => terminals.attach(s, lane, title), detach: (s: string) => terminals.detach(s) } : undefined;
     const tabs = this.tabs;
-    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string) => tabs.openTab(s, lane, dir), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
-    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
+    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string, surface?: string) => tabs.openTab(s, lane, dir, surface), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), openFor: (session: string, label: string) => this.openFor(session, label), ...(cfg.hostName ? { here: cfg.hostName } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
@@ -592,8 +600,9 @@ export class Workbench {
     this.scheduler.setFocused(focused);
     if (focused) {
       this.host.hostActions?.sources?.trigger("focus");
-      // a query tree is read again when the window gains focus
+      // a query tree is read again when the window gains focus; a session tree in view too (at most every 5 s)
       this.sideBar?.reread();
+      this.sideBar?.focused?.();
     }
     // back: the status bar says polling again at once (the refresh the scheduler starts follows)
     if (focused && (this.goodAt !== undefined || this.lastError !== undefined)) this.render();
@@ -1183,6 +1192,14 @@ export class Workbench {
     const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
+    // the open messages by lane (their to or lane column): the Sessions rows count them; drawn again when that changes
+    const byLane = laneMessages(open);
+    const key = JSON.stringify([...byLane].map(([k, v]) => [k, v.map((m) => m["msg"])]));
+    if (key !== this.openByLaneKey) {
+      this.openByLaneKey = key;
+      this.openByLane = byLane;
+      this.sideBar?.rescope();
+    }
     // an empty Inbox says so: a blank pane cannot be told from a broken one
     const inbox = this.inboxNodes(open);
     this.host.setTree("inbox", inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
@@ -1325,9 +1342,16 @@ export class Workbench {
   }
 
   /** The chosen surface's sessions and what holds each session, for the side-bar trees that name a session column. */
-  surfaceScope(): { sessions: ReadonlySet<string> | undefined; held: ReadonlyMap<string, SessionHold>; isMe: (by: string) => boolean } {
+  /** A lane's open messages: those whose to or lane column names its session or its row's label. */
+  openFor(session: string, label: string): readonly Row[] {
+    const a = this.openByLane.get(session) ?? [];
+    const b = label !== session ? (this.openByLane.get(label) ?? []) : [];
+    return b.length ? [...a, ...b.filter((m) => !a.includes(m))] : a;
+  }
+
+  surfaceScope(): { sessions: ReadonlySet<string> | undefined; held: ReadonlyMap<string, SessionHold>; isMe: (by: string) => boolean; surfaceOf: ReadonlyMap<string, string>; machineOf: ReadonlyMap<string, string> } {
     const s = this.surfaces.find((x) => x.name === this.surface);
-    return { sessions: s ? new Set(s.sessions) : undefined, held: this.held, isMe: (by) => isThisWindow(by, { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName }) };
+    return { sessions: s ? new Set(s.sessions) : undefined, held: this.held, surfaceOf: this.cfg.surfaceSource?.surfaceOf?.() ?? new Map(), machineOf: this.cfg.surfaceSource?.machines?.() ?? new Map(), isMe: (by) => isThisWindow(by, { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName }) };
   }
 
   /** Recorder handover: it stays its own extension. */
@@ -3008,4 +3032,14 @@ export function chooseDecideControl(
   }
   const why = "the window's own decision template (the proposal names no vocabulary)";
   return { control: { ...fallback, why }, fields, why };
+}
+
+/** The open messages by the lane they are for: a message's `to` column, else its `lane` column (the window's message query decides whether it has one). */
+export function laneMessages(open: readonly Row[]): Map<string, Row[]> {
+  const out = new Map<string, Row[]>();
+  for (const m of open) {
+    const lane = (m["to"] || m["lane"] || "").trim();
+    if (lane) out.set(lane, [...(out.get(lane) ?? []), m]);
+  }
+  return out;
 }

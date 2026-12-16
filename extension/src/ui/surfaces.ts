@@ -33,6 +33,10 @@ export interface SurfaceSource {
   held?(): ReadonlyMap<string, SessionHold>;
   /** session name → its folder (an absolute path), as of the last read of surfaces(): Open in a tab opens the folder's window at the click */
   dirs?(): ReadonlyMap<string, string>;
+  /** session name → the label of the surface it is under (its nearest group but the root), as of the last read */
+  surfaceOf?(): ReadonlyMap<string, string>;
+  /** session name → the machine its node names, as of the last read */
+  machines?(): ReadonlyMap<string, string>;
 }
 
 /** A source with none: the switch is hidden and the views show everything. */
@@ -49,7 +53,7 @@ export function areasOfAttrs(attrs: Readonly<Record<string, unknown>> | undefine
 const holdOf = (h: TreeHeld): SessionHold => ({ state: h.state, ...(h.by ? { by: h.by } : {}), ...(h.node ? { node: h.node } : {}) });
 
 /** The surfaces and the held sessions of a tree: each group node but the root is a surface; a tree of only the root has none. */
-export function surfacesOfTree(tree: SessionTree): { surfaces: Surface[]; held: Map<string, SessionHold>; dirs: Map<string, string> } {
+export function surfacesOfTree(tree: SessionTree): { surfaces: Surface[]; held: Map<string, SessionHold>; dirs: Map<string, string>; surfaceOf: Map<string, string>; machines: Map<string, string> } {
   const kids = new Map<string, string[]>();
   for (const n of tree.nodes) if (n.parent !== undefined) kids.set(n.parent, [...(kids.get(n.parent) ?? []), n.node]);
   const byNode = new Map(tree.nodes.map((n) => [n.node, n]));
@@ -69,7 +73,23 @@ export function surfacesOfTree(tree: SessionTree): { surfaces: Surface[]; held: 
   const surfaces = tree.nodes
     .filter((n) => n.kind === "group" && n.node !== tree.root)
     .map((n): Surface => ({ name: n.node, label: n.label, areas: areasOfAttrs(n.attrs), sessions: below(n.node) }));
-  return { surfaces, held, dirs };
+  // a session's surface: its nearest group above it that is not the root
+  const surfaceOf = new Map<string, string>();
+  const machines = new Map<string, string>();
+  for (const n of tree.nodes) {
+    if (n.kind !== "session" || !n.session) continue;
+    if (n.machine) machines.set(n.session, n.machine);
+    for (let p = n.parent, i = 0; p !== undefined && i < tree.nodes.length; i++) {
+      const g = byNode.get(p);
+      if (!g || p === tree.root) break;
+      if (g.kind === "group") {
+        surfaceOf.set(n.session, g.label);
+        break;
+      }
+      p = g.parent;
+    }
+  }
+  return { surfaces, held, dirs, surfaceOf, machines };
 }
 
 /** The surface source of the window: the transport's session tree, read each time the workbench asks; problems go to `log`. */
@@ -78,6 +98,8 @@ export class TreeSurfaces implements SurfaceSource {
   private last: readonly Surface[] | undefined;
   private heldNow = new Map<string, SessionHold>();
   private dirsNow = new Map<string, string>();
+  private surfaceOfNow = new Map<string, string>();
+  private machinesNow = new Map<string, string>();
   private problems = "";
   constructor(
     private readonly t: () => Pick<Transport, "sessionTree">,
@@ -100,6 +122,8 @@ export class TreeSurfaces implements SurfaceSource {
       else this.log(`surfaces: the session tree was refused: ${out.refusal.reason}`);
       this.heldNow = new Map();
       this.dirsNow = new Map();
+      this.surfaceOfNow = new Map();
+      this.machinesNow = new Map();
       this.last = undefined;
       return undefined;
     }
@@ -108,9 +132,11 @@ export class TreeSurfaces implements SurfaceSource {
       this.problems = now;
       for (const p of out.value.problems) this.log(`surfaces: session tree ignores ${p.node || "a node"}: ${p.reason}`);
     }
-    const { surfaces, held, dirs } = surfacesOfTree(out.value);
+    const { surfaces, held, dirs, surfaceOf, machines } = surfacesOfTree(out.value);
     this.heldNow = held;
     this.dirsNow = dirs;
+    this.surfaceOfNow = surfaceOf;
+    this.machinesNow = machines;
     this.last = surfaces;
     return surfaces;
   }
@@ -119,6 +145,12 @@ export class TreeSurfaces implements SurfaceSource {
   }
   dirs(): ReadonlyMap<string, string> {
     return this.dirsNow;
+  }
+  surfaceOf(): ReadonlyMap<string, string> {
+    return this.surfaceOfNow;
+  }
+  machines(): ReadonlyMap<string, string> {
+    return this.machinesNow;
   }
 }
 

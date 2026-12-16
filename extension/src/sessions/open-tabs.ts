@@ -59,6 +59,12 @@ export interface TabHost {
   adoptChat?(id: string, pid: number, start?: string): OpenedTab | undefined;
   /** An information message (a chat that did not start). */
   info?(text: string): void;
+  /** Whether the window runs in a browser (code-server): then nothing opens a browser tab or a new window; the conversation stays here. */
+  web?(): boolean;
+  /** This window's folder: in a browser, a session in it opens its conversation in the chat here. */
+  folder?(): string | undefined;
+  /** Open the chat on conversation `id` in this window (the configured chat open command); its process watched like a tab. Throws when it did not resume. */
+  chatHere?(id: string, session: string): Promise<OpenedTab>;
 }
 
 /** A tab that ends this soon after it opened, with an error code, failed to start: the person is told (the terminal is gone). */
@@ -125,11 +131,14 @@ export class OpenTabs {
    * click, so that window opens first when the folder is known (`dir`: the row's, else the one remembered from an earlier open),
    * and the hand-off follows the take and open; a refusal is handed off too, so the new window stops waiting and says why.
    */
-  async openTab(session: string, lane: string, dir?: string): Promise<void> {
+  async openTab(session: string, lane: string, dir?: string, surface?: string): Promise<void> {
     if (this.open.has(session)) return;
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
-    let cw = this.host.chat?.();
+    // in a browser a new window is a new browser tab: never; the conversation opens in this window (its chat when the window is on the
+    // session's folder, else the module's program in a terminal tab here, in that folder)
+    const web = this.host.web?.() ?? false;
+    let cw = web ? undefined : this.host.chat?.();
     let early = cw ? (dir ?? this.host.dirs?.get(session)) : undefined;
     if (cw && early) {
       try {
@@ -195,7 +204,17 @@ export class OpenTabs {
         if (early !== undefined) refused("it opened in a terminal tab in the first window");
       }
     }
-    const tab = this.host.openTab({ title: lane, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    if (web && this.host.chatHere && this.host.folder?.() === o.dir) {
+      try {
+        const chat = await this.host.chatHere(o.id, session);
+        this.host.log(`session ${session}: its conversation opens in the chat here (${o.id} in ${o.dir}, this window's folder)`);
+        return this.watch(session, lane, chat, o.id, true);
+      } catch (e) {
+        this.host.log(`session ${session}: the chat did not open here, a terminal tab instead: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const title = web ? `${surface ?? lane} conversation` : lane;
+    const tab = this.host.openTab({ title, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
     this.host.log(`session ${session}: open in a tab here (${o.program} in ${o.dir})`);
     this.watch(session, lane, tab, o.id, false);
   }

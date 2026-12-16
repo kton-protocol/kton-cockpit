@@ -31,22 +31,21 @@ export const ACTIONS_CMD = "ktonWorkbench.treeActions";
 export const ATTACH_CMD = "ktonWorkbench.treeAttach";
 
 /**
- * The inline buttons of a session row (a tree that names its session column), in their fixed order, most used first. VS Code gives an
- * inline button a static title (its tooltip and aria-label), so each known act has its own command whose title is the act in words;
- * the row's contextValue lists the tokens of the buttons it shows, and the row's tooltip lists each button with its filled-in CLI line.
- * An act a package declares with another id is under `More actions…`, which lists only those.
+ * The inline buttons of a session row (a tree that names its session column), in the workgroup's order, each only where it applies:
+ * Open in terminal (the lane runs; the same as the click), Background (this window's terminal of it is open: closing it detaches, the
+ * lane keeps running), Start (not started), Open conversation (the lane has one). Nothing on the row stops a lane. VS Code gives an
+ * inline button a static title (its tooltip and aria-label), so each has its own command; the row's contextValue lists the tokens of
+ * the buttons it shows, and the row's tooltip lists each button with its CLI line.
  */
 export const ROW_BUTTONS = {
-  "tab-open": { command: "ktonWorkbench.treeTabOpen", title: "Open in a tab", icon: "$(window)" },
-  "tab-back": { command: "ktonWorkbench.treeTabBack", title: "Hand back to tmux", icon: "$(debug-disconnect)" },
-  "act-start": { command: "ktonWorkbench.treeStart", title: "Start", icon: "$(debug-start)" },
-  "act-stop": { command: "ktonWorkbench.treeStop", title: "Stop", icon: "$(debug-stop)" },
-  "act-attach": { command: "ktonWorkbench.treeAttachAct", title: "Attach in a terminal", icon: "$(terminal)" },
-  more: { command: "ktonWorkbench.treeMore", title: "More actions…", icon: "$(ellipsis)" },
+  "open-terminal": { command: "ktonWorkbench.treeOpenTerminal", title: "Open in terminal", icon: "$(terminal)" },
+  background: { command: "ktonWorkbench.treeBackground", title: "Background", icon: "$(debug-disconnect)" },
+  start: { command: "ktonWorkbench.treeStart", title: "Start", icon: "$(debug-start)" },
+  conversation: { command: "ktonWorkbench.treeConversation", title: "Open conversation", icon: "$(comment-discussion)" },
 } as const;
 export type ButtonToken = keyof typeof ROW_BUTTONS;
-/** A package act with one of these ids gets its own button on a session row. */
-const KNOWN_ACTS: Readonly<Record<string, ButtonToken>> = { start: "act-start", stop: "act-stop", attach: "act-attach" };
+/** Rows of a session tree are read again on view focus or window focus at most this often. */
+export const FOCUS_REREAD_MS = 5000;
 
 export type TreeAct = HostActDecl & { readonly package: string };
 export interface TreeDecl {
@@ -172,47 +171,56 @@ export interface PickItem {
   readonly description?: string;
   readonly detail?: string;
 }
-/** One inline button of a session row: its token, its title (the command's), its filled-in CLI line, and the act it runs (a package act). */
+/** One inline button of a session row: its token, its title (the command's), its CLI line (or what it does when no verb does it), and the act it runs (Start). */
 export interface RowButton {
   readonly token: ButtonToken;
   readonly title: string;
   readonly cli?: string;
+  readonly does?: string;
   readonly offered?: Offered;
 }
-/** The tab button's command lines (open: take, then open; back: handover, then release). */
+/** The tab's command lines (open: take, then open; back: handover, then release). */
 export function tabCli(session: string, open: boolean, who: string): string {
   return open ? `cockpit session handover ${session}; cockpit session release ${session}` : `cockpit session take ${session} --as ${who}; cockpit session open ${session}`;
 }
+/** Whether the row has a conversation: its `id` column when the rows carry one, else assumed (the module answers it at the open). */
+export const hasConversation = (row: Row): boolean => !("id" in row) || (row["id"] ?? "").trim() !== "";
 /**
- * The buttons of a session row, in order: the tab (Open in a tab, or Hand back to tmux when it is open here), Start, Stop, the package's
- * Attach act (only when the click cannot attach: the module's attach is the click), then `More actions…` for any other act offered.
- * Only acts offered on the row's state are there (none greyed).
+ * The buttons of a session row, in order: Open in terminal (it runs and the click can attach), Background (this window's terminal of
+ * it is open), Start (not started, and the package's `start` act is offered), Open conversation (the cockpit can open a session, the
+ * row has a conversation, and it is not open in a tab here). Nothing else: no act of the package but Start is on a session row.
  */
-export function sessionButtons(offered: readonly Offered[], o: { readonly session: string; readonly tab?: "open" | "back"; readonly clickAttaches: boolean; readonly who: string }): { buttons: RowButton[]; others: Offered[] } {
-  const buttons: RowButton[] = [];
-  if (o.tab) buttons.push({ token: o.tab === "back" ? "tab-back" : "tab-open", title: ROW_BUTTONS[o.tab === "back" ? "tab-back" : "tab-open"].title, cli: tabCli(o.session, o.tab === "back", o.who) });
-  const others: Offered[] = [];
-  const known = new Map<ButtonToken, Offered>();
-  for (const x of offered) {
-    const t = KNOWN_ACTS[x.act.id];
-    // the package's own attach is the click's twin: hidden while the click attaches through the module
-    if (t === "act-attach" && o.clickAttaches) continue;
-    if (t && !known.has(t)) known.set(t, x);
-    else others.push(x);
-  }
-  for (const t of ["act-start", "act-stop", "act-attach"] as const) {
-    const x = known.get(t);
-    if (x) buttons.push({ token: t, title: ROW_BUTTONS[t].title, cli: x.cli, offered: x });
-  }
-  if (others.length) buttons.push({ token: "more", title: ROW_BUTTONS.more.title });
-  return { buttons, others };
+export function sessionButtons(offered: readonly Offered[], o: { readonly session: string; readonly row: Row; readonly clickAttaches: boolean; readonly ours: boolean; readonly tabs: boolean; readonly tabHere: boolean; readonly who: string }): RowButton[] {
+  const out: RowButton[] = [];
+  const stopped = isStopped(o.row);
+  if (!stopped && o.clickAttaches) out.push({ token: "open-terminal", title: ROW_BUTTONS["open-terminal"].title, cli: attachCli(o.session) });
+  if (o.ours) out.push({ token: "background", title: ROW_BUTTONS.background.title, does: "closes this window's terminal: the lane keeps running" });
+  const start = offered.find((x) => x.act.id === "start");
+  if (stopped && start) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
+  if (o.tabs && !o.tabHere && hasConversation(o.row)) out.push({ token: "conversation", title: ROW_BUTTONS.conversation.title, cli: tabCli(o.session, false, o.who) });
+  return out;
 }
-/** What a click on a session row does, as its tooltip's last line says. */
-export function clickLine(session: string, lane: string, o: { readonly tabHere: boolean; readonly attach: boolean; readonly stopped: boolean }): string {
-  if (o.tabHere) return "Click: show its tab";
+/** What a click on a session row does, as its tooltip's last line says; a not-started row has no click (undefined). */
+export function clickLine(session: string, o: { readonly tabHere: boolean; readonly attach: boolean; readonly stopped: boolean }): string | undefined {
+  if (o.tabHere) return "Click: show its conversation tab";
+  if (o.stopped) return undefined;
   if (!o.attach) return "Click: selects the row (this cockpit has no session attach)";
-  if (o.stopped) return `Click: nothing to attach, ${lane} is stopped`;
-  return `Click: open in a terminal · CLI: ${attachCli(session)}`;
+  return `Click: open in terminal · CLI: ${attachCli(session)}`;
+}
+/** The lane's state in the workgroup's words: running, or not started (a window without the agent has no state of the module yet). */
+export function runStateText(row: Row): string | undefined {
+  const st = (row["state"] ?? "").trim();
+  if (st === "") return undefined;
+  if (st === "stopped") return "— not started";
+  // the module's word stays beside it when it says more than running (busy, prompt, held, attached, or a state it adds later)
+  return st === "idle" || st === "running" ? "● running" : `● running · ${st}`;
+}
+/** The host a row's lane runs on, when the row or the session tree names one other than this machine. */
+export function otherHost(row: Row, treeMachine: string | undefined, here: string | undefined): string | undefined {
+  const h = (row["host"] || row["machine"] || treeMachine || "").trim();
+  if (!h) return undefined;
+  const short = (x: string): string => x.toLowerCase().split(".")[0] ?? "";
+  return here !== undefined && short(h) === short(here) ? undefined : h;
 }
 /** A session row's state is `stopped` (the session module's list): the click opens nothing. */
 export const isStopped = (row: Row): boolean => (row["state"] ?? "") === "stopped";
@@ -264,6 +272,10 @@ export interface SurfaceScope {
   readonly held: ReadonlyMap<string, SessionHold>;
   /** whether a name in a take's `by` is this window's person (as identity is compared elsewhere); none: never */
   readonly isMe?: (by: string) => boolean;
+  /** session → the label of the surface (group) it is under, from the session tree */
+  readonly surfaceOf?: ReadonlyMap<string, string>;
+  /** session → the machine the session tree names for it */
+  readonly machineOf?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -312,7 +324,7 @@ export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { val
  * The tree for a slot. Labels, descriptions and tooltips come from the named columns; a row with at least one offered act
  * (mapped, and its `when` holds) has the contextValue `acts`, which the one `Actions…` button is shown for. A failed read is ONE row naming the tree and the reason, never counted.
  */
-export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope; now?(): number; tabs?: SessionTabs; attach?: SessionAttach }): Built {
+export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope; now?(): number; tabs?: SessionTabs; attach?: SessionAttach; openFor?: (session: string, label: string) => readonly Row[]; here?: string }): Built {
   if (!read.ok) {
     return { nodes: [{ id: `slot${slot}:failed`, label: `${p.title} could not be read: ${read.why}`, tooltip: read.why }], rows: new Map() };
   }
@@ -347,29 +359,39 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     const tabHere = session !== "" && (ctx.tabs?.isOpen(session) ?? false);
     const tabOffered = session !== "" && (ctx.tabs?.available() ?? false);
     if (p.tree.bySurface && session !== "") {
-      // a session row: a click attaches (or shows its tab), its other acts are inline buttons, each with its CLI line in the row's tooltip
+      // a session row: a click opens it in a terminal (a not-started one has no click), its acts are the workgroup's buttons, each with its CLI line in the tooltip
       const clickAttaches = ctx.attach?.available() ?? false;
-      const { buttons, others } = sessionButtons(offered, { session, ...(tabOffered ? { tab: tabHere ? ("back" as const) : ("open" as const) } : {}), clickAttaches, who: ctx.me });
+      const ours = ctx.attach?.isAttached(session) ?? false;
+      const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, who: ctx.me });
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
-      const attached = attachedOnRow(row) || (ctx.attach?.isAttached(session) ?? false);
-      const cols = attached && !/(^| · )attached( · |$)/.test(columns ?? "") ? [columns, "attached"].filter(Boolean).join(" · ") : columns;
+      const attached = attachedOnRow(row) || ours;
+      const lane = runStateText(row);
+      const others = joined(row, (Array.isArray(p.tree.description) ? p.tree.description : p.tree.description !== undefined ? [p.tree.description] : []).filter((c) => c !== "state"));
+      const host = otherHost(row, ctx.scope?.machineOf?.get(session), ctx.here);
+      const open = ctx.openFor?.(session, label) ?? [];
+      const said = [lane ?? joined(row, "state"), host ? `@${host}` : "", open.length ? `${open.length} open` : "", others ?? ""].filter(Boolean).join(" · ") || undefined;
+      const cols = attached && !/(^| · )(● running · )?attached( · |$)/.test(said ?? "") ? [said, "attached"].filter(Boolean).join(" · ") : said;
       const desc = state?.text ?? (tabHere ? [cols, OPEN_HERE].filter(Boolean).join(" · ") : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);
+      const click = clickLine(session, { tabHere, attach: clickAttaches, stopped: isStopped(row) });
       const lines = [
         ...fields,
+        ...(lane && (row["state"] ?? "") !== "" ? [`state: ${row["state"]}`] : []),
         ...(attached ? [ATTACHED_MEANING] : []),
-        ...buttons.filter((b) => b.cli !== undefined).map((b) => `${b.title}\nCLI: ${b.cli}`),
-        ...others.map((o) => `${o.act.label} (under More actions…)\nCLI: ${o.cli}`),
-        clickLine(session, label, { tabHere, attach: clickAttaches, stopped: isStopped(row) }),
+        ...(open.length ? [`${open.length} open ${open.length === 1 ? "message" : "messages"}:`, ...open.map((m) => `  ${m["title"] || "(no title)"} · from ${m["fromLabel"] || m["from"] || "?"}${m["area"] ? ` · ${m["area"]}` : ""}`)] : []),
+        ...buttons.map((b) => `${b.title}\n${b.cli !== undefined ? `CLI: ${b.cli}` : b.does ?? ""}`),
+        ...(click ? [click] : []),
       ];
-      const tokens = ["session", ...buttons.map((b) => b.token), ...(clickAttaches || tabHere ? ["click"] : [])];
+      const clickable = click !== undefined && (tabHere || clickAttaches);
+      const tokens = ["session", ...buttons.map((b) => b.token), ...(clickable ? ["click"] : [])];
       return {
         id,
         label,
         ...(desc !== undefined ? { description: desc } : {}),
         tooltip: lines.join("\n"),
+        ...(open.length ? { icon: "mail" } : {}),
         // no button and no click: no menu entry at all
         ...(tokens.length > 1 ? { contextValue: tokens.join(" ") } : {}),
-        ...(clickAttaches || tabHere ? { command: { id: ATTACH_CMD, args: [id] } } : {}),
+        ...(clickable ? { command: { id: ATTACH_CMD, args: [id] } } : {}),
         accessibilityLabel: `${label}${desc ? `, ${desc}` : ""}${buttons.length ? `; actions: ${buttons.map((b) => b.title).join(", ")}` : ""}`,
       };
     }
@@ -452,13 +474,18 @@ export interface SideBarDeps {
   status?(text: string): void;
   /** a pause between reads (tests: none); default the clock's */
   wait?(ms: number): Promise<void>;
+  /** the open messages of a lane (matched by the messages' to/lane column), for its row's count, mail icon and tooltip */
+  openFor?(session: string, label: string): readonly Row[];
+  /** this machine's name: a lane on another host says @host */
+  here?: string;
 }
 
 /** What the side bar needs of the session terminals (src/sessions/attach.ts). */
 export interface SessionAttach {
   available(): boolean;
   isAttached(session: string): boolean;
-  attach(session: string, lane: string): Promise<void>;
+  /** `title`: the terminal's name, `<surface> · <lane>` */
+  attach(session: string, lane: string, title?: string): Promise<void>;
   /** close this window's terminal of the session (it detaches); false: none was open */
   detach(session: string): Promise<boolean>;
 }
@@ -470,8 +497,8 @@ export interface SessionTabs {
   isOpen(session: string): boolean;
   /** bring its tab to the front; false when it cannot be shown from here */
   focus(session: string): boolean;
-  /** `dir`: the session's folder when the row has it (a second window opens on it at once) */
-  open(session: string, lane: string, dir?: string): Promise<void>;
+  /** `dir`: the session's folder when the row has it (a second window opens on it at once); `surface`: its surface's label (a terminal tab's name) */
+  open(session: string, lane: string, dir?: string, surface?: string): Promise<void>;
   sendBack(session: string): void;
 }
 
@@ -493,6 +520,8 @@ interface Slot {
   rowsLogged?: number;
   /** the number of the newest read started: an older answer that arrives later is dropped */
   seq?: number;
+  /** when a focus last read it again (a session tree) */
+  freshAt?: number;
 }
 
 export class SideBar {
@@ -579,6 +608,28 @@ export class SideBar {
     s.watch?.visible(v);
     // a query tree is read again when its view is shown (focus); a host source follows its own policy
     if (v && s.placed.query) void this.load(i);
+    // a session tree is read again when its view is shown (at most every FOCUS_REREAD_MS)
+    else if (v && s.placed.tree.bySurface) this.freshen(i);
+  }
+
+  /** The window got the focus back: the session trees in view are read again (at most every FOCUS_REREAD_MS each). */
+  focused(): number {
+    let n = 0;
+    this.slots.forEach((s, i) => {
+      if (s?.visible && s.placed.tree.bySurface && this.freshen(i)) n++;
+    });
+    return n;
+  }
+
+  /** Read a session tree again unless it was read so on focus less than FOCUS_REREAD_MS ago. */
+  private freshen(i: number): boolean {
+    const s = this.slots[i];
+    if (!s) return false;
+    const t = this.now();
+    if (s.freshAt !== undefined && t - s.freshAt < FOCUS_REREAD_MS) return false;
+    s.freshAt = t;
+    void this.refresh(i);
+    return true;
   }
 
   /** The tree's refresh button (slot) or the Refresh command (no slot): read now. */
@@ -639,7 +690,7 @@ export class SideBar {
     const out = this.slots.map((s, i): SlotView | undefined => {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
-      s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), ...(this.d.tabs ? { tabs: this.d.tabs } : {}), ...(this.d.attach ? { attach: this.d.attach } : {}), state: this.stateOf(i) });
+      s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), ...(this.d.tabs ? { tabs: this.d.tabs } : {}), ...(this.d.attach ? { attach: this.d.attach } : {}), ...(this.d.openFor ? { openFor: this.d.openFor } : {}), ...(this.d.here !== undefined ? { here: this.d.here } : {}), state: this.stateOf(i) });
       // one log line per change of the badge, which the e2e reads (VS Code shows a view's badge on its container's icon, not in the DOM per view)
       const shown = s.built.badge ? String(s.built.badge.value) : "none";
       if (s.badgeLogged !== shown) {
@@ -674,16 +725,15 @@ export class SideBar {
   /**
    * `Actions…` on a row: a quick pick of the acts offered on it (it opens even with one, so the command line is seen
    * before the act runs). A `confirm` act has a second step, `<act> <row>?` with Cancel first. Running, then Done or
-   * Failed, show in the row's description while they last. On a session row it is `More actions…` and lists only the acts
-   * that have no button of their own.
+   * Failed, show in the row's description while they last. A session row has no Actions…: its acts are its buttons.
    */
   async actions(slot: number, nodeId: string): Promise<void> {
     const r = this.rowOf(slot, nodeId);
     if (!r) return;
     const { s, row, label: rowLabel, session } = r;
+    if (session !== "") return;
     this.clearFailed(s, nodeId);
-    const all = offeredActs(s.placed, row, this.d.host);
-    const offered = session !== "" ? sessionButtons(all, { session, clickAttaches: this.d.attach?.available() ?? false, who: this.d.identityName() }).others : all;
+    const offered = offeredActs(s.placed, row, this.d.host);
     if (!offered.length) return;
     const first = actionPick(rowLabel, offered);
     const at = await this.d.port.pick(first.title, first.items);
@@ -700,44 +750,51 @@ export class SideBar {
     await this.run(slot, nodeId, chosen.index, row);
   }
 
-  /** An inline button of a session row: the tab (open or hand back), or the package act it stands for (its confirm step first). */
+  /** The terminal's name of a session: `<surface> · <lane>` (the lane alone when the session tree puts it under no surface). */
+  private terminalTitle(session: string, label: string): string {
+    const surface = this.d.surface?.().surfaceOf?.get(session);
+    return surface ? `${surface} · ${label}` : label;
+  }
+
+  /** An inline button of a session row: open in terminal, background (close our terminal), start, or open its conversation. */
   async button(slot: number, nodeId: string, token: ButtonToken): Promise<void> {
-    if (token === "more") return this.actions(slot, nodeId);
     const r = this.rowOf(slot, nodeId);
     if (!r || r.session === "") return;
     const { s, row, label, session } = r;
     this.clearFailed(s, nodeId);
-    const tabs = this.d.tabs?.available() ? this.d.tabs : undefined;
-    if (token === "tab-back") {
-      if (tabs?.isOpen(session)) tabs.sendBack(session);
+    if (token === "open-terminal") return this.click(slot, nodeId);
+    if (token === "background") {
+      // closing the terminal detaches; the lane keeps running in tmux
+      if (await this.d.attach?.detach(session)) this.d.log(`session ${session}: its terminal here was closed (background): the lane keeps running`);
       this.render();
       return;
     }
-    if (token === "tab-open") {
-      if (!tabs || tabs.isOpen(session)) return;
-      // the module refuses an open while a person is attached: this window's own terminal is closed first, one elsewhere is said
-      const ours = this.d.attach?.isAttached(session) ?? false;
-      if (!ours && attachedOnRow(row)) {
-        this.d.status?.(`${label} has a terminal attached elsewhere: detach it there first`);
+    if (token === "start") {
+      const start = offeredActs(s.placed, row, this.d.host).find((x) => x.act.id === "start");
+      if (start) await this.confirmAndRun(slot, nodeId, start, label, row);
+      return;
+    }
+    const tabs = this.d.tabs?.available() ? this.d.tabs : undefined;
+    if (!tabs || tabs.isOpen(session)) return;
+    // the module refuses an open while a person is attached: checked here, before anything opens (a second window included).
+    // This window's own terminal is closed first; one attached elsewhere is said
+    const ours = this.d.attach?.isAttached(session) ?? false;
+    if (!ours && attachedOnRow(row)) {
+      this.d.status?.(`${label} has a terminal attached elsewhere: detach it there first`);
+      return;
+    }
+    if (ours && (await this.d.attach?.detach(session))) {
+      this.d.log(`session ${session}: closed the attached terminal of ${session} before opening its conversation`);
+      // the module sees the terminal's client go a little later, and refuses an open until then: read the rows until it no longer says attached
+      if (!(await this.untilDetached(slot, nodeId))) {
+        this.d.log(`session ${session}: still attached ${DETACH_LIMIT_MS / 1000} s after its terminal here closed: its conversation was not opened`);
+        this.d.status?.(`${label} still has a terminal attached ${DETACH_LIMIT_MS / 1000} s after this window's closed: its conversation was not opened`);
         return;
       }
-      if (ours && (await this.d.attach?.detach(session))) {
-        this.d.log(`session ${session}: closed the attached terminal of ${session} before opening it in a tab`);
-        // the module sees the terminal's client go a little later, and refuses an open until then: read the rows until it no longer says attached
-        if (!(await this.untilDetached(slot, nodeId))) {
-          this.d.log(`session ${session}: still attached ${DETACH_LIMIT_MS / 1000} s after its terminal here closed: not opened in a tab`);
-          this.d.status?.(`${label} still has a terminal attached ${DETACH_LIMIT_MS / 1000} s after this window's closed: not opened in a tab`);
-          return;
-        }
-      }
-      await tabs.open(session, label, sessionDir(row));
-      this.render();
-      return;
     }
-    const all = offeredActs(s.placed, row, this.d.host);
-    const b = sessionButtons(all, { session, clickAttaches: this.d.attach?.available() ?? false, who: this.d.identityName() }).buttons.find((x) => x.token === token);
-    if (!b?.offered) return;
-    await this.confirmAndRun(slot, nodeId, b.offered, label, row);
+    const surface = this.d.surface?.().surfaceOf?.get(session);
+    await tabs.open(session, label, sessionDir(row), surface);
+    this.render();
   }
 
   /** Read the slot's rows every DETACH_POLL_MS until its row no longer says attached (or is gone): false after DETACH_LIMIT_MS. */
@@ -766,11 +823,12 @@ export class SideBar {
     }
     const attach = this.d.attach;
     if (!attach?.available()) return;
+    // a lane that is not started has no click (its row has no command); a click that comes anyway starts nothing
     if (isStopped(row)) {
-      this.d.status?.(`${label} is stopped: nothing to attach`);
+      this.d.status?.(`${label} is not started: nothing to open`);
       return;
     }
-    await attach.attach(session, label);
+    await attach.attach(session, label, this.terminalTitle(session, label));
     this.render();
   }
 
