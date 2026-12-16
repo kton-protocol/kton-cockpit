@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	}
 	traceCache = func() (string, error) { return cache, nil }
 	os.Unsetenv("KTON_TRACE_LOG")
+	// no test asks the machine's ktonwatch or reads the shim's folder list of the shell it runs in
+	os.Unsetenv("KTON_TRACE_HASH")
+	os.Setenv("KTON_WATCH", "http://127.0.0.1:1")
 	code := m.Run()
 	os.RemoveAll(cache)
 	if builtDir != "" {

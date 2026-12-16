@@ -42,8 +42,8 @@ func commandList() []module.Command {
 }
 
 // Features are the recorder's feature words: story, reproduce (with --sign), record on, base-on, note (signed),
-// install (the recording layer from the binary alone).
-var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install"}
+// install (the recording layer from the binary alone), check-in (--json says which steps of a result are checked in).
+var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install", "recorder.checkin"}
 
 func init() {
 	commands = commandList()

@@ -20,7 +20,7 @@ func TestCheckInAPidUsedAgainIsNoLongerUnderTheTool(t *testing.T) {
 	l.add(901, 900, "exec", "q", "/p", "/bin/sh ./build.sh")
 	l.add(302, 901, "exec", "q", "/p", "gcc -O2 -o app app.c")
 	l.write(302, 901, "app", "elf\n")
-	steps := parseTrace(strings.NewReader("#ktontrace v3\thash=/p\n"+strings.Join(l.lines, "\n")+"\n"), "/p")
+	steps := parseTrace(strings.NewReader("#ktontrace v3\thash=/p\n"+strings.Join(l.lines, "\n")+"\n"), "/p", nil)
 	var found bool
 	for _, s := range steps {
 		if _, ok := s.wrote("app"); ok {

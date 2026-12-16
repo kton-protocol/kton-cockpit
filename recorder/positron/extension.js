@@ -24,6 +24,8 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const verbs = require('./recorderverbs');
 const si = require('./improvesignin');
+const words = require('./words');
+const storystate = require('./storystate');
 
 const cfg = () => vscode.workspace.getConfiguration('kton.recorder');
 const graphView = () => cfg().get('graphView') || 'pmx';
@@ -338,21 +340,9 @@ async function publish(repo, text, onProgress = () => {}) {
   const c = improve ? (await improveCmd(['publish'], cockpit)).prefix : JSON.stringify(cockpit);
   const cs = improve ? (await improveCmd(['say'], cockpit)).prefix : JSON.stringify(cockpit); // say: a core verb
   const mc = (await improveCmd(['model-claims'])).prefix;
-  // `cockpit claim <template> '<text>'` is ours: a say with that template, its field "value",
-  // about the foton the publish before it returned (its JSON answer, kept in KTON_OUT and shown)
-  // a JSON object is the fields themselves (based-on names a foton, not a value)
-  const claim = "import json,sys; o=json.loads(sys.argv[1]); v=json.loads(sys.argv[3]); print(json.dumps({'template':sys.argv[2],'subject':o['fotonId'],'fields':v if isinstance(v,dict) else {'value':v}}))";
-  // the lines as POSIX shell, for bash, whose quoting the publish lines are written for
-  const steps = [];
-  for (const line of text.split('\n')) {
-    if (line.startsWith('cockpit publish ')) steps.push({ kind: 'publish', cmd: c + line.slice('cockpit'.length) });
-    else if (line.startsWith('cockpit say ')) steps.push({ kind: 'say', cmd: cs + line.slice('cockpit'.length) }); // about a foton already in kton
-    else if (line === 'cockpit model-claims') steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && env -u LD_PRELOAD KTON_TRACE_LOG= ${mc} model-claims "$(python3 -c ${sq("import json,sys; print(json.loads(sys.argv[1])['fotonId'])")} "$KTON_OUT")" || true` });
-    else if (line.startsWith('cockpit claim ')) {
-      const [, template, t] = line.match(/^cockpit claim (\S+) (.*)$/s);
-      steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && ${cs} say "$(python3 -c ${sq(claim)} "$KTON_OUT" ${template} ${t})"` });
-    } else if (line.trim()) steps.push({ kind: 'comment', cmd: line });
-  }
+  // `cockpit claim <template> '<text>'` is ours: a say with that template, its field "value", about the foton
+  // the publish before it returned (words.js); the lines as POSIX shell, for bash, whose quoting they are written for
+  const steps = words.shellSteps(text, c, cs, mc);
   if (improve) return publishImprove(repo, steps, onProgress);
   // git: one commit per step for the foton and its claims (MH 15.12.): in the publish where the cockpit takes
   // them (publish.claims, kton-cockpit #671), else as one say batch right after it; says about a foton already
@@ -741,6 +731,35 @@ const recordInputs = async (repo, id) => {
 // result. Same output bytes from other inputs (a changed script whose change did not reach this
 // file) are told apart: "same" (the result is in kton, this run of it is not).
 async function publishedSteps(story, fresh) {
+  const ps = await publishedStepsOwn(story, fresh);
+  // what the CLI story and check-in say (the same published state as `cockpit recorder story` in the terminal)
+  const cli = await recorderState(story);
+  Object.assign(ps.done, cli.done);
+  for (const k of Object.keys(cli.done)) delete ps.same[k];
+  ps.plan = cli;
+  return ps;
+}
+
+// recorderState: per story step whether `cockpit recorder check-in <file> --json` counts it checked in, with the
+// words `cockpit recorder story` shows for it (storystate.js); nothing without a cockpit that has recorder.checkin.
+async function recorderState(story) {
+  const none = { done: {}, plan: {} };
+  const where = story && story._where;
+  const cockpit = bin('cockpit');
+  if (!where || !fs.existsSync(cfgFile(story.repo)) || !(await verbs.has(cockpit, 'recorder.checkin'))) return none;
+  const rel = path.relative(story.repo, where.file.path);
+  const ci = await verbs.checkIn(cockpit, story.repo, rel, process.env);
+  if (ci.error) { if (out) out.appendLine(`kton: cockpit recorder check-in ${rel} --json: ${ci.error}`); return none; }
+  const made = {};
+  await Promise.all((ci.checkedIn || []).map(async (c) => {
+    const st = await verbs.story(cockpit, story.repo, c.path, process.env);
+    const m = !st.error && (st.steps || []).find((x) => x.role === 'made' && x.id === c.id);
+    if (m) made[c.id] = m;
+  }));
+  return storystate.fromCheckIn(story.steps, where.project, story.repo, ci, made);
+}
+
+async function publishedStepsOwn(story, fresh) {
   const done = {}, same = {};
   if (!fs.existsSync(cfgFile(story.repo))) return { done, same };
   // improve: one preview for the whole story says which steps are in improve already, so in kton
@@ -1023,14 +1042,20 @@ function unlinked(repo, plan) {
 // wordsForPublished: a step already in kton (the improve shim publishes each NONMEM run it ran)
 // still takes the person's description and rationale: signed about its foton, the latest one
 // with the step's output bytes, unless kton holds the same words about it already.
-async function wordsForPublished(repo, s, allowed) {
-  const n = typeof s.note === 'string' ? { description: s.note } : (s.note || {});
-  const want = [['describes', 'description', (n.description || '').trim()], ['rationale', 'rationale', (n.rationale || '').trim()]]
+// Words it cannot sign come back in unsaid (the publish is then refused, never run without them).
+async function wordsForPublished(repo, s, allowed, unsaid) {
+  const w = words.wordsOf(s.note);
+  const { refused } = words.claimLines(s.note, allowed);
+  unsaid.push(...words.unsaidOf(s.sentence || s.where, refused));
+  const want = [['describes', 'description', w.description], ['rationale', 'rationale', w.rationale]]
     .filter(([t, , v]) => v && allowed[t]);
   if (!want.length) return [];
   let id = null;
   for (const h of s.hashes || []) { const ids = await producersOf(repo, h); if (ids.length) { id = ids[ids.length - 1]; break; } }
-  if (!id) return [`# ${s.where}: ${s.sentence}`, '#   in kton, but its record was not found: the words stay in the story'];
+  if (!id) {
+    unsaid.push({ step: s.sentence || s.where, template: want[0][0], why: 'it is in kton, but its record was not found here, so its words cannot be signed (cockpit index, then publish again)' });
+    return [];
+  }
   const about = await askCockpit(repo, { query: 'about', ref: id });
   const has = new Set(((about && about.claims) || []).map((c) => c.predicate + '\u0000' + ((c.object || {}).value || '')));
   const pred = { describes: 'http://purl.org/dc/terms/description', rationale: 'https://w3id.org/ep-plan#hasRationale' };
@@ -1042,7 +1067,9 @@ async function wordsForPublished(repo, s, allowed) {
   return out.length ? [`# ${s.where}: ${s.sentence} (already in kton: words only)`, ...out] : [];
 }
 
-async function publishText(story, file, steps) {
+// publishPlan: the lines handed to publish() and the words that cannot be signed (unsaid; see words.js).
+async function publishPlan(story, file, steps) {
+  const unsaid = [];
   const lines = [`# Story of ${path.relative(story.repo, file.path)}`];
   // a step's description and rationale become signed claims about its foton (templates
   // "describes" and "rationale", as cockpit init writes them) where the repository allows
@@ -1050,7 +1077,7 @@ async function publishText(story, file, steps) {
   const allowed = { describes: allowsTemplate(story.repo, 'describes'), rationale: allowsTemplate(story.repo, 'rationale'), note: allowsTemplate(story.repo, 'note'), basedOn: canLink(story.repo) };
   for (const s of steps) {
     if (s.inKton) { // already in kton (a NONMEM run the improve shim published): only the words
-      lines.push(...(await wordsForPublished(story.repo, s, allowed)));
+      lines.push(...(await wordsForPublished(story.repo, s, allowed, unsaid)));
       continue;
     }
     if (s.hand) { // not recorded, nothing to publish: the person's words stay with the story
@@ -1058,8 +1085,12 @@ async function publishText(story, file, steps) {
       lines.push(...noteLines(s.note));
       continue;
     }
-    const d = await getJSON(`${viewerUrl()}api/draft?session=${encodeURIComponent(s.session)}&task=${encodeURIComponent(s.task)}`, 10000).catch(() => null);
-    if (!d) continue;
+    let why = '';
+    const d = await getJSON(`${viewerUrl()}api/draft?session=${encodeURIComponent(s.session)}&task=${encodeURIComponent(s.task)}`, 10000).catch((e) => { why = e.message; return null; });
+    if (!d) { // the step would go missing, and its words with it: say so
+      unsaid.push({ step: s.sentence || s.where || s.task, template: 'draft', why: `its draft could not be read from ktonwatch (${why || 'no answer'}), so it cannot be published` });
+      continue;
+    }
     lines.push(`# ${s.where}: ${s.sentence}`);
     lines.push(...noteLines(s.note));
     for (const n of d.notes || []) lines.push(`#   note: ${n}`); // e.g. a sourced script that is not self-contained
@@ -1081,11 +1112,11 @@ async function publishText(story, file, steps) {
     const ps = parentAllowed && repoMode(story.repo) === 'improve' && (await improveTakesParent()) ? await parentStepOf(story.repo, d.derived_from) : null;
     if (ps) { req.parentStep = ps.id; req.parentWhy = ps.why; }
     lines.push('cockpit publish ' + sq(JSON.stringify(req)));
-    const n = typeof s.note === 'string' ? { description: s.note } : (s.note || {});
-    // see publish(): a say about the foton just published, one per template
-    // the text as JSON: one line, whatever it holds (the script is sent line by line)
-    if (allowed.describes && (n.description || '').trim()) lines.push('cockpit claim describes ' + sq(JSON.stringify(n.description.trim())));
-    if (allowed.rationale && (n.rationale || '').trim()) lines.push('cockpit claim rationale ' + sq(JSON.stringify(n.rationale.trim())));
+    // see publish(): a say about the foton just published, one per template; the text as JSON: one line,
+    // whatever it holds (the script is sent line by line). Words the repository does not admit: unsaid
+    const cl = words.claimLines(s.note, allowed);
+    lines.push(...cl.lines);
+    unsaid.push(...words.unsaidOf(s.sentence || s.where || req.cmd, cl.refused));
     // what the draft says about the step itself (a sourced script that is not self-contained),
     // signed as a note where the repository allows it; the improve backend puts it on the step
     if (allowed.note) for (const x of (d.notes || []).filter((x) => x.startsWith('not self-contained'))) lines.push('cockpit claim note ' + sq(JSON.stringify(x)));
@@ -1109,7 +1140,30 @@ async function publishText(story, file, steps) {
     if (parentAllowed) lines.push(...(await parentStepLines(story.repo, d.derived_from, ps && ps.id)));
     if (repoMode(story.repo) !== 'improve') lines.push('cockpit model-claims');
   }
-  return lines.join('\n');
+  return { text: lines.join('\n'), unsaid };
+}
+const publishText = async (story, file, steps) => (await publishPlan(story, file, steps)).text;
+
+// storyPublish: the story's Publish. Words that cannot be signed refuse it before anything runs (the story shows
+// the reason, "Publish stopped: …"); otherwise publish() runs the lines and its refusal comes back the same way.
+async function storyPublish(story, file, steps, onProgress) {
+  const plan = await publishPlan(story, file, steps);
+  if (plan.unsaid.length) {
+    const error = words.refusal(plan.unsaid, story.repo);
+    if (out) out.appendLine('kton: publish refused: ' + error);
+    vscode.window.showErrorMessage('kton: ' + error);
+    return { ok: false, error };
+  }
+  return publish(story.repo, plan.text, onProgress);
+}
+
+// cliStory: `cockpit recorder story <file> --json` in the file's cockpit repository, when it names a step; else null.
+async function cliStory(file) {
+  const repo = cockpitRepoOf(file);
+  const cockpit = bin('cockpit');
+  if (!repo || !(await verbs.has(cockpit, 'recorder.story'))) return null;
+  const s = await verbs.story(cockpit, repo, path.relative(repo, file), process.env);
+  return !s.error && (s.steps || []).length ? s : null;
 }
 
 async function openStory(context, project, file) {
@@ -1135,14 +1189,20 @@ async function openStory(context, project, file) {
   const send = async () => {
     try {
       story = await getJSON(`${viewerUrl()}api/story?project=${encodeURIComponent(project)}&path=${encodeURIComponent(file.path)}&sha=${encodeURIComponent(file.sha256)}`, 20000);
+      Object.defineProperty(story, '_where', { value: { project, file }, enumerable: false });
     } catch (e) {
-      w.html = `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${String(e.message).replace(/</g, '&lt;')}</body>`;
+      // no recording of it here (a run a `cockpit improve` call published, a colleague's check-out): the story kton
+      // holds, as `cockpit recorder story` shows it in the terminal
+      const cli = await cliStory(file.path);
+      w.html = cli ? storystate.cliStoryHtml(cli, `ktonwatch has no recording of it (${e.message})`)
+        : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${String(e.message).replace(/</g, '&lt;')}</body>`;
       return;
     }
     // notes are kept per line of the story: session/task, or hand/<file>@<hash>
     const mine = await notesFor(new Set(story.steps.map((s) => s.session)));
     const cockpitRepo = fs.existsSync(cfgFile(story.repo));
     const ps = await publishedSteps(story);
+    cliPlan = ps.plan;
     const improve = repoMode(story.repo) === 'improve';
     // the recorded steps the person corrected in the story editor (a mark on their line)
     const eds = await getJSON(`${viewerUrl()}api/edits?project=${encodeURIComponent(project)}`, 5000).catch(() => null);
@@ -1152,7 +1212,9 @@ async function openStory(context, project, file) {
     sendPlan();
   };
   // what Publish would do in improve, per step: once per opening, not per keystroke (about a second)
-  const sendPlan = async () => { if (story && fs.existsSync(cfgFile(story.repo))) { w.postMessage({ type: 'plan', plan: 'pending' }); const plan = await planOf(story); if (plan) w.postMessage({ type: 'plan', plan }); } };
+  // with what the CLI says is checked in (publishedSteps' plan): a step the preview does not know as published shows as in kton, with its words
+  let cliPlan = null;
+  const sendPlan = async () => { if (story && fs.existsSync(cfgFile(story.repo))) { w.postMessage({ type: 'plan', plan: 'pending' }); const plan = storystate.mergePlan(await planOf(story), cliPlan); if (plan) w.postMessage({ type: 'plan', plan }); } };
   // back in view: read again, so drafts Claude wrote meanwhile (kton_note) show
   p.onDidChangeViewState((e) => { if (e.webviewPanel.active) activeStory = id; if (e.webviewPanel.visible && story) send(); });
   storyInfo.set(id, { project, file, story: () => story, focus: null, refresh: () => (story ? send() : null) });
@@ -1339,12 +1401,12 @@ async function openStory(context, project, file) {
       for (const sid of new Set((m.steps || []).map((x) => x.session).filter(Boolean))) keepSession(sid, true).catch(() => {});
       let r;
       try {
-        r = await publish(story.repo, await publishText(story, file, m.steps), (pr) => w.postMessage({ type: 'busy', what: 'publish',
+        r = await storyPublish(story, file, m.steps, (pr) => w.postMessage({ type: 'busy', what: 'publish',
           text: `Publishing ${pr.i} of ${pr.n}: ${pr.kind === 'publish' ? 'step' : 'words'} ${shortCall(pr.cmd)} …` }));
       } catch (e) { r = { ok: false, error: e.message }; }
       finally { busy = null; }
       w.postMessage({ type: 'done', what: 'publish', ...(r || { ok: true }) });
-      const look = async () => { if (stories.has(id)) { const ps = await publishedSteps(story, true); w.postMessage({ type: 'published', published: ps.done, sameResult: ps.same }); sendPlan(); } };
+      const look = async () => { if (stories.has(id)) { const ps = await publishedSteps(story, true); cliPlan = ps.plan; w.postMessage({ type: 'published', published: ps.done, sameResult: ps.same }); sendPlan(); } };
       // improve: the lines have run (all, or up to the one that stopped): the story shows what is in kton now
       if (r && !r.inTerminal && !r.nothing && !r.cancelled) await look();
       // git: the typed terminal does the work; look again a few times so the story catches up
@@ -2120,4 +2182,4 @@ function activate(context) {
 }
 
 function deactivate() {}
-module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, publishText, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
+module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, recorderState, cliStory, openStory, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
