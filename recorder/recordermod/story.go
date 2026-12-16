@@ -34,6 +34,9 @@ type storyStep struct {
 	Role   string `json:"role"`
 	Cmd    string `json:"cmd,omitempty"`
 	Signer string `json:"signer,omitempty"`
+	// SignerName is what this repository's trust configuration calls the key that verified the record (a keyid
+	// is not a person): "user-a (self)"; empty when no trusted key there has that keyid.
+	SignerName string `json:"signerName,omitempty"`
 	// BasedOn is the record's signed corpus.
 	BasedOn     []string     `json:"basedOn"`
 	Description []string     `json:"description"`
@@ -169,6 +172,9 @@ func cmdStory(ctx context.Context, args []string) error {
 		if st.WordsFrom != "" {
 			from = "  (from the " + st.WordsFrom + ")"
 		}
+		if st.SignerName != "" {
+			fmt.Printf("      signed by  %s\n", st.SignerName)
+		}
 		if st.Published != "" {
 			fmt.Printf("      published as %s  (from the step)\n", short(st.Published))
 		}
@@ -241,6 +247,9 @@ const (
 func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
 	st := storyStep{ID: f.ID, Role: role, Cmd: f.Cmd, Signer: f.SignerKeyID, BasedOn: append([]string{}, f.Corpus...),
 		Description: []string{}, Rationale: []string{}, Inputs: []storyInput{}}
+	if rec, err := c.Ask(ctx, cockpit.AskRequest{Query: "record", Ref: f.ID}); err == nil && rec != nil {
+		st.SignerName = rec.SignerName
+	}
 	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: f.ID})
 	noteUnread(res)
 	if err == nil && res != nil {
