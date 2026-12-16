@@ -595,7 +595,9 @@ export class Workbench {
       this.host.trace?.(`stop: the attach terminals' end threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     try {
-      if (!closing) this.tabs?.dispose();
+      // the takes' refreshes stop either way: a window that goes leaves its takes to the host, whose sweep takes them back
+      if (closing) this.tabs?.stopRefreshing();
+      else this.tabs?.dispose();
     } catch (e) {
       this.host.trace?.(`stop: the tabs' hand back threw: ${e instanceof Error ? e.message : String(e)}`);
     }
