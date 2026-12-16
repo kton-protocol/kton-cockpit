@@ -2,7 +2,8 @@
  "slot": "record-view",
  "label": "Provenance",
  "when": {
-  "kind": "claim"
+  "kind": "claim",
+  "type": "https://kton.dev/v/decisions/proposes"
  },
  "viewer": "graph",
  "order": 20

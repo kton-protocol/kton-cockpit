@@ -36,17 +36,12 @@ cockpit keygen qa-relay >/dev/null
 cockpit keygen qa-mallory >/dev/null
 cockpit keygen standin-runner >/dev/null
 install_neutral
-# the owner's sealed head, as the cockpit installed it: qa.decide's foreign acts pin it. qa.owner holds the spot-check,
-# capture and proof controls (kind decision): a review view's package declares one control of kind decision, the one a
-# decision on its proposal signs (ADR-035), so qa.decide keeps only decides and acts through the owner's for the rest
+# the owner's sealed head, as the cockpit installed it: qa.decide's foreign act pins it
 OWNER_HEAD=$(cockpit install "$WPK/qa.owner" --allow --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const f=(o)=>{if(o&&typeof o==="object"){if(typeof o.head==="string"&&/^sha256:[0-9a-f]{64}$/.test(o.head))return o.head;for(const v of Object.values(o)){const h=f(v);if(h)return h;}}};const h=f(JSON.parse(s));if(!h){console.error(s);process.exit(1);}console.log(h);})')
 cp -R /e2e/packages/workbench/qa.decide "$WSRC/qa.decide"
 OWNER_HEAD="$OWNER_HEAD" node -e '
 const fs=require("fs");const p=process.argv[1];const t=fs.readFileSync(p,"utf8");
 if(!t.includes("@OWNER_HEAD@"))throw new Error("no @OWNER_HEAD@ in "+p);fs.writeFileSync(p,t.split("@OWNER_HEAD@").join(process.env.OWNER_HEAD));' "$WSRC/qa.decide/ui/compositions/decision.json"
-OWNER_HEAD="$OWNER_HEAD" node -e '
-const fs=require("fs");const p=process.argv[1];const t=fs.readFileSync(p,"utf8");
-if(!t.includes("@OWNER_HEAD@"))throw new Error("no @OWNER_HEAD@ in "+p);fs.writeFileSync(p,t.split("@OWNER_HEAD@").join(process.env.OWNER_HEAD));' "$WSRC/qa.decide/ui/compositions/traces.json"
 "$E2E/bin/scope-0913" verticle "$WPK/qa.decide" qa.decide 1 --src "$WSRC/qa.decide" --key "$WK/qa.decide.key" >/dev/null
 # host acts need a scope CLI that knows them (run.sh builds it when KTONPKG_HOST_REF is set); otherwise qa.hostacts is left out
 [ ! -x "$E2E/bin/scope-host" ] || "$E2E/bin/scope-host" verticle "$WPK/qa.hostacts" qa.hostacts 1 --src /e2e/packages/views/qa.hostacts --key "$WK/qa.hostacts.key" >/dev/null

@@ -141,7 +141,7 @@ test("vendored kton-web: every file matches its pin (PIN.json, commit 137dcb0), 
 
 // ---- graph@1: the graph viewer as a leaf (its own frame) in a record-view slot
 const KIT = join(process.cwd(), "media", "kton-web");
-const PROPOSAL = { ...SUBJECT, type: "https://example.org/workbench-e2e/proposes" };
+const PROPOSAL = { ...SUBJECT, type: "https://kton.dev/v/decisions/proposes" };
 
 test("vendored viewers: kton-web/graph is a leaf, with the tree id the e2e package pins", async () => {
   const { loadVendored } = await import("../src/packages/vendored.js");
@@ -159,9 +159,8 @@ test("a record-view entry on a kton-web leaf viewer resolves to the vendored tre
   assert.deepEqual(l.refusals, []);
   assert.equal(l.packages["workbench-graph"]?.leaves["graph"]?.viewer, "kton-web/graph");
   const e = l.entries[0] as SlotEntry;
-  // the entry names no type: decisions@1's proposals query gives a proposal no type to match (ADR-035), so it is offered on every claim
   assert.ok(applies(e, PROPOSAL));
-  assert.ok(applies(e, SUBJECT));
+  assert.ok(!applies(e, SUBJECT), "a claim of another type is not offered the entry");
   const bad = listed(join(PKGS, "workbench-graph"), "workbench-graph", "1", (p, b) => (p === "viewers/graph.json" ? Buffer.from(JSON.stringify({ ...JSON.parse(b.toString()), tree: `sha256:${"1".repeat(64)}` })) : b));
   const r = await loadPackages({ packages: [bad.pkg] }, reader(bad), vendored);
   assert.equal(r.refusals[0]?.code, "viewer-pin-mismatch");
