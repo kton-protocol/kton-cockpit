@@ -82,7 +82,10 @@ GOENV_PASS=(GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" GOPRIV
 declare -A PHOME PEXTRA
 new_person() { # new_person <id> <name>
   local h="$WORK/home-$1"; mkdir -p "$h"
-  if [ -f /etc/skel/.profile ]; then cp -r /etc/skel/. "$h/"
+  # the distribution's three shell files only: a CI image adds its own (GitHub's runner puts a .bash_profile, .cargo,
+  # .nvm … into /etc/skel), and a ~/.bash_profile makes a login bash skip ~/.profile, so neither ~/.local/bin nor
+  # ~/.bashrc would be read: not what a new account on the distribution gets
+  if [ -f /etc/skel/.profile ]; then for f in .profile .bashrc .bash_logout; do [ -f "/etc/skel/$f" ] && cp "/etc/skel/$f" "$h/"; done
   else
     printf '%s\n' 'if [ -n "$BASH_VERSION" ] && [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi' \
       'if [ -d "$HOME/bin" ]; then PATH="$HOME/bin:$PATH"; fi' 'if [ -d "$HOME/.local/bin" ]; then PATH="$HOME/.local/bin:$PATH"; fi' > "$h/.profile"
@@ -94,11 +97,27 @@ new_person() { # new_person <id> <name>
   HOME="$h" git config --global init.defaultBranch main
 }
 person_sh() { # person_sh <id> <dir> <command>: in a new login shell of that person
-  local id=$1 d=$2 c=$3 extra=()
+  local id=$1 d=$2 c=$3 extra=() errf
+  errf=$(mktemp "$WORK/person-err.XXXXXX") # one per call: the watcher runs in a person's shell beside the others
   [ -n "${PEXTRA[$id]}" ] && read -r -a extra <<<"${PEXTRA[$id]}"
   env -i HOME="${PHOME[$id]}" USER="$id" LOGNAME="$id" SHELL=/bin/bash TERM=dumb LANG=C.UTF-8 PATH="$BASEPATH" \
     "${GOENV_PASS[@]}" ${WATCH_ENV:+"$WATCH_ENV"} "${extra[@]}" \
-    bash -l -i -c "cd '$d' && { $c ; }" 2> >(grep -v -e 'cannot set terminal process group' -e 'no job control in this shell' >&2)
+    bash -l -i -c "cd '$d' && { $c ; }" 2> "$errf"
+  local rc=$?
+  # bash -i without a terminal says so on stderr; the rest of stderr is the command's, kept whole and in order
+  # (a process substitution here could still be writing when the caller reads the output: an empty failure)
+  grep -v -e 'cannot set terminal process group' -e 'no job control in this shell' "$errf" >&2; rm -f "$errf"
+  return $rc
+}
+# on_path <id>: a new login shell of the person finds a cockpit with the recorder verbs; when not, what that shell has
+on_path() {
+  person_sh "$1" / 'command -v cockpit && cockpit recorder help >/dev/null' > "$WORK/out" 2>&1 && return 0
+  echo "exit $? from: command -v cockpit && cockpit recorder help"; cat "$WORK/out"
+  echo "--- the new login shell of $1:"
+  person_sh "$1" / 'echo "PATH=$PATH"; echo "shell flags: $-"; type cockpit 2>&1; ls -la ~/.local/bin 2>&1 | head -20
+    for f in ~/.bash_profile ~/.bash_login ~/.profile ~/.bashrc; do [ -e "$f" ] && { echo "== $f (non-comment lines with PATH, local, kton, return, exit)"; grep -n -E "PATH|local|kton|return|exit" "$f" | grep -v "^[0-9]*:[[:space:]]*#" | head -20; }; done
+    echo "== /etc/skel"; ls -A /etc/skel 2>&1' 2>&1
+  return 1
 }
 # runs_as <id> <dir> <command>: holds when the command succeeds; its output stays in $WORK/out
 runs_as() { person_sh "$1" "$2" "$3" > "$WORK/out" 2>&1 || { cat "$WORK/out"; return 1; }; }
@@ -155,6 +174,30 @@ watch_settled() { # watch_settled <project>: wait (at most 30 s) until ktonwatch
     sleep 0.5
   done
   echo "   (ktonwatch lists no closed session of $1 after 30 s)"
+}
+key_id() { # key_id <home>: the display key id of the person's signing key, as kton names a signer (plankton
+  # core.KeyIDHex: the first 16 hex of sha256 of the Ed25519 public key), from the .pub their keygen wrote
+  local f
+  for f in "$1"/.kton-keys/*.pub; do case $f in *-claims.pub) continue ;; esac
+    [ -f "$f" ] && python3 -I -c 'import hashlib,sys; print(hashlib.sha256(bytes.fromhex(open(sys.argv[1]).read().strip())).hexdigest()[:16])' "$f" && return 0
+  done
+  return 1
+}
+signed_by() { # signed_by <story.json> <key id> <other key id> <record...>: each record's step names the key id as its signer, not the other
+  local f=$1 want=$2 other=$3; shift 3
+  [ -n "$want" ] || { echo "no key id of the publisher (no .pub of its keygen)"; return 1; }
+  [ $# -ge 1 ] || { echo "no records to look for"; return 1; }
+  python3 -I - "$f" "$want" "$other" "$@" <<'PY2'
+import json, sys
+f, want, other, recs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+steps = {s.get("id"): s for s in json.load(open(f)).get("steps", [])}
+bad = []
+for r in recs:
+    s = steps.get(r)
+    if s is None: bad.append(f"{r}: not a step of the story")
+    elif s.get("signer") != want: bad.append(f"{r}: signer {s.get('signer')!r}, not user-a's {want}" + (" (it is user-b's own key)" if s.get("signer") == other else ""))
+if bad: print("\n".join(bad)); sys.exit(1)
+PY2
 }
 same_files() { # same_files <dir a> <dir b> <file...>
   local a=$1 b=$2; shift 2
@@ -229,7 +272,7 @@ flow() {
     then_ "cockpit-runtime (PR #771)" "the beta cockpit has the verb: cockpit recorder install" sh -c "'$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | grep -q -- '-profile' || { '$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | head -5; exit 1; }"
   fi
   then_ cockpit-runtime "the install runs for user-a and user-b" install_both "$A" "$B" "$install_cmd" "$WORK/$V-install.out"
-  then_ cockpit-runtime "a cockpit with the recorder verbs is on the person's PATH in a new login shell" runs_as "$A" / "command -v cockpit && cockpit recorder help >/dev/null"
+  then_ cockpit-runtime "a cockpit with the recorder verbs is on the person's PATH in a new login shell" on_path "$A"
   end_
 
   # 2 the shell
@@ -247,7 +290,7 @@ flow() {
     local i; for i in $(seq 1 40); do [ -s "$WORK/$V-watch.pid" ] && break; sleep 0.25; done
     [ -s "$WORK/$V-watch.pid" ] && WATCH_PIDS+=("$(cat "$WORK/$V-watch.pid")")
     for i in $(seq 1 40); do curl -fsS "http://127.0.0.1:$WATCH_PORT/api/sessions" >/dev/null 2>&1 && break; sleep 0.25; done
-    then_ cockpit-runtime "ktonwatch answers at 127.0.0.1:$WATCH_PORT" sh -c "curl -fsS 'http://127.0.0.1:$WATCH_PORT/api/sessions' >/dev/null || { cat '$WORK/$V-watch.log'; exit 1; }"
+    then_ cockpit-runtime "ktonwatch answers at 127.0.0.1:$WATCH_PORT" sh -c "curl -fsS 'http://127.0.0.1:$WATCH_PORT/api/sessions' >/dev/null || { cat '$WORK/$V-watch.log' '$WORK'/person-err.* 2>/dev/null; exit 1; }"
   }
   end_
 
@@ -401,7 +444,9 @@ if bad: print("inputs of gof.R not from the step that wrote them:", bad, ins, id
   begin "$V.13 story (user-b)" "T17" "user-b's story names the publisher's records and words" "$V.12 checkout"
   blocked || {
   then_ cockpit-runtime "cockpit recorder story gof.png --json answers" capture "$B" "$PB" "cockpit recorder story gof.png --json" "$WORK/$V-story-b.json"
-  then_ cockpit-runtime "it names every checked-in record and user-a" names_all "$WORK/$V-story-b.json" user-a $FOTONS
+  then_ cockpit-runtime "it names every record user-a checked in (gof and its upstream steps)" names_all "$WORK/$V-story-b.json" $FOTONS
+  then_ cockpit-runtime "each of those steps is signed by user-a's key (the id of the .pub user-a's keygen wrote), not user-b's" \
+    signed_by "$WORK/$V-story-b.json" "$(key_id "${PHOME[$A]}")" "$(key_id "${PHOME[$B]}")" $FOTONS
   then_ cockpit-runtime "and every description and rationale" has_words "$WORK/$V-story-b.json" "${WORDS[@]}"
   }
   end_
@@ -482,5 +527,5 @@ for v, ph in ((url, "<IMPROVE_URL>"), (ta, "<IMPROVE_USER_A_TOKEN_FILE>"), (tb, 
         t = t.replace(v, ph)
 open(dst, "w", encoding="utf-8").write(t)
 PY
-echo; sed -n '1,/^## What/p' "$RESULTS"
+echo; cat "$RESULTS"
 grep -q $'\037FAIL\037' "$WORK/results.tsv" && exit 1 || exit 0

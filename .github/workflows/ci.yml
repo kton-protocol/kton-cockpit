@@ -353,11 +353,12 @@ jobs:
     # recorder/install.sh, variant B the beta cockpit + `cockpit recorder install`), a new login shell with only
     # what install wrote, R and a stand-in NONMEM run as usual, then check-in, a colleague's check-out and
     # reproduce. Nothing declared, no trace variables set by the test (README.md there).
-    # NOT BLOCKING YET (continue-on-error): it fails today at rows other lanes fix (results/RESULTS.md names
-    # them). It becomes a required check once its rows pass; then remove continue-on-error.
+    # ADVISORY UNTIL ITS ROWS PASS: the job runs the gate, puts RESULTS.md into the job summary and the artifact,
+    # and passes whatever the rows say (RECORDED_FLOW_REQUIRED: "no"), so it is no red check on every PR touching
+    # the recorder. A job-level continue-on-error would still show red. When its rows pass, set
+    # RECORDED_FLOW_REQUIRED to "yes": the job then fails with the gate and becomes a required check.
     # Runs when the recorder, the extension, the build catalog, the presets or the gate itself changed.
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -399,7 +400,20 @@ jobs:
       - name: acceptance/recorded-flow/run.sh (git, variants A and B)
         if: steps.changed.outputs.run == 'true'
         working-directory: cockpit
-        run: acceptance/recorded-flow/run.sh
+        env:
+          RECORDED_FLOW_REQUIRED: "no" # advisory until its rows pass; "yes" makes a failing row fail the job
+        run: |
+          rc=0
+          acceptance/recorded-flow/run.sh || rc=$?
+          if [ -f acceptance/recorded-flow/results/RESULTS.md ]; then
+            cat acceptance/recorded-flow/results/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "the gate wrote no RESULTS.md (exit $rc)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$rc" -ne 0 ]; then
+            if [ "$RECORDED_FLOW_REQUIRED" = yes ]; then exit "$rc"; fi
+            echo "::warning title=recorded flow (advisory)::the gate exits $rc: rows fail (the job summary and the artifact recorded-flow-results name them and their owners); advisory until its rows pass"
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.changed.outputs.run == 'true'

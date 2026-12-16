@@ -20,7 +20,7 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
 - **Nothing is declared.** No `cockpit publish` with files, no `recorder link`, no draft written by the test.
 - **Nothing of the recorder's environment is set by the test.** It never sets `KTON_TRACE_LOG`, `LD_PRELOAD`,
   `KTON_TRACE_HASH` or `R_PROFILE_USER`, and never edits `cockpit.config.json` or the allowed templates.
-- **The environment is what a person gets.** Each person is a fresh HOME (what `/etc/skel` gives a new account) with
+- **The environment is what a person gets.** Each person is a fresh HOME with the distribution's `.profile`, `.bashrc` and `.bash_logout` from `/etc/skel` (not the extras a CI image adds there: a `.bash_profile` would make a login shell skip `.profile`) and
   a git identity. The recorder is installed there as a person installs it:
   - **variant A**: `sh recorder/install.sh` from the source tree (README of `recorder/`);
   - **variant B**, the beta way: the `cockpit` binary built as the release builds it (`buildgen --preset recorder`,
@@ -50,7 +50,7 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
 | 10 check-in | `check-in gof.png --describe …=… --rationale …=…` per step (improve: also for the checked-in qc step, which has no words yet), push | nothing new is left; `recorder story gof.png` shows every word |
 | 11 ktonwatch story | the extension's view: `/api/story` of gof.png | it names every checked-in record (so the extension does not offer "Check in" again) |
 | 12 checkout | user-b: git clone, own branch at the commit before user-a's check-in (so the files can only come from the checkout), `cockpit keygen user-b`, `cockpit federation add user-a <origin> --branch main`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | before: none of gof.png, run1.lst, nm_data.csv is there; after: they are user-a's bytes |
-| 13 story (user-b) | `cockpit recorder story gof.png --json` | it names user-a, every checked-in record and every word |
+| 13 story (user-b) | `cockpit recorder story gof.png --json` | it names every record user-a checked in, each signed by user-a's key id (kton names signers by key: the id of the .pub user-a's keygen wrote, not user-b's), and every word |
 | 14 reproduce | `cockpit recorder reproduce <gof.png's step> --json` | every step of the chain, same |
 | 15 improve tree | improve only: `cockpit improve tree` | run1 is one step (not published twice); gof under run1 under qc; the words on the steps |
 
@@ -95,6 +95,10 @@ Without them every improve row is a SKIP naming what is missing.
 
 `.github/workflows/ci.yml` job `recorded-flow` runs the git backend, both variants, on changes to `recorder/`,
 `extension/`, `cockpit/buildgen/`, `presets/`, this folder and the workflow (and on the schedule). It installs R
-(`r-base-core`) and gcc from Ubuntu's archive. It is not blocking yet (`continue-on-error`); it becomes a required
-check when its rows pass. The improve variant needs a server and two accounts and is run by hand (nightly and before
-a tag), not in CI.
+(`r-base-core`) and gcc from Ubuntu's archive.
+
+**Advisory until its rows pass.** The job runs the gate, writes `results/RESULTS.md` (with what each failing Then
+printed) into the job summary and the artifact `recorded-flow-results`, and passes even when rows fail, with a
+warning: a failing gate must not show as a red check on every PR that touches the recorder or the extension. When its
+rows pass, `RECORDED_FLOW_REQUIRED: "yes"` in the job makes a failing row fail the job, and it becomes a required
+check. The improve variant needs a server and two accounts and is run by hand (nightly and before a tag), not in CI.
