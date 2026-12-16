@@ -1,0 +1,25 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX pmx:  <https://kton.dev/v/pmx/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Every standing step mark (one no later claim of its signer replaces, and not cleared): ?step the marked step,
+# ?mark the mark's template name (final-model, base-model, key-step, reference-model, full-model), ?value (optional:
+# a mark need not name the model) and ?why as signed,
+# ?signer the signer's IRI, ?by its label, ?tier its trust tier. $STEP (an IRI, optional) keeps one step's marks.
+# Several marks on one step, and one mark from several signers, are each their own row: which counts is the
+# reader's call.
+SELECT ?step ?mark ?value ?why ?signer ?by ?tier ?when ?c WHERE {
+  VALUES (?p ?mark) {
+    (pmx:final-model "final-model") (pmx:base-model "base-model") (pmx:key-step "key-step")
+    (pmx:reference-model "reference-model") (pmx:full-model "full-model")
+  }
+  ?c nk:predicate ?p ; nk:about ?step ; nk:signer ?signer ; dct:created ?when .
+  FILTER (!BOUND(?STEP) || ?step = ?STEP)
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  FILTER NOT EXISTS { ?c lab:cleared ?cl . FILTER (STR(?cl) = "true") }  # a cleared mark ends the signer's mark
+  OPTIONAL { ?c lab:value ?value }
+  OPTIONAL { ?c lab:why ?why }
+  OPTIONAL { ?signer rdfs:label ?by }
+  OPTIONAL { ?signer nk:tier ?tier }
+} ORDER BY STR(?step) ?mark ?when ?c

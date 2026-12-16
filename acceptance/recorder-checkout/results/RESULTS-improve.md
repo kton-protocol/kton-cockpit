@@ -1,6 +1,6 @@
 # Recorder check-out: acceptance results
 
-Made by `acceptance/recorder-checkout/run.sh` (improve backend) with the recorder of `c6512d44` linked into kton-cockpit-improve main `1b5fc3a`; the full run used the scripts of `b9df08b0` (`improve.sh` is unchanged since), and T17, the only case #624 touched (its git variant), was rerun with `c6512d44`'s scripts: PASS (the improve variant has its own T17 in `improve.sh`).
+Made by `acceptance/recorder-checkout/run.sh` (improve backend) from `167c81e3`, with that recorder linked into kton-cockpit-improve main `6b030ed`, on an improve 4.4.6 server (16.12.; T11 runs real NONMEM through the nmfe75 tool). T20-T36 have no improve variants yet.
 A case fails at the first Then that does not hold; **owner** says who builds what it needs:
 recorder = the recorder module (cockpit-runtime), with the core API it needs from kton-cockpit in brackets:
 K1a fetch and verify a foton's files, K1b an exported foton detail, K2a the working-tree status per path,
@@ -19,7 +19,8 @@ core = cockpit today; shim = the recorder's shim. The improve variants need an i
 | T8 | improve | PASS |  |  |
 | T9 | improve | PASS |  |  |
 | T10 | improve | PASS |  |  |
-| T11 | improve | SKIP | the cockpit-improve nmfe75 shim runs NONMEM; not in this fixture yet (C3, C4) |  |
+| T11 | improve | PASS |  |  |
+| T37 | improve | PASS |  |  |
 | T12 | improve | PASS |  |  |
 | T13 | improve | PASS |  |  |
 | T14 | improve | PASS |  |  |

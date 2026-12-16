@@ -29,3 +29,17 @@ func TestKernel_TheBinariesAreTheKernelGoModRequires(t *testing.T) {
 		}
 	}
 }
+
+// From another module this repository's root is the read-only module cache: with all three overrides
+// set, resolveBinaries hands them back as they are and builds nothing into bin/.
+func TestResolveBinaries_OverridesAreTakenAsTheyAre(t *testing.T) {
+	dir := t.TempDir()
+	p, n, k := filepath.Join(dir, "p"), filepath.Join(dir, "n"), filepath.Join(dir, "k")
+	t.Setenv("COCKPIT_TEST_PLANKTON", p)
+	t.Setenv("COCKPIT_TEST_NEKTON", n)
+	t.Setenv("COCKPIT_TEST_KTON", k)
+	gp, gn, gk := resolveBinaries(t)
+	if gp != p || gn != n || gk != k {
+		t.Fatalf("resolveBinaries = %s %s %s, want the overrides %s %s %s", gp, gn, gk, p, n, k)
+	}
+}
