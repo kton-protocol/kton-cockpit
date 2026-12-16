@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
 // Lane claims (ADR-035 section 2, MH's decision 1 of 15.12.): a lane is a signed lane@1 claim naming its session,
@@ -207,6 +208,56 @@ type LaneRow struct {
 	Lane    *LaneClaim `json:"lane,omitempty"`
 	// CheckedOut is the branch the session's folder is on now, beside a claim's branch.
 	CheckedOut string `json:"checkedOut,omitempty"`
+	// FolderKey is the key id the session's folder signs claims with (its .kton/local/identity.json), beside a
+	// claim's key; KeyMismatch says how the two differ, or that the folder's identity can't be read (reported,
+	// never refused: MH 16.12.).
+	FolderKey   string `json:"folderKey,omitempty"`
+	KeyMismatch string `json:"keyMismatch,omitempty"`
+}
+
+// keyCheck compares a lane claim's key with the key the session's folder signs as: "" when they are the same
+// key, else why not, or why the folder's identity can't be read. Never a refusal (MH 16.12.: "session list and
+// start report a mismatch between the folder identity and the claimed key; no new mechanism").
+func (h *Host) keyCheck(dir, claimed string) (folder, mismatch string) {
+	read := h.folderKey
+	if read == nil {
+		read = readFolderKey
+	}
+	k, err := read(dir)
+	switch {
+	case err != nil:
+		return "", fmt.Sprintf("the lane claims key %s, but the folder's signing identity can't be read: %v", claimed, err)
+	case k == "":
+		return "", fmt.Sprintf("the lane claims key %s, but the folder has no identity (.kton/local/identity.json): it signs as no one", claimed)
+	case !strings.EqualFold(k, claimed):
+		return k, fmt.Sprintf("the lane claims key %s, but the folder signs as key %s (its .kton/local/identity.json)", claimed, k)
+	}
+	return k, ""
+}
+
+// readFolderKey is the key id dir's checkout signs claims with, read as the cockpit reads it when it signs there:
+// its configuration and identity (config.Load), the claims key checked as the identity verb checks it
+// (cockpit.CheckKey, never asking for a passphrase). "" with no error: the checkout has no identity.
+func readFolderKey(dir string) (string, error) {
+	// COCKPIT_REPO_DIR replaces the folder (SPEC §5.1): another checkout's identity would be read as this one's
+	if env := os.Getenv("COCKPIT_REPO_DIR"); env != "" && !samePath(env, dir) {
+		return "", fmt.Errorf("COCKPIT_REPO_DIR is %s, not this folder", env)
+	}
+	cfg, err := config.Load(context.Background(), dir)
+	if err != nil {
+		return "", err
+	}
+	if cfg.Identity.SessionID == "" {
+		return "", nil
+	}
+	k := cockpit.CheckKey(cfg, "claims", cfg.Identity.SessionID, cfg.NektonKey)
+	if k.KeyID == "" {
+		if f, ok := k.Fact(cockpit.FactKey); ok && f.Why != "" {
+			return "", errors.New(f.Why)
+		}
+		return "", fmt.Errorf("its claims key %s can't be read", filepath.Base(cfg.NektonKey))
+	}
+	return k.KeyID, nil
 }
 
 // Lanes reports every session's lane: one ask of lane@1's lanes, so it lists the claims naming a session this
@@ -250,6 +301,9 @@ func (h *Host) Lanes() (*LaneReport, error) {
 			}
 			if row.CheckedOut != c.Branch {
 				bad(c.Claim, n, "the claim's branch %q wins over the folder, which %s: start refuses and never checks out (ADR-035 section 2, point 2)", c.Branch, onBranch(row.CheckedOut))
+			}
+			if row.FolderKey, row.KeyMismatch = h.keyCheck(s.Dir, c.Key); row.KeyMismatch != "" {
+				bad(c.Claim, n, "%s", row.KeyMismatch)
 			}
 			if a, ok := h.nodeAreas(n); ok && !sameAreas(a, c.Areas) {
 				bad(c.Claim, n, "config.json's tree gives it areas %v, the claim %v: the claim's count (ADR-035 section 2: the claim says what the lane is, the config how this machine runs it)", a, c.Areas)
@@ -305,4 +359,24 @@ func sameAreas(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// markKeys sets KeyMismatch on the sessions of l whose lane claim names a key their folder does not sign as (or
+// whose folder's identity can't be read): session list's marker. Nothing when config.json names no lanes
+// repository, and nothing when the claims can't be read (session lanes says why; list is never refused for it).
+func (h *Host) markKeys(l []State) {
+	if h.Config.Lanes == "" {
+		return
+	}
+	r, err := h.Lanes()
+	if err != nil {
+		return
+	}
+	why := map[string]string{}
+	for _, row := range r.Sessions {
+		why[row.Session] = row.KeyMismatch
+	}
+	for i := range l {
+		l[i].KeyMismatch = why[l[i].Name]
+	}
 }

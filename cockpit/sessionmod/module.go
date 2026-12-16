@@ -121,6 +121,7 @@ func cmdList(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	h.markKeys(l)
 	return writeList(os.Stdout, l, o.json, time.Now())
 }
 
@@ -205,6 +206,7 @@ func cmdStart(_ context.Context, args []string) error {
 	if err := h.Start(pos[0], o.fresh); err != nil {
 		return err
 	}
+	warn(h)
 	fmt.Printf("%s: started (tmux -L %s, session %s)\n", pos[0], h.Config.Tmux, pos[0])
 	return nil
 }
@@ -253,6 +255,7 @@ func cmdWake(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	warn(h)
 	fmt.Printf("%s: %s\n", pos[0], r)
 	return nil
 }
@@ -306,6 +309,7 @@ func cmdFresh(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	warn(h)
 	fmt.Printf("%s: %s\n", pos[0], r)
 	return nil
 }
@@ -513,4 +517,11 @@ func cmdSweep(ctx context.Context, args []string) error {
 		fmt.Printf("left held %s (take %s): %s\n", s.Node, s.Take, s.Reason)
 	}
 	return nil
+}
+
+// warn prints what a start went ahead despite (Host.Warnings) on stderr, one line each.
+func warn(h *Host) {
+	for _, w := range h.Warnings {
+		fmt.Fprintln(os.Stderr, w)
+	}
 }

@@ -34,6 +34,12 @@ type Host struct {
 	docker   dockerFunc                 // runs `docker <args>` (the sweep ends a window's process in its container)
 	mounts   string                     // the mount table a window marker reads its container id from ("" = /proc/self/mountinfo)
 	lanes    LaneReader                 // asks lane@1's queries (nil = the cockpit's ask, askLanes)
+	// folderKey is the key id a folder's checkout signs as ("" = no identity); nil = readFolderKey
+	folderKey func(dir string) (string, error)
+
+	// Warnings are what a start went ahead despite (a lane claim's key the folder does not sign as); the command
+	// line prints them on stderr.
+	Warnings []string
 }
 
 // Open reads the instance at home.
@@ -335,8 +341,11 @@ type State struct {
 	// Wakes says the kept wakes as text for a row: "3 waiting", empty when none (a tree drops empty values).
 	Wakes string `json:"wakes"`
 	// Seen: when the host wrote the list a read-only reader shows (listing.go); empty when asked live.
-	Seen   string  `json:"seen,omitempty"`
-	Marker *Marker `json:"-"`
+	Seen string `json:"seen,omitempty"`
+	// KeyMismatch: the session's lane claim names a key its folder does not sign as, or the folder's identity
+	// can't be read (session list only, when config.json names a lanes repository; MH 16.12.).
+	KeyMismatch string  `json:"keyMismatch,omitempty"`
+	Marker      *Marker `json:"-"`
 }
 
 // Who is the state of one session: who runs it, busy or idle, how many terminals watch it. A read-only
@@ -502,8 +511,14 @@ func (h *Host) Start(name string, fresh bool) error {
 	if h.cannotStart() {
 		return noStart(name)
 	}
-	if _, err := h.laneGate(name, true); err != nil {
+	lc, err := h.laneGate(name, true)
+	if err != nil {
 		return err
+	}
+	if lc != nil { // reported, never refused (MH 16.12.)
+		if _, why := h.keyCheck(s.Dir, lc.Key); why != "" {
+			h.Warnings = append(h.Warnings, fmt.Sprintf("session.key: %s: %s; started anyway", name, why))
+		}
 	}
 	if st, _ := h.Who(name); st.Running {
 		return fmt.Errorf("session.running: %s runs already (%s, pid %d)", name, st.Owner, st.PID)

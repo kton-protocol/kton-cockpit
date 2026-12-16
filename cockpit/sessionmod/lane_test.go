@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // lanesFake answers lane@1's lane and lanes queries from rows, as the query would: lane filters by SESSION.
@@ -59,7 +60,86 @@ func laneHost(t *testing.T, f *lanesFake, lanes string) *Host {
 	}
 	h.Config.Lanes = lanes
 	h.lanes = f.read
+	h.folderKey = func(string) (string, error) { return "0123456789ABCDEF", nil } // laneRow's key, as a folder may write it
 	return h
+}
+
+// The folder's signing identity against the claim's key (MH 16.12.): a mismatch, no identity or one that can't
+// be read is reported on start (which goes ahead), in session list and in session lanes; never refused.
+func TestLane_KeyMismatchReported(t *testing.T) {
+	for _, c := range []struct {
+		name, key string
+		err       error
+		want      string
+	}{
+		{"other key", "1111222233334444", nil, "the folder signs as key 1111222233334444"},
+		{"no identity", "", nil, "the folder has no identity"},
+		{"unreadable", "", errors.New("no cockpit.config.json"), "can't be read: no cockpit.config.json"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &lanesFake{rows: []map[string]string{laneRow("a", "lane/a", "c1")}}
+			h := laneHost(t, f, "repo")
+			h.folderKey = func(dir string) (string, error) {
+				if dir != h.Config.Sessions["a"].Dir {
+					t.Errorf("asked the identity of %s", dir)
+				}
+				return c.key, c.err
+			}
+			if err := h.Start("a", false); err != nil {
+				t.Fatalf("start is never refused for the key: %v", err)
+			}
+			if len(h.Warnings) != 1 || !strings.HasPrefix(h.Warnings[0], "session.key: a: the lane claims key 0123456789abcdef") ||
+				!strings.Contains(h.Warnings[0], c.want) || !strings.HasSuffix(h.Warnings[0], "started anyway") {
+				t.Fatalf("start's warnings %q", h.Warnings)
+			}
+			if _, _, up := h.pane("a"); !up {
+				t.Fatal("not started")
+			}
+			r, _ := h.Lanes()
+			if row := r.Sessions[0]; row.FolderKey != c.key || !strings.Contains(row.KeyMismatch, c.want) {
+				t.Fatalf("lanes row %+v", row)
+			}
+			if len(r.Problems) != 1 || r.Problems[0].Claim != "c1" || r.Problems[0].Node != "a" || !strings.Contains(r.Problems[0].Reason, c.want) {
+				t.Fatalf("problems %+v", r.Problems)
+			}
+			l, err := h.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l[0].KeyMismatch != "" {
+				t.Fatalf("List (the host's listing, serve) asks no lanes: %+v", l[0])
+			}
+			h.markKeys(l)
+			if !strings.Contains(l[0].KeyMismatch, c.want) {
+				t.Fatalf("session list's marker: %+v", l[0])
+			}
+			var b strings.Builder
+			if err := WriteTable(&b, l, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+			if len(lines) != 3 || !strings.HasSuffix(lines[1], "⚠ key") || !strings.HasPrefix(lines[2], "⚠ key a: ") || !strings.Contains(lines[2], c.want) {
+				t.Fatalf("table:\n%s", b.String())
+			}
+		})
+	}
+	// the same key (case aside): nothing reported, and the list's table is as before
+	f := &lanesFake{rows: []map[string]string{laneRow("a", "lane/a", "c1")}}
+	h := laneHost(t, f, "repo")
+	if err := h.Start("a", false); err != nil || len(h.Warnings) != 0 {
+		t.Fatalf("start: %v %q", err, h.Warnings)
+	}
+	r, _ := h.Lanes()
+	if row := r.Sessions[0]; row.FolderKey != "0123456789ABCDEF" || row.KeyMismatch != "" || len(r.Problems) != 0 {
+		t.Fatalf("lanes %+v %+v", row, r.Problems)
+	}
+	l, _ := h.List()
+	h.markKeys(l)
+	var b strings.Builder
+	WriteTable(&b, l, time.Now())
+	if l[0].KeyMismatch != "" || strings.Contains(b.String(), "key") {
+		t.Fatalf("list: %+v\n%s", l[0], b.String())
+	}
 }
 
 // Without "lanes" in config.json the module asks nothing and runs every session from config.json as before.
