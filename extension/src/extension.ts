@@ -3,7 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { attachRuns, endIfMarked, endOwnAttach, processState, startOf } from "./sessions/end-process.js";
+import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
@@ -842,10 +842,10 @@ class VsHost implements UiHost {
     this.log(line);
     return r.ended;
   }
-  attachTerminalRuns(pid: number, session: string, start?: string): boolean {
-    return attachRuns(pid, session, undefined, start);
+  attachTerminalState(pid: number, session: string, start?: string): ProcessState {
+    return attachState(pid, session, undefined, start);
   }
-  tabProcessState(pid: number, mark: string, start?: string): "runs" | "gone" | "other" {
+  tabProcessState(pid: number, mark: string, start?: string): ProcessState {
     return processState(pid, mark, undefined, start);
   }
   sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
@@ -993,8 +993,9 @@ class VsHost implements UiHost {
     const beat = (): void => {
       try {
         // this window's own records whose process is gone leave its file here (no other window rewrites a live window's file)
-        this.attachRecords.beat((session, r) => this.attachTerminalRuns(r.pid, session, r.start));
-        this.tabRecords.beat((_session, r) => this.tabProcessState(r.pid, r.mark, r.start) === "runs");
+        this.attachRecords.beat((session, r) => ownRecordKept(this.attachTerminalState(r.pid, session, r.start)));
+        // a tab's record stays while its process runs, or while this host cannot tell (no /proc): only a gone or reused pid drops it
+        this.tabRecords.beat((_session, r) => ownRecordKept(this.tabProcessState(r.pid, r.mark, r.start)));
       } catch (e) {
         this.trace(`heartbeat failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -1031,7 +1032,7 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;

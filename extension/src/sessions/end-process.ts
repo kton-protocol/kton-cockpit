@@ -79,25 +79,51 @@ export function endIfMarked(pid: number, mark: string, p: ProcAccess = linux, st
 }
 
 /**
- * Whether a recorded process still runs (never ends it): "runs" while its command line has `mark` as one of its words and, when
- * recorded, the same start time; "gone" when there is no such process; "other" when the pid runs something else (or cannot be told).
+ * What a recorded process is now: "runs", "gone", "other" (the pid runs something else, or the record cannot be ours), or "unknown"
+ * (this host cannot read processes: no /proc, as on macOS). Unknown is never gone and never idle: nothing is ended or handed back on it.
  */
-export function processState(pid: number, mark: string, p: ProcAccess = linux, start?: string): "runs" | "gone" | "other" {
-  if (!Number.isInteger(pid) || pid <= 1 || mark === "" || !p.readable()) return "other";
+export type ProcessState = "runs" | "gone" | "other" | "unknown";
+
+/**
+ * Whether a recorded process still runs (never ends it): "runs" while its command line has `mark` as one of its words and, when
+ * recorded, the same start time; "gone" when there is no such process; "other" when the pid runs something else; "unknown" when
+ * processes cannot be read here.
+ */
+export function processState(pid: number, mark: string, p: ProcAccess = linux, start?: string): ProcessState {
+  if (!Number.isInteger(pid) || pid <= 1 || mark === "") return "other";
+  if (!p.readable()) return "unknown";
   const line = p.cmdline(pid);
   if (line === undefined) return "gone";
   if (!line.split("\0").includes(mark)) return "other";
   return start !== undefined && p.start(pid) !== start ? "other" : "runs";
 }
 
-/** Whether a recorded attach terminal's process (the wrapper running `<cockpit> session attach <session>`) still runs it: never ends it. */
-export function attachRuns(pid: number, session: string, p: ProcAccess = linux, start?: string): boolean {
-  if (!Number.isInteger(pid) || pid <= 1 || session === "" || !p.readable()) return false;
+/**
+ * The heartbeat's keep rule for this window's own tab and attach records: kept while the process runs, and while its state cannot be
+ * read here (a window on a host without /proc keeps its records); dropped once it is gone or the pid runs something else.
+ */
+export function ownRecordKept(state: ProcessState): boolean {
+  return state === "runs" || state === "unknown";
+}
+
+/**
+ * What a recorded attach terminal's process (the wrapper running `<cockpit> session attach <session>`) is now, never ending it: "runs"
+ * while it still runs that attach (the start time, when recorded, the same); "gone"; "other" (the pid runs something else); "unknown"
+ * when processes cannot be read here (no /proc).
+ */
+export function attachState(pid: number, session: string, p: ProcAccess = linux, start?: string): ProcessState {
+  if (!Number.isInteger(pid) || pid <= 1 || session === "") return "other";
+  if (!p.readable()) return "unknown";
   const line = p.cmdline(pid);
-  if (line === undefined) return false;
+  if (line === undefined) return "gone";
   const words = line.split("\0");
-  if (!words.some((w, i) => w === "attach" && words[i - 1] === "session" && words[i + 1] === session)) return false;
-  return start === undefined || p.start(pid) === start;
+  if (!words.some((w, i) => w === "attach" && words[i - 1] === "session" && words[i + 1] === session)) return "other";
+  return start === undefined || p.start(pid) === start ? "runs" : "other";
+}
+
+/** Whether a recorded attach terminal's process still runs that session's attach (false also when it cannot be told). */
+export function attachRuns(pid: number, session: string, p: ProcAccess = linux, start?: string): boolean {
+  return attachState(pid, session, p, start) === "runs";
 }
 
 /** Field 5 of a /proc/<pid>/stat line: the process group. */

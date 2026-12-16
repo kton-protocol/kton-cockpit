@@ -70,8 +70,11 @@ export interface AttachHost {
   lookMs?(): number;
   /** End this window's own attach terminal process (started in this activation) and its client, as the window closes. */
   endOwn?(pid: number, session: string, start?: string): "ended" | "gone" | "other";
-  /** Whether a recorded attach terminal's process still runs that session's attach line (the start time, when recorded, the same). */
-  terminalRuns?(pid: number, session: string, start?: string): boolean;
+  /**
+   * What a recorded attach terminal's process is (src/sessions/end-process.ts attachState): "runs" while it still runs that session's
+   * attach line (the start time, when recorded, the same); "unknown" when processes cannot be read here, never gone and never ended.
+   */
+  terminalState?(pid: number, session: string, start?: string): import("./end-process.js").ProcessState;
   /** This window's terminal whose process is `pid` (one a reload reconnected), as a terminal of this module; undefined when there is none. */
   reconnected?(pid: number, session: string, name?: string): Promise<AttachedTerminal | undefined>;
   /** a process' start time, recorded beside its pid */
@@ -253,15 +256,18 @@ export class SessionTerminals {
     this.host.log(`session terminals: ${earlier.length} recorded from earlier windows${earlier.length ? `: ${earlier.map((e) => `${e.key} (process ${e.value.pid})`).join(", ")}` : ""}`);
     await Promise.all(
       earlier.map(async ({ from, key: session, value: r }) => {
-        if (!(this.host.terminalRuns?.(r.pid, session, r.start) ?? false)) {
+        const state = this.host.terminalState?.(r.pid, session, r.start) ?? "gone";
+        if (state === "gone" || state === "other") {
           this.host.log(`session ${session}: attach terminal, process ${r.pid}: gone (record dropped)`);
           drop(from, session);
           return;
         }
-        this.host.log(`session ${session}: attach terminal, process ${r.pid}: alive; looking for it among this window's terminals`);
+        // a process this host cannot read (no /proc) may still run: looked for like a live one, its record kept when not here
+        const how = state === "runs" ? "alive" : "its state cannot be read here";
+        this.host.log(`session ${session}: attach terminal, process ${r.pid}: ${how}; looking for it among this window's terminals`);
         const here = await this.host.reconnected?.(r.pid, session, r.name);
         if (!here) {
-          this.host.log(`session ${session}: left running: attach terminal, process ${r.pid}, alive but not in this window (another window may hold it)`);
+          this.host.log(`session ${session}: left running: attach terminal, process ${r.pid}, ${state === "runs" ? "alive but not in this window (another window may hold it)" : "its state cannot be read here, not in this window: left as it is"}`);
           return;
         }
         if (this.open.has(session)) {
@@ -272,7 +278,7 @@ export class SessionTerminals {
         // taken over: into this activation's own records, out of the earlier one's
         if (rec.dropEarlier) rec.dropEarlier(from, session);
         rec.set({ ...rec.get(), [session]: { ...r, window: this.host.window ?? "" } });
-        this.host.log(`session ${session}: attach terminal, process ${r.pid}: alive, reconnected in this window: adopted`);
+        this.host.log(`session ${session}: attach terminal, process ${r.pid}: ${how}, reconnected in this window: adopted`);
         this.changed();
       }),
     );
@@ -297,7 +303,16 @@ export class SessionTerminals {
         if (windowGone(e, t)) rec.dropEarlier?.(from, session);
         continue;
       }
-      if (!(this.host.terminalRuns?.(r.pid, session, r.start) ?? false)) {
+      const state = this.host.terminalState?.(r.pid, session, r.start) ?? "gone";
+      if (state === "unknown") {
+        // never ended: a pid that cannot be read here cannot be told from a reused one. A live window keeps its record; a gone
+        // window's is dropped once the adoption window passed (nothing could be ended here later either)
+        if (!windowLeft(e, t)) continue;
+        this.host.log(`session ${session}: left as it is: attach terminal, process ${r.pid} (window ${from}): its state cannot be read here; its record is dropped`);
+        rec.dropEarlier?.(from, session);
+        continue;
+      }
+      if (state !== "runs") {
         // a live window drops its own gone records (its file is not rewritten here)
         if (!windowGone(e, t)) continue;
         this.host.log(`session ${session}: attach terminal, process ${r.pid} (window ${from}): gone (record dropped)`);
