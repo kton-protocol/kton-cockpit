@@ -24,7 +24,7 @@ func TestPublish_AHashOnlyInputIsNamedByHashNeverCommitted(t *testing.T) {
 	r.Use(t)
 	r.Write(t, ".gitignore", "data/private.csv\n")
 	r.Git(t, "add", ".gitignore")
-	r.Git(t, "commit", "-q", "-m", "ignore the private data")
+	r.Git(t, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "ignore the private data")
 	r.Write(t, "data/in.txt", "in\n")
 	r.Write(t, "data/private.csv", "id\n1\n")
 	r.Write(t, "data/out.txt", "out\n")
