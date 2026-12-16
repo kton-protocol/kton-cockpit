@@ -18,7 +18,8 @@ workbench later; the workbench itself has no Lanes view, and sessions come from 
 - **Decide**: options, consequences and the recommendation, then the sign dialog. The rules shown
   on the screen are information only ("not enforced"): the cockpit's guard decides.
 - **Decisions view**: the decisions waiting for you, with a count badge. Each expands to its options, the recommended one
-  starred; a proposal without an option list shows none. A click on an option opens the sign dialog titled
+  starred; a proposal without an option list shows none. The package views that apply to a decision (its review and record
+  views) are under it too, as on Home. A click on an option opens the sign dialog titled
   `Sign: <option> on <decision>`, with an optional note field in that same dialog (signed as the decision's `text`); a click
   never signs by itself, and Escape or Cancel signs nothing. `Actions…` on a decision has **Reject…** and **Answer
   differently…** (the same dialog; the answer is typed into it and required) where the decision template takes those

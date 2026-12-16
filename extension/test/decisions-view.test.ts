@@ -354,3 +354,12 @@ test("Decisions view: a window without a person key shows the options disabled a
   assert.deepEqual(nodes[0]?.children?.map((n) => [n.disabled, n.tooltip, n.command]), [[true, "no person key", undefined], [true, "no person key", undefined]]);
   assert.equal(nodes[0]?.contextValue, undefined, "no acts: no Actions…");
 });
+
+test("Decisions view: the package views that apply to a decision are under it as on Home (after its options), with ids of this tree", () => {
+  const review: TreeNode = { id: `rv:sha256:${HEX("1")}:qa/decision`, label: "Decision view (trial)", description: "qa", tooltip: "review-view of qa", command: { id: "ktonWorkbench.openSlot", args: ["qa/decision", { id: `sha256:${HEX("1")}` }] } };
+  const nodes = decisionsViewNodes({ decisions: [{ ...PROPOSALS[0] }, { ...PROPOSALS[1] }], now: 0, acts: () => [], slots: (r) => (r["msg"] === P1 ? [review] : []) });
+  assert.deepEqual(nodes[0]?.children?.map((n) => n.label), ["a · Build 39", "b · Build 41", "Decision view (trial)"]);
+  const shown = nodes[0]?.children?.[2];
+  assert.deepEqual([shown?.id, shown?.description, shown?.command], [`dv:${review.id}`, "qa", review.command], "the same entry and command as Home's, its own id");
+  assert.deepEqual(nodes[1]?.children?.map((n) => n.label), ["No options in this proposal"]);
+});

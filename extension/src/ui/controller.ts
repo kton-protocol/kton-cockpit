@@ -2335,7 +2335,7 @@ export class Workbench {
   /** The Decisions view and its badge: the decisions waiting for this person (the same list as Home's). */
   private renderDecisionsView(decisions: readonly Row[]): void {
     const notRead = this.notReadLine("decisions");
-    this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), noSession: (r) => this.decisionNoSession(r), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
+    this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), noSession: (r) => this.decisionNoSession(r), slots: (r) => this.packages.slotNodes(claimSubject(r["msg"] ?? "", r["type"])), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
     const n = notRead ? 0 : decisions.length;
     this.host.setBadge?.("decisions", n, decisionsBadgeTooltip(n));
   }

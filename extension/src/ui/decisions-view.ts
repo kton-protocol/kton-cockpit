@@ -27,6 +27,11 @@ export interface DecisionsViewInput {
   readonly now: number;
   /** the acts of a decision (only those that would not be refused) */
   acts(row: Row): readonly DecisionAct[];
+  /**
+   * The package views that apply to the decision (its review-view and record-view entries), as Home shows them under it: a
+   * review view that names its control is where the decision is taken, and an option click goes through it too.
+   */
+  slots?(row: Row): readonly TreeNode[];
   /** why the decision has no Open the lane's session (its signer has no session here): a muted row, no act; absent: none */
   noSession?(row: Row): { readonly label: string; readonly tooltip: string } | undefined;
   /** why decisions cannot be read in this window (no admitted package brings their queries) */
@@ -63,6 +68,8 @@ function decisionNode(d: Row, v: DecisionsViewInput): TreeNode {
         };
       })
     : [{ id: `dv:${msg}:no-options`, label: "No options in this proposal", ...(answers ? { tooltip: "Actions… → Answer differently… to answer it in your own words" } : {}) }];
+  // the package views for this decision, as on Home (ids kept apart from Home's: each tree has its own)
+  for (const n of v.slots?.(d) ?? []) children.push({ ...n, id: `dv:${n.id}` });
   // the proposer's lane has no session here: said in a muted row (no command), never offered as an act
   const none = v.noSession?.(d);
   if (none) children.push({ id: `dv:${msg}:no-session`, label: none.label, tooltip: none.tooltip, icon: "circle-slash" });
