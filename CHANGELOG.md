@@ -407,6 +407,12 @@
   it do; SPEC §5.6 that anyone who can push can change the tiers; SPEC §8.6 that `when` is the signer's clock. `SECURITY.md`
   names the tier folders as trusted, the private keys outside the repository, the kernels as linked libraries,
   GitHub's private vulnerability reporting as the route, and that keys have no revocation or rotation.
+- **SPEC §12.9 corrected after cockpit-runtime's reading** (SPEC §12.9): `session wake` starts a stopped session
+  (only a flush and a rule's wake leave it alone); the sweep after a pass is registered with its result every 30 s
+  and sweeps `$KTON_SESSION_HOME`, else `~/.local/state/kton-session`, creating no home; `Stop` marks idle the
+  marker of its own process; `session.unknown`, `session.take-refresh` and a home's `HOME` cite what their tests
+  check; the instance's files name the typing lock.
+
 - **SPEC §12.9: the session module** (`cockpit/sessionmod`, ADR-033 section 1.4, planned there "after acceptance"):
   what is built and tested, each statement naming its test: the instance and its files, adopt, start, wake, flush,
   stop, the hook, open and hand-back, a cockpit in a window, the action `session.wake`, `session wakes`, the list and
