@@ -4,12 +4,15 @@
 // activation, under the extension's own storage folder (never a registry): a window writes only its own file, so two windows
 // on one folder never overwrite each other's records. At a start every file of the folder is read; a window changes another
 // activation's file only to drop a record (its process is gone, it adopted it into its own file, or it ended what a closed window
-// left). Each activation rewrites its file at least every HEARTBEAT_MS with `alive` (also with no records), and a window that
-// goes writes `closing`: a file whose `alive` is older than STALE_MS, or that says closing, is a closed window's. A closed
-// window's file is deleted once it holds no records.
+// left), and only when that window is closed or silent: a live window's file is never rewritten by another (a write it makes in
+// between would be lost), it drops its own gone records on its heartbeat. Each activation rewrites its file at least every
+// HEARTBEAT_MS with `alive` (also with no records), and a window that goes writes `closing`: a file whose `alive` is older than
+// STALE_MS, or that says closing, is a closed window's. What a closing window left is ended only once its closing write is older
+// than RECONNECT_WAIT_MS (the reload that follows may still adopt it). A closed window's file is deleted once it holds no records.
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { RECONNECT_WAIT_MS } from "./reconnect.js";
 
 /** The short hash naming a window folder's files. */
 export function folderKey(folder: string): string {
@@ -44,20 +47,33 @@ export function windowGone(e: { alive?: string | undefined; closing?: boolean },
   return !Number.isFinite(t) || now - t > staleMs;
 }
 
+/**
+ * Whether what the activation that wrote a record left may be ended: its heartbeat is older than STALE_MS (or missing), or it said
+ * it closes and that closing write is older than `adoptMs` (RECONNECT_WAIT_MS: a reload's new window may still adopt it until then).
+ */
+export function windowLeft(e: { alive?: string | undefined; closing?: boolean }, now: number, staleMs = STALE_MS, adoptMs = RECONNECT_WAIT_MS): boolean {
+  if (!e.closing) return windowGone(e, now, staleMs);
+  const t = e.alive ? Date.parse(e.alive) : NaN;
+  return !Number.isFinite(t) || now - t > adoptMs;
+}
+
 /** Records of one activation, with the other activations' records of the same folder and kind. */
 export interface ActivationRecords<V> {
   /** this activation's records (its own file) */
   get(): Record<string, V>;
   /** write this activation's records at once, with a fresh heartbeat */
   set(v: Record<string, V>): void;
-  /** the heartbeat: the own file again with `alive` now (written also with no records) */
-  beat(): void;
+  /** the heartbeat: the own file again with `alive` now (written also with no records), without the records `keep` says are gone */
+  beat(keep?: (key: string, value: V) => boolean): void;
   /** the window goes: the own file with `closing` (synchronous) */
   close(): void;
   /** every other activation's records of this folder and kind, with each file's heartbeat */
   earlier(): Array<EarlierRecord<V>>;
-  /** drop one record from another activation's file; a closed window's file that is empty then is deleted */
-  dropEarlier(from: string, key: string): void;
+  /**
+   * drop one record from another activation's file, only from a closed or silent window's (windowGone): a live window's file is
+   * left as it is (false); a closed window's file that is empty then is deleted
+   */
+  dropEarlier(from: string, key: string): boolean;
   /** delete the other activations' files that are a closed window's and hold no records */
   pruneClosed(): void;
 }
@@ -149,9 +165,13 @@ export function activationRecords<V>(dir: () => string | undefined, folder: () =
     get: getOwn,
     set: (v) => write(v, false, "written"),
     // the heartbeat is not traced line by line (every 10 s): only its writes that fail are logged
-    beat: () => {
+    beat: (keep) => {
       const p = own();
-      if (p) writeFile(p, { alive: new Date(now()).toISOString(), records: getOwn() }, log);
+      if (!p) return;
+      const all = getOwn();
+      const records = keep ? Object.fromEntries(Object.entries(all).filter(([k, v]) => keep(k, v))) : all;
+      const gone = Object.keys(all).filter((k) => !(k in records));
+      if (writeFile(p, { alive: new Date(now()).toISOString(), records }, log) && gone.length) trace?.(`records ${kind}: heartbeat dropped own gone ${gone.join(", ")}: ${describe(records)}`);
     },
     close: () => write(getOwn(), true, "closing"),
     earlier: () => {
@@ -165,19 +185,25 @@ export function activationRecords<V>(dir: () => string | undefined, folder: () =
     },
     dropEarlier: (from, key) => {
       const w = where();
-      if (!w || from === activation) return;
+      if (!w || from === activation) return false;
       const p = recordPath(w.d, w.f, kind, from);
       const f = readFile<V>(p);
-      if (!f || !(key in f.records)) return;
+      if (!f || !(key in f.records)) return false;
+      // a live window may write its file at any time: a read-modify-write here would lose that write. It drops its own.
+      if (!windowGone(f, now())) {
+        trace?.(`records ${kind}: ${key} left in ${p}: a live window's file (it drops its own gone records)`);
+        return false;
+      }
       delete f.records[key];
       if (Object.keys(f.records).length === 0 && windowGone(f, now())) {
         rmSync(p, { force: true });
         trace?.(`records ${kind}: dropped ${key}; ${p} deleted (a closed window's, empty)`);
-        return;
+        return true;
       }
-      // a live window's heartbeat and closing flag stay as they were
-      writeFile(p, f, log);
+      // the closed window's heartbeat and closing flag stay as they were
+      if (!writeFile(p, f, log)) return false;
       trace?.(`records ${kind}: dropped ${key} from ${p}: ${describe(f.records)}`);
+      return true;
     },
     pruneClosed: () => {
       for (const o of others()) {

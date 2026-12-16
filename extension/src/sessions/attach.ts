@@ -13,7 +13,7 @@
 // Pure (no VS Code): the terminal itself is the host's (src/extension.ts).
 
 /** The session module call this needs (a Transport's optional attach check). */
-import { windowGone } from "./record-file.js";
+import { windowGone, windowLeft } from "./record-file.js";
 
 export interface AttachCalls {
   sessionAttachAvailable?(): Promise<boolean>;
@@ -284,13 +284,24 @@ export class SessionTerminals {
     this.sweptAt = t;
     for (const e of rec.earlier()) {
       const { from, key: session, value: r } = e;
+      // adopted here while its window's file could not be changed: this window's terminal, never ended as a closed window's
+      if (rec.get()[session]?.pid === r.pid) {
+        if (windowGone(e, t)) rec.dropEarlier?.(from, session);
+        continue;
+      }
       if (!(this.host.terminalRuns?.(r.pid, session, r.start) ?? false)) {
+        // a live window drops its own gone records (its file is not rewritten here)
+        if (!windowGone(e, t)) continue;
         this.host.log(`session ${session}: attach terminal, process ${r.pid} (window ${from}): gone (record dropped)`);
         rec.dropEarlier?.(from, session);
         continue;
       }
-      if (!windowGone(e, t)) {
-        this.host.log(`session ${session}: left running: attach terminal, process ${r.pid}: window ${from} is alive (heartbeat ${e.alive ?? "never"})`);
+      if (!windowLeft(e, t)) {
+        this.host.log(
+          e.closing
+            ? `session ${session}: left running: attach terminal, process ${r.pid}: window ${from} closed at ${e.alive ?? "?"}, a reload may still adopt it`
+            : `session ${session}: left running: attach terminal, process ${r.pid}: window ${from} is alive (heartbeat ${e.alive ?? "never"})`,
+        );
         continue;
       }
       let how: string;

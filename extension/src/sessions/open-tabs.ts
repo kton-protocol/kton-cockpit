@@ -9,7 +9,7 @@
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
 import type { ChatWindow } from "./chat-handoff.js";
-import { windowGone } from "./record-file.js";
+import { windowLeft } from "./record-file.js";
 import { activityBetween, SAMPLE_GAP_MS, type ActivitySample } from "./activity.js";
 
 /** The session module calls this needs (a Transport's optional session-tab calls). */
@@ -459,8 +459,12 @@ export class OpenTabs {
         const lk = `${from} ${session} ${r.pid}`;
         seen.add(lk);
         if (this.open.has(session)) continue;
-        if (!windowGone(e, t)) {
-          this.host.log(`session ${session}: left running: conversation, process ${r.pid}: window ${from} is alive (heartbeat ${e.alive ?? "never"})`);
+        if (!windowLeft(e, t)) {
+          this.host.log(
+            e.closing
+              ? `session ${session}: left running: conversation, process ${r.pid}: window ${from} closed at ${e.alive ?? "?"}, a reload may still adopt it`
+              : `session ${session}: left running: conversation, process ${r.pid}: window ${from} is alive (heartbeat ${e.alive ?? "never"})`,
+          );
           continue;
         }
         const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";

@@ -824,7 +824,10 @@ test("closed window's conversation: a window that said closing but whose termina
   await g.ct.releaseStale(new Map());
   g.tick(60);
   await g.ct.sweepClosed(new Map());
-  assert.deepEqual(g.ended, ["780 beef"], "closing and not adopted: ended (after two idle looks), whatever its heartbeat");
+  assert.deepEqual(g.ended, [], "closing: its closing write is not older than the adoption window at the start; idle 1 of 2 a minute later");
+  g.tick(60);
+  await g.ct.sweepClosed(new Map());
+  assert.deepEqual(g.ended, ["780 beef"], "closing and not adopted: ended (after two idle looks)");
 });
 
 test("closed window's conversation: never ended while busy: it waits, and the next look (a minute later) ends and hands it back once idle", async () => {

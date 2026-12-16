@@ -984,8 +984,9 @@ class VsHost implements UiHost {
   startHeartbeat(): void {
     const beat = (): void => {
       try {
-        this.attachRecords.beat();
-        this.tabRecords.beat();
+        // this window's own records whose process is gone leave its file here (no other window rewrites a live window's file)
+        this.attachRecords.beat((session, r) => this.attachTerminalRuns(r.pid, session, r.start));
+        this.tabRecords.beat((_session, r) => this.tabProcessState(r.pid, r.mark, r.start) === "runs");
       } catch (e) {
         this.trace(`heartbeat failed: ${e instanceof Error ? e.message : String(e)}`);
       }

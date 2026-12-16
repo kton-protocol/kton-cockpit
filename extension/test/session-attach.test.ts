@@ -295,7 +295,7 @@ test("a terminal of this activation closed while its process may run on (a windo
 
 test("closed windows' attach terminals: after the adoption window, one whose window's heartbeat is stale (or that said closing) is ended and dropped; a live window's is left; looked at again at most once a minute", async () => {
   const files: Record<string, AttachRecords> = { gone: { g6: { pid: 1946, window: "gone" } }, shut: { s2: { pid: 1950, window: "shut" } }, live: { l1: { pid: 6831, window: "live" } } };
-  const alive: Record<string, string> = { gone: new Date(100_000 - 31_000).toISOString(), shut: new Date(100_000).toISOString(), live: new Date(100_000 - 5_000).toISOString() };
+  const alive: Record<string, string> = { gone: new Date(100_000 - 31_000).toISOString(), shut: new Date(100_000 - 31_000).toISOString(), live: new Date(100_000 - 5_000).toISOString() };
   const ended: string[] = [];
   const logs: string[] = [];
   let now = 100_000;
@@ -334,4 +334,76 @@ test("closed windows' attach terminals: after the adoption window, one whose win
   now += 60_000;
   t.sweep();
   assert.deepEqual(ended.at(-1), "6831 l1", "its heartbeat went stale: ended at the next look");
+});
+
+test("a closing window's attach terminal is not ended while a reload may still adopt it: 5 s after its closing write it is left, 31 s after it is ended", async () => {
+  const files: Record<string, AttachRecords> = { shut: { s2: { pid: 1950, window: "shut" } } };
+  const closedAt = 100_000;
+  const ended: string[] = [];
+  const logs: string[] = [];
+  let now = closedAt + 5_000;
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => ({ show: () => undefined, close: () => undefined, onClosed: () => undefined }),
+    status: () => undefined,
+    log: (l) => void logs.push(l),
+    window: "now",
+    records: {
+      get: () => ({}),
+      set: () => undefined,
+      earlier: () => Object.entries(files).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: new Date(closedAt).toISOString(), closing: true }))),
+      dropEarlier: (from) => void delete files[from],
+    },
+    terminalRuns: () => true,
+    reconnected: async () => undefined,
+    endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
+    lookMs: () => 1_000,
+    now: () => now,
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.takenUp;
+  assert.deepEqual(ended, [], "closing 5 s ago");
+  assert.ok(logs.some((l) => l.startsWith("session s2: left running: attach terminal, process 1950: window shut closed at")));
+  now = closedAt + 6_000;
+  t.sweep();
+  assert.deepEqual(ended, [], "6 s, looked at again after 1 s: still left");
+  now = closedAt + 31_000;
+  t.sweep();
+  assert.deepEqual(ended, ["1950 s2"], "31 s: ended");
+});
+
+test("an attach terminal adopted here stays in its live window's file (that file is not rewritten): the sweep never ends it as that window's", async () => {
+  const files: Record<string, AttachRecords> = { old: { back: { pid: 900, window: "old" } }, now: {} };
+  let alive = new Date(1000).toISOString();
+  const ended: string[] = [];
+  let now = 1000;
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => ({ show: () => undefined, close: () => undefined, onClosed: () => undefined }),
+    status: () => undefined,
+    log: () => undefined,
+    window: "now",
+    records: {
+      get: () => files["now"] ?? {},
+      set: (v) => void (files["now"] = v),
+      earlier: () => Object.entries(files).filter(([f]) => f !== "now").flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive }))),
+      // a live window's file: left as it is
+      dropEarlier: (from, key) => {
+        if (now - Date.parse(alive) <= 30_000) return;
+        const { [key]: _gone, ...rest } = files[from] ?? {};
+        files[from] = rest;
+      },
+    },
+    terminalRuns: () => true,
+    reconnected: async (pid) => (pid === 900 ? { show: () => undefined, close: () => undefined, onClosed: () => undefined } : undefined),
+    endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
+    now: () => now,
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.takenUp;
+  assert.equal(t.isAttached("back"), true);
+  assert.deepEqual(files["old"], { back: { pid: 900, window: "old" } }, "left in the live window's file");
+  alive = new Date(0).toISOString();
+  now += 120_000;
+  t.sweep();
+  assert.deepEqual(ended, [], "this window's own terminal is not ended");
+  assert.deepEqual(files["old"], {}, "its stale copy dropped once that window is gone");
 });
