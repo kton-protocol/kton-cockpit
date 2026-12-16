@@ -1,11 +1,11 @@
 // A recorded terminal found again after a reload: one there at the start, or one that reconnects later (onDidOpenTerminal),
-// matched by its process, the recorded process' parent or child, or by name when it runs the recorded line.
+// matched by its process id only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { findReconnected, matches, type Reconnecting } from "../src/sessions/reconnect.js";
 
 type T = { name: string; pid: number };
-function host(now: T[], parents: Record<number, number> = {}, runs: number[] = []) {
+function host(now: T[]) {
   const logs: string[] = [];
   let open: ((t: T) => void) | undefined;
   let fire: (() => void) | undefined;
@@ -14,8 +14,6 @@ function host(now: T[], parents: Record<number, number> = {}, runs: number[] = [
     pidOf: async (t) => t.pid,
     nameOf: (t) => t.name,
     onOpen: (f) => ((open = f), { dispose: () => void (open = undefined) }),
-    parentOf: (p) => parents[p],
-    runsLine: (p) => runs.includes(p),
     setTimer: (f) => ((fire = f), { cancel: () => void (fire = undefined) }),
     log: (l) => void logs.push(l),
   };
@@ -45,12 +43,13 @@ test("reconnect: a terminal that reconnects after the start (onDidOpenTerminal) 
   assert.deepEqual(g.logs, ["session a: attach terminal: no terminal of this window matched process 900 (Core · a) within 30 s; compared: x=5, y=6"]);
 });
 
-test("reconnect: the recorded process' parent or child matches, and a terminal of the recorded name whose process runs the recorded line", () => {
-  const r = { parentOf: (p: number) => ({ 901: 900, 900: 800 } as Record<number, number>)[p], runsLine: (p: number) => p === 77 };
-  assert.equal(matches({ pid: 900 }, 901, "t", r), true, "the terminal's process is the recorded one's child");
-  assert.equal(matches({ pid: 900 }, 800, "t", r), true, "the terminal's process is the recorded one's parent");
-  assert.equal(matches({ pid: 900, name: "Core · a" }, 77, "Core · a", r), true, "by name, running the line");
-  assert.equal(matches({ pid: 900, name: "Core · a" }, 78, "Core · a", r), false, "by name, another line");
-  assert.equal(matches({ pid: 900, name: "Core · a" }, 77, "other", r), false);
-  assert.equal(matches({ pid: 900 }, undefined, "t", r), false);
+test("reconnect: only the same process id matches: never a terminal of the same name, nor a parent or child process", async () => {
+  assert.equal(matches({ pid: 900 }, 900), true);
+  assert.equal(matches({ pid: 900 }, 901), false);
+  assert.equal(matches({ pid: 900 }, undefined), false);
+  const h = host([{ name: "Core · a", pid: 6831 }]);
+  const p = findReconnected({ pid: 900, name: "Core · a", what: "session a: attach terminal" }, h.r);
+  await tick();
+  h.timeout();
+  assert.equal(await p, undefined, "another window's live terminal of the same name is not this one");
 });

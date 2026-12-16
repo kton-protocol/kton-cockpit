@@ -9,7 +9,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[] }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; files: Record<string, TabRecords> }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -44,7 +44,19 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
     log: (l) => logs.push(l),
     endProcess: (pid, mark, start) => (ended.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.ends?.[pid] ?? "ended"),
     startOf: (pid) => (pid === 4242 ? "9001" : undefined),
-    records: { get: () => records, set: (v) => void (records = v) },
+    records: {
+      get: () => records,
+      set: (v) => void (records = v),
+      ...(over.files ? {
+        earlier: () => Object.entries(over.files ?? {}).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value }))),
+        dropEarlier: (from: string, key: string) => {
+          const files = over.files ?? {};
+          const { [key]: _gone, ...rest } = files[from] ?? {};
+          if (Object.keys(rest).length) files[from] = rest;
+          else delete files[from];
+        },
+      } : {}),
+    },
     ...(over.window !== undefined ? { window: over.window } : {}),
     processState: (pid, mark, start) => (checked.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.states?.[pid] ?? "gone"),
     reconnected: async (pid) => {
@@ -756,4 +768,15 @@ test("a recorded conversation process: runs while its command line names the con
   assert.equal(processState(11, "c0ffee", p), "other");
   assert.equal(processState(12, "c0ffee", p), "gone");
   assert.deepEqual(killed, []);
+});
+
+test("conversation records in other activations' files: a gone one is dropped from its file after the hand back, an adopted one moves into this window's own, one running elsewhere stays", async () => {
+  const files: Record<string, TabRecords> = { old: { "s-gone": { pid: 777, mark: "c0ffee" }, "s-back": { pid: 779, mark: "beef" } }, tab1: { "s-live": { pid: 6831, mark: "f00d" } } };
+  const f = fake({ window: "now", files, states: { 779: "runs", 6831: "runs" }, reconnect: [779] });
+  await f.ct.releaseStale(new Map([["s-gone", { by: "window-a", state: "held" }]]));
+  await settle();
+  assert.deepEqual(files, { tab1: { "s-live": { pid: 6831, mark: "f00d" } } });
+  assert.deepEqual(Object.keys(f.records()), ["s-back"], "adopted: in this window's own records");
+  assert.deepEqual(f.calls, ["handover s-gone --wait-pid 777", "release s-gone"]);
+  assert.ok(f.ct.isOpen("s-back") && !f.ct.isOpen("s-live"));
 });

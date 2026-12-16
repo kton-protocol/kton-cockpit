@@ -3,7 +3,7 @@
 // its start time was recorded, it is still the process that started then (kton-review 649: another window's tab on the same
 // conversation could get the pid).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Ended } from "./open-tabs.js";
 
 export interface ProcAccess {
@@ -14,8 +14,10 @@ export interface ProcAccess {
   kill(pid: number): void;
   /** the process' group (field 5 of /proc/<pid>/stat); undefined when it is gone or cannot be read */
   group?(pid: number): number | undefined;
-  /** SIGTERM to every process of the group `pgid` */
+  /** SIGTERM to every process of the group `pgid` (throws when there is no such group) */
   killGroup?(pgid: number): void;
+  /** a process' children */
+  children?(pid: number): number[];
   /** the process' start time (field 22 of /proc/<pid>/stat, clock ticks since boot); undefined when it is gone */
   start(pid: number): string | undefined;
 }
@@ -45,6 +47,7 @@ const linux: ProcAccess = {
     }
   },
   killGroup: (pgid) => process.kill(-pgid, "SIGTERM"),
+  children: (pid) => childrenOf(pid),
   start: (pid) => {
     try {
       return startOfStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
@@ -104,20 +107,66 @@ export function groupOfStat(stat: string): number | undefined {
 }
 
 /**
- * End this window's own attach terminal (started in this activation) as the window closes: `pid` is the terminal's process (the
- * wrapper running `<cockpit> session attach <session>`, whose child is the attach client). Only while it still runs that line; its
- * whole process group (the client with it) when the wrapper leads one, else the wrapper alone.
+ * End this window's own attach terminal as the window closes: `pid` came from the terminal's process id in this activation (the
+ * wrapper running `<cockpit> session attach <session>`, whose child is the attach client), so its command line is not checked;
+ * only a recorded start time that differs (the pid reused) leaves it alone. All synchronous: SIGTERM to its process group (the
+ * terminal starts the wrapper as a session leader, so it leads its group: the client goes with it); when that fails, the wrapper
+ * and each of its children. The list of what was signalled is returned for the log.
  */
-export function endOwnAttach(pid: number, session: string, p: ProcAccess = linux, start?: string): Ended {
-  if (!p.readable() || p.cmdline(pid) === undefined) return "gone";
-  if (!attachRuns(pid, session, p, start)) return "other";
-  try {
-    if (p.killGroup && p.group?.(pid) === pid) p.killGroup(pid);
-    else p.kill(pid);
-    return "ended";
-  } catch {
-    return "gone";
+export function endOwnAttach(pid: number, p: ProcAccess = linux, start?: string): { ended: Ended; signalled: string[] } {
+  const signalled: string[] = [];
+  if (!Number.isInteger(pid) || pid <= 1) return { ended: "other", signalled };
+  if (start !== undefined && p.readable()) {
+    const now = p.start(pid);
+    if (now === undefined) return { ended: "gone", signalled };
+    if (now !== start) return { ended: "other", signalled };
   }
+  try {
+    if (!p.killGroup) throw new Error("no group kill");
+    p.killGroup(pid);
+    signalled.push(`group ${pid}`);
+    return { ended: "ended", signalled };
+  } catch {
+    // not a group leader (or no group kill here): the wrapper and its children one by one
+  }
+  let any = false;
+  try {
+    p.kill(pid);
+    signalled.push(`${pid}`);
+    any = true;
+  } catch {
+    // gone already, or not ours
+  }
+  for (const c of p.children?.(pid) ?? []) {
+    try {
+      p.kill(c);
+      signalled.push(`${c}`);
+      any = true;
+    } catch {
+      // gone in between
+    }
+  }
+  return { ended: any ? "ended" : "gone", signalled };
+}
+
+/** The children of a process: every /proc/<n>/stat whose parent (field 4) is `pid`. */
+export function childrenOf(pid: number): number[] {
+  let names: string[];
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return [];
+  }
+  const out: number[] = [];
+  for (const n of names) {
+    if (!/^\d+$/.test(n)) continue;
+    try {
+      if (parentOfStat(readFileSync(`/proc/${n}/stat`, "utf8")) === pid) out.push(Number(n));
+    } catch {
+      // gone in between
+    }
+  }
+  return out;
 }
 
 /** Field 4 of a /proc/<pid>/stat line: the parent process. */

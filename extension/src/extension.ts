@@ -3,7 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
-import { attachRuns, endIfMarked, endOwnAttach, parentOf, processState, startOf } from "./sessions/end-process.js";
+import { attachRuns, endIfMarked, endOwnAttach, processState, startOf } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
@@ -41,7 +41,7 @@ import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { fileRecords, recordPath } from "./sessions/record-file.js";
+import { activationRecords } from "./sessions/record-file.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
@@ -792,14 +792,12 @@ class VsHost implements UiHost {
   /** the terminals this activation opened or adopted: a reconnected one is never matched against them */
   private readonly ownTerminals = new WeakSet<vscode.Terminal>();
   /** This window's terminal that is a recorded one (a reload reconnected it, maybe after the start): src/sessions/reconnect.ts. */
-  private terminalOf(pid: number, what: string, name: string | undefined, runsLine: (tpid: number) => boolean): Promise<vscode.Terminal | undefined> {
+  private terminalOf(pid: number, what: string, name: string | undefined): Promise<vscode.Terminal | undefined> {
     return findReconnected<vscode.Terminal>({ pid, name, what }, {
       terminals: () => vscode.window.terminals,
       pidOf: (t) => Promise.resolve(t.processId),
       nameOf: (t) => t.name,
       onOpen: (f) => vscode.window.onDidOpenTerminal(f),
-      parentOf: (x) => parentOf(x),
-      runsLine,
       ours: (t) => this.ownTerminals.has(t),
       setTimer: (f, ms) => {
         const h = setTimeout(f, ms);
@@ -809,7 +807,7 @@ class VsHost implements UiHost {
     });
   }
   async reconnectedTerminal(pid: number, session: string, name?: string): Promise<import("./sessions/attach.js").AttachedTerminal | undefined> {
-    const t = await this.terminalOf(pid, `session ${session}: attach terminal`, name, (tpid) => attachRuns(tpid, session));
+    const t = await this.terminalOf(pid, `session ${session}: attach terminal`, name);
     if (!t) return undefined;
     this.ownTerminals.add(t);
     const env = (t.creationOptions as vscode.TerminalOptions).env;
@@ -817,10 +815,16 @@ class VsHost implements UiHost {
     return this.attachedOf(t, typeof err === "string" && err ? err : undefined);
   }
   async reconnectedTab(pid: number, mark: string): Promise<import("./sessions/open-tabs.js").OpenedTab | undefined> {
-    const t = await this.terminalOf(pid, `conversation ${mark}`, undefined, (tpid) => processState(tpid, mark) === "runs");
+    const t = await this.terminalOf(pid, `conversation ${mark}`, undefined);
     if (!t) return undefined;
     this.ownTerminals.add(t);
     return this.tabOf(t);
+  }
+  /** End this activation's own attach terminal as the window closes (synchronous; its command line is not checked: the pid is ours). */
+  endOwnAttach(pid: number, session: string, start?: string): import("./sessions/open-tabs.js").Ended {
+    const r = endOwnAttach(pid, undefined, start);
+    this.log(`session ${session}: SIGTERM to ${r.signalled.length ? r.signalled.join(", ") : "nothing"} (${r.ended})`);
+    return r.ended;
   }
   attachTerminalRuns(pid: number, session: string, start?: string): boolean {
     return attachRuns(pid, session, undefined, start);
@@ -959,15 +963,13 @@ class VsHost implements UiHost {
   }
   /** This activation: a terminal recorded by another one is an earlier window's (never ended here; adopted when a reload reconnected it). */
   readonly windowMark = randomBytes(6).toString("hex");
-  /** A records file of this window's folder, under the extension's storage (written synchronously: an abrupt host exit keeps it). */
-  private recordFile(kind: string): string | undefined {
-    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    return folder ? recordPath(join(this.ctx.globalStorageUri.fsPath, "session-records"), folder, kind) : undefined;
-  }
-  /** The attach terminals' processes (src/sessions/record-file.ts). */
-  readonly attachRecords = fileRecords<import("./sessions/attach.js").AttachRecords>(() => this.recordFile("attach"), (l) => this.log(l));
-  /** The session tabs' processes (src/sessions/record-file.ts). */
-  readonly tabRecords = fileRecords<import("./sessions/open-tabs.js").TabRecords>(() => this.recordFile("tabs"), (l) => this.log(l));
+  /** The session records' folder under the extension's storage; the window folder they belong to. */
+  private recordsDir = (): string => join(this.ctx.globalStorageUri.fsPath, "session-records");
+  private recordsFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  /** The attach terminals' processes: this activation's own file, the folder's other files read at a start (src/sessions/record-file.ts). */
+  readonly attachRecords = activationRecords<import("./sessions/attach.js").AttachRecords[string]>(this.recordsDir, this.recordsFolder, "attach", this.windowMark, (l) => this.log(l));
+  /** The session tabs' processes, as the attach terminals'. */
+  readonly tabRecords = activationRecords<import("./sessions/open-tabs.js").TabRecords[string]>(this.recordsDir, this.recordsFolder, "tabs", this.windowMark, (l) => this.log(l));
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }
@@ -978,6 +980,9 @@ class VsHost implements UiHost {
   }
 }
 
+/** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart"];
+void SESSION_HOST_MEMBERS;
 let wb: Workbench | undefined;
 let stdio: StdioTransport | undefined;
 /** The viewers vendored from kton-web, read and tree-hashed once (src/packages/vendored.ts). */

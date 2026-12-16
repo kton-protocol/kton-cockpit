@@ -51,7 +51,14 @@ export interface TabHost {
   /** A running process' start time, recorded beside its pid so a reused pid is never taken for it. */
   startOf?(pid: number): string | undefined;
   /** The window's own record of its tab processes (VS Code: workspace state), so the next start finds what a reload left. */
-  records?: { get(): TabRecords; set(v: TabRecords): void };
+  records?: {
+    get(): TabRecords;
+    set(v: TabRecords): void;
+    /** the other activations' records of this folder (src/sessions/record-file.ts); absent: those in `get()` of another window */
+    earlier?(): Array<{ from: string; key: string; value: TabRecords[string] }>;
+    /** drop a record from another activation's file */
+    dropEarlier?(from: string, key: string): void;
+  };
   /** this window's activation: a record of another one is an earlier window's */
   readonly window?: string;
   /** Whether a recorded process still runs its conversation (`mark` among its words; the start time, when recorded, the same): never ends it. */
@@ -339,20 +346,27 @@ export class OpenTabs {
   /** On window start: release the takes this identity still holds with no tab here (a window that closed with tabs open). */
   async releaseStale(held: ReadonlyMap<string, { by?: string; state: string }>): Promise<void> {
     const me = this.identity();
-    const left = this.host.records?.get() ?? {};
+    const rec = this.host.records;
     let moved = false;
     // the conversations earlier windows (activations) recorded: never ended here. One whose terminal reconnected into this window
     // (a reload) is this window's again; one still running elsewhere is left (another window may hold it); one that is gone is
     // handed back and its take released (a dying window may not have finished its hand back)
-    const earlier = Object.entries(left).filter(([session, r]) => !this.open.has(session) && !(r.window !== undefined && r.window === this.host.window));
-    this.host.log(`session tabs: ${earlier.length} recorded from earlier windows${earlier.length ? `: ${earlier.map(([s, r]) => `${s} (process ${r.pid})`).join(", ")}` : ""}`);
+    const all = rec?.earlier ? rec.earlier() : Object.entries(rec?.get() ?? {}).filter(([, r]) => !(r.window !== undefined && r.window === this.host.window)).map(([key, value]) => ({ from: value.window ?? "", key, value }));
+    const earlier = all.filter((e) => !this.open.has(e.key));
+    // a record of an earlier activation leaves its file: the process is gone, or this window took it over into its own
+    const drop = (from: string, session: string): void => {
+      if (rec?.dropEarlier) rec.dropEarlier(from, session);
+      else this.forget(session);
+    };
+    this.host.log(`session tabs: ${earlier.length} recorded from earlier windows${earlier.length ? `: ${earlier.map((e) => `${e.key} (process ${e.value.pid})`).join(", ")}` : ""}`);
     const running = new Set<string>();
-    for (const [session, r] of earlier) {
+    for (const { from, key: session, value: r } of earlier) {
       const h0 = held.get(session);
       // a chat that runs on over a reload (in its second window) is this window's again while its process runs
       const kept = r.chat && h0?.state === "held" && h0.by === me ? this.host.adoptChat?.(r.mark, r.pid, r.start) : undefined;
       if (kept) {
         this.host.log(`session ${session}: the chat a reload kept (process ${r.pid}) is open here again`);
+        if (rec?.dropEarlier) rec.dropEarlier(from, session);
         this.watch(session, session, kept, r.mark, true);
         moved = true;
         continue;
@@ -363,6 +377,7 @@ export class OpenTabs {
         const here = r.chat ? undefined : await this.host.reconnected?.(r.pid, r.mark);
         if (here) {
           this.host.log(`session ${session}: conversation, process ${r.pid}: alive, reconnected in this window: adopted`);
+          if (rec?.dropEarlier) rec.dropEarlier(from, session);
           this.watch(session, session, here, r.mark, false);
         } else {
           this.host.log(`session ${session}: left running: conversation, process ${r.pid}, alive but not in this window (another window may hold it)`);
@@ -380,7 +395,7 @@ export class OpenTabs {
       // a chat the reload did not keep: its second window must not open it any more
       const dir = r.chat ? this.host.dirs?.get(session) : undefined;
       if (dir !== undefined) this.host.chat?.()?.released({ session, dir });
-      this.forget(session);
+      drop(from, session);
       moved = true;
     }
     for (const [session, h] of held) {

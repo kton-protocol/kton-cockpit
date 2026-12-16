@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SessionTerminals, attachCli, type AttachCalls, type AttachExit, type AttachedTerminal, type AttachRecords } from "../src/sessions/attach.js";
-import { attachRuns, endOwnAttach, groupOfStat, type ProcAccess } from "../src/sessions/end-process.js";
+import { attachRuns, endOwnAttach, groupOfStat, parentOfStat, type ProcAccess } from "../src/sessions/end-process.js";
 import { sessionHelpHasAttach } from "../src/transport/cli.js";
 import { cockpitHasSessionAttach } from "../src/transport/port.js";
 
@@ -177,22 +177,36 @@ test("the window closes: the attach terminals this activation started are closed
   assert.equal(t.isAttached("a"), false);
 });
 
-test("attach terminal processes: runs only while its command line is that session's attach line; this window's own is ended with its process group when it leads one", () => {
+test("attach terminal processes: the wrapper's exact argv is its session's attach line; this window's own is ended without a command-line check, by its group, else it and its children", () => {
   const killed: string[] = [];
-  const proc = (line: string | undefined, group: number | undefined, start = "5"): ProcAccess => ({ cmdline: () => line, readable: () => true, kill: (pid) => void killed.push(`pid ${pid}`), killGroup: (g) => void killed.push(`group ${g}`), group: () => group, start: () => start });
-  const wrapper = ["/bin/sh", "-c", "script", "/opt/bin/cockpit", "session", "attach", "core-1"].join("\0");
-  assert.equal(attachRuns(900, "core-1", proc(wrapper, 900)), true);
-  assert.equal(attachRuns(900, "core-2", proc(wrapper, 900)), false, "another session's attach");
-  assert.equal(attachRuns(900, "core-1", proc("vim\0core-1", 900)), false, "a reused pid");
-  assert.equal(attachRuns(900, "core-1", proc(wrapper, 900, "6"), "5"), false, "another start time");
-  assert.equal(attachRuns(900, "core-1", proc(undefined, undefined)), false);
+  const proc = (line: string | undefined, o: { group?: boolean; start?: string; children?: number[] } = {}): ProcAccess => ({
+    cmdline: () => line,
+    readable: () => true,
+    kill: (pid) => void killed.push(`pid ${pid}`),
+    killGroup: (g) => {
+      if (o.group === false) throw new Error("ESRCH");
+      killed.push(`group ${g}`);
+    },
+    children: () => o.children ?? [],
+    start: () => (line === undefined ? undefined : (o.start ?? "5")),
+  });
+  // exactly what ps showed for the wrapper in the window's container
+  const wrapper = ["/bin/sh", "-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', "/opt/kton/bin/cockpit", "session", "attach", "g6-throwaway", ""].join("\0");
+  assert.equal(attachRuns(1946, "g6-throwaway", proc(wrapper)), true, "the NUL-separated argv, with its trailing NUL");
+  assert.equal(attachRuns(1946, "g6-other", proc(wrapper)), false);
+  assert.equal(attachRuns(1946, "g6-throwaway", proc("vim\0g6-throwaway\0")), false, "a reused pid");
   assert.deepEqual(killed, [], "the check ends nothing");
-  assert.equal(endOwnAttach(900, "core-1", proc(wrapper, 900)), "ended");
-  assert.equal(endOwnAttach(900, "core-1", proc(wrapper, 12)), "ended");
-  assert.deepEqual(killed, ["group 900", "pid 900"], "the group (wrapper and client) when the wrapper leads it, else the wrapper");
-  assert.equal(endOwnAttach(900, "core-1", proc("vim\0", 900)), "other");
-  assert.equal(endOwnAttach(900, "core-1", proc(undefined, undefined)), "gone");
-  assert.equal(groupOfStat("900 (sh) S 1 900 900 0"), 900);
+  assert.deepEqual(endOwnAttach(1946, proc(wrapper), "5"), { ended: "ended", signalled: ["group 1946"] });
+  assert.deepEqual(endOwnAttach(1946, proc("anything\0at all\0"), "5").ended, "ended", "its own pid: the command line is not checked");
+  killed.length = 0;
+  assert.deepEqual(endOwnAttach(1946, proc(wrapper, { group: false, children: [1948] })), { ended: "ended", signalled: ["1946", "1948"] }, "no group: the wrapper, then its child (the attach client)");
+  assert.deepEqual(killed, ["pid 1946", "pid 1948"]);
+  killed.length = 0;
+  assert.deepEqual(endOwnAttach(1946, proc(wrapper, { start: "6" }), "5"), { ended: "other", signalled: [] }, "another start time: a reused pid, left alone");
+  assert.deepEqual(endOwnAttach(1946, proc(undefined), "5").ended, "gone");
+  assert.deepEqual(killed, []);
+  assert.equal(groupOfStat("1946 (sh) S 1900 1946 1946 0"), 1946);
+  assert.equal(parentOfStat("1948 (tmux: client) S 1946 1946 1946 0"), 1946, "a name with spaces and parentheses");
 });
 
 test("the window closes: the processes are ended first, before the records file, the log and the close (the host may exit at once)", async () => {
@@ -214,4 +228,31 @@ test("the window closes: the processes are ended first, before the records file,
   const r = t.dispose() as unknown;
   assert.equal(r, undefined, "synchronous: nothing to await");
   assert.deepEqual(order, ["end 4321", "end 4322", "records none", "log", "log", "close a", "close b"]);
+});
+
+test("recorded attach terminals in other activations' files: a gone one is dropped from its file, an adopted one moves into this window's own, one left running stays where it is", async () => {
+  const files: Record<string, AttachRecords> = { old: { back: { pid: 900, window: "old" }, gone: { pid: 901, window: "old" } }, tab1: { live: { pid: 6831, window: "tab1" } }, now: {} };
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => ({ show: () => undefined, close: () => undefined, onClosed: () => undefined }),
+    status: () => undefined,
+    log: () => undefined,
+    window: "now",
+    records: {
+      get: () => files["now"] ?? {},
+      set: (v) => void (files["now"] = v),
+      earlier: () => Object.entries(files).filter(([f]) => f !== "now").flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value }))),
+      dropEarlier: (from, key) => {
+        const { [key]: _gone, ...rest } = files[from] ?? {};
+        if (Object.keys(rest).length) files[from] = rest;
+        else delete files[from];
+      },
+    },
+    terminalRuns: (pid) => pid !== 901,
+    reconnected: async (pid) => (pid === 900 ? { show: () => undefined, close: () => undefined, onClosed: () => undefined } : undefined),
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.takenUp;
+  assert.deepEqual(files, { tab1: { live: { pid: 6831, window: "tab1" } }, now: { back: { pid: 900, window: "now" } } }, "the other window's live record is left in its own file");
+  assert.equal(t.isAttached("back"), true);
+  assert.equal(t.isAttached("live"), false);
 });

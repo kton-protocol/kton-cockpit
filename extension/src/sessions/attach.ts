@@ -50,7 +50,14 @@ export interface AttachHost {
   /** this window's activation: a record of another one is a closed window's */
   readonly window?: string;
   /** the window's own state (never a registry) */
-  records?: { get(): AttachRecords; set(v: AttachRecords): void };
+  records?: {
+    get(): AttachRecords;
+    set(v: AttachRecords): void;
+    /** the other activations' records of this folder (src/sessions/record-file.ts); absent: those in `get()` of another window */
+    earlier?(): Array<{ from: string; key: string; value: AttachRecords[string] }>;
+    /** drop a record from another activation's file */
+    dropEarlier?(from: string, key: string): void;
+  };
   /** End this window's own attach terminal process (started in this activation) and its client, as the window closes. */
   endOwn?(pid: number, session: string, start?: string): "ended" | "gone" | "other";
   /** Whether a recorded attach terminal's process still runs that session's attach line (the start time, when recorded, the same). */
@@ -187,15 +194,19 @@ export class SessionTerminals {
    * Nothing is ended.
    */
   private async takeUp(): Promise<void> {
-    const all = this.host.records?.get();
-    if (!all) return;
-    const earlier = Object.entries(all).filter(([, r]) => r.window !== this.host.window);
-    this.host.log(`session terminals: ${earlier.length} recorded from earlier windows${earlier.length ? `: ${earlier.map(([s, r]) => `${s} (process ${r.pid})`).join(", ")}` : ""}`);
+    const rec = this.host.records;
+    if (!rec) return;
+    const earlier = rec.earlier ? rec.earlier() : Object.entries(rec.get()).filter(([, r]) => r.window !== this.host.window).map(([key, value]) => ({ from: value.window, key, value }));
+    const drop = (from: string, session: string): void => {
+      if (rec.dropEarlier) rec.dropEarlier(from, session);
+      else this.forget(session);
+    };
+    this.host.log(`session terminals: ${earlier.length} recorded from earlier windows${earlier.length ? `: ${earlier.map((e) => `${e.key} (process ${e.value.pid})`).join(", ")}` : ""}`);
     await Promise.all(
-      earlier.map(async ([session, r]) => {
+      earlier.map(async ({ from, key: session, value: r }) => {
         if (!(this.host.terminalRuns?.(r.pid, session, r.start) ?? false)) {
           this.host.log(`session ${session}: attach terminal, process ${r.pid}: gone (record dropped)`);
-          this.forget(session);
+          drop(from, session);
           return;
         }
         this.host.log(`session ${session}: attach terminal, process ${r.pid}: alive; looking for it among this window's terminals`);
@@ -209,13 +220,14 @@ export class SessionTerminals {
           return;
         }
         this.keep(session, session, here);
-        this.host.records?.set({ ...this.host.records.get(), [session]: { ...r, window: this.host.window ?? "" } });
+        // taken over: into this activation's own records, out of the earlier one's
+        if (rec.dropEarlier) rec.dropEarlier(from, session);
+        rec.set({ ...rec.get(), [session]: { ...r, window: this.host.window ?? "" } });
         this.host.log(`session ${session}: attach terminal, process ${r.pid}: alive, reconnected in this window: adopted`);
         this.changed();
       }),
     );
   }
-
 
   /** the attach terminals this activation started, by session: their processes are ours to end as the window closes */
   private readonly own = new Map<string, { pid: number; start?: string }>();

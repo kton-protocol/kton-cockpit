@@ -166,9 +166,9 @@ export interface UiHost {
   /** A chat that ran on over a reload, watched again while its process (same start time) still resumes the conversation. */
   adoptChat?(id: string, pid: number, start?: string): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
-  readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
+  readonly tabRecords?: NonNullable<import("../sessions/open-tabs.js").TabHost["records"]>;
   /** The attach terminals' processes, in the window's own state: the next start adopts those a reload reconnected. */
-  readonly attachRecords?: { get(): import("../sessions/attach.js").AttachRecords; set(v: import("../sessions/attach.js").AttachRecords): void };
+  readonly attachRecords?: NonNullable<import("../sessions/attach.js").AttachHost["records"]>;
   /** End an attach terminal this activation started (its client with it) as the window closes. */
   endOwnAttach?(pid: number, session: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** Whether a recorded attach terminal's process still runs that session's attach line (never ends it). */
