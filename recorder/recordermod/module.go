@@ -33,15 +33,15 @@ func commandList() []module.Command {
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
 		{Name: "record", Usage: "on|off [--json]: on turns the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed. off stops recording this folder (changes no shared file)", Run: cmdRecord},
 		{Name: "check-in", Usage: "<file> [--json] [--describe '<script>=<text>']… [--rationale '<script>=<text>']… [--confirm-drafts]: keep a result with its story: publish the unpublished steps that made it, one each, with their words (--json: the new steps, the checked-in ones it rests on, the files not part of it; writes nothing)", Run: cmdCheckIn},
-		{Name: "note", Usage: "<file|step> --draft --description '<text>' [--rationale '<text>'] [--json]: an assistant's draft of a step's words, unsigned until the person checks it in", Run: cmdNote},
 		{Name: "doctor", Usage: "[--json]: how work can be recorded here, layer by layer (L1 process, L2 language hooks, L3 file analysis, L4 by hand); changes nothing", Run: cmdDoctor},
+		{Name: "note", Usage: "<foton> '<text>' [--edit] [--json] | <file|step> --draft --description '<text>' [--rationale '<text>'] [--json]: add a signed note on a published step; --edit replaces your own newest note until someone else has reviewed the step, then a note is only added (the earlier stays); --draft is an assistant's draft of a step's words, unsigned until the person checks it in", Run: cmdNote},
 		{Name: "review", Usage: "--hand-over <foton> [--to <user>]… [--comment T] | --approve <foton> [--comment T] | --refuse <foton> --comment T: the backend's own review of a step (improve); on git, refused with the git way (a review into main)", Run: cmdReview},
 		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
 	}
 }
 
-// Features are the recorder's feature words: story, reproduce (with --sign), record on.
-var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon"}
+// Features are the recorder's feature words: story, reproduce (with --sign), record on, base-on, note (signed).
+var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon", "recorder.note"}
 
 func init() {
 	commands = commandList()
