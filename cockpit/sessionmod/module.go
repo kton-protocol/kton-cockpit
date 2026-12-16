@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 )
@@ -22,7 +23,7 @@ func init() {
 		OneShot:  true,                     // every command ends; none signs anything
 		Features: []string{"session.open"}, // session open answers the resuming command (ui-shell checks version --json)
 		Commands: []module.Command{
-			{Name: "list", Usage: "[--home H]: every session, running or not, owner, busy, attached, pending (JSON)", Run: cmdList},
+			{Name: "list", Usage: "[--json] [--home H]: every session, one line each: running, busy, waiting for you, held or not started, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending)", Run: cmdList},
 			{Name: "who", Usage: "<name> [--home H]: one session's state (JSON)", Run: cmdWho},
 			{Name: "adopt", Usage: "<name> <dir> [id] [--hooks] [--home H]: record a session (newest conversation of dir if no id), trust the folder; --hooks writes its hook settings", Run: cmdAdopt},
 			{Name: "start", Usage: "<name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation", Run: cmdStart},
@@ -55,6 +56,7 @@ type opts struct {
 	waitPID int
 	after   float64
 	as      string
+	json    bool
 }
 
 // parse splits flags from positional arguments wherever they stand.
@@ -69,6 +71,7 @@ func parse(name string, args []string) (*Host, *opts, []string, error) {
 	fs.IntVar(&o.waitPID, "wait-pid", 0, "")
 	fs.Float64Var(&o.after, "after", 0, "")
 	fs.StringVar(&o.as, "as", "", "")
+	fs.BoolVar(&o.json, "json", false, "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -91,14 +94,17 @@ func need(name string, pos []string, n int) error {
 	return nil
 }
 
-func printJSON(v any) error {
-	e := json.NewEncoder(os.Stdout)
+func printJSON(v any) error { return encodeJSON(os.Stdout, v) }
+
+// encodeJSON writes v as every command here answers in JSON: indented by two spaces, one newline at the end.
+func encodeJSON(w io.Writer, v any) error {
+	e := json.NewEncoder(w)
 	e.SetIndent("", "  ")
 	return e.Encode(v)
 }
 
 func cmdList(_ context.Context, args []string) error {
-	h, _, _, err := parse("list", args)
+	h, o, _, err := parse("list", args)
 	if err != nil {
 		return err
 	}
@@ -106,10 +112,18 @@ func cmdList(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	return writeList(os.Stdout, l, o.json, time.Now())
+}
+
+// writeList is session list's output: the short table (table.go), or with --json List's answer as it is.
+func writeList(w io.Writer, l []State, asJSON bool, at time.Time) error {
+	if !asJSON {
+		return WriteTable(w, l, at)
+	}
 	if l == nil {
 		l = []State{}
 	}
-	return printJSON(l)
+	return encodeJSON(w, l)
 }
 
 func cmdWho(_ context.Context, args []string) error {

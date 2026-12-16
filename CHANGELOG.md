@@ -118,6 +118,13 @@
 
 ### Changed
 
+- **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
+  module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
+  (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),
+  `● running · held` or `— not started` (state `stopped`), `attached` when a terminal has it, `N open` for its
+  pending wakes. Those waiting for you first, then busy, running, held, not started, each by name; every line fits
+  80 columns. Go: `sessionmod.WriteTable(w, states, at)`. **A caller that parses `session list` must add
+  `--json`**; serve's `session/list` and the read-only `list.json` are unchanged.
 - **ADR-037 accepted (MH 16.12.), steps@1 sealed** (SPEC §8.12): open questions 1 (`differs` its own template
   `pmx/differs`, agreed by kton-review and the backend lane) and 3 (the name `steps@1`, agreed by the ktonpkg lane)
   are settled. `packages/steps@1/` is `packages/steps/` built and sealed with the package key `f0e3240cff7089ab`:
