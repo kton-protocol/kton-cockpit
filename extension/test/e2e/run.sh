@@ -209,10 +209,13 @@ fi
 if [ "\$1" = ask ]; then printf '%s\\n' "\$*" >> "$WORK/faults/asks.log"; fi
 if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; exit 0; fi
 # TEST ONLY: while $WORK/faults/session-open exists, \`version --json\` lists session.open after the core's words, as a build with the
-# session module does (kton-cockpit #617; cockpit-session v0.5.31); each such call is logged to faults/session.log
+# session module does (kton-cockpit #617; cockpit-session v0.5.31; a build that lists it already is not changed); each such call is logged to faults/session.log
 if [ "\$1" = version ] && [ -e "$WORK/faults/session-open" ]; then
   printf '%s\\n' "\$*" >> "$WORK/faults/session.log"
-  /usr/local/bin/cockpit "\$@" | sed -e 's/"features": *\\[\\]/"features": ["session.open"]/' -e 't' -e 's/"features": *\\[/"features": ["session.open",/'
+  # a build with the module lists the word itself: its answer is passed on as it is (the word once)
+  V=\$(/usr/local/bin/cockpit "\$@"); RC=\$?
+  case "\$V" in *'"session.open"'*) printf '%s\\n' "\$V"; exit \$RC;; esac
+  printf '%s\\n' "\$V" | sed -e 's/"features": *\\[\\]/"features": ["session.open"]/' -e 't' -e 's/"features": *\\[/"features": ["session.open",/'
   exit 0
 fi
 # TEST ONLY: stand-ins for the session module's open (kton-cockpit #613), which the e2e's cockpit build does not have (flow W step 25):
