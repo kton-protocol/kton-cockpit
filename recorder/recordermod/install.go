@@ -30,8 +30,10 @@ import (
 //	<prefix>/share/kton/python/          ktonrec.py, ktonpharmpy.py (L2, Python)
 //	$IPYTHONDIR or ~/.ipython/profile_default/startup/50-kton.py   loads ktonrec.py in IPython kernels
 //	                                     that run under the shim
-//	<prefix>/share/kton/recorder.sh      the variables that record a shell (source it); --profile adds
-//	                                     one line that sources it to the shell's rc file
+//	<prefix>/share/kton/recorder.sh      the variables that record a shell (source it), <prefix>/bin on the
+//	                                     PATH; --profile adds one line that sources it to the shell's rc
+//	                                     file, and to a ~/.bash_profile that reaches neither ~/.bashrc
+//	                                     nor ~/.profile (a bash login shell reads only that)
 //	<prefix>/share/kton/positron-settings.json   the same for Positron's R console and terminals, to paste
 //	                                     into its settings (install does not edit them)
 //
@@ -222,7 +224,7 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 
 	// recording a shell
 	env := filepath.Join(share, "recorder.sh")
-	place(env, []byte(recorderEnv(shimPath, share)), 0o644)
+	place(env, []byte(recorderEnv(shimPath, share, filepath.Join(in.prefix, "bin"))), 0o644)
 	line := ". " + shQuote(env) + " " + profileMark
 	if profile {
 		rc := in.rcFile()
@@ -232,6 +234,15 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 			fail(err)
 		} else {
 			step(rc, did, "a new shell records the programs it starts")
+		}
+		if login := in.bashLoginFile(); login != "" {
+			did, err := appendLineOnce(login, line, profileMark)
+			if err != nil {
+				step(login, "skipped", err.Error())
+				fail(err)
+			} else {
+				step(login, did, "a login shell reads this file, not "+filepath.Base(rc)+" (it sources neither ~/.bashrc nor ~/.profile)")
+			}
 		}
 	} else {
 		step(in.rcFile(), "skipped", "to record every new shell, run again with --profile, or add: "+line)
@@ -333,8 +344,9 @@ func (in installer) buildShim(ctx context.Context) ([]byte, string, error) {
 }
 
 // recorderEnv is share/kton/recorder.sh: sourced by a shell, the programs it starts are recorded into the
-// folder ktonwatch follows, hashed under the folders it records (the file ktonwatch writes).
-func recorderEnv(shim, share string) string {
+// folder ktonwatch follows, hashed under the folders it records (the file ktonwatch writes), and bin (where
+// ktonwatch, and with recorder/install.sh the cockpit, lie) is on the PATH. Sourced twice, it changes nothing more.
+func recorderEnv(shim, share, bin string) string {
 	return `# kton recorder (cockpit recorder install): source this in a shell to record the programs it starts.
 # ktonwatch (cockpit ktonwatch serve, or the kton-recorder extension) shows what was recorded.
 _kton_cache="${XDG_CACHE_HOME:-$HOME/.cache}/kton-cockpit"
@@ -346,6 +358,10 @@ export KTON_R_HOME=` + shQuote(filepath.Join(share, "r")) + `
 case ":${LD_PRELOAD:-}:" in
   *libktontrace*) ;;
   *) export LD_PRELOAD=` + shQuote(shim) + `"${LD_PRELOAD:+:$LD_PRELOAD}" ;;
+esac
+case ":$PATH:" in
+  *:` + shQuote(bin) + `:*) ;;
+  *) export PATH=` + shQuote(bin) + `"${PATH:+:$PATH}" ;;
 esac
 unset _kton_cache
 `
@@ -376,6 +392,28 @@ func (in installer) rcFile() string {
 		return filepath.Join(in.home, ".zshrc")
 	}
 	return filepath.Join(in.home, ".bashrc")
+}
+
+// bashLoginFile is the file a bash login shell reads instead of ~/.profile when it is one that reaches neither
+// ~/.bashrc nor ~/.profile: the first of ~/.bash_profile and ~/.bash_login that is there (bash reads only that
+// one), when it names neither. A login shell (a terminal over ssh, bash -l) would otherwise never source the rc
+// line. "" for zsh, and when there is no such file or it sources the others.
+func (in installer) bashLoginFile() string {
+	if filepath.Base(in.shell) == "zsh" {
+		return ""
+	}
+	for _, f := range []string{".bash_profile", ".bash_login"} {
+		p := filepath.Join(in.home, f)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if bytes.Contains(b, []byte(".bashrc")) || bytes.Contains(b, []byte(".profile")) {
+			return ""
+		}
+		return p
+	}
+	return ""
 }
 
 // writeIfChanged writes b to p by rename when p does not hold exactly b with mode; it says placed or unchanged.
