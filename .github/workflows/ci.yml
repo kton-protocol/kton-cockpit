@@ -353,10 +353,10 @@ jobs:
     # recorder/install.sh, variant B the beta cockpit + `cockpit recorder install`), a new login shell with only
     # what install wrote, R and a stand-in NONMEM run as usual, then check-in, a colleague's check-out and
     # reproduce. Nothing declared, no trace variables set by the test (README.md there).
-    # ADVISORY UNTIL ITS ROWS PASS: the job runs the gate, puts RESULTS.md into the job summary and the artifact,
-    # and passes whatever the rows say (RECORDED_FLOW_REQUIRED: "no"), so it is no red check on every PR touching
-    # the recorder. A job-level continue-on-error would still show red. When its rows pass, set
-    # RECORDED_FLOW_REQUIRED to "yes": the job then fails with the gate and becomes a required check.
+    # A failing row fails the job (RECORDED_FLOW_REQUIRED: "yes", since all 28 rows pass on main, 16.12.): the job
+    # runs the gate, puts RESULTS.md into the job summary and the artifact, and exits with the gate. It is not a
+    # required check in branch protection: a red run is seen by every lane, but does not by itself block a merge.
+    # "no" makes it advisory again (passes with a warning).
     # Runs when the recorder, the extension, the build catalog, the presets or the gate itself changed.
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -401,7 +401,7 @@ jobs:
         if: steps.changed.outputs.run == 'true'
         working-directory: cockpit
         env:
-          RECORDED_FLOW_REQUIRED: "no" # advisory until its rows pass; "yes" makes a failing row fail the job
+          RECORDED_FLOW_REQUIRED: "yes" # a failing row fails the job; "no" makes it advisory (a warning)
         run: |
           rc=0
           acceptance/recorded-flow/run.sh || rc=$?
