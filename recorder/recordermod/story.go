@@ -28,8 +28,10 @@ type story struct {
 }
 
 type storyStep struct {
-	ID     string `json:"id"`
-	Role   string `json:"role"` // made (the file is its output) or read (its input)
+	ID string `json:"id"`
+	// Role: made (the file is its output), upstream (it made the version of an input a made or upstream step
+	// used: the chain behind the file, with its words) or read (the file is its input)
+	Role   string `json:"role"`
 	Cmd    string `json:"cmd,omitempty"`
 	Signer string `json:"signer,omitempty"`
 	// BasedOn is the record's signed corpus.
@@ -123,6 +125,14 @@ func cmdStory(ctx context.Context, args []string) error {
 	}
 	for _, id := range checkedOutFirst(ctx, c, root, s.Path, h, producers(ctx, c, h)) {
 		add(id, "made")
+	}
+	// the chain behind it: the steps that made the versions its makers used, and theirs, each once
+	for i := 0; i < len(s.Steps); i++ {
+		for _, in := range s.Steps[i].Inputs {
+			if in.Used != "" {
+				add(in.Used, "upstream")
+			}
+		}
 	}
 	for _, id := range users(ctx, c, h, false) {
 		add(id, "read")
