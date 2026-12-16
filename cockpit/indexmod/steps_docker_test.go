@@ -10,13 +10,13 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 )
 
-// steps (ADR-037, proposed): marks lists every standing mark of a step with its signer, and STEP keeps one step's;
+// steps@1 (ADR-037): marks lists every standing mark of a step with its signer, and STEP keeps one step's;
 // edges lists based-on and parent-step as edges; a mark a later claim of its signer replaces is left out, and a
 // mark its signer cleared is gone.
 func TestStepsPackage_MarksAndLineage(t *testing.T) {
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	ctx := context.Background()
-	dir, _ := buildSteps(t)
+	dir, _ := sealedSteps(t)
 	n := newNeutralRepo(t, oxigraphImage)
 	if inst, err := workflowmod.Install(ctx, n.c, workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil || !inst.Allowed {
 		t.Fatalf("install steps --allow: %+v %v", inst, err)

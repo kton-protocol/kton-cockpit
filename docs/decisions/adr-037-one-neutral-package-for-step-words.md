@@ -3,7 +3,7 @@ title: "One neutral package for step words; a repository backend's ingested reco
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-15
-status: "proposed"
+status: "accepted"
 tags: [architecture, packages, steps, recorder, improve, ingest, trust]
 ---
 
@@ -11,19 +11,24 @@ tags: [architecture, packages, steps, recorder, improve, ingest, trust]
 
 ## Status
 
+Accepted by MH 2026-12-16 (kton-coordination 8a2bc819). Open questions 1 (`differs` as its own template
+`pmx/differs`: agreed by kton-review and the backend lane) and 3 (the package's name `steps@1`: agreed by the
+ktonpkg lane) are settled; `packages/steps@1/` is built from `packages/steps/` and sealed with the kton-cockpit
+package key `f0e3240cff7089ab`, as the other neutral packages are.
+
 Proposed 2026-12-15. Carries out MH's decisions of 15.12. (kton-coordination 7188ddb0): the switch to the improve
 backend's own nekton later must be a change of source, not a translation; so the words the recorder and the
 backend use for steps live in one package both adopt. The list of words is the backend lane's proposal
 (cockpit-improve-backend, 15.12.), taken here with the changes section 3 names; kton-cockpit and
 cockpit-verticleformat agree which package holds it, kton-review reviews. This ADR names `steps@1` as kton-cockpit's
-proposal for where it lives. The sources are in `packages/steps/`; they are sealed once this ADR is accepted.
+proposal for where it lives. The sources are in `packages/steps/`, the sealed build in `packages/steps@1/`.
 Builds on ADR-035 (neutral packages), ADR-036 (improve as one source; its open question on the foton record form).
 
 Changed 2026-12-16 after MH 16.12. (on the acceptance proposal: "modify, change first"): the ingest is incremental,
 with a full rebuild only on demand and at the switch; a changed step's old claims are retired by the ingest key's
 own replacement; the watermark is the backend's own clock at the start of the last round, kept in a round claim the
 ingest signs; the expected requests and time are in section
-7.4. Still proposed.
+7.4.
 
 ## Context
 
@@ -325,12 +330,14 @@ check would fall to 1 + 2·T requests (7 for mh2, 9 for mh3c, about a second).
 
 ## Open questions
 
-1. **The signed `differs`:** its own template (proposed, section 3) or `reproduces` with `result: differs` (the
+1. *Settled 2026-12-16: its own template, `pmx/differs` (section 3), agreed by kton-review and the backend lane.*
+   **The signed `differs`:** its own template (proposed, section 3) or `reproduces` with `result: differs` (the
    backend lane's proposal, which needs kton's SPEC §9 to say what a `reproduces` claim with a result means)?
    And the follow-up changing SPEC §8.2 (section 4).
 2. **The backend adopting the package**, and the foton record form it writes (ADR-036 section 8.2 point 2: form
    (a), the person's call, or form (b), the tool's).
-3. **The package's name**, `steps@1`, for kton-cockpit and cockpit-verticleformat to agree.
+3. *Settled 2026-12-16: `steps@1`, agreed by the ktonpkg lane.* **The package's name**, `steps@1`, for kton-cockpit
+   and cockpit-verticleformat to agree.
 4. **Marks and texts in the tree's trail:** they are only in each step's own trail today (backend lane, 16.12.), so
    the change check reads one trail per step. A tree-level source for them would cut it to a few requests per tree.
 5. **The overlap of the cut** (60 s proposed, section 7.3), and the per-link locator cache (the backend lane's).

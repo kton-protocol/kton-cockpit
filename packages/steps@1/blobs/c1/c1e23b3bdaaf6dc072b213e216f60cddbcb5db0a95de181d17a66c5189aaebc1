@@ -1,0 +1,11 @@
+{
+  "name": "full-model",
+  "target": "foton",
+  "predicate": "https://kton.dev/v/pmx/full-model",
+  "replace": "previous",
+  "fields": {
+    "value": {"type": "string", "required": false},
+    "why": {"type": "string", "required": false},
+    "cleared": {"type": "enum", "required": false, "values": ["true", "false"]}
+  }
+}

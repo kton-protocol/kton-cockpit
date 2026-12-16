@@ -1,12 +1,12 @@
-# steps (proposed, not sealed)
+# steps@1
 
-The words a recorder and a repository backend use for steps, in one package both adopt (ADR-037, proposed): how a
+The words a recorder and a repository backend use for steps, in one package both adopt (ADR-037, accepted): how a
 step came about (`based-on`, `parent-step`), what it is (`describes`, `rationale`), how it reproduced
 (`reproduces`, `differs`) and the marks a person puts on it (`final-model`, `base-model`, `key-step`,
 `reference-model`, `full-model`). The list is proposed pending the backend lane's own list.
 
-These are the sources only. There is no `steps@1/` yet: the package is sealed with the kton-cockpit package key
-once ADR-037 is accepted, as the other neutral packages were (see [`../README.md`](../README.md)).
+These are the sources; the sealed build is `packages/steps@1/`, sealed with the kton-cockpit package key
+`f0e3240cff7089ab` as the other neutral packages are (see [`../README.md`](../README.md)).
 
 ## The IRIs are kept, not renamed
 
