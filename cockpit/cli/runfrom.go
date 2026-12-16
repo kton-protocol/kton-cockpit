@@ -125,7 +125,7 @@ func addLocators(rec *binaries.FotonDetail, locs []verify.Locator) {
 	for i, in := range rec.Inputs {
 		for _, l := range locs {
 			if l.Hash == in.Hash && (l.Path == "" || l.Path == in.Path) {
-				rec.Inputs[i].URI = append(rec.Inputs[i].URI, l.URI...)
+				rec.Inputs[i].URI = append(rec.Inputs[i].URI, l.Fetchable()...)
 			}
 		}
 	}

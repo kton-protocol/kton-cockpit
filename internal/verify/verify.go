@@ -22,6 +22,7 @@ import (
 	"os"
 	"sort"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"kton.dev/plankton/core"
@@ -192,6 +193,31 @@ type Locator struct {
 	URI    []string `json:"uri"`
 	Signer string   `json:"signer"` // keyid
 	Tier   string   `json:"tier"`
+	// Roots are the roots of the stores the statement was read in: what a relative uri resolves against (Fetchable).
+	Roots []string `json:"-"`
+}
+
+// Fetchable are the statement's locators as a fetch takes them: an absolute one as it is; a relative one
+// (backend.IsInTree) as the file: URL it names under each root it was read in, or, with none it resolves under,
+// as it is, which no fetch reads. The statement itself is unchanged: its uris are what its key signed.
+func (l Locator) Fetchable() []string {
+	var out []string
+	for _, u := range l.URI {
+		if !backend.IsInTree(u) {
+			out = append(out, u)
+			continue
+		}
+		n := len(out)
+		for _, root := range l.Roots {
+			if p, ok := backend.ResolveInTree(root, u); ok {
+				out = append(out, backend.FileURL(p))
+			}
+		}
+		if len(out) == n {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // Locators reads the kton-locator/v1 material on a foton (kton §6.6.1 and kton §8.1) and returns what a key
@@ -220,7 +246,8 @@ func Locators(ctx context.Context, r binaries.Reader, cfg *config.Config, fotonI
 			continue
 		}
 		for _, l := range ls {
-			out = append(out, Locator{Path: l.Path, Hash: l.Hash, URI: l.URI, Signer: l.Signer, Tier: byKeyID[l.Signer].tier})
+			out = append(out, Locator{Path: l.Path, Hash: l.Hash, URI: l.URI, Signer: l.Signer, Tier: byKeyID[l.Signer].tier,
+				Roots: s.Roots})
 		}
 	}
 	return out, nil

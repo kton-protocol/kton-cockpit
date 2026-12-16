@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -67,7 +68,9 @@ func TestFetchFotons_SeveralStepsInOneActAtTheirPathsTheBytesAreTheRecords(t *te
 			t.Errorf("foton %d: %+v", i, f.Files)
 		}
 		for _, x := range f.Files {
-			if x.Action != "written" || !commitPinned.MatchString(x.From) || x.To != filepath.Join(dir, filepath.FromSlash(x.Path)) {
+			// the checkout holds the bytes, and the locator relative to it comes first (SPEC §5.2)
+			if x.Action != "written" || x.From != backend.FileURL(filepath.Join(r.Root, filepath.FromSlash(x.Path))) ||
+				x.To != filepath.Join(dir, filepath.FromSlash(x.Path)) {
 				t.Errorf("foton %d: %+v", i, x)
 			}
 			roles[f.ID[:12]+" "+x.Path] = x.Role
@@ -94,6 +97,10 @@ func TestFetchFotons_SeveralStepsInOneActAtTheirPathsTheBytesAreTheRecords(t *te
 			want := map[string]string{"data/in.csv": "unchanged", "data/mid.csv": "written", "data/out.csv": "written"}[x.Path]
 			if x.Action != want || x.To != x.Path {
 				t.Errorf("in the checkout: %+v, want %s", x, want)
+			}
+			// gone from the checkout, so its relative locator yields nothing and the git backend gives the bytes
+			if want == "written" && !commitPinned.MatchString(x.From) {
+				t.Errorf("in the checkout: %s came from %s, not from the commit", x.Path, x.From)
 			}
 		}
 	}

@@ -173,6 +173,25 @@ github.com; any other remote authenticates with git's own setup.
 > **Checked by:** `TestLocate_WritesTheRemoteAsAURL`, `TestLocator_ReadsBackWhatItNames`,
 > `TestPush_SendsNoTokenUnlessTheGitHubHostAsks`, `TestPushesToGitHub_OnlyWhenEveryPushURLIs`, `TestGitHubOwnerRepo_OnlyOnGitHubItself`.
 
+Beside it, a path a commit holds is also located relative to the repository's root: `./` and the path
+percent-encoded, an RFC 3986 relative reference (`backend.TreeLocator`, `backend.InTree`). It needs no remote,
+and it MUST name no commit: a copy of the store (a clone, `git archive`, a folder published from either) is found
+where it is, not where it came from, so a store copied or published elsewhere still names its files. Both forms
+are signed in the one locator statement (kton-locator/v1, kton §8.1); the kernel does not read locators and
+specifies no form for them, so the relative one needs nothing of it. The `./` keeps a first segment holding a `:`
+from reading as a scheme and sorts the relative locator before every absolute one. A reader MUST accept both
+forms: an absolute locator is fetched as it is; a relative one is resolved against the root of the store its
+statement was read in (the directory that holds that store's `.kton/`: the own repository's root, a `dir`
+source's directory, a git source's clone), and against nothing else. It MUST NOT resolve to anything outside that
+root (`..`, an absolute path, a query or a fragment resolve to nothing), and the bytes there count only when they
+hash to the record, as for every locator. A record signed before this, with only its absolute locator, reads as
+it did.
+
+> **Checked by:** `TestLocateInTree_RelativeToTheTreeOnceACommitHoldsIt`, `TestInTree_IsTheEscapedPathBelowTheRoot`,
+> `TestResolveInTree_OnlyInsideTheRoot`, `TestFileURL_ReadsBackAsThePath`,
+> `TestFederation_ARelativeLocatorResolvesUnderTheRootOfItsStore`,
+> `TestPublish_ACopiedStoreStillYieldsItsFilesByItsRelativeLocators`, `TestFetchVerified_RelativeAndFileLocators`.
+
 ### 5.3 local mode
 
 With `repo.mode: "local"` there is no git repository and therefore no remote to disagree with. The
@@ -3071,7 +3090,8 @@ through the Go API:
 
 - `Cockpit.Foton(id)` is one foton: its id, command, environment, the key of the trust tiers that verified
   it, every file with its record path, role (`in`, `out`), hash and locators (the record's own, then those a
-  key of the trust tiers signed beside it, kton-locator/v1), and the corpus the publish named
+  key of the trust tiers signed beside it, kton-locator/v1, a relative one as the `file:` URL it names under the
+  root of each store the statement was read in, §5.2), and the corpus the publish named
   (`PublishRequest.Corpus`), read from the manifest it recorded as an input and only from bytes that hash to
   the record. An id the union does not hold is `foton.unknown`.
 - `Foton`, `FetchFoton` and `FetchFotons` read the union as `ask` does (§9.8): a federation source that cannot be read MUST NOT
@@ -3084,7 +3104,8 @@ through the Go API:
   source too and prints the same lines on stderr.
 - `cockpit.FetchVerified(hash, locators)` gives the bytes of the first locator whose bytes hash to the record;
   a locator that fails or yields other bytes is passed over, and when none is left it MUST refuse with
-  `fetch.unverified`. `run new --from` fetches each input with it.
+  `fetch.unverified`. A `file:` locator is read from that regular file; a relative one no root resolved is passed
+  over, saying so. `run new --from` fetches each input with it.
 - A record no key of the trust tiers verified is read by `Foton` (its `signerKeyId` empty, `signers` the
   keyids its signatures declare, `source` the federation source it came from), but `FetchFoton` MUST refuse it
   before anything is fetched or written, with `trust.untrusted`, naming who signed it, the source, and the
