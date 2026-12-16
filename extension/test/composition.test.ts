@@ -133,11 +133,11 @@ test("the composition page: a host-owned CSP with no 'unsafe-inline' and connect
   assert.match(html, /<script type="module" nonce="N0nce" src="https:\/\/webview\.example\/frame\.js">/);
 });
 
-test("vendored kton-web: every file matches its pin (PIN.json, tag v0.1.1 = a2fc2df), the licences included", async () => {
-  const mod = (await import(pathToFileURL(join(process.cwd(), "scripts", "vendor-kton-web.mjs")).href)) as { check: () => string[]; COMMIT: string; TAG: string };
+test("vendored kton-web: every file matches its pin (PIN.json, e1119d5, untagged: v0.2.0-9-ge1119d5), the licences included", async () => {
+  const mod = (await import(pathToFileURL(join(process.cwd(), "scripts", "vendor-kton-web.mjs")).href)) as { check: () => string[]; COMMIT: string; TAG: string | null };
   assert.deepEqual(mod.check(), []);
-  assert.equal(mod.COMMIT, "a2fc2df");
-  assert.equal(mod.TAG, "v0.1.1");
+  assert.equal(mod.COMMIT, "e1119d5");
+  assert.equal(mod.TAG, null);
 });
 
 // ---- graph@1: the graph viewer as a leaf (its own frame) in a record-view slot
@@ -218,7 +218,7 @@ test("the Mermaid frame server (H13): 127.0.0.1 only, exactly the frame's three 
     assert.equal(ok.status, 200);
     assert.match(await ok.text(), /sandboxed Mermaid frame/);
     assert.equal((await fetch(`http://127.0.0.1:${m.port}/vendor/mermaid/mermaid.min.js`)).status, 200);
-    for (const p of ["/PIN.json", "/core/compose.js", "/vendor/mermaid/LICENSE", "/mermaid/../PIN.json", "/runtime/wasm/kton-full.wasm"]) assert.equal((await fetch(`http://127.0.0.1:${m.port}${p}`)).status, 404, p);
+    for (const p of ["/PIN.json", "/base/compose/compose.js", "/vendor/mermaid/LICENSE", "/mermaid/../PIN.json", "/runtime/wasm/kton-full.wasm"]) assert.equal((await fetch(`http://127.0.0.1:${m.port}${p}`)).status, 404, p);
   } finally {
     m.close();
   }

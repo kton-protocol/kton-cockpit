@@ -6,7 +6,7 @@
 //
 // Unknown slot names (a newer package, version skew) are delivered and listed, never rendered and given no
 // default place (C1.5).
-import { planRounds } from "../../media/kton-web/core/ktonpkg-mirror/plan.js";
+import { planRounds } from "../../media/kton-web/base/plan/plan.js";
 import type { Loaded, MirrorPackage, SlotEntry } from "../packages/model.js";
 import type { Plan, Term } from "./host.js";
 import { ROW_ONLY, termsOf } from "./host.js";

@@ -305,7 +305,7 @@ if [ -n "${SHOTS_DIR:-}" ]; then
 fi
 # flow W step 17 needs the vendored kton-web mirror to know tree.bySurface (ktonpkg v0.11.2); until it does, the shell refuses to place such a tree
 MIRROR_BYSURFACE=0
-grep -q '"bySurface"' "$EXT/media/kton-web/core/ktonpkg-mirror/plan.js" && MIRROR_BYSURFACE=1
+grep -q '"bySurface"' "$EXT/media/kton-web/base/plan/plan.js" && MIRROR_BYSURFACE=1
 RC=0
 docker run --memory "$TEST_MEMORY" --rm --network host -e MIRROR_BYSURFACE="$MIRROR_BYSURFACE" -u "$UIDGID" -e HOME=/tmp -e CS_URL="http://127.0.0.1:$PORT/?folder=$WORK/repo" -e OUT=/out -e FAILFAST="${FAILFAST:-0}" -e TRANSPORT="${TRANSPORT:-cli}" -e ONLY="${ONLY:-}" -e POLL_SECONDS="$POLL_SECONDS" $EXTRA_PW_ENV $SHOTS_ARGS \
   -e WORK="$WORK" -v "$WORK:$WORK" -v "$OUTDIR:/out" -w "$WORK/pw" "$PW_IMAGE" \

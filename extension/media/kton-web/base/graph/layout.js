@@ -10,7 +10,7 @@
  * There is no single right placement for that, which is exactly why it does not belong in the code.
  * A reader auditing one lineage wants depth left-to-right; a reader comparing branches wants the
  * wide layer opened out; a phone wants the whole thing turned ninety degrees. So layouts are
- * DECLARED beside groupings and perspectives, `describe` hands them out, and whoever is steering -
+ * DECLARED in a view configuration beside groupings and perspectives, `describe` hands them out, and whoever is steering -
  * a person with a dropdown or an agent with kton_show - picks one by id.
  *
  *   {by:'layers', dx, dy, wrap, subdx, orient}
@@ -25,33 +25,26 @@
  * layer is still one depth, just folded.
  */
 
-const BUILTIN = [
-    { id: "lineage", label: "Abstammung", by: "layers", dx: 210, dy: 60, wrap: 0, orient: "lr",
-      note: "layers left to right, one layer per column - the shape for a narrow, deep chain" },
-    { id: "breit", label: "breite Ebenen", by: "layers", dx: 210, dy: 60, wrap: 14, orient: "lr",
-      note: "wie lineage, aber eine Ebene mit vielen Knoten klappt in einen Block statt in ein Band" },
-    { id: "hoch", label: "hochkant", by: "layers", dx: 76, dy: 96, wrap: 10, orient: "tb",
-      note: "layers top to bottom - for a narrow, tall window" },
-    { id: "entwicklung", label: "Modellentwicklung", by: "layers", dx: 96, dy: 300, wrap: 6, orient: "tb",
-      note: "parents above children: a model development reads top to bottom (run001 → … → run064)" },
-    { id: "baum", label: "top to bottom", by: "layers", dx: 170, dy: 280, orient: "tb", route: "orthogonal",
-      note: "everything top to bottom - data, the steps, a step based on another directly below it, the deliverables - a step based on another runs down, across, down; the data flow runs as curves" },
-    { id: "fluss-baum", label: "Fluss mit Modellbaum", by: "mixed", dx: 300, dy: 150, tdx: 330, tdy: 170, route: "orthogonal",
-      note: "the data flow left to right (data → runs → deliverables), only the model tree (parent-step) top to bottom" },
-];
+/**
+ * When a configuration declares no layout: the plain placement (layers left to right, a wide layer
+ * folded), or its portrait turn on a phone. Mechanism, not vocabulary.
+ */
+const PLAIN = { id: "layers", label: "layers", by: "layers", dx: 210, dy: 60, wrap: 14, orient: "lr" };
+const PLAIN_PORTRAIT = { id: "layers-tb", label: "layers, top to bottom", by: "layers", dx: 76, dy: 96, wrap: 10, orient: "tb" };
 
-/** Declared layouts: the built-ins, with a sketch's own merged over them by id. */
+/** Declared layouts: a view configuration's, and nothing built in (ADR-001 step 5). */
 export function catalogue(spec) {
-    const byId = new Map(BUILTIN.map((l) => [l.id, l]));
+    const byId = new Map();
     for (const l of (spec && spec.layouts) || []) byId.set(l.id, { ...byId.get(l.id), ...l });
     return [...byId.values()];
 }
 
-/** Which one to start with: the sketch says, or the first declared, or `breit`. */
-export function defaultLayout(spec) {
+/** Which one to start with: the configuration's defaultLayout, else one marked default, else the
+ *  first declared, else the plain placement (portrait when asked). */
+export function defaultLayout(spec, { portrait = false } = {}) {
     const cat = catalogue(spec);
     const named = spec && spec.defaultLayout;
-    return cat.find((l) => l.id === named) || cat.find((l) => l.default) || cat.find((l) => l.id === "breit") || cat[0];
+    return cat.find((l) => l.id === named) || cat.find((l) => l.default) || cat[0] || (portrait ? PLAIN_PORTRAIT : PLAIN);
 }
 
 /**

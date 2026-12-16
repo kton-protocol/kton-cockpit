@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kton · graph viewer</title>
-<link rel="icon" type="image/png" href="../../core/logo.png">
-<link rel="stylesheet" href="../../core/kton.css">
+<link rel="icon" type="image/png" href="../../base/style/logo.png">
+<link rel="stylesheet" href="../../base/style/kton.css">
 <style>
   /* surface, chrome + the teal accent come from kton.css (this page locks data-theme=dark). Only the
      graph's data-visualisation palette stays local, where the hues carry meaning (foton/claim/edge kinds). */
@@ -20,6 +20,9 @@
   .titlerow img { height:30px; width:auto; filter:invert(1); }
   header h1 { font-size:16px; margin:0; font-weight:650; } header h1 small{color:var(--dim);font-weight:400;font-size:12.5px}
   .story { color:var(--dim); font-size:12.5px; max-width:1080px; margin-top:6px; display:none; }
+  #viewcfg { display:inline-block; min-width:0; font-size:12px; color:var(--dim); margin-left:auto; max-width:46vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  @media (max-width:520px){ #viewcfg .from { display:none; } }      /* the source stays in its tooltip */
+  @media (max-width:300px){ #viewcfg { display:none; } } #viewcfg b { color:var(--ink); font-weight:600; } #viewcfg + #about { margin-left:12px; }
   #about { cursor:pointer; font-size:12.5px; color:var(--dim); margin-left:auto; user-select:none; } #about:hover, #about.on { color:var(--ink); }
   #about .ic { display:inline-block; width:13px; height:13px; line-height:12px; margin-right:4px; border:1px solid currentColor; border-radius:50%; text-align:center; font:italic 600 9.5px/12px Georgia,serif; vertical-align:1px; }
   .story b{color:var(--ink)} .aC{color:var(--a)} .bC{color:var(--b)} .cC{color:var(--c)}
@@ -109,20 +112,9 @@
      editor that already brings two sidebars, tabs and a conversation that re-aims the view, the
      record panel is a second copy of the compass laid over the canvas, and the filter column is a
      second copy of kton_show. So here they fold away and the canvas gets the tab. */
-  /* Eingebettet war das Panel ausgeblendet, weil ein Klick in den Kompass sprang und der Graph
-     kein eigenes brauchte. In der kontrahierten Sicht leben die Aussagen aber AM Knoten - dort ist
-     der Klick etwas zu zeigen, und in den Kompass zu springen hiesse das Bild wegwerfen, um drei
-     Zeilen zu lesen. Also schmaler, aber da. */
-  body.embedded #panel{width:300px;max-width:70vw}
-  body.embedded .legend{display:none}
-  body.embedded #controls{max-height:none;overflow:visible}
-  body.embedded #controls .ctoggle{display:inline-block;cursor:pointer;font-weight:600;color:var(--accent);
-    border:1px solid var(--accent);border-radius:7px;padding:4px 10px;font-size:12px;margin-bottom:6px}
-  body.embedded #controls.min{padding:6px 8px}
-  body.embedded #controls.min > :not(.ctoggle){display:none}
   /* mobile: the record panel becomes a BOTTOM sheet, and the filter panel collapses to a top toggle. */
   @media (max-width:640px){
-    #panel,body.embedded #panel{width:100%;max-width:100%;height:64%;top:auto;bottom:0;right:0;left:0;
+    #panel{width:100%;max-width:100%;height:64%;top:auto;bottom:0;right:0;left:0;
       border-left:none;border-top:1px solid var(--line);transform:translateY(100%)}
     #panel.open{transform:none}
     #controls{left:8px;right:8px;width:auto;top:8px;max-height:44vh;overflow:auto}
@@ -137,7 +129,7 @@
     #overview{padding:12px 10px} .cards{gap:8px} .card{padding:10px 11px}
     #q{width:100%;max-width:100%}
     #controls{left:4px;right:4px;top:4px;padding:8px}
-    #panel,body.embedded #panel{padding:12px 10px;height:72%}
+    #panel{padding:12px 10px;height:72%}
     .hint{display:none}
     #panel{overflow-wrap:break-word} #panel .nav>*{min-width:0;max-width:100%}
     #panel .nav{flex-wrap:wrap;row-gap:0;column-gap:5px}   /* a row's parts wrap whole, not letter by letter */
@@ -170,7 +162,7 @@
   .btn{display:inline-block;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:8px 16px;font-size:13px;color:var(--accent);background:var(--card,transparent)} .btn:hover{border-color:var(--accent)}
   #trust{width:min(52ch,92%);padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--fg);font-size:12.5px}
   #dropmsg{margin-top:14px;color:var(--dim);font-size:12.5px;min-height:1.2em}
-  /* view profiles (core/profile.js): body.no-<piece> hides that piece; the canvas measures what is left */
+  /* view profiles (base/graph/profile.js): body.no-<piece> hides that piece; the canvas measures what is left */
   body.no-header header{display:none} body.no-stats #stats{display:none} body.no-controls #controls{display:none}
   body.no-legend #legend{display:none} body.no-hint #hint{display:none}
   body.no-controls .legend{left:12px}
@@ -182,13 +174,13 @@
   #notice{position:fixed;left:12px;right:12px;top:10px;z-index:30;display:none;gap:10px;align-items:center;justify-content:space-between;background:rgba(248,113,113,.15);color:var(--bad);border:1px solid var(--bad);border-radius:8px;padding:6px 10px;font-size:12.5px} #notice .nx{cursor:pointer;color:var(--ink)}
   #selbar{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;z-index:15;display:none;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--b);border-radius:20px;padding:5px 12px;font-size:12.5px} #selbar b{color:var(--b)} #selbar .rc{cursor:pointer;color:var(--accent)}
   .marks{margin-top:6px;font-size:12px;line-height:1.7} .mk{display:inline-block;border-radius:6px;padding:0 6px;font:700 10px ui-sans-serif;text-transform:uppercase;color:#0b0f18}
-  .mk-key{background:var(--b)} .mk-base{background:var(--a)} .mk-final,.mk-qc{background:var(--ok)} .why .rel{font-size:12px;color:var(--dim);margin-top:4px} .why .rel b{color:var(--ink);font-weight:600}
+  .mk-mark{background:var(--b)} .mk-base{background:var(--a)} .mk-final,.mk-qc{background:var(--ok)} .mk-dropped{background:#8a93a6} .why .rel{font-size:12px;color:var(--dim);margin-top:4px} .why .rel b{color:var(--ink);font-weight:600}
   .facts{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle} #panel .facts .rc{margin:0;padding:1px 7px;font-size:11px}
 </style>
 </head>
 <body>
 <header>
-  <div class="titlerow"><img src="../../core/logo.png" alt="kton"><h1>kton <small>· graph viewer</small></h1><span id="about" title="what is this?"><span class="ic">i</span>about</span><span id="gear" title="settings">⚙</span></div>
+  <div class="titlerow"><img src="../../base/style/logo.png" alt="kton"><h1>kton <small>· graph viewer</small></h1><span id="viewcfg"></span><span id="about" title="what is this?"><span class="ic">i</span>about</span><span id="gear" title="settings">⚙</span></div>
   <div id="settings" style="display:none"></div>
   <div class="story" id="story">A provenance graph, assembled in your browser from one or more <b>plankton</b>/<b>nekton</b> registries (federated by content hash). Round nodes are <b>fotons</b> (recorded computations), squares are <b>claims</b> (signed statements about them); edges are lineage (<b>builds-on</b>) and attestation (<b>about</b>, <b>reproduces</b>, <b>reviewed-by</b>). Every node's <b>signature is re-verified here</b> (WASM, Ed25519/DSSE) against the registry's published keys - the <i>record-authentic</i> tier. Click a record to walk its pedigree; click a <b>file</b> to preview its bytes, re-hashed on the spot to confirm they match. Verify with a non-kton tool: <a href="https://github.com/gitmick/kton-examples/blob/main/examples/13-foreign-verify/README.md">kton example 13</a>; re-derive the bytes: <a href="https://github.com/gitmick/kton-examples/blob/main/examples/03-reproduce/README.md">example 03</a>. <b>Esc</b> or browser <b>Back</b> returns to the overview.</div>
   <div id="stats"></div>
@@ -203,7 +195,7 @@
       <div class="legbody">
         <div class="row"><span class="dot" style="background:#889"></span>foton&nbsp;<span class="sq" style="background:#889"></span>claim&nbsp;<span class="dot" style="background:#cfd8e6"></span>dataset</div>
         <div class="row"><span class="sw" style="border-color:var(--dim)"></span>builds-on&nbsp;<span class="sw" style="border-color:var(--about);border-top-style:dashed"></span>about</div>
-        <div class="row"><span style="color:var(--ok)">◎</span>bright ring = signature verifies (the KEY) · colour = participant</div>
+        <div class="row"><span style="color:var(--ok)">◎</span>bright outline = signature verifies (the KEY) · colour = participant</div>
         <div class="row"><span class="idun" style="border:0">name<span class="idmark">key&nbsp;label</span></span> = a key label, not an authenticated identity (no trusted-authority sec:controller)</div>
       </div>
     </div>

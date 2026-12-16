@@ -26,7 +26,7 @@ import { parsePath, formatPath, evalPath, closureSteps, canAdvance } from "./pat
  *   {by: 'type'}                         foton | claim | source | entity | ref
  *   {by: 'term'}                         the exact predicate a claim carries
  *   {by: 'root',                         which origin it descends from - "which analysis is this".
- *    path: 'about?/builds-on*'}          A property path (core/path.js). The older
+ *    path: 'about?/builds-on*'}          A property path (base/graph/path.js). The older
  *                                        {edges, enter} form is translated to one.
  *   {by: 'none'}                         one group; the honest way to say "do not group"
  *
@@ -64,7 +64,7 @@ export function makeKey(spec, ctx = {}) {
 
     if (s.by === "root") {
         // Which origin does this descend from - in a pipeline corpus, "which analysis is this part
-        // of". The way there is a PATH (core/path.js), because it was never only "climb these
+        // of". The way there is a PATH (base/graph/path.js), because it was never only "climb these
         // edges": a claim hangs off the tree by `about` and has to enter before it can climb, and
         // the case after that will want a condition mid-way. `edges`/`enter` still parse - they are
         // translated to a path here, so there is one evaluator and not two that drift.

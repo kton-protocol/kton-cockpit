@@ -18,8 +18,8 @@
  *   p                    the perspective
  *   f                    facet selections, "participant:analyst,qc;verified:ja"
  *   d                    how far each direction is followed, "origin:3,effect:2"
- *   q                    the named question being asked (core/questions.js)
- *   g                    how the rows are grouped (core/grouping.js)
+ *   q                    the named question being asked (base/graph/questions.js)
+ *   g                    how the rows are grouped (base/graph/grouping.js)
  *   mode                 the graph's pedigree mode, carried through the compass untouched
  *
  * A viewer carries keys it does not understand rather than dropping them, so that going compass ->

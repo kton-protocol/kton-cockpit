@@ -22,7 +22,7 @@
  *
  * What is NOT here, and why: negated sets (`!a`), arbitrary nesting of closures inside closures,
  * and anything that binds a variable. The first two make cost hard to predict by reading, and the
- * third is a join - which core/query.js refuses on purpose, for the same reason. A path that cannot
+ * third is a join - which base/graph/query.js refuses on purpose, for the same reason. A path that cannot
  * be written here is a reason to widen this on purpose, not to smuggle a traversal in beside it.
  *
  * COST. `*` and `+` are precisely the unbounded part. Every evaluation carries a budget of node

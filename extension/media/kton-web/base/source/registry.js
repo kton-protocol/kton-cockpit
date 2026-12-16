@@ -12,7 +12,7 @@
  * UNIT OF VALIDITY. A foton is valid on its own, so plankton keeps one object per file and handing
  * over a subset is a real partial share - a substrate may be shared selectively. A subnekton is
  * seed-chain bound and only valid with its whole context, so it is one file: the thing you can
- * hand over is the whole thing, and there is no half of it to give. See core/chain.js.
+ * hand over is the whole thing, and there is no half of it to give. See base/graph/chain.js.
  *
  * A reader that assumes only one of the two loses data, and loses it SILENTLY. Measured against a
  * current corpus of 2032 records:

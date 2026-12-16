@@ -162,7 +162,7 @@ The admitted packages' ui declarations (C2) come from `cockpit ui list --json`:
   under each open proposal on Home). `home-tile` and `status-item` show their query's one number. A
   slot name this shell does not know is listed, never rendered.
 - **Compositions.** They are planned with the ktonpkg JS mirror and rendered by kton-web's
-  `core/compose.js` in a panel. Both are vendored at a pinned kton-web commit in `media/kton-web/`
+  `base/compose/compose.js` in a panel. Both are vendored at a pinned kton-web commit in `media/kton-web/`
   (`PIN.json`; `scripts/vendor-kton-web.mjs --check`). The panel's CSP is the host's: scripts by
   nonce and from the webview origin, `connect-src 'none'`, no `'unsafe-inline'`.
 - **What a block may ask.**

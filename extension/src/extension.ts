@@ -452,7 +452,7 @@ class VsHost implements UiHost {
     webview.html = compositionPage(title, randomBytes(16).toString("base64url"), {
       cspSource: webview.cspSource,
       frame: webview.asWebviewUri(vscode.Uri.joinPath(kit, "viewers", "compose", "frame.js")).toString(),
-      css: webview.asWebviewUri(vscode.Uri.joinPath(kit, "core", "compose.css")).toString(),
+      css: webview.asWebviewUri(vscode.Uri.joinPath(kit, "base", "style", "compose.css")).toString(),
       design: { css: webview.asWebviewUri(vscode.Uri.joinPath(design, "workbench.css")).toString(), js: webview.asWebviewUri(vscode.Uri.joinPath(design, "frame-design.js")).toString() },
       ...(this.mermaidFrame ? { mermaidFrame: this.mermaidFrame } : {}),
     });

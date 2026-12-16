@@ -2,10 +2,10 @@
 
 `plan.js`, `sparql.js` and `packages.js` are the JavaScript mirror of ktonpkg's composition library
 (`compose` -> query -> fill, `bindVars`, `checkValue`, `varValuesOf`; the package loader stands in for
-ktonpkg's member list and install checks). `core/compose.js` uses only `bindVars`, `checkValue` and
+ktonpkg's member list and install checks). `base/compose/compose.js` uses only `bindVars`, `checkValue` and
 `varValuesOf`; the test shell (`tests/shell/`) plans with `plan` and loads packages with `loadPackages`.
 
-**Source:** the composition prototype's `core/` (round 5, 19.11.2026): plan.js
+**Source:** the composition prototype's `core/` (now kton-web's `base/plan/`; round 5, 19.11.2026): plan.js
 ed00b89d…, packages.js bc11e05c…, sparql.js c6238589…. Since 19.11. kton-web carries the mirror, because
 the renderer that binds through it lives here and hosts vendor both from one kton-web commit. Changes
 since the source, each to match ktonpkg (the prototype's review, findings 3-5; tests/mirror.test.mjs):

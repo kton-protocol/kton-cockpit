@@ -9,46 +9,47 @@ const PAL=["--a","--b","--c","--d","--e","--f"];
 const css=k=>getComputedStyle(document.documentElement).getPropertyValue(k).trim();
 let G=null, partColor={}, ex=null, filt=null, LOC={}, autoPreview=!!localStorage.getItem("kton-autopreview")||new URLSearchParams(location.search).get("preview")==="1";
 const PED_CAP=250; let LOD=false;   // explorer scale guards: cap a pedigree to PED_CAP nodes; drop labels/cull above ~220 rendered
-/**
- * Is this view running inside the verticle host, or on the open web?
- *
- * Read lazily: the host injects improveHost into the webview, and the answer must not be frozen
- * before it lands. Everything downstream of it is a fold, never a fork - there is ONE app.js, and
- * the web viewer keeps the panels that are its whole interface.
- */
-const EMBEDDED=()=>typeof window!=="undefined" && !!window.improveHost;
-
-/**
- * Show what stands at a node. On the web that is the record panel. Embedded, the compass IS the
- * inspector - a whole verticle whose job is this - so re-aim it instead of drawing a second one on
- * top of the graph. A grouped node has no counterpart out there, so it ungroups in place.
- */
-function inspect(id){
-  // In the contracted view the claims live ON the node, so a click has something to show here and
-  // jumping straight to the compass would throw the picture away to read three lines.
-  if(EMBEDDED() && VIEW==="contracted" && marksOf(id).length){ openNode(id); return; }
-  if(!EMBEDDED()){ openNode(id); return; }
-  const gn=ex&&ex._byId&&ex._byId.get(id);
-  if(gn&&gn.type==="group"){ ex.grouped=false; drawControls(); layoutAndRun(); return; }
-  if(window.improveHost) window.improveHost.callOp("ui:openVerticle",
-    {verticle:"kton-compass",context:{focus:id, mode:ex&&ex.mode}}).catch(()=>{});
-}
+/** Show what stands at a node: the record panel. */
+function inspect(id){ openNode(id); }
 
 const RECORD_CAP=20000;             // load-time safety valve: bound the whole-graph BUILD so a huge union.json (100k records, ~100MB) cannot hang the tab. Above this, the overview is capped and the reader is pointed at ?focus=<hash> for a single pedigree.
 const pcol=p=>css(partColor[p]||"--dim");
 const clip=(s,n)=>s&&s.length>n?s.slice(0,n)+"…":s;
 
 let _wasmReady=false, NAV=null, REG=null, VS=null, HOST=null, BRIDGE=null, QS=null, GRP=null, LAY=null, JOIN=null, SEL=null, PRF=null, ANNO=null;
-// What this viewer shows (core/profile.js): ?view=, or set by a host. ANN: per step, its command,
-// description and rationale (core/annotate.js); FULLH: short file hash -> full one, for actions.
+// What this viewer shows (base/graph/profile.js): ?view=, or set by a host. ANN: per step, its command,
+// description and rationale (base/graph/annotate.js); FULLH: short file hash -> full one, for actions.
 let PROF=null, ANN=new Map(), FULLH=new Map();
 // the multi-selection (prof().select.multi): node ids of steps, and full foton ids for the host
 let SELSET=new Set(), FOTONID=new Map(), SELM=null;
-// step-to-step relations from verified claims (parent-step, based-on) - core/annotate.js
+// step-to-step relations from verified claims (parent-step, based-on) - base/graph/annotate.js
 let RELS=[], NAMES_ALL={}, PANEL_AT_START=new URLSearchParams(location.search).get("panel")!=="closed";
 // closed only until the reader first touches the page: loading may enter the explorer more than once
 if(!PANEL_AT_START) document.addEventListener("pointerdown",()=>{ PANEL_AT_START=true; },{once:true,capture:true});
-function prof(){ return PROF || (PROF = PRF.resolveProfile(new URLSearchParams(location.search).get("view"))); }
+function prof(){ return PROF || (PROF = PRF.resolveProfile(new URLSearchParams(location.search).get("view"), {profiles:sketchProfiles()})); }
+// The view configuration (ADR-001 step 5): its questions, layouts and the graph viewer's profile
+// presets (viewers.graph.profiles). Nothing of it is built in any more: a viewer without one shows
+// every term by its own name, asks no named questions and places the graph plainly.
+function sketchProfiles(){ return (SKETCH&&SKETCH.viewers&&SKETCH.viewers.graph&&SKETCH.viewers.graph.profiles)||{}; }
+// Which configuration is in force, and where it came from, is on the page (kton-review on #33): with
+// ?sketch=<url> its questions' labels and worklists are whatever that file says.
+let SKETCH_FROM=null;
+function setSketch(s, from){ if(s===SKETCH) return; SKETCH=s||null; SKETCH_FROM=s?(from||null):null; PROF=null; showSketch(); }
+function showSketch(){ const el=document.getElementById("viewcfg"); if(!el) return;
+  if(!SKETCH){ el.innerHTML=`view: <b>none</b>`; el.title="no view configuration: every term under its own name, no named questions, a plain layout"; return; }
+  const label=SKETCH.label||SKETCH.name||"unnamed";
+  el.innerHTML=`view: <b>${esc(label)}</b>`+(SKETCH_FROM?` <span class="from">· ${esc(SKETCH_FROM)}</span>`:"");
+  el.title=`the view configuration in force (its questions, layouts and presets): ${label}${SKETCH_FROM?", from "+SKETCH_FROM:""}`; }
+const question=id=>QS.catalogue(SKETCH||{}).find(q=>q.id===id)||null;
+// ?sketch=<name> loads sketches/<name>.json from this checkout; anything else is a URL (https, or this
+// page's origin). A graph document that carries its own sketch wins over it.
+async function sketchFromUrl(){
+  const v=new URLSearchParams(location.search).get("sketch"); if(!v) return null;
+  let u; try{ u=new URL(/^[a-z][a-z0-9-]*$/.test(v)?`../../sketches/${v}.json`:v, location.href); }catch{ return null; }
+  if(u.protocol!=="https:" && u.origin!==location.origin) return null;
+  try{ const r=await fetch(u.href); if(!r.ok) return null; const j=await r.json();
+    return { sketch:j, from: u.origin===location.origin && /^[a-z][a-z0-9-]*$/.test(v) ? `sketches/${v}.json` : u.href }; }catch{ return null; }
+}
 // what a step did and why; a step only the recorder saw has its code as text and no claims
 function stepInfo(n){ const a=ANN.get(n.id)||{};
   return { command: a.command || (n.origin==="recorded"&&n.text) || n.role || "", description: a.description||"", rationale: a.rationale||"" }; }
@@ -64,8 +65,8 @@ function kindsHidden(){ const h=new Set((prof().graph.hide||[]).filter(x=>String
   return h; }
 function applyChrome(){ const c=prof().chrome; for(const k of Object.keys(c)) document.body.classList.toggle("no-"+k, !c[k]);
   document.body.dataset.view=prof().preset; }
-// ?select=: the records come from a store, a portion at a time (core/select.js), not as a whole
-// union.json. RECORDED is a recorder's graph to join with whatever is signed (core/join.js).
+// ?select=: the records come from a store, a portion at a time (base/source/select.js), not as a whole
+// union.json. RECORDED is a recorder's graph to join with whatever is signed (base/graph/join.js).
 let STORE=null, RECORDED=null;
 // The records the drawn graph was built from (a union's JSON text). Focus-by-file-hash reads the
 // statements in here; a graph a host built arrives without them, so it stays "[]" there.
@@ -85,18 +86,18 @@ let CONTRACTED=null, VIEW="attested", GRAPH_PATH=null;
 // below this line had to change when the viewer moved out of the protocol repo.
 // the shared modules, without the wasm: enough to draw a graph someone else already built
 async function loadModules(){
-  NAV = await import("../../core/nav.js");        // the shared walks; load() awaits this before any render
-  REG = await import("../../core/registry.js");   // reads BOTH store shapes - see the note there
-  VS  = await import("../../core/viewstate.js");  // the URL is the state both viewers share
-  HOST= await import("../../core/host.js");       // an embedding verticle can steer this view
-  LAY = await import("../../core/layout.js");     // placement is declared, not hard-coded
-  QS  = await import("../../core/questions.js"); // the named questions, shared with the compass
-  GRP = await import("../../core/grouping.js");  // one grouping key, shared with the compass
-  JOIN= await import("../../core/join.js");      // recorded + signed in one graph, by file hash
-  SEL = await import("../../core/select.js");    // a portion of a store instead of the whole union
-  PRF = await import("../../core/profile.js");   // what to show: a preset plus overrides, settable by a host
-  ANNO= await import("../../core/annotate.js");  // a step's command, description and rationale
-  SELM= await import("../../core/selection.js"); // several steps selected: set, read and translated
+  NAV = await import("../../base/graph/nav.js");        // the shared walks; load() awaits this before any render
+  REG = await import("../../base/source/registry.js");   // reads BOTH store shapes - see the note there
+  VS  = await import("../../base/graph/viewstate.js");  // the URL is the state both viewers share
+  HOST= await import("../../base/compose/host.js");       // an embedding page can steer this view
+  LAY = await import("../../base/graph/layout.js");     // placement is declared, not hard-coded
+  QS  = await import("../../base/graph/questions.js"); // the named questions, shared with the compass
+  GRP = await import("../../base/graph/grouping.js");  // one grouping key, shared with the compass
+  JOIN= await import("../../base/graph/join.js");      // recorded + signed in one graph, by file hash
+  SEL = await import("../../base/source/select.js");    // a portion of a store instead of the whole union
+  PRF = await import("../../base/graph/profile.js");   // what to show: a preset plus overrides, settable by a host
+  ANNO= await import("../../base/graph/annotate.js");  // a step's command, description and rationale
+  SELM= await import("../../base/graph/selection.js"); // several steps selected: set, read and translated
 }
 async function initWasm(){ if(_wasmReady) return;
   const { loadKton } = await import("../../runtime/kton.js");
@@ -226,7 +227,7 @@ function buildG(union,keys,names,recorded){
   markUntrusted(G, keys);
   if(G.locators){ const base=Object.values(RECSRC)[0]; for(const k in G.locators) G.locators[k]=[...new Set([].concat(G.locators[k]).map(u=>/^[a-z][a-z0-9+.-]*:/i.test(u)||!base?u:(()=>{ try{ return new URL(u,base).href; }catch{ return u; } })()))]; }
   // a recorder's graph next to the union: join by output hash. Only labels move across; the
-  // verdicts are the wasm's, and a step only the recorder saw stays unverified (core/join.js).
+  // verdicts are the wasm's, and a step only the recorder saw stays unverified (base/graph/join.js).
   if(recorded) G=JOIN.joinGraphs(G, recorded);
   if(recorded && !recordedShown()) G=dropRecorded(G);
   buildLoc(union); buildClaimFacets(union); CUR_UNION=union;
@@ -306,7 +307,7 @@ async function storeFocus(hash, mode){
 async function storeMore(){
   try{ const added=await STORE.loadMore(); storeRebuild(ex&&ex.center, `+${added} record${added===1?"":"s"} from the cut pages`); }
   catch(e){ storeFail(e); } }
-// A graph the HOST already built (the verticle path): no wasm here, and no raw union, so locators
+// A graph a host already built (?graph=, or graph@1 in its built form): no wasm here, and no raw union, so locators
 // come from the graph itself (plktBuildGraph puts them there) and the claim-filter panel stays
 // empty - it needs the union to read predicate values, which the webview never receives. A named
 // question over the claim axis answers the same thing; the panel is a convenience, not the axis.
@@ -319,23 +320,18 @@ function afterGraph(){
   $("#err").style.display="none";
   applyChrome();
   if(prof().problems.length) console.warn("view:", prof().problems.join("; "));
-  document.body.classList.toggle("embedded", EMBEDDED());
-  // <html data-theme="dark"> is a decision this page makes for the open web. Inside the editor the
-  // reader has already made it, and the host says which way - so drop the lock and follow.
-  if(EMBEDDED()) document.documentElement.removeAttribute("data-theme");
   index(); showStats(); startView(); history.replaceState({view:'overview'},"");
   { const sel=new URLSearchParams(location.search).get("sel");          // a selection a reload or a link carries
     if(sel && prof().select.multi){ SELSET=new Set(SELM.resolveSelection(G, sel.split(","), null).ids); renderSelBar(); } }
   const st0=VS?VS.readState():{};
   if(st0.facets && Object.keys(st0.facets).length) applyFacets(st0.facets);   // a view handed over by the compass
-  // The embedding bridge (postMessage) is for the BROWSER embed case; a verticle steers via
-  // improveHost.onLaunch instead and never loads HOST. So this only runs when HOST is present.
+  // The embedding bridge (postMessage) for the browser embed case; it runs only when HOST is present.
   if(V3){ const st=V3.pendingState; V3.pendingState=null; if(st) V3.answerSet(applyHostState(st)); else BRIDGE.state(viewState()); }
   else if(HOST){
   BRIDGE = HOST.hostBridge({
     capabilities:{ viewer:"graph", state:["union","keys","names","focus","f","mode","layout","view"],
                    facets:["participant","type"], modes:["nbr","anc","desc","both","lin","imp"],
-                   views:Object.keys(PRF.PRESETS) },
+                   views:Object.keys({...PRF.PRESETS, ...sketchProfiles()}) },
     current: ()=>viewState(),
     apply: (st)=>applyHostState(st),
   });
@@ -349,7 +345,7 @@ function afterGraph(){
 function applyHostState(st){
       const refused=[];
       // a view: a preset name, or a change to the current one ({panel:{hashes:true}}, actions, …)
-      if(st.view){ PROF=PRF.adjustProfile(prof(), st.view); refused.push(...PROF.problems.map(p=>"view: "+p)); applyChrome();
+      if(st.view){ PROF=PRF.adjustProfile(prof(), st.view, {profiles:sketchProfiles()}); refused.push(...PROF.problems.map(p=>"view: "+p)); applyChrome();
         if(filt){ filt.types=typesShown(); filt.kinds=kindsHidden(); }
         if(ex&&ex.started){ drawControls(); layoutAndRun(); fitView(); redraw(); if(ex.sel && $("#panel").classList.contains("open")) openNode(ex.sel); } }
       // the multi-selection, replaced as a whole; [] clears. Only with select.multi on - a host
@@ -392,61 +388,18 @@ async function fetchSrc(reg){ const r=await fetch(reg.union); if(!r.ok) throw ne
   try{ attested=JSON.parse(await (await fetch(reg.attested)).text()); }catch{}  // absent -> nothing attested (safe)
   // ?packages=<url>: cockpit v0.5.3's admitted packages' build keys {keyid: {package, dir}}; named, never guessed
   return {recs,keys,names,attested}; }
-// Read a graph.json the host built and draw it. One function for both the first load and a
-// re-aim at another corpus - two paths that read the same file differently is how a viewer ends up
-// showing one corpus and reporting another.
-async function loadGraphInto(path){
-  const gt=await window.improveHost.callOp("resource:read",{path});
-  const doc=JSON.parse(typeof gt==="string"?gt:(gt&&gt.content)||"{}");
-  SKETCH = doc.sketch || null;          // it declares the layouts, same as it declares groupings
-  DERIVED = doc.derived || null;
-  CONTRACTED = doc.contracted || null;
-  if(!CONTRACTED) VIEW="attested";      // a corpus without the reading cannot be shown in it
-  GRAPH_PATH = path;
-  ex = null;                            // another corpus: the old explorer state means nothing here
-  renderPrebuilt(doc.graph);
-}
 async function load(){
   try{
-    // Inside a verticle: the host built the graph; the webview draws it. No fetch, no wasm here.
-    if(window.improveHost){
-      // the shared modules the render path uses (NAV for the walks, QS for countFor on a node
-      // panel, GRP for grouping, VS for state). The browser loads them in initWasm; a verticle skips
-      // initWasm, so load them here before drawing - otherwise the first node panel throws on QS.
-      NAV = await import("./nav.js");
-      QS  = await import("./questions.js");
-      GRP = await import("./grouping.js");
-      LAY = await import("./layout.js");
-      VS  = await import("./viewstate.js");
-      // the graph is a file the host built (resource:read), not kton:graph - so this viewer shows
-      // data whether or not the kton-ops mcp-tool is mounted
-      const gp=(window.improveHost.launch&&window.improveHost.launch.graph)||"/pmx/graph.json";
-      await loadGraphInto(gp);
-      if(window.improveHost.onLaunch) window.improveHost.onLaunch(async (ctx)=>{
-        if(!ctx) return;
-        // A handover may name ANOTHER corpus. This used to be read only at first load, so an open
-        // panel could be re-aimed at a node but never at a different graph: kton:show reported
-        // success, the host delivered the context, and nothing on screen changed. Re-read it.
-        // Re-read when the path changed - OR when the focus names a node this graph does not have.
-        // A corpus is rebuilt under the SAME path all the time, and content-addressed ids change
-        // with it; guarding on the path alone left the panel showing yesterday's graph while every
-        // handover reported success.
-        const wantsUnknown = ctx.focus && G && G.byId && !G.byId.has(String(ctx.focus));
-        if(ctx.graph && (ctx.graph!==GRAPH_PATH || wantsUnknown)) await loadGraphInto(ctx.graph);
-        if(ctx.layout) LAYOUT_ID=ctx.layout;
-        // facets arrive in the compass's string form ("type:foton,entity;view:contracted")
-        if(ctx.f && filt) applyFacets(typeof ctx.f==="string" ? Object.fromEntries((ctx.f||"").split(";").filter(Boolean).map(p=>{const i=p.indexOf(":");return i<0?[p,[]]:[p.slice(0,i),p.slice(i+1).split(",").filter(Boolean)];})) : ctx.f);
-        const id=ctx.focus && resolveFocus(JSON.stringify([]), ctx.focus);
-        if(id) enterExplorer(id, ctx.mode||"both"); else if(ex&&(ctx.layout||ctx.f)){ layoutAndRun(); }
-      });
-      return;
-    }
     const qs=new URLSearchParams(location.search);
+    // ?store=<folder>: one example's finished store (examples-done), its union.json, keys.json and
+    // names.json at the folder's root; the same as ?union=<folder>/union.json
+    for(const st of qs.getAll("store")) qs.append("union", st.replace(/\/*$/,"/union.json"));
+    { const sk=await sketchFromUrl(); if(sk) setSketch(sk.sketch, sk.from); showSketch(); }
     // In a frame with no data address: a block (C1.5 v3). It says ready before anything else and loads
     // the wasm only for a graph@1 answer that needs it (records), so a host's CSP problem is reported.
     if(window.parent!==window && !qs.get("union") && !qs.get("graph") && !qs.get("select")){ await bootV3(); return; }
-    // ?graph=<url>: a graph.json some host already built (the same document a verticle reads), drawn
-    // in the browser. No wasm and no union: whoever built it vouches for it, as in the verticle path.
+    // ?graph=<url>: a graph.json some host already built, drawn in the browser. No wasm and no union:
+    // whoever built it vouches for it.
     // Used by recorders that show observations in kton's own graph form before anything is signed.
     // With ?union= as well, the two are joined instead (below): recorded and signed in one graph.
     // (not with ?select=: there the recorder's graph is joined to the store's portion, below)
@@ -454,7 +407,7 @@ async function load(){
       await loadModules();
       const r=await fetch(qs.get("graph")); if(!r.ok) throw new Error("graph: HTTP "+r.status);
       const doc=await r.json();
-      SKETCH=doc.sketch||null; DERIVED=doc.derived||null; CONTRACTED=doc.contracted||null;
+      setSketch(doc.sketch||SKETCH, doc.sketch?"the graph document":null); DERIVED=doc.derived||null; CONTRACTED=doc.contracted||null;
       if(!CONTRACTED) VIEW="attested";
       GRAPH_PATH=qs.get("graph");
       renderPrebuilt(doc.graph);
@@ -609,7 +562,7 @@ async function filesFromDrop(dt){
 async function buildFromFiles(files){
   const canHash=!!(window.crypto&&crypto.subtle&&crypto.subtle.digest);   // needs https or localhost
   const keys={}, pubName={};
-  // core/registry.js knows both store shapes: plankton keeps one object per file, a nekton scope is
+  // base/source/registry.js knows both store shapes: plankton keeps one object per file, a nekton scope is
   // one JSONL subnekton. Parsing every file as a single JSON object - which is what stood here -
   // silently skipped every subnekton: measured 68 of 2032 records on a current corpus, 1964 claims
   // gone, and the page still drew a convincing lineage-only graph.
@@ -657,7 +610,7 @@ function showDropUI(){
   $("#overview").innerHTML=`<div id="drop" class="drop">
     <h2>View your own records</h2>
     <p>Drop the object files from one or more <b>plankton</b> and <b>nekton</b> registries here
-      (<code>objects/&hellip;/*.json</code>), plus any <code>*.pub</code> keys to draw the verified ring.
+      (<code>objects/&hellip;/*.json</code>), plus any <code>*.pub</code> keys to check the signatures (a verified node gets a bright outline).
       No build step and nothing is uploaded - the union is assembled in your browser, exactly like a
       multi-source read: several registries converge on one graph by content hash.</p>
     <div class="picks">
@@ -672,7 +625,7 @@ function showDropUI(){
     try{ const b=await buildFromFiles(files);
       if(!b.n){ msg.textContent="No records found - drop registry object files (JSON with a fotonId or claimId)."; return; }
       renderGraph(b.union,b.keys,b.names);
-      if(b.noHash) $("#stats").insertAdjacentHTML("beforeend",'<span class="bad">served over http: the verified ring needs https or localhost</span>');
+      if(b.noHash) $("#stats").insertAdjacentHTML("beforeend",'<span class="bad">served over http: checking signatures needs https or localhost</span>');
     }catch(e){ msg.textContent="Could not read: "+(e&&e.message||e); } };
   $("#pick").onchange =e=>go([...e.target.files]);
   $("#pickf").onchange=e=>go([...e.target.files]);
@@ -684,7 +637,8 @@ function personOf(p){ const m=/^(.*?)-claims(\s\(self\))?$/.exec(String(p)); ret
 function index(){
   Object.assign(G, NAV.indexGraph(G));      // adjacency both ways - one copy, shared with the compass
   { let recs=[]; try{ recs=JSON.parse(CUR_UNION); }catch{}     // steps' command/description/rationale, from
-    ANN=ANNO.annotations(G, recs); FULLH=ANNO.fullHashes(recs); FOTONID=SELM.fotonIds(recs); RELS=ANNO.relationEdges(G, recs); } // verified claims only (core/annotate.js)
+    const VOC=ANNO.vocabulary(SKETCH||{});   // marks and step relations are the configuration's words (ADR-001 step 5b)
+    ANN=ANNO.annotations(G, recs, VOC); FULLH=ANNO.fullHashes(recs, G); FOTONID=SELM.fotonIds(recs); RELS=ANNO.relationEdges(G, recs, VOC); } // verified claims only (base/graph/annotate.js)
   // one PERSON per identity: cockpit signs claims with "<id>-claims", runs with "<id>" - same holder
   for(const n of G.nodes) if(n.participant) n.participant=personOf(n.participant);
   // a file belongs to nobody: a recorder join can hand it the console session that read it, which
@@ -703,7 +657,7 @@ function index(){
   { const named=[...new Set(Object.values(NAMES_ALL||{}))].sort(), order=[...named, ...G._parts.filter(p=>!named.includes(p))];
     G._parts.forEach(p=>partColor[p]=PAL[order.indexOf(p)%PAL.length]); }
   // The types this corpus actually has. It used to be the literal ["foton","claim","source","ref"],
-  // which is the very sin core/config.js warns about: right for one corpus and wrong for every
+  // which is the very sin base/graph/config.js warns about: right for one corpus and wrong for every
   // other. In /qm two thirds of the named things are `entity` - SOPs, findings, CAPAs - and the
   // literal filtered every one of them out of the drawing, silently.
   G._types=[...new Set(G.nodes.map(n=>n.type))].sort();
@@ -813,8 +767,9 @@ function renderClaims(){ const P=$("#fPred").value, V=$("#fVal").value, S=$("#fS
 }
 // stories 3,4 - a whole-graph question answered as a list (absence / coverage over fotons)
 function renderView(kind){ const out=$("#viewout"); if(!out) return; if(out.dataset.k===kind){ out.innerHTML=""; out.dataset.k=""; return; } out.dataset.k=kind;
-  // the worklists live in core/questions.js; a sketch can add its own by naming a predicate
-  const q=QS.BUILTIN.find(x=>x.id===(kind==="review"?"signoff":"repro"));
+  // the worklists are the view configuration's questions (signoff, repro); without them, say so
+  const q=question(kind==="review"?"signoff":"repro");
+  if(!q){ out.innerHTML=`<div class="cmt">This view configuration asks no <b>${kind==="review"?"signoff":"repro"}</b> question. Name one with ?sketch=.</div>`; return; }
   const r=QS.ask(G,q); const list=r.list; let head;
   if(kind==="review") head=`<b>${r.head.missing}</b> of ${r.head.of} fotons have <b>no approval</b> — the sign-off worklist`;
   else head=`<b>${r.head.confirmed}</b> reproduced · <b>${r.head.missing}</b> not — showing the <b>unconfirmed</b>`;
@@ -827,7 +782,7 @@ function firstNodeOf(part){ const ns=G.nodes.filter(n=>n.participant===part&&n.t
   ns.sort((a,b)=>((G.in[b.id]||[]).length)-((G.in[a.id]||[]).length)); return (ns[0]||G.nodes.find(n=>n.participant===part)).id; }
 
 /* ===== EXPLORER (pedigree, layered DAG) ===== */
-// The pedigree / reach / claims primitives moved to ../../core/nav.js: the compass walks the same
+// The pedigree / reach / claims primitives moved to ../../base/graph/nav.js: the compass walks the same
 // cone, and a second traversal would be a second answer to "what does this rest on". What stays here
 // is the shape the call sites below already expect - including pedigree's .trunc/.total side channel,
 // which the controls read to say "capped 250 of 2000" instead of quietly showing a slice.
@@ -866,11 +821,13 @@ function fotonsWith(pred, value){ return NAV.fotonsWith(G,pred,value); }
 function fotonsLacking(pred, value){ return NAV.fotonsLacking(G,pred,value); }
 
 // story 5 - aggregate the claims ABOUT a node into a trust card (approve/reject tally, reproduced?, roles).
-// story 5 - the aggregate now comes from core/questions.js so the compass shows the same tally.
+// story 5 - the aggregate now comes from base/graph/questions.js so the compass shows the same tally.
 // Only the LOOK stays here: a card is a rendering decision, and the graph and the compass are
 // allowed to disagree about it while agreeing about the numbers.
 function trustCard(id){
-  const c=QS.ask(G, QS.BUILTIN.find(q=>q.id==="trust"), {node:id});
+  const tq=question("trust");
+  if(!tq) return ``;                       // the configuration asks no trust question: no card
+  const c=QS.ask(G, tq, {node:id});
   if(!c.claims) return `<div class="kv">no claims about this record yet.</div>`;
   const repro=c.reproducedBy>0;
   let rows=""; for(const pred in c.byPredicate){
@@ -936,11 +893,6 @@ function drawControls(){ const modes=[["nbr","neighbours"],["anc","ancestors"],[
     <div class="lbl" id="cnt"></div>`;
   $$("#controls .arrows button").forEach(b=>b.onclick=()=>{ex.mode=b.dataset.m;ex.cap=PED_CAP;ex.note="";ex.expand=new Set();drawControls();layoutAndRun();});   // re-cap + leave any story view
   $("#grpbtn").onclick=()=>{ex.grouped=!ex.grouped;drawControls();layoutAndRun();};
-  // "im Kompass": in a verticle, OPEN the compass verticle (the host re-aims an open one); the <a
-  // href> is browser-only. Following the href in a webview navigates the panel to a broken relative
-  // URL (host-cache/kton-graph/compass/index.html) - exactly the symptom the user saw.
-  { const tc=$("#tocompass"); if(tc) tc.onclick=(e)=>{ if(window.improveHost){ e.preventDefault();
-      window.improveHost.callOp("ui:openVerticle",{verticle:"kton-compass",context:{focus:ex.center, mode:ex.mode}}).catch(()=>{}); } }; }
   { const cb=$("#collbtn"); if(cb) cb.onclick=()=>{ex.collapse=(ex.collapse===false);drawControls();layoutAndRun();}; }
   { const qr=$("#qreset"); if(qr) qr.onclick=()=>enterExplorer(ex.center,"both"); }   // reset the query -> plain pedigree of this node
   const afterFilter=()=>{ drawControls(); layoutAndRun();
@@ -951,7 +903,7 @@ function drawControls(){ const modes=[["nbr","neighbours"],["anc","ancestors"],[
   $$("#controls [data-ft]").forEach(el=>el.onclick=()=>{const t=el.dataset.ft;filt.types.has(t)?filt.types.delete(t):filt.types.add(t);afterFilter();});
   $$("#controls [data-fk]").forEach(el=>el.onclick=()=>{const ks=el.dataset.fk.split(" ");filt.kinds=filt.kinds||new Set();const off=filt.kinds.has(ks[0]);for(const k of ks){ if(off) filt.kinds.delete(k); else filt.kinds.add(k); }afterFilter();});
   { const ct=$("#ctoggle"); if(ct) ct.onclick=()=>{ const c=$("#controls"); c.classList.toggle("min"); ex.ctrlsOpen=!c.classList.contains("min"); }; }
-  if(((window.matchMedia&&matchMedia("(max-width:640px)").matches)||EMBEDDED()) && !ex.ctrlsOpen) $("#controls").classList.add("min");  // phones: start collapsed, tap ☰ to expand
+  if(window.matchMedia&&matchMedia("(max-width:640px)").matches && !ex.ctrlsOpen) $("#controls").classList.add("min");  // phones: start collapsed, tap ☰ to expand
 }
 function layoutAndRun(){
   const set=pedigree(ex.center, ex.mode, ex.cap||PED_CAP);
@@ -974,7 +926,7 @@ function layoutAndRun(){
   } else ex.contractedAway=0;
 
   // The derived layer, and only the part of it that a LINE is the right shape for. `as` came out of
-  // how the references spread (core/projection.js): a field that puts 250 strokes onto two people is
+  // how the references spread (base/graph/projection.js): a field that puts 250 strokes onto two people is
   // an attribute, not a picture, and drawing it is how the canvas became a texture in the first
   // place. What is not drawn is COUNTED - a filter that hides silently is why "is this everything?"
   // had no answer.
@@ -999,13 +951,13 @@ function layoutAndRun(){
       else if(have.has(r.from+"|"+r.to+"|"+r.kind)) continue;
       edges=edges.concat([r]); } }
   // "auto" (the default): on when a model tree is in view - the picture it is made for
-  const treeInView=edges.some(e=>e.step&&e.kind==="parent-step");
+  const treeInView=edges.some(e=>e.step&&e.as==="tree");
   const on=(v,word)=>v===word||(v==="auto"&&treeInView);
   if(on(prof().graph.outputs,"endpoints")){ const o=endpointOutputs(nodes,edges); nodes=nodes.concat(o.nodes); edges=edges.concat(o.edges); }
   ex.nodes=nodes; ex.edges=edges; ex._byId=new Map(nodes.map(n=>[n.id,n]));
   ex.held=held; ex.heldBy=heldBy;
   // `based-on` is a lighter relation ("adapted from"): drawn, but it does not decide the layering
-  layerLayout(ex.nodes, ex.edges.filter(e=>!(e.step&&(e.kind==="based-on"||e.kind==="reproduces"))), ex._byId);
+  layerLayout(ex.nodes, ex.edges.filter(e=>!(e.step&&(e.as==="adapted"||e.kind==="reproduces"))), ex._byId);
   // a reproduction is the same thing again: directly BELOW the run it reproduces, in its column; what
   // stood there moves down to make room
   for(const e of ex.edges) if(e.step&&e.kind==="reproduces"){ const r=ex._byId.get(e.from), t=ex._byId.get(e.to); if(!r||!t) continue;
@@ -1034,7 +986,7 @@ function layoutAndRun(){
 // them. Whatever the subtree now covers moves down out of its way. The data-flow edges are untouched.
 function basedOnBelow(){
   const kids=new Map();
-  for(const e of ex.edges) if(e.step&&e.kind==="parent-step"){ const c=ex._byId.get(e.from), p=ex._byId.get(e.to);
+  for(const e of ex.edges) if(e.step&&e.as==="tree"){ const c=ex._byId.get(e.from), p=ex._byId.get(e.to);
     if(!c||!p||c===p) continue; if(!kids.has(p.id)) kids.set(p.id,[]); if(!kids.get(p.id).includes(c)) kids.get(p.id).push(c); }
   if(!kids.size) return;
   const f=+prof().node.font||11, wrap=+prof().node.wrap||22;
@@ -1084,7 +1036,7 @@ function manhattan(ctx,p,c,color,lbl,off=0){
 // Real file hashes as ids, so a click on one is a click on that file.
 function endpointOutputs(nodes, edges){
   const inV=new Set(nodes.map(n=>n.id)), tree=new Set(), read=new Set(), out={nodes:[],edges:[]};
-  for(const r of RELS) if(r.kind==="parent-step"&&inV.has(r.from)&&inV.has(r.to)){ tree.add(r.from); tree.add(r.to); }
+  for(const r of RELS) if(r.as==="tree"&&inV.has(r.from)&&inV.has(r.to)){ tree.add(r.from); tree.add(r.to); }
   for(const e of edges) if(e.kind==="builds-on"&&inV.has(e.from)) read.add(e.to);
   for(const n of nodes){ if(n.type!=="foton"||tree.has(n.id)||read.has(n.id)) continue;
     for(const o of n.outputs||[]){ if(!o||!o.hash||inV.has(o.hash)) continue;
@@ -1142,7 +1094,7 @@ function collapseRuns(nodes, edges, keep, expand){
 // groupRuns: contract each CONNECTED RUN of same-participant nodes into one group node, preserving
 // lineage. a-a-b-a-a-b-b -> a-b-a-b (two 'a' runs stay separate because a 'b' sits between them).
 // Sources (datasets/code) never group. Union-find over edges between same-participant non-source nodes.
-// The contraction moved to core/grouping.js, generalised past `participant`: the compass needs the
+// The contraction moved to base/graph/grouping.js, generalised past `participant`: the compass needs the
 // same KEY for grouping lists, and two answers to "which group is this in" would drift. The
 // adjacency rule went with it and is the part that matters - contracting a RUN of someone's
 // consecutive steps says what happened, while grouping all their work into one blob asserts
@@ -1158,9 +1110,13 @@ function layoutSpec(){
   if(!LAYOUT_ID && want && want!=="auto"){ const l=cat.find(l=>l.id===want); if(l) return l; }
   // a model development reads top-down: parent above child
   // ... inside the flow it belongs to: the tree top-down, data in on the left, deliverables out on the right
-  if(!LAYOUT_ID && want==="auto" && ex && ex.edges && ex.edges.some(e=>e.step&&e.kind==="parent-step")) return cat.find(l=>l.id==="fluss-baum")||cat.find(l=>l.id==="entwicklung");
+  // which layout that is, and which one a phone takes, is the configuration's (layoutFor)
+  const LF=(SKETCH&&SKETCH.layoutFor)||{};
+  if(!LAYOUT_ID && want==="auto" && LF.tree && ex && ex.edges && ex.edges.some(e=>e.step&&e.as==="tree")){ const l=cat.find(l=>l.id===LF.tree); if(l) return l; }
   const phone=window.matchMedia&&matchMedia("(max-width:640px)").matches;
-  return cat.find(l=>l.id===(LAYOUT_ID||(phone?"hoch":null))) || LAY.defaultLayout(SKETCH||{});
+  if(LAYOUT_ID){ const l=cat.find(l=>l.id===LAYOUT_ID); if(l) return l; }
+  if(phone){ const l=cat.find(l=>l.id===LF.portrait)||cat.find(l=>l.orient==="tb"&&l.by!=="mixed"); if(l) return l; }
+  return LAY.defaultLayout(SKETCH||{}, {portrait:phone});
 }
 function layerLayout(nodes, edges, byId){ const spec=layoutSpec(); if(ex){ ex.ortho=spec.route==="orthogonal"; ex.tb=spec.orient==="tb"; } LAY.makeLayout(spec)(nodes, edges, byId); }
 /**
@@ -1269,8 +1225,8 @@ function redraw(){ const cv=$("#cv"),ctx=cv.getContext("2d"),v=ex.view;
     // a derived edge is a READING, and must never look like an attestation: dotted, dimmer, named
     if(e.derived){ edgeArrow(ctx,L,R,css("--dim"),"dot",LOD?"":shortRel(e.kind),"curve"); continue; }
     // developed from (strong) / adapted from (light): a relation between two steps, from a verified claim
-    if(e.step&&e.kind==="parent-step"&&f.y>t.y+RW*3){ manhattan(ctx,t,f,css("--b"),LOD?"":e.label); continue; }
-    if(e.step){ edgeArrow(ctx,L,R,e.kind==="parent-step"?css("--b"):(e.kind==="reproduces"||e.kind==="review-valid")?css("--ok"):e.kind==="review-invalid"?css("--bad"):css("--dim"),e.kind==="based-on",LOD?"":e.label,(e.kind==="based-on"||e.kind==="parent-step")?"ortho":undefined); continue; }
+    if(e.step&&e.as==="tree"&&f.y>t.y+RW*3){ manhattan(ctx,t,f,css("--b"),LOD?"":e.label); continue; }
+    if(e.step){ edgeArrow(ctx,L,R,e.as==="tree"?css("--b"):(e.as==="reproduces"||e.as==="approves")?css("--ok"):e.as==="rejects"?css("--bad"):css("--dim"),e.as==="adapted",LOD?"":e.label,(e.as==="adapted"||e.as==="tree")?"ortho":undefined); continue; }
     if(e.contracted){ edgeArrow(ctx,L,R,css("--about"),true,LOD?"":shortRel(e.kind),"curve"); continue; }
     edgeArrow(ctx,L,R,rel?css("--about"):css("--edge"),rel,(!LOD&&e.kind!=="builds-on"&&e.kind!=="about")?e.kind:"","curve"); }
   for(const n of ex.nodes){ if(LOD&&!vis(n)) continue; nodeDraw(ctx,n); }
@@ -1330,19 +1286,19 @@ function nodeName(n){
 function isLandmark(n){ const c=(VIEW==="contracted"&&CONTRACTED)||null; return !!(c&&c.roles&&c.roles[n.id]); }
 function marksOf(id){ return (VIEW==="contracted" && CONTRACTED && CONTRACTED.marks && CONTRACTED.marks[id]) || []; }
 // key / base / final as small chips under a step, and a checkmark when it passed QC - read from
-// verified claims (core/annotate.js), in every view
+// verified claims (base/graph/annotate.js), in every view
 function stepBadges(ctx,n,r){ const a=ANN.get(n.id); if(!a) return;
   if(a.qc&&a.qc.length){ const bx=n.x-r*0.78,by=n.y-r*0.78; ctx.fillStyle=css("--ok"); ctx.beginPath(); ctx.arc(bx,by,7.5,0,7); ctx.fill();
     ctx.strokeStyle=css("--panel"); ctx.lineWidth=1.5; ctx.stroke(); ctx.fillStyle="#0b0f18"; ctx.font="bold 10px ui-sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText("✓",bx,by+0.5); }
-  const kinds=[...new Set((a.marks||[]).map(m=>m.kind))]; if(!kinds.length||LOD) return;
+  const seen=new Set(), kinds=(a.marks||[]).filter(m=>!seen.has(m.kind)&&seen.add(m.kind)); if(!kinds.length||LOD) return;
   ctx.font="bold 8px ui-sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
-  const ws=kinds.map(k=>ctx.measureText(k.toUpperCase()).width+8), tot=ws.reduce((s,w)=>s+w+3,-3); let x=n.x-tot/2; const y=n.y+r+9;
-  kinds.forEach((k,i)=>{ const w=ws[i]; ctx.fillStyle=k==="final"?css("--ok"):k==="base"?css("--a"):k==="not followed"?"#8a93a6":css("--b"); rrect(ctx,x,y-6,w,12,6); ctx.fill();
-    ctx.fillStyle="#0b0f18"; ctx.fillText(k.toUpperCase(),x+w/2,y+0.5); x+=w+3; }); }
+  const ws=kinds.map(m=>ctx.measureText(m.kind.toUpperCase()).width+8), tot=ws.reduce((s,w)=>s+w+3,-3); let x=n.x-tot/2; const y=n.y+r+9;
+  kinds.forEach((m,i)=>{ const w=ws[i]; ctx.fillStyle=m.as==="final"?css("--ok"):m.as==="base"?css("--a"):m.as==="dropped"?"#8a93a6":css("--b"); rrect(ctx,x,y-6,w,12,6); ctx.fill();
+    ctx.fillStyle="#0b0f18"; ctx.fillText(m.kind.toUpperCase(),x+w/2,y+0.5); x+=w+3; }); }
 // the same, as text: panel and hover
 function stepMarksText(n){ const a=ANN.get(n.id)||{}; const out=[];
-  for(const m of (a.marks||[])) out.push(`<span class="mk mk-${esc(m.kind)}">${esc(m.kind)}</span>${m.value&&m.value!==m.kind?` ${esc(m.value)}`:``}`);
-  for(const q of (a.qc||[])) out.push(`<span class="mk mk-qc">✓ QC</span> ${esc(q.by)}${q.value?`: ${esc(q.value)}`:``}`);
+  for(const m of (a.marks||[])) out.push(`<span class="mk mk-${esc(m.as||"mark")}">${esc(m.kind)}</span>${m.value&&m.value!==m.kind?` ${esc(m.value)}`:``}`);
+  for(const q of (a.qc||[])) out.push(`<span class="mk mk-qc">✓ ${esc(q.label||"QC")}</span> ${esc(q.by)}${q.value?`: ${esc(q.value)}`:``}`);
   return out.length?`<div class="marks">${out.join("<br>")}</div>`:``; }
 function markStrip(ctx,n,r){
   const m=marksOf(n.id); if(!m.length) return;
@@ -1397,7 +1353,7 @@ function nodeDraw(ctx,n){ if(n.type==="note") return noteDraw(ctx,n); const sel=
   const rFix=focusR(n);
   // recorded only: dashed rim - the recorder saw it, nobody signed it
   // a branch the modeler abandoned (pmx not-followed) stays in the picture, but faded
-  const dropped=n.type==="foton"&&((ANN.get(n.id)||{}).marks||[]).some(m=>m.kind==="not followed"); if(dropped) ctx.globalAlpha=0.38;
+  const dropped=n.type==="foton"&&((ANN.get(n.id)||{}).marks||[]).some(m=>m.as==="dropped"); if(dropped) ctx.globalAlpha=0.38;
   if(n.type==="foton"){const r=rFix||(isLandmark(n)?RW*1.45:RW);ctx.beginPath();ctx.arc(n.x,n.y,r,0,7);ctx.fill();if(n.origin==="recorded")ctx.setLineDash([4,3]);ctx.stroke();ctx.setLineDash([]);}else{const w=RW*1.7;rrect(ctx,n.x-w/2,n.y-w/2,w,w,3);ctx.fill();ctx.stroke();}
   if(dropped) ctx.globalAlpha=1;
   markStrip(ctx,n,rFix||RW);
@@ -1520,8 +1476,8 @@ function openNode(id){ const p=$("#panel"); const gn=ex&&ex._byId&&ex._byId.get(
   const meta=isSrc?`<div class="kv">external input - referenced by content hash; not a signed record.</div>`
     :n.origin==="recorded"?`<div class="kv"><span class="badge vno" title="the recorder saw this step; no signed record has its outputs">recorded only - not signed</span></div>`
     :`<div class="kv">${origin?origin.trim()+"<br>":""}signer <code>${esc(n.signer||"?")}</code> <span class="badge ${n.verified?'vok':'vno'}">${n.verified?"✓ verified":n.pkgSigned?`signed by admitted package ${esc(n.pkgSigned)}${n.pkgChecked?", signature checked":""} (not a trust tier)`:n.untrusted?"signer not in the trusted keys":"unverified"}</span>${n.repro>1?` <span class="badge vok" title="distinct signers that produced this exact output (↻N)">↻${n.repro} reproduced</span>`:``}${n.signers&&n.signers.some(k=>k!==n.signer)?`<br>co-signed by ${n.signers.filter(k=>k!==n.signer).map(k=>`<code>${esc((G.nodes.find(x=>x.signer===k&&x.participant)||{}).participant||NAMES_ALL[k]||k)}</code>`).join(", ")} - the same work, re-run and signed on this one record`:``}</div>`;
-  const qOf=id=>QS.BUILTIN.find(q=>q.id===id);   // counts on the buttons - same questions the compass asks
-  const linN=n.type==="foton"?QS.countFor(G,qOf("inputs"),n.id):0, impN=n.type==="foton"?QS.countFor(G,qOf("impact"),n.id):0;
+  // counts on the buttons - the configuration's questions, the same the compass asks; none without them
+  const linN=n.type==="foton"&&question("inputs")?QS.countFor(G,question("inputs"),n.id):0, impN=n.type==="foton"&&question("impact")?QS.countFor(G,question("impact"),n.id):0;
   const PP=prof().panel, an=stepInfo(n);
   const title=(PP.title==="command"&&n.type==="foton")
     ?`<div class="cmd" title="the step's command">${esc(an.command)}</div>`
@@ -1616,7 +1572,7 @@ document.addEventListener("click", function(e){
  * viewer.json says what this block needs (graph@1; product@1 and open@1 optional) and accepts. The first
  * kton:set brings its use and the host; the graph comes as the answer to kton:request graph@1, in one of
  * two forms: {records, keys, names, attested?} - verified here by the same wasm as a union - or {graph,
- * sketch?, derived?, contracted?} - a graph the host built and vouches for (the verticle path). Every
+ * sketch?, derived?, contracted?} - a graph the host built and vouches for. Every
  * later set is a view state, applied as v2's was. Intents leave in the v3 form: {kind, …}. */
 let V3=null;
 const V3_ACCEPTS={ focus:{type:"hash"}, mode:{type:"literal"}, facets:{type:"object"}, layout:{type:"literal"}, view:{type:"literal|object"}, selection:{type:{set:"hash"}} };
@@ -1643,7 +1599,7 @@ async function v3Load(host){
     if(!(host&&host.provides||[]).includes("graph@1")) throw new Error("this host does not provide graph@1");
     const r=await V3.bridge.request("graph@1", {});
     if(r&&r.graph){
-      SKETCH=r.sketch||null; DERIVED=r.derived||null; CONTRACTED=r.contracted||null; if(!CONTRACTED) VIEW="attested";
+      setSketch(r.sketch||SKETCH, r.sketch?"the host":null); DERIVED=r.derived||null; CONTRACTED=r.contracted||null; if(!CONTRACTED) VIEW="attested";
       GRAPH_PATH=null; renderPrebuilt(r.graph); return;
     }
     if(!r||!Array.isArray(r.records)) throw new Error("graph@1 answered neither {records} nor {graph}");
