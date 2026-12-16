@@ -56,6 +56,28 @@ const old = fake('old', 'echo "flag provided but not defined: -json" >&2; exit 2
   const refusing = fake('refusing', `echo '{"code":"recorder.reproduce.sign","reason":"nothing was run"}'; exit 2`);
   const a = await v.recordOn(refusing, dir, process.env);
   assert.strictEqual(a.error, 'nothing was run');
+  // reproduce --unpublished: the container replay of a recording never published, through the cockpit (what kton-repro
+  // did); the arguments as the verb takes them, the folder and the verdict read off what it says, its exit code kept
+  const argsFile = path.join(dir, 'args');
+  const unpub = fake('unpub', `printf '%s\\n' "$@" > '${argsFile}'
+echo "recorder reproduce: res/out.txt (sha256 sha256:2ed26) in /tmp/repro/20261216-210214-out.txt"
+echo "  1 files from the store, 2 calls"
+echo "= res/out.txt: different, e8f253209d30 instead of sha256:2ed26"
+echo "  other number of lines (3 instead of 2)"
+echo "cockpit: recorder reproduce --unpublished: not reproduced: res/out.txt" >&2
+exit 1`);
+  let streamed = '';
+  const u = await v.reproduceUnpublished(unpub, { watch: 'http://127.0.0.1:8397', project: '/p', target: '/p/res/out.txt', sha: 'sha256:2ed26', env: process.env }, (t) => { streamed += t; });
+  assert.deepStrictEqual(fs.readFileSync(argsFile, 'utf8').trim().split('\n'),
+    ['recorder', 'reproduce', '--unpublished', '-watch', 'http://127.0.0.1:8397', '-project', '/p', '-path', '/p/res/out.txt', '-sha', 'sha256:2ed26']);
+  assert.deepStrictEqual(u, { code: 1, dir: '/tmp/repro/20261216-210214-out.txt', verdict: 'res/out.txt: different, e8f253209d30 instead of sha256:2ed26' });
+  assert.match(streamed, /1 files from the store/, 'what it says goes to the log as it comes');
+  const same = fake('same', `echo "recorder reproduce: a.csv (sha256 sha256:aa) in /tmp/r1"; echo "= a.csv: reproduziert, dieselben Bytes ✓"`);
+  assert.deepStrictEqual(await v.reproduceUnpublished(same, { watch: 'w', project: '/p', target: '/p/a.csv', sha: 's', env: process.env }),
+    { code: 0, dir: '/tmp/r1', verdict: 'a.csv: reproduziert, dieselben Bytes ✓' });
+  // a plan with lost inputs prints no folder and no verdict line: the last line said is the verdict
+  assert.deepStrictEqual(v.unpublishedSaid(['cockpit: recorder reproduce --unpublished: not reproduced: x cannot be made, missing: in.txt', '']),
+    { dir: '', verdict: 'cockpit: recorder reproduce --unpublished: not reproduced: x cannot be made, missing: in.txt' });
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('recorderverbs: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

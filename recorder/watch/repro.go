@@ -28,7 +28,7 @@ type ReproRun struct {
 	Dirs   []string `json:"dirs,omitempty"`   // directories it writes into, relative to the project: they existed then
 }
 
-// ReproPlan is what kton-repro carries out.
+// ReproPlan is what `cockpit recorder reproduce --unpublished` carries out (recorder/containerrepro).
 type ReproPlan struct {
 	Project string      `json:"project"`
 	Target  ReproFile   `json:"target"`

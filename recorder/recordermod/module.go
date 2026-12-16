@@ -29,7 +29,7 @@ func commandList() []module.Command {
 		{Name: "set", Usage: "add <name> <foton>… [--with-story] | checkout <name> [--keep P]… [--take P]… [--dry-run] [--json] | list [--json]: working sets, named lists of steps; checking one out says clashes between its steps first and puts back the set checked out before", Run: cmdSet},
 		{Name: "base-on", Usage: "<foton> [--keep P]… [--take P]…: bring what a step read and the steps it rests on, not what it wrote, to change and rerun it; the rerun is based on it (like a child step in improve); checkout --remove puts it back", Run: cmdBaseOn},
 		{Name: "restore", Usage: "<foton|file> [--json] [--keep P]… [--take P]…: put back what a step read, each input missing or different here as the step read it (--json: what it would bring, writes nothing)", Run: cmdRestore},
-		{Name: "reproduce", Usage: "<foton> [--into DIR] [--sign] [--json]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; --sign reruns each step that ran as a run folder where cockpit run runs and signs a reproduces claim for what gives the same bytes there, and a differs claim for what gives other bytes where the project admits steps@1's differs (record on adds it)", Run: cmdReproduce},
+		{Name: "reproduce", Usage: "<foton> [--into DIR] [--sign] [--json] | --unpublished -project P -path F [-sha H]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; --sign reruns each step that ran as a run folder where cockpit run runs and signs a reproduces claim for what gives the same bytes there, and a differs claim for what gives other bytes where the project admits steps@1's differs (record on adds it); --unpublished makes one version of a file a recording never published again in containers, from ktonwatch's plan and the recorder's CAS, and writes kton-repro.json beside it", Run: cmdReproduce},
 		{Name: "open", Usage: "<path>@<foton>: the file as that step recorded it, fetched and checked, read-only outside the checkout; prints its absolute path", Run: cmdOpen},
 		{Name: "record", Usage: "on|off [--json]: on turns the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed. off stops recording this folder (changes no shared file)", Run: cmdRecord},
 		{Name: "check-in", Usage: "<file> [--json] [--describe '<script>=<text>']… [--rationale '<script>=<text>']… [--confirm-drafts]: keep a result with its story: publish the unpublished steps that made it, one each, with their words; words naming a checked-in step without them are said about it (--json: the new steps, the checked-in ones it rests on, the words for them, the files not part of it; writes nothing)", Run: cmdCheckIn},
@@ -43,9 +43,9 @@ func commandList() []module.Command {
 	}
 }
 
-// Features are the recorder's feature words: story, reproduce (with --sign), record on, base-on, note (signed),
+// Features are the recorder's feature words: story, reproduce (with --sign, and --unpublished), record on, base-on, note (signed),
 // install (the recording layer from the binary alone), check-in (--json says which steps of a result are checked in).
-var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install", "recorder.checkin"}
+var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.reproduce.unpublished", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install", "recorder.checkin"}
 
 func init() {
 	commands = commandList()
