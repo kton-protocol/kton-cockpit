@@ -38,7 +38,7 @@ import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, work
 import type { CheckState } from "./claim-checks.js";
 import { WRITERS_QUERY, alsoWrittenHtml, chainedAfter, placeOf, signedIntoNote, type OwnKeys } from "./writers.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow, type WithdrawalRow } from "./claim.js";
-import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
+import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage, type SignWording } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
@@ -677,8 +677,13 @@ export class Workbench {
     };
     const decisions: string[] = [];
     const messages: string[] = [];
-    const [proposals, decides, msgs, answers] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, messages), read(q.answers, messages)]);
-    return { proposals, decides, messages: msgs, answers, missing: { decisions, messages } };
+    // withdrawals: optional (no package brings it: nothing is left out); a failed read leaves nothing out either, and is logged
+    const withdrawals = read("withdrawals", []).catch((e: unknown) => {
+      this.host.log(`withdrawals: not read (${describe(e)}); no proposal is left out as withdrawn`);
+      return [] as Row[];
+    });
+    const [proposals, decides, msgs, answers, gone] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, messages), read(q.answers, messages), withdrawals]);
+    return { ...withdrawnLeftOut(proposals, msgs, gone), decides, answers, missing: { decisions, messages } };
   }
 
   /**
@@ -1196,7 +1201,7 @@ export class Workbench {
     // a closing claim ends the message it is about and, about a thread's root, every message on that thread
     const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x).map(idOf));
     const inSurface = this.areaFilter();
-    // ADR-035: a withdrawal is no message (decisions@1's proposals leave a withdrawn proposal out), so none is left out here by its kind
+    // withdrawn proposals and withdrawal messages are left out where they are read (withdrawnLeftOut)
     const open = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && inSurface(m["area"]) && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
@@ -1522,7 +1527,7 @@ export class Workbench {
 
   /**
    * The controls a message is answered with (ADR-035 §5): `reply` (the default) and `end` of the package the message came
-   * from (threads@1: record controls signing posts with kind answer, and closes). The field the person's text goes into is
+   * from (threads@1: decision controls signing posts with kind answer, and closes; they answer no template, so they never decide a proposal). The field the person's text goes into is
    * the control's first required input field it does not fix; the fields it fixes (`const`) are filled as they are.
    */
   private answerControl(row: Row, end: boolean): { control: Control; field: string } | { cannot: string } {
@@ -1616,7 +1621,7 @@ export class Workbench {
   /**
    * S2.3: the answer from the thread page, untrusted: checked, planned, then signed about the message's thread root
    * through the control of the package it came from (ADR-035 §5): `reply` (default) or `end` when the page says `end`.
-   * The control's kind decides the key, as for every act (threads@1's are records: the agent key, no dialog).
+   * The control's kind decides the key, as for every act (threads@1's are decisions: the person key, through the dialog).
    */
   async onThreadIntent(row: Row, raw: unknown): Promise<SignResult> {
     const thread = this.threadOf(row);
@@ -1640,7 +1645,12 @@ export class Workbench {
     const c = how.control;
     const control: ControlInfo = { package: c.package, name: c.name, template: c.template, kind: c.kind, ...(c.meaning !== undefined ? { meaning: c.meaning } : {}), ...(c.title ? { title: c.title } : {}) };
     const fields = { ...(c.input?.consts ?? {}), [how.field]: text };
-    const r = await this.signThroughDialog({ kind: "sign", about: thread, fields }, control, `${end ? "End the thread" : "Answer"}: ${row["title"] ?? thread}`);
+    // ui-design's words for an answer: what it does in the title and on the button, the text as written, and the toast
+    const name = this.messages.find((m) => m["msg"] && idOf(m["msg"]) === thread)?.["title"] ?? row["title"] ?? thread;
+    const wording: SignWording = end
+      ? { signLabel: "Sign and end thread", statement: text, signed: "Thread ended · signed with your key" }
+      : { signLabel: "Sign and reply", statement: text, signed: "Reply signed with your key" };
+    const r = await this.signThroughDialog({ kind: "sign", about: thread, fields }, control, end ? `Sign: end ${name}` : `Sign: reply to ${name}`, undefined, undefined, NO_WAITS, wording);
     if (r === "cancelled") this.openThread(row["msg"] ?? "", { draft: text, end });
     return r;
   }
@@ -2149,7 +2159,7 @@ export class Workbench {
    * status bar (S7.4); a timeout or any failure after the say was sent is "unknown whether signed", and the
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
-  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS): Promise<SignResult> {
+  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS, wording?: SignWording): Promise<SignResult> {
     if (await this.startupStale()) {
       this.signRefused(`Not signed: ${Workbench.REBUILT}`);
       return "failed";
@@ -2194,7 +2204,7 @@ export class Workbench {
         this.host.log(`commit: not checked (${describe(e)})`);
       }
       track.shown();
-      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who });
+      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who, ...(wording ? { wording } : {}) });
       if (!yes) {
         this.host.log(`not signed: the dialog was closed (${p.value.template} about ${p.value.subject})`);
         this.host.info("Not signed.");
@@ -2255,7 +2265,7 @@ export class Workbench {
           break;
         }
         if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`, note);
-        this.showSigned(`Signed ${out.value.id}`, note);
+        this.showSigned(wording?.signed ?? `Signed ${out.value.id}`, note);
         onSigned?.({ id: out.value.id, fields: p.value.fields });
         break;
       } catch (e) {
@@ -3104,6 +3114,21 @@ function sleep(ms: number): Promise<void> {
 
 function nonce(): string {
   return randomBytes(16).toString("base64url");
+}
+
+/**
+ * Until every package's queries leave them out themselves (transitional revisions of an older vocabulary may not), the
+ * inbox leaves out, by type: a proposal its own proposer withdrew (a withdrawals row about it with byProposer true), and
+ * a withdrawal brought as a message (a row whose type, else kind, is a withdraws predicate). Another key's withdrawal
+ * withdraws nothing.
+ */
+export function withdrawnLeftOut(proposals: Row[], messages: Row[], withdrawals: readonly Row[]): { proposals: Row[]; messages: Row[] } {
+  const withdrawn = new Set(withdrawals.filter((w) => w["byProposer"] === "true" && w["answers"]).map((w) => idOf(w["answers"] as string)));
+  const isWithdrawal = (r: Row) => kindOf(r["type"] ?? r["kind"] ?? "") === "withdraws";
+  return {
+    proposals: proposals.filter((p) => !withdrawn.has(idOf(p["msg"] ?? "")) && !isWithdrawal(p)),
+    messages: messages.filter((m) => !isWithdrawal(m)),
+  };
 }
 
 /** A claim of the feed as a slot subject: its IRI and its claim id (the registration claim, subject.claim). */

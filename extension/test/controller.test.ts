@@ -202,7 +202,8 @@ class FakeHost implements UiHost {
     return { post: (m: unknown) => void c.posted.push(m) };
   }
   signGate?: Promise<void>;
-  async signDialog(id: string, title: string, detail: string): Promise<boolean> { this.dialogs.push({ id, title, detail }); if (this.signGate) await this.signGate; return this.confirmAnswer; }
+  views: unknown[] = [];
+  async signDialog(id: string, title: string, detail: string, _person?: string, view?: unknown): Promise<boolean> { this.dialogs.push({ id, title, detail }); this.views.push(view); if (this.signGate) await this.signGate; return this.confirmAnswer; }
   signOutcome(id: string, ok: boolean, text: string): void { this.outcomes.push({ id, ok, text }); }
   externalFails?: string;
   async runExternal(ext: string, cmd: string): Promise<boolean> { if (!this.installed.has(ext)) return false; if (this.externalFails) throw new Error(this.externalFails); this.external.push(cmd); return true; }
@@ -366,7 +367,7 @@ const THREAD_TEMPLATES: TemplateInfo[] = [
   { name: "closes", package: "threads", predicate: "https://kton.dev/v/threads/closes", fields: { outcome: { type: "string", required: true }, text: { type: "string" }, ref: { type: "string" } } },
 ];
 
-test("S2.3/S2.6 (ADR-035 §5): an answer replies on the thread or ends it through the message's package's reply and end controls (records: the agent key, no dialog); the field each fixes is filled, an empty text is named and keeps the choice", async () => {
+test("S2.3/S2.6 (ADR-035 §5): an answer replies on the thread or ends it through the message's package's reply and end controls (kind decision: the person key, through the dialog); the field each fixes is filled; Cancel keeps the text and the choice", async () => {
   const t = new FakeTransport();
   t.templateList = [...TEMPLATES, ...DECISION_TEMPLATES, ...THREAD_TEMPLATES];
   t.packageFixtures = [DECISIONS(), THREADS()];
@@ -381,18 +382,58 @@ test("S2.3/S2.6 (ADR-035 §5): an answer replies on the thread or ends it throug
   const row = { msg: M1, title: "Check the notes" };
   assert.equal(await wb.onThreadIntent(row, { kind: "sign", about: sha("2"), fields: { text: " ", end: "" } }), "failed");
   assert.match(h.panels.at(-1)?.html ?? "", /text is required/, "the reply control's open field is named");
-  assert.equal(await wb.onThreadIntent(row, { kind: "sign", about: sha("2"), fields: { text: "Checked; fine.", end: "" } }), "signed");
-  assert.deepEqual(t.says[0], { template: "posts", subject: sha("2"), fields: { kind: "answer", text: "Checked; fine." }, as: "qa-decider-agent" }, "reply fixes kind = answer; a record: the agent key");
-  assert.equal(h.dialogs.length, 0, "a record has no dialog");
-  assert.equal(await wb.onThreadIntent(row, { kind: "sign", about: sha("2"), fields: { text: "", end: "yes" } }), "failed");
+  assert.equal(h.dialogs.length, 0);
+  const reply = { kind: "sign", about: sha("2"), fields: { text: "Checked; fine.", end: "" } };
+  h.confirmAnswer = false;
+  assert.equal(await wb.onThreadIntent(row, reply), "cancelled");
+  assert.equal(t.says.length, 0);
+  assert.match(h.panels.at(-1)?.html ?? "", /Checked; fine\./, "the draft is kept");
+  h.confirmAnswer = true;
+  assert.equal(await wb.onThreadIntent(row, reply), "signed");
+  assert.deepEqual(t.says[0], { template: "posts", subject: sha("2"), fields: { kind: "answer", text: "Checked; fine." }, as: "qa-decider" }, "reply fixes kind = answer; a decision: the person key");
+  assert.match(h.dialogs.at(-1)?.detail ?? "", /Template: posts/);
+  // ui-design's words: the title, the button, the statement as written; the toast after signing
+  assert.equal(h.dialogs.at(-1)?.title, "Sign: reply to Check the notes");
+  assert.deepEqual((h.views.at(-1) as { wording?: unknown }).wording, { signLabel: "Sign and reply", statement: "Checked; fine.", signed: "Reply signed with your key" });
+  assert.equal(h.infos.at(-1), "Reply signed with your key");
+  const end = { kind: "sign", about: sha("2"), fields: { text: "Done here.", end: "yes" } };
+  h.confirmAnswer = false;
+  assert.equal(await wb.onThreadIntent(row, end), "cancelled");
   const kept = h.panels.at(-1)?.html ?? "";
-  assert.match(kept, /outcome is required/, "the end control's open field is named");
-  assert.match(kept, /data-testid="answer-form" data-mode="end"/, "the choice is kept");
+  assert.match(kept, /data-testid="answer-form" data-mode="end"/, "the choice is kept with the draft");
   assert.match(kept, /<span id="answer-label" class="">Outcome<\/span>/);
   assert.match(kept, /placeholder="What was decided or done…" required/);
+  assert.match(kept, /data-testid="answer-send">End thread<\/button>/);
   assert.match(kept, /data-testid="answer-cancel">Cancel<\/button>/);
-  assert.equal(await wb.onThreadIntent(row, { kind: "sign", about: sha("2"), fields: { text: "Done here.", end: "yes" } }), "signed");
-  assert.deepEqual(t.says[1], { template: "closes", subject: sha("2"), fields: { outcome: "Done here." }, as: "qa-decider-agent" });
+  h.confirmAnswer = true;
+  assert.equal(await wb.onThreadIntent(row, end), "signed");
+  assert.deepEqual(t.says[1], { template: "closes", subject: sha("2"), fields: { outcome: "Done here." }, as: "qa-decider" });
+  assert.match(h.dialogs.at(-1)?.detail ?? "", /Template: closes/);
+  assert.equal(h.dialogs.at(-1)?.title, "Sign: end Check the notes");
+  assert.deepEqual((h.views.at(-1) as { wording?: unknown }).wording, { signLabel: "Sign and end thread", statement: "Done here.", signed: "Thread ended · signed with your key" });
+  assert.equal(h.infos.at(-1), "Thread ended · signed with your key");
+  // the dialog itself: the button says what it does, the statement is shown as written; Cancel still takes the focus
+  const { signDialogPage } = await import("../src/ui/pages.js");
+  const view = h.views.at(-1) as never;
+  const html = signDialogPage("Sign: end Check the notes", "", "qa-decider", "n", view);
+  assert.match(html, /data-testid="sign-button" disabled>Sign and end thread<\/button>/);
+  assert.match(html, /data-testid="sign-statement"><h2>Statement<\/h2><div class="box statement">Done here\.<\/div>/);
+  assert.match(html, /cancelBtn\.focus\(\)/);
+  const other = signDialogPage("t", "", "qa-decider", "n", { plan: (view as { plan: unknown }).plan, signer: (view as { signer: unknown }).signer } as never);
+  assert.match(other, /data-testid="sign-button" disabled>Sign<\/button>/, "other dialogs keep Sign");
+  assert.doesNotMatch(other, /sign-statement/);
+});
+
+test("ADR-035 §5 (2): reply and end are decision controls that answer no template: a proposal is never decided with them", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, ...DECISION_TEMPLATES, ...THREAD_TEMPLATES];
+  t.packageFixtures = [DECISIONS(), THREADS()];
+  const { h, wb } = await setup({}, t);
+  const area = (wb as unknown as { packages: { answeringControls(t: string): Array<{ package: string; name: string }>; controlsOf(p: string, k: string): Array<{ name: string }> } }).packages;
+  assert.deepEqual(area.controlsOf("threads", "decision").map((c) => c.name), ["end", "reply"]);
+  assert.deepEqual(area.answeringControls("proposes").map((c) => `${c.package}/${c.name}`), ["decisions/decide"]);
+  wb.openDecision(P1);
+  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="decides-with">A decision here signs <b>decides<\/b>: the decide control of decisions/);
 });
 
 test("ADR-035 §5: a message whose package declares no reply control cannot be answered here, and the page says why", async () => {
@@ -4562,22 +4603,40 @@ test("a say that chained onto another key's head says so with the result: the wi
   assert.equal(h.infos.at(-1), `Signed ${sha("9")}`);
 });
 
-test("ADR-035: a reply through threads' reply record (the agent key, no dialog) into a branch another key started gets the same note", async () => {
+test("ADR-035: a reply through threads' reply control into a branch another key started gets the same note as any say", async () => {
   const t0 = new FakeTransport();
   t0.templateList = [...TEMPLATES, ...DECISION_TEMPLATES, ...THREAD_TEMPLATES];
   t0.packageFixtures = [DECISIONS(), THREADS()];
   const { t, h, wb } = await setup({}, t0);
-  const chain = { scope: "branch/master", prev: sha("7"), headSigner: PKID, branch: "master", warning: "scope branch/master: its head was signed by another key" };
+  h.confirmAnswer = true;
+  const chain = { scope: "branch/master", prev: sha("7"), headSigner: AKID, branch: "master", warning: "scope branch/master: its head was signed by another key" };
   t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain } });
   assert.equal(await wb.onThreadIntent({ msg: M1, title: "Check the notes" }, { kind: "sign", about: sha("2"), fields: { text: "On it.", end: "" } }), "signed");
-  assert.equal(h.dialogs.length, 0, "a record: no dialog");
-  assert.equal(h.infos.at(-1), `Signed ${sha("9")}. Signed into branch master, started by your person key.`);
+  assert.equal(h.infos.at(-1), "Reply signed with your key. Signed into branch master, started by your agent key.");
   const warns: string[] = [];
   (h as unknown as { warn: (s: string) => void }).warn = (s) => void warns.push(s);
   (t as unknown as { graph: () => Promise<unknown> }).graph = async () => ({ ok: true, value: { records: [], keys: {}, names: { "9999888877776666": "user-a (self)" }, packages: {} } });
   t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain: { ...chain, headSigner: "9999888877776666" } } });
   assert.equal(await wb.onThreadIntent({ msg: M1, title: "Check the notes" }, { kind: "sign", about: sha("2"), fields: { text: "Done.", end: "yes" } }), "signed");
   assert.deepEqual(warns, ["Signed into branch master, which user-a started: a branch has one writer."]);
+});
+
+test("transitional packages: the inbox leaves out a proposal its proposer withdrew (withdrawals query) and a withdrawal brought as a message, by type; another key's withdrawal withdraws nothing", async () => {
+  const { withdrawnLeftOut } = await import("../src/ui/controller.js");
+  const W = "https://example.org/older/withdraws";
+  const props = [{ msg: P1, title: "a" }, { msg: P2, title: "b" }, { msg: iri("c"), title: "c" }];
+  const msgs = [{ msg: M1, kind: "https://example.org/v/requests" }, { msg: iri("d"), type: W }, { msg: iri("e"), kind: W }];
+  const r = withdrawnLeftOut(props, msgs, [{ d: iri("f"), answers: P1, byProposer: "true" }, { d: iri("9"), answers: P2, byProposer: "false" }, { d: iri("8"), answers: iri("c"), byProposer: "" }]);
+  assert.deepEqual(r.proposals.map((p) => p["title"]), ["b", "c"]);
+  assert.deepEqual(r.messages.map((m) => m["msg"]), [M1]);
+  // in a window: a package that brings withdrawals
+  const t = new FakeTransport();
+  t.queryList = [...t.queryList, { name: "withdrawals", parameters: [], package: "decisions" }];
+  t.answers["N withdrawals"] = [{ d: iri("f"), answers: P1, byProposer: "true", type: "https://kton.dev/v/decisions/withdraws" }];
+  t.answers["N messages"] = [...(t.answers["N messages"] ?? []), { msg: iri("d"), type: W, kind: W, area: "qa", title: "Withdrawn", text: "t", from: "x", fromTier: "self", when: "2026-11-18T09:00:00Z" }];
+  const { h, wb } = await setup({}, t);
+  assert.deepEqual(wb.openDecisions().map((d) => d["msg"]), [P2], "P1 withdrawn by its proposer is left out");
+  assert.ok(!(h.trees["inbox"] ?? []).some((n) => n.label === "Withdrawn"));
 });
 
 test("a message that chained after another key's head: its page's meta line gains ' · in branch b, also written by …' once read", async () => {

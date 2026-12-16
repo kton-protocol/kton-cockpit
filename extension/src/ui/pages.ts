@@ -263,7 +263,16 @@ export function resultsPage(title: string, rows: readonly Row[], nonce: string):
 }
 
 /** What the structured sign dialog shows: one plan, or several signed behind one confirmation (a batch, in order). */
-export type SignView = { readonly plan: SignPlan; readonly signer: ShownSigner } | { readonly batch: readonly SignPlan[]; readonly signer: ShownSigner };
+/**
+ * Words an act gives its own dialog (ui-design: an answer on a thread): the primary button's label, the statement shown as
+ * written (the reply text or the outcome), and the toast after signing. Without them the dialog says Sign, as every other.
+ */
+export interface SignWording {
+  readonly signLabel?: string;
+  readonly statement?: string;
+  readonly signed?: string;
+}
+export type SignView = { readonly plan: SignPlan; readonly signer: ShownSigner; readonly wording?: SignWording } | { readonly batch: readonly SignPlan[]; readonly signer: ShownSigner };
 
 /** The text of a batch dialog: every plan as the single dialog's text shows it, numbered, then the one signer. */
 export function signBatchDetail(plans: readonly SignPlan[], signer: ShownSigner): string {
@@ -405,7 +414,7 @@ ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .
 .info{display:flex;gap:8px;margin:8px 0 0;padding:6px 10px;font-size:12px;border-left:3px solid var(--vscode-focusBorder);background:var(--vscode-editorWidget-background)}
 .foot{position:sticky;bottom:0;background:var(--vscode-editor-background);padding:10px 0 4px;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
 #cancel{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)} #sign:not(:disabled){background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
-#sign:disabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);opacity:.5}`;
+.statement{white-space:pre-wrap} #sign:disabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);opacity:.5}`;
 
 /**
  * The sign dialog's structure, from the same plan the text detail is made from: the test-key banner,
@@ -413,7 +422,7 @@ ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .
  * reference in the tooltip), the signer, the record (template, says, hashes) and the rules note. Every line keeps its
  * text ("Template: …", "choice = a", "Into scope: …"): only the look changes, nothing that is signed.
  */
-export function signDialogBody(p: SignPlan, signer: ShownSigner, title: string): string {
+export function signDialogBody(p: SignPlan, signer: ShownSigner, title: string, wording?: SignWording): string {
   // a line keeps its text ("Template: x", "choice = a") for anyone reading it as text; the separator is only hidden
   const ln = (k: string, v: string, attrs = "", sep = ": ") => `<div class="ln"${attrs}><span class="k">${esc(k)}<span class="hide">${esc(sep)}</span></span><span class="v">${v}</span></div>`;
   const looked = (p.fields["lookedAt"] ?? "").split(/\s+/).filter(Boolean);
@@ -446,6 +455,7 @@ ${p.scope !== undefined ? ln("Into scope", `<span class="mono">${esc(p.scope)}</
 ${ln("Signs in", `<b>${esc(p.template)}</b>${vocabularyLine(p) ? ` <span class="muted">· vocabulary <span class="mono">${esc(vocabularyOfPlan(p) ?? "")}</span></span>` : ""}`, ' data-signs-in data-testid="signs-in"')}
 ${p.control.why ? ln("Why this template", esc(p.control.why), ' data-signs-why data-testid="signs-why"') : ""}
 ${conditionsBlock(p.fields["conditions"])}</section>
+${wording?.statement !== undefined ? `<section class="blk" data-testid="sign-statement"><h2>Statement</h2><div class="box statement">${esc(wording.statement)}</div></section>` : ""}
 <section class="blk"><h2>About</h2>${ln("About", about ? `<span class="hide">${esc(p.subject)} </span><span class="chip" title="${esc(p.subject)}" tabindex="0">claim <span class="mono">${esc((about[1] ?? "").slice(0, 12))}</span></span>` : `<span class="mono">${esc(p.subject)}</span>`)}</section>
 ${p.checks ? `<section class="blk" data-checks="${p.checks.differs.length}" data-testid="sign-checks"><h2>Checked against ${esc(p.checks.query)}</h2>${p.checks.differs.length ? `<div class="callout warn" role="status"><b>${p.checks.differs.length} difference${p.checks.differs.length === 1 ? "" : "s"} from the signed claims.</b> You can still sign; the differences are recorded with it.</div><ul class="diffs">${p.checks.differs.map((d) => `<li data-difference>${esc(d)}</li>`).join("")}</ul>` : '<div class="muted" data-no-difference>No difference from the signed claims.</div>'}${p.checks.values.length ? `<div class="muted" data-check-values>${esc(p.checks.values.join(" · "))}</div>` : ""}</section>` : ""}
 <section class="blk"><h2>Fields</h2>${fields || '<div class="muted">(none)</div>'}</section>
@@ -471,12 +481,12 @@ ${p.expect.revision ? ln("Package revision", `<span class="mono" title="${esc(p.
  * Cancel takes the focus when the page opens (a script, not autofocus); Sign is the primary, Cancel secondary.
  */
 export function signDialogPage(title: string, detail: string, person: string, nonce: string, view?: SignView): string {
-  const top = view ? ("batch" in view ? signBatchBody(view.batch, view.signer, title) : signDialogBody(view.plan, view.signer, title)) : `<h1>${esc(title)}</h1>
+  const top = view ? ("batch" in view ? signBatchBody(view.batch, view.signer, title) : signDialogBody(view.plan, view.signer, title, view.wording)) : `<h1>${esc(title)}</h1>
 <pre class="box" data-testid="sign-detail">${esc(detail)}</pre>`;
   const body = `${top}
 <div class="${view ? "foot dlg" : ""}">
 <label class="confirm"><input type="checkbox" id="iknow" data-testid="sign-confirm"> I know I sign this now as ${esc(person)}</label>
-<div class="actions"><button id="sign" type="button" data-testid="sign-button" disabled>Sign</button><button id="cancel" type="button" data-testid="sign-cancel">Cancel</button></div>
+<div class="actions"><button id="sign" type="button" data-testid="sign-button" disabled>${esc((view && "plan" in view && view.wording?.signLabel) || "Sign")}</button><button id="cancel" type="button" data-testid="sign-cancel">Cancel</button></div>
 <div class="muted">Enter does not sign. Escape or Cancel closes without signing.</div>
 <div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div><div id="outcome-note" data-testid="sign-note" hidden></div></div>`;
   const script = `const vscode=acquireVsCodeApi();${COPY_JS}const box=document.getElementById('iknow');const signBtn=document.getElementById('sign');const cancelBtn=document.getElementById('cancel');const out=document.getElementById('outcome');
