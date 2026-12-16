@@ -25,7 +25,8 @@ func commandList() []module.Command {
 	return []module.Command{
 		{Name: "help", Usage: ": these lines", Run: cmdHelp},
 		{Name: "story", Usage: "<file> [--json]: the steps that made or read this file, what each is based on, its description and rationale, and per input the version used and the version here", Run: cmdStory},
-		{Name: "checkout", Usage: "<foton> [--inputs-only] [--keep P]… [--take P]… | --list [--json] | --remove <foton>…: bring a step with the steps it rests on, list what came from where, or put steps back (one commit each)", Run: cmdCheckout},
+		{Name: "checkout", Usage: "<foton>… [--inputs-only] [--keep P]… [--take P]… [--dry-run] [--json] [--as-version-of <my foton>] | --list [--json] | --remove <foton>…: bring steps with the steps they rest on (several in one act, one commit each; --dry-run: whose each file becomes, writes nothing; --as-version-of: record the brought step as a version of mine), list what came from where, or put steps back", Run: cmdCheckout},
+		{Name: "set", Usage: "add <name> <foton>… [--with-story] | checkout <name> [--keep P]… [--take P]… [--dry-run] [--json] | list [--json]: working sets, named lists of steps; checking one out says clashes between its steps first and puts back the set checked out before", Run: cmdSet},
 		{Name: "base-on", Usage: "<foton> [--keep P]… [--take P]…: bring what a step read and the steps it rests on, not what it wrote, to change and rerun it; the rerun is based on it (like a child step in improve); checkout --remove puts it back", Run: cmdBaseOn},
 		{Name: "restore", Usage: "<foton|file> [--json] [--keep P]… [--take P]…: put back what a step read, each input missing or different here as the step read it (--json: what it would bring, writes nothing)", Run: cmdRestore},
 		{Name: "reproduce", Usage: "<foton> [--into DIR] [--sign] [--json]: rerun the step and every step it rests on, bottom up, in a folder of its own (never here), and say per step same, differs, could-not-run (the tool) or skipped; --sign reruns each same-bytes step as a run folder where cockpit run runs and signs a reproduces claim for what gives the same bytes there", Run: cmdReproduce},
@@ -70,6 +71,8 @@ type opts struct {
 	json, list, inputsOnly, sign, probe bool
 	keep, take, remove                  []string
 	into                                string
+	dryRun, withStory                   bool   // checkout, set checkout: say, write nothing; set add: with the steps it rests on
+	asVersionOf                         string // checkout: record the brought step as a version of this one (checkoutmany.go)
 }
 
 type many struct{ to *[]string }
@@ -88,6 +91,9 @@ func parse(name string, args []string) (*opts, []string, error) {
 	fs.BoolVar(&o.sign, "sign", false, "")
 	fs.BoolVar(&o.probe, "probe", false, "")
 	fs.StringVar(&o.into, "into", "", "")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "")
+	fs.BoolVar(&o.withStory, "with-story", false, "")
+	fs.StringVar(&o.asVersionOf, "as-version-of", "", "")
 	fs.Var(many{&o.keep}, "keep", "")
 	fs.Var(many{&o.take}, "take", "")
 	fs.Var(many{&o.remove}, "remove", "")

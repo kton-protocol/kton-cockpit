@@ -91,6 +91,23 @@ sys.exit(0 if found and not bad else 1)' "$1" "$2"; }
 # story_is_root <dir> <file> <foton>: the story of file names no based-on but the foton itself (root_story is a
 # function of this shell, so not inside sh -c)
 story_is_root() { ( cd "$1" && $R story "$2" --json > "$WORK/s1.json" ) && root_story "$WORK/s1.json" "$3"; }
+# committed_claims <repo>: the statements of the claims the last commit added to the nekton store, one JSON line
+# each (the store keeps each in its envelope, base64; a grep over the raw diff sees none of its words)
+committed_claims() { ( cd "$1" && git show --format= HEAD -- .kton/nekton ) | python3 -I -c '
+import base64, json, sys
+for l in sys.stdin:
+    if not l.startswith("+{"):
+        continue
+    try:
+        print(base64.b64decode(json.loads(l[1:])["envelope"]["payload"]).decode(errors="replace"))
+    except Exception:
+        pass'; }
+# differs_committed <repo> <step> [<file>]: one of the last three commits names the reproduction, and the last added a differs claim (pmx/differs) about step, naming
+# file among the outputs that differ when given
+differs_committed() { # (set -o pipefail: a grep -q that stops early fails its writer, so the text is read first)
+  local log claims; log=$(cd "$1" && git log -3 --format=%s); claims=$(committed_claims "$1")
+  grep -q reproduces <<<"$log" || { echo "no commit of the last three names the reproduction"; return 1; }
+  grep '/pmx/differs' <<<"$claims" | grep "${2#sha256:}" | grep -q -- "${3:-differs}" || { echo "no differs claim about $2${3:+ naming $3} in the last commit:"; echo "$claims"; return 1; }; }
 same() { cmp -s "$1" "$2" || { echo "$1 differs from $2"; return 1; }; }
 absent() { [ ! -e "$1" ] || { echo "$1 exists"; return 1; }; }
 present() { [ -e "$1" ] || { echo "$1 missing"; return 1; }; }
@@ -611,8 +628,8 @@ PY2
   ST=$(pub "$AA" "sh R/stamp.R" --in R/stamp.R --out figures/t/stamp.txt 2>/dev/null)
   then_ core "a step whose rerun gives other bytes is a foton" test -n "$ST"
   then_ recorder "reproduce --sign --json runs and says differs" sh -c "cd '$AA' && $R reproduce '$ST' --into '$WORK/r37' --sign --json > '$WORK/r37.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/r37.json')); sys.exit(0 if any(s.get('result')=='differs' for s in j.get('steps',[])) else 1)\""
-  then_ "recorder (core: the template's comparison)" "a reproduces claim with result differs is committed, naming the step" sh -c "cd '$AA' && git log -3 --format=%s | grep -q 'reproduces' && git show --format= HEAD -- .kton/nekton | grep -q differs"
-  then_ "recorder (core: the template's comparison)" "the claim names the first differing step and its files" sh -c "cd '$AA' && git show --format= HEAD -- .kton/nekton | grep -q 'figures/t/stamp.txt'"
+  then_ "recorder (--sign tries differing steps; differs admitted)" "a differs claim is committed, naming the step (ADR-037 section 4)" differs_committed "$AA" "$ST"
+  then_ "recorder (--sign tries differing steps; differs admitted)" "the claim names the differing step and its files" differs_committed "$AA" "$ST" figures/t/stamp.txt
   then_ recorder "the story of stamp.txt shows the reproduction, differs, by user-a" sh -c "cd '$AA' && $R story figures/t/stamp.txt > '$WORK/s37' && grep -qi 'reproduc' '$WORK/s37' && grep -qi 'differs' '$WORK/s37' && grep -q 'user-a' '$WORK/s37'"
   end_
 fi

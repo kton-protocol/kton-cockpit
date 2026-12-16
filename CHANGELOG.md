@@ -10,6 +10,18 @@
   one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
   paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
   naming the file and its foton). `FetchFoton` is the same code with one foton.
+- **A reproduction that differs is signed** (SPEC §8.2, ADR-037 section 4, the recorder's T37): where the
+  repository admits a `differs` template (steps@1 installed and allowed), `say reproduces` whose outputs do not
+  match signs a `differs` claim (`https://kton.dev/v/pmx/differs`) instead of nothing: `reproducedBy` the
+  reproducing record, `differs` the subject's outputs whose bytes the reproduction did not give (a JSON array),
+  `normalizer` when one was offered, no level. The answer carries `differs` (Go `SayResult.Differs`), the
+  command line prints `says differs` and a `differs` line, and the commit's subject names the reproduction and
+  the files. `ReproducesFromRun` fills such a claim for a run folder whose output has the record's name and other
+  bytes (`ReproducesFromRunResult.Differs`), so `say reproduces <folder>` and a module's `reproduce --sign` sign
+  it. A difference is grounded in the records: the compared hash is an output of the subject, and the
+  reproducing record is verified by a trust tier and names the reproduced file's bytes, else `reproduction.not-met`.
+  `say differs`, `SayIn` and a batch refuse the template: it is say's measurement. Without the template,
+  nothing changes (`reproduction.not-met`, `reproduces.nomatch`).
 - **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
   the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
   `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
@@ -158,6 +170,14 @@
   (`sha256:3da81c9e…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
   folder. threads@1 also has a `reviews` (another predicate): where both packages are allowed, `say reviews` refuses
   `template.collision` naming both (SPEC §9.11), and each is said as `steps/reviews` or `threads/reviews`.
+- **member@1 revision 2: the keys of one person** (SPEC §8.11): the template `key` (target either, predicate
+  `https://kton.dev/v/member/key`, `replace: previous`; fields `person` required, the key id of the person's key,
+  `state` `active`/`withdrawn` and `note`), whose subject is a key's agent IRI, and the query `keys` (`PERSON`, a key
+  id): the person's own key first, then every key linked to it by two current `key` claims, one the person's key
+  signed and one the key itself signed, neither withdrawn. A one-sided claim is no link. A window reads it with
+  `ask sparql --name keys --bind PERSON=<keyid>` and counts every key of the answer as that person, instead of
+  extra key ids in a window setting. Revision `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` of the same package (`sha256:435734c0…`), sealed with the
+  package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing folder.
 - **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
   module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
   (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),

@@ -87,9 +87,9 @@ func TestReview_RemovingOneCheckoutKeepsAFileTheOtherBrought(t *testing.T) {
 	}
 }
 
-// kton-review on #564: a step whose locator gives other bytes fails only when fetched, after an earlier
-// step's files were written: the call is undone.
-func TestReview_AStepThatFailsWhenFetchedUndoesTheCall(t *testing.T) {
+// kton-review on #564: a step whose locator gives other bytes fails only when fetched. Every step's files are
+// fetched in one act (Cockpit.FetchFotons), so nothing of an earlier step is written: there is nothing to undo.
+func TestReview_AStepThatFailsWhenFetchedWritesNothing(t *testing.T) {
 	r := testrepo.New(t)
 	r.Use(t)
 	r.Write(t, "data/in.csv", "in\n")
@@ -126,10 +126,10 @@ func TestReview_AStepThatFailsWhenFetchedUndoesTheCall(t *testing.T) {
 			t.Errorf("a failed check-out left %s written", p)
 		}
 	}
-	// kton-review #629: the cause is a refusal; the command line prints its reason only, so the undo must be in it
+	// kton-review #629: the cause stays a refusal (its code, exit 2), and its reason says nothing was written
 	var ref *cockpit.Refusal
-	if !errors.As(err, &ref) || !strings.Contains(ref.Reason, "undone; the files this call had written are gone again: data/out.csv") {
-		t.Errorf("the refusal's reason does not say what was undone: %#v", ref)
+	if !errors.As(err, &ref) || ref.Code != "fetch.unverified" || !strings.Contains(ref.Reason, "nothing was written") || strings.Contains(ref.Reason, "undone") {
+		t.Errorf("want fetch.unverified saying nothing was written: %#v", ref)
 	}
 }
 
