@@ -2496,11 +2496,16 @@ export class Workbench {
       // (the threads query, kept for a minute); the check itself resolves against what the window has read
       const tplFields = this.templates.find((t) => t.name === p.value.template);
       let shownPlan = p.value;
-      try {
-        const refs = resolveFieldRefs(p.value.fields, tplFields, await track.wait("the references in the fields", this.knownRefs(intent.about, true)));
-        if (refs.length) shownPlan = { ...p.value, references: refs };
-      } catch (e) {
-        this.host.log(`references: not checked (${describe(e)})`);
+      // only when a field it signs is prose: a plan without one has nothing to check, and the lookup (the threads query) must not
+      // hold its dialog (a decision's outcome, choice and thread waited 13 s for it; a cockpit that never answered held it for good)
+      const prose = Object.keys(p.value.fields).some((k) => isProseField(k, tplFields?.fields[k] ?? { type: "string" }));
+      if (prose) {
+        try {
+          const refs = resolveFieldRefs(p.value.fields, tplFields, await track.wait("the references in the fields", this.knownRefs(intent.about, true)));
+          if (refs.length) shownPlan = { ...p.value, references: refs };
+        } catch (e) {
+          this.host.log(`references: not checked (${describe(e)})`);
+        }
       }
       // a commit field (picked, or the template's own): what the window can read of it, said under "Commit referenced" (never blocking)
       try {
