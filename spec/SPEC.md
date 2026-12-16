@@ -2208,7 +2208,13 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   finds every slot held waits for one. That wait is a wait for the index too: not counted in the timeout, bounded
   together with the wait for `busy.lock` by the timeout's length, and refused `index.busy` past it. Writes and the
   requests a start or restart makes under the daemon lock take no slot. The number is the daemon's, not a
-  repository's (repositories sharing a daemon would disagree about it), so it is no configuration key.
+  repository's (repositories sharing a daemon would disagree about it), so it is no configuration key. A slot
+  counts the engine's work, not the caller's wait: a query the cockpit gives up on (its timeout spent, or its
+  caller's context ended) is still evaluated by the engine until its answer or its own timeout (kton-review F1 on
+  #752: 100 % CPU 8 s after the client left). So its caller MUST be answered at once (`query.timeout`, or its
+  context's error), while the request goes on and its answer is read and dropped; its slot MUST be held until the
+  engine has answered, or for at most 120 s and a grace of 10 s. `busy.lock` is let go with the caller, so a flush
+  or restart does not wait for an abandoned query. The slots are file locks: a process that ends lets its own go.
   The index daemon MUST be started with the engine's own query timeout at the maximum (`serve --timeout-s 120`),
   so a query the cockpit cut off does not run on in the engine past it; a running daemon keeps the arguments it
   was started with, and its next start takes them.
@@ -2218,7 +2224,9 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   > `TestQuery_TheCallersContextEndsTheWait`, `TestQuery_AWaitForARestartIsNotTheQuerysTimeout`,
   > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`,
   > `TestQuerySlots_TheNPlusOnethWaitsUntilOneIsLetGo`, `TestQuerySlots_NeverMoreQueriesAtTheEngineThanSlots`,
-  > `TestQuery_AWaitForASlotIsNotTheQuerysTimeout`, `TestQuery_EverySlotHeldLongerThanTheTimeoutIsBusy`.
+  > `TestQuery_AWaitForASlotIsNotTheQuerysTimeout`, `TestQuery_EverySlotHeldLongerThanTheTimeoutIsBusy`,
+  > `TestQuerySlots_AQueryGivenUpOnStillCountsAtTheEngine`, `TestQuerySlots_TheCallerIsAnsweredAtOnceAndTheSlotGoesWithTheEngine`,
+  > `TestQuerySlots_AnEngineThatNeverAnswersHoldsTheSlotOnlySoLong`.
 - It reads one of two datasets, both chosen for the trust tiers (ADR-013). `claims`, the default:
   the records, and every claim a trusted key signed as one node with its subject, fields, signers,
   scope, position in the scope's chain and whether it is current. `nanopub`: the records, and each

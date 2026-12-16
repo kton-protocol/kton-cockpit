@@ -13,7 +13,9 @@
   idle one and never an index directory; each is printed first, and one whose daemon lock is held is left.
 - **At most 4 queries at once per index daemon** (SPEC §9.9, MH 16.12.), across processes, by lock slots in the
   index directory (`query-slot-<i>`). A query that finds every slot held waits; the wait is not counted in its
-  timeout and is refused `index.busy` past the same bound as the wait for a flush or restart.
+  timeout and is refused `index.busy` past the same bound as the wait for a flush or restart. A query the
+  cockpit gives up on answers its caller at once but keeps its slot until the engine has answered (at most 130 s):
+  the engine evaluates it either way.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without

@@ -56,16 +56,13 @@ func TestQuerySlots_TheNPlusOnethWaitsUntilOneIsLetGo(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		release, err := d.querySlot(ctx, path)
 		cancel()
-		if err != nil {
-			t.Fatalf("a request to %s waited for a query slot: %v", path, err)
+		if err != nil || release != nil {
+			t.Fatalf("a request to %s took or waited for a query slot: %v", path, err)
 		}
-		release()
 	}
 	under := context.WithValue(context.Background(), underDaemonLock{}, true)
-	if release, err := d.querySlot(under, "/query"); err != nil {
-		t.Fatalf("a query under the daemon lock waited for a slot: %v", err)
-	} else {
-		release()
+	if release, err := d.querySlot(under, "/query"); err != nil || release != nil {
+		t.Fatalf("a query under the daemon lock took or waited for a slot: %v", err)
 	}
 	got := make(chan error, 1)
 	go func() {
