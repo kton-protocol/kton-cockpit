@@ -20,7 +20,7 @@ runs:
   steps:
     - id: prepare
       shell: bash
-      run: '"$GITHUB_ACTION_PATH/images.sh" prepare "${{ inputs.job }}"'
+      run: 'bash "$GITHUB_ACTION_PATH/images.sh" prepare "${{ inputs.job }}"'
 
     - id: restore
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -30,7 +30,7 @@ runs:
 
     - id: load
       shell: bash
-      run: '"$GITHUB_ACTION_PATH/images.sh" load "${{ inputs.job }}"'
+      run: 'bash "$GITHUB_ACTION_PATH/images.sh" load "${{ inputs.job }}"'
 
     - if: steps.load.outputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
