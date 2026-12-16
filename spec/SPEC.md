@@ -3436,8 +3436,14 @@ when a registry is read). No registry path is in it. Equal identities MUST mean 
 registered under the identity it computed (adopt), else derives it from the graph it lists (patched in place only
 while no other reader's mark lists it, on a copy otherwise), else builds it; every listed graph MUST equal what a
 full build of the reader's own inputs puts there, and every `nk:signer` in it MUST be one of the reader's trusted
-keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy at
-`shareMaxClaims` (2000) claims or more, carries the reader's slot in its identity and is its own; a later claim in
+keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy because
+another reader's mark lists the graph it derives from (its scope grew), carries the reader's slot in its identity
+and is its own, patched in place from then on; the other reader, left the only one to list the graph, patches it in
+place too. A growing scope is so copied once per reader, never once per claim: shared, each claim copied the whole
+scope graph for the other readers to adopt and then emptied the old one, twice the graph in the store's
+write-ahead log per claim (about 9 MB for a scope of 1,000 claims, 1.3–1.8 GB between flushes for a workbench window
+asking every 30 s beside another view of the same keys). What a build projects is still shared, as is a copy made
+because a query of a reader that released the graph still reads it; a later claim in
 another scope that replaces a claim of a scope touches that scope. A replaced claim's `nk:replacedBy` follows the
 replacer's signers (a co-signature by the replaced claim's signer retires it), so the identity of a graph whose
 scope is replaced into from other scopes also names, for each of them, its heads and attestation digests. Before adopting, a reader asks whether a graph has
@@ -3456,7 +3462,8 @@ each graph it lists by its metadata; the old generation goes by the same rule. T
 reader's own and is edited in place: a query in flight may read its newer state beside the graphs it listed, as it
 could before the graphs were shared.
 
-> **Checked by:** `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
+> **Checked by:** `TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows`, `TestShared_AGrowingScopeOfReadersOfOtherKeysStaysEachOnesOwn`,
+> `TestShared_AGrowingSharedScopeIsNotCopiedPerClaim`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
 > `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner`,
 > `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`, `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt`,
 > `TestShared_EveryDaemonShares`, `TestShared_AQueryInFlightKeepsTheGraphsItsViewListed`,

@@ -724,6 +724,18 @@ func SetFlushWait(w time.Duration) func() {
 	return func() { flushWait = was }
 }
 
+// GrownPrivate counts the scopes patches made their reader's own because they grew while another reader listed them.
+func GrownPrivate() int64 { return grownPrivate.Load() }
+
+// SetKeepSharingGrowth makes a scope that grows while another reader lists its graph derive on a public copy for the
+// others to adopt, as before such a scope became the reader's own (as a copy made because a query reads the graph
+// still is).
+func SetKeepSharingGrowth(on bool) func() {
+	old := keepSharingGrowth
+	keepSharingGrowth = on
+	return func() { keepSharingGrowth = old }
+}
+
 // LineCounts are the reads from 0 that projected only the lines their registry's list lacked, the reads of a lined
 // registry that found a listed line gone and projected every line, and the lines apply projected (lines.go).
 func LineCounts() (reads, fallbacks, projected int64) {

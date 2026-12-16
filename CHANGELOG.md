@@ -138,6 +138,16 @@
   the two controls stay the Answer dialog's choices and never decide a proposal (that is still decisions@1's
   `decide`, whose template answers `proposes`). Revision `sha256:2b38fec0cd93800a44795539d76b3095fe93768608271c2afc39d72adc52d180`
   of the same package (`sha256:fe5e01c3…`), sealed with the package key `f0e3240cff7089ab`.
+- **A growing shared scope is patched in place, not copied per claim** (SPEC §12.4, ADR-025 amended 16.12.). With
+  two views of the same keys (a workbench window asking every 30 s beside another), every new claim in a scope
+  copied the whole scope graph for the other view to adopt and emptied the old one: about twice the scope graph in
+  the store's write-ahead log per claim (~9 MB at 1,000 claims, 1.3–1.8 GB between flushes) and 0.5–1 s of "patch
+  the view". A reader that derives a scope another reader lists now copies it once into a graph of its own and
+  patches that in place from then on; the other reader patches the old one in place. What a build projects is still
+  shared; readers of equal inputs each hold their own copy of a scope once it grew. Views of different trusted keys
+  never list one graph. Measured with two readers of a 3,000-claim source in 3 scopes: 9.2 MB of log per claim
+  (5.8 MB copy + 3.4 MB adoption) → 0.11 MB once each scope's first claim gave the copy (the reader's read of the
+  source included).
 - **A moved federation source projects only its new lines** (SPEC §12.4). A source read through git has no
   numbering, so every pull is a read from 0, which projected every record again (and checked every signature
   under every trusted key) to write the few graphs the pull brought: about 80% of the 3.3 s a workbench window's
