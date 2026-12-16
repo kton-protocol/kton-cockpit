@@ -47,7 +47,8 @@ type storyStep struct {
 	SaidBasedOn []string `json:"saidBasedOn,omitempty"`
 	WordsFrom   string   `json:"wordsFrom,omitempty"`
 	Published   string   `json:"published,omitempty"`
-	// Reproductions: the reruns of this step and what they gave (improve: the step's reproduce child steps).
+	// Reproductions: the reruns of this step and what they gave: the reproduces and differs claims signed about it
+	// (git; Claim set), and the backend's own (improve: the step's reproduce child steps).
 	Reproductions []Reproduction `json:"reproductions,omitempty"`
 	// Reviews: the rounds of the backend's review of this step, oldest first (improve: its review).
 	Reviews []ReviewWord `json:"reviews,omitempty"`
@@ -189,6 +190,10 @@ func cmdStory(ctx context.Context, args []string) error {
 			fmt.Printf("      said in    %s\n", strings.Join(st.Scopes, ", "))
 		}
 		for _, r := range st.Reproductions {
+			if r.Claim != "" {
+				fmt.Printf("      %s  (signed)\n", reproductionLine(r))
+				continue
+			}
 			fmt.Printf("      %s  (from the step)\n", reproductionLine(r)) // the backend's state, not a signed claim
 		}
 		for _, r := range st.Reviews {
@@ -235,8 +240,8 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 					st.Scopes = append(st.Scopes, l)
 				}
 			}
-			if cl.Predicate == noteIRI || cl.Predicate == reviewsIRI {
-				continue // notes and reviews: below
+			if cl.Predicate == noteIRI || cl.Predicate == reviewsIRI || cl.Predicate == reproducesIRI || cl.Predicate == differsIRI {
+				continue // notes, reviews and reproductions: below
 			}
 			if cl.Predicate == basedOnIRI {
 				if b := ref(cl.Object); b != "" && b != f.ID && !contains(st.BasedOn, b) && !contains(st.SaidBasedOn, b) {
@@ -254,6 +259,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 			}
 		}
 	}
+	st.Reproductions = signedReproductions(res)
 	sn := notesOf(res)
 	st.Notes, st.EarlierNotes, st.SignedReviews = sn.Notes, sn.Earlier, sn.Reviews
 	// A backend that keeps the words on its step (improve) is read when there are no claims here.
@@ -383,7 +389,8 @@ func publishedAsIDs(ctx context.Context, root string, ids map[string]bool) map[s
 	return out
 }
 
-// reproductionLine is one rerun in the story: "reproduced 15.12. by user-a · differs (figures/t/stamp.txt)".
+// reproductionLine is one rerun in the story: "reproduced 15.12. by user-a · differs (figures/t/stamp.txt)", or
+// "reproduced 15.12. by user-a · same (L0)" for a reproduces claim with its level.
 func reproductionLine(r Reproduction) string {
 	line := "reproduced"
 	if !r.When.IsZero() {
@@ -393,6 +400,9 @@ func reproductionLine(r Reproduction) string {
 		line += " by " + r.By
 	}
 	line += " · " + r.Result
+	if r.Level != "" {
+		line += " (" + r.Level + ")"
+	}
 	if len(r.Differs) > 0 {
 		line += " (" + strings.Join(r.Differs, ", ") + ")"
 	}
