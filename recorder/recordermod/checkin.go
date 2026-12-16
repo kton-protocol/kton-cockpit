@@ -223,8 +223,10 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			// published already, by another way than a check-in from here (a `cockpit improve` call publishes
 			// itself): a published step of another command holds this file as it is now, so the recorded run is
 			// no new step. The same command publishing the same bytes is a rerun (it signs the same record): it
-			// stays new, so its description and its agent can still be given.
-			if publishedElsewhere(ctx, c, made, p, hash) && published() {
+			// stays new, so its description and its agent can still be given. A step that a tool ran elsewhere
+			// and logged itself (the improve module's nmfe75: the command it logs is the one it publishes) is
+			// that published record, not a rerun of it.
+			if (made.Remote != "" || publishedElsewhere(ctx, c, made, p, hash)) && published() {
 				return
 			}
 			from[k] = made.ID
