@@ -240,6 +240,10 @@ export class Workbench {
   private readonly laneNotices = new LaneNotices({
     toast: (text, button, run) => void this.host.toast?.(text, button).then((yes) => (yes ? run() : undefined), () => undefined),
     openLane: (lane) => void this.openLane(lane),
+    laneState: (lane) => this.sideBar?.laneState(lane),
+    canStart: (lane) => this.sideBar?.canStartLane(lane) ?? false,
+    startLane: (lane) => void Promise.resolve(this.sideBar?.startLane(lane)).then((ok) => (ok ? undefined : this.host.log(`lane ${lane}: no Sessions row names it here: not started`)), (e) => this.host.error(`Start ${lane} failed: ${e instanceof Error ? e.message : String(e)}`)),
+    info: (text) => this.host.info(text),
     openInbox: () => this.host.openInbox?.(),
     bringForward: () => this.cfg.bringForward ?? [],
     log: (l) => this.host.log(l),
@@ -412,6 +416,7 @@ export class Workbench {
       this.terminals = new SessionTerminals(() => this.t, (name) => ({ argv: [cockpit.executable, "session", "attach", name], env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd }), {
         openTerminal: (o) => open(o),
         status: (x) => host.statusMessage?.(x),
+        error: (x) => host.error(x),
         log: (l) => {
           host.trace?.(l);
           host.log(l);
@@ -2326,7 +2331,8 @@ export class Workbench {
     const act = acts[labels.indexOf(chosen ?? "")];
     if (!act) return undefined;
     if (act.kind === "session") {
-      await this.openLane(act.lane);
+      // a lane that is not started is never attached: its message offers Start
+      this.laneNotices.open(act.lane);
       return "opened";
     }
     return this.answerDecision(msg, act.kind);

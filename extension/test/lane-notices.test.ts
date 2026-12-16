@@ -80,3 +80,75 @@ test("lane messages: every open message is seen, a lane's or not: one whose rout
   g.n.update(laneMessages([{ ...late, to: "ops-1" }]), () => true, [late]);
   assert.equal(g.toasts.length, 0, "seen while it was no lane's: not told when its route comes");
 });
+
+/** a window whose Sessions rows say each lane's state; `startable`: the lanes whose row offers Start */
+function stateHarness(states: Record<string, "running" | "not-started">, forward: string[] = [], startable: string[] = Object.keys(states)) {
+  const toasts: Array<{ text: string; button: string; run: () => void }> = [];
+  const opened: string[] = [];
+  const started: string[] = [];
+  const infos: string[] = [];
+  const logs: string[] = [];
+  const n = new LaneNotices({
+    toast: (text, button, run) => void toasts.push({ text, button, run }),
+    openLane: (l) => void opened.push(l),
+    laneState: (l) => states[l],
+    canStart: (l) => startable.includes(l),
+    startLane: (l) => void started.push(l),
+    info: (t) => void infos.push(t),
+    openInbox: () => undefined,
+    bringForward: () => forward,
+    log: (l) => void logs.push(l),
+  });
+  return { n, toasts, opened, started, infos, logs };
+}
+
+test("lane messages: Open on a running lane opens its terminal", () => {
+  const h = stateHarness({ "core-1": "running" });
+  h.n.update(new Map());
+  h.n.update(laneMessages([msg("1", "core-1")]));
+  assert.deepEqual(h.toasts.map((t) => [t.text, t.button]), [["core-1: t1 (from lane-x)", "Open"]]);
+  h.toasts[0]?.run();
+  assert.deepEqual(h.opened, ["core-1"]);
+  assert.equal(h.toasts.length, 1, "no further message");
+});
+
+test("lane messages: Open on a lane that is not started says '<lane> is not started' with Start (the row's Start) and never attaches", () => {
+  const s = stateHarness({ "core-1": "not-started" });
+  s.n.open("core-1");
+  assert.deepEqual(s.opened, [], "never attached");
+  assert.deepEqual(s.toasts.map((t) => [t.text, t.button]), [["core-1 is not started", "Start"]]);
+  assert.ok(s.logs.some((l) => /lane core-1: Open: not started: message with Start/.test(l)));
+  s.toasts[0]?.run();
+  assert.deepEqual(s.started, ["core-1"]);
+  assert.deepEqual(s.opened, []);
+  // its row offers no Start: the message alone (no refused act shown)
+  const bare = stateHarness({ "core-1": "not-started" }, [], []);
+  bare.n.open("core-1");
+  assert.deepEqual(bare.toasts, []);
+  assert.deepEqual(bare.infos, ["core-1 is not started"]);
+  assert.deepEqual(bare.opened, []);
+  assert.ok(bare.logs.some((l) => /not started, and its row offers no Start/.test(l)));
+});
+
+test("lane messages: a new message for a lane that is not started has Start in place of Open", () => {
+  const h = stateHarness({ "core-1": "not-started" });
+  h.n.update(new Map());
+  h.n.update(laneMessages([msg("1", "core-1")]));
+  assert.deepEqual(h.toasts.map((t) => [t.text, t.button]), [["core-1: t1 (from lane-x)", "Start"]]);
+  h.toasts[0]?.run();
+  assert.deepEqual(h.started, ["core-1"]);
+  assert.deepEqual(h.opened, []);
+});
+
+test("lane messages: bringForward with a lane that is not started opens nothing and toasts with Start (logged); a running one opens its terminal", () => {
+  const h = stateHarness({ "ops-1": "not-started", "ops-2": "running" }, ["ops-1", "ops-2"]);
+  h.n.update(new Map());
+  h.n.update(laneMessages([msg("1", "ops-1"), msg("2", "ops-2")]));
+  assert.deepEqual(h.opened, ["ops-2"], "only the running lane's terminal opens");
+  assert.deepEqual(h.toasts.map((t) => [t.text, t.button]), [["ops-1: t1 (from lane-x)", "Start"]]);
+  assert.ok(h.logs.some((l) => /lane message for ops-1 \(bringForward\): t1 \(1\): not started: toast with Start/.test(l)));
+  assert.ok(!h.logs.some((l) => /ops-1.*its terminal opens/.test(l)), "never says its terminal opens");
+  h.toasts[0]?.run();
+  assert.deepEqual(h.started, ["ops-1"]);
+  assert.deepEqual(h.opened, ["ops-2"]);
+});

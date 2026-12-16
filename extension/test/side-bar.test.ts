@@ -912,3 +912,31 @@ test("a session row's state is the module's alone: stopped (any case or spacing)
   await b.sb.refresh(0);
   assert.equal(b.logs.filter((l) => /: states /.test(l)).length, before, "logged once per change");
 });
+
+test("a lane's state by its name is its Sessions row's state column (stopped: not started); Start is the row's Start, offered only on a not-started row", async () => {
+  const at = attachOf();
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, acts: SESSION_ACTS, mapped: MAPPED, result: async () => ({ ok: true, line: "started d" }) });
+  await b.sb.sync();
+  await tick();
+  assert.equal(b.sb.laneState("a"), "running");
+  assert.equal(b.sb.laneState("d"), "not-started");
+  assert.equal(b.sb.laneState("nobody"), undefined);
+  assert.equal(b.sb.canStartLane("d"), true);
+  assert.equal(b.sb.canStartLane("a"), false, "a running lane offers no Start");
+  assert.equal(await b.sb.startLane("d"), true);
+  assert.deepEqual(b.runs, [["run", "start", "d"]]);
+  assert.deepEqual(at.calls, [], "nothing attached");
+  assert.equal(await b.sb.startLane("nobody"), false);
+  // a click that comes anyway on the not-started row: said in the log too, never attached
+  await b.sb.openLane("d");
+  assert.deepEqual(at.calls, []);
+  assert.ok(b.logs.some((l) => /session d: d is not started: nothing to open/.test(l)));
+  // a cockpit without attach: said, never silent
+  const none = attachOf({ available: false });
+  const c = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: none.a, acts: SESSION_ACTS, mapped: MAPPED });
+  await c.sb.sync();
+  await tick();
+  assert.equal(await c.sb.openLane("a"), true);
+  assert.ok(c.logs.some((l) => /lane a: this cockpit offers no session attach/.test(l)));
+  assert.deepEqual(none.calls, []);
+});
