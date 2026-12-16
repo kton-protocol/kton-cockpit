@@ -1,0 +1,14 @@
+---
+title: "PK report"
+format:
+  html: default
+  pdf: default
+bibliography: refs.bib
+---
+
+{{< include _methods.qmd >}}
+
+```{r}
+d <- read.csv("data/clean.csv")
+plot(d$TIME, d$DV)
+```

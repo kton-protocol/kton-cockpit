@@ -91,6 +91,19 @@ A story can be corrected and completed before it is published (MH 20./21.11.):
   repository runs by itself) gets the repository's files as JSON on stdin and prints proposed steps
   (`{inputs, outputs, cmd, note}`). Each is checked in the editor before it is kept, and is then
   published as `declared: heuristic:<name>`. Example: `demo/heuristics/nonmem-runs`.
+- **Built-in analysers** (L3, `watch/analyse*.go`) are offered in the same list, by name, and need no
+  registration; a kept proposal is published as `declared: heuristic:<name>` like a script's.
+  `recorder doctor` derives its L3 rows from them, so it says "works" only for these languages:
+  - `nonmem`: a control stream (`.ctl`/`.mod`) with a `.lst` beside it that is not older is one run of
+    nmfe in its folder. Inputs as the tool shim's `nonmem` collector reads them (`$DATA`, `$MSFI`,
+    `$INCLUDE`); outputs the `.lst`, `.ext .phi .cov .cor .coi .grd .shk .shm .xml`, `$TABLE FILE=` and
+    `$ESTIMATION MSFO=` files that are not older than the control stream; `; based_on:` names the parent run.
+  - `r`: a recorded R script run (an `Rscript x.R` session, `source("x.R")` in a console, `Rscript` started
+    from R or a shell) is `Rscript x.R`: the project files it read are inputs, those it wrote outputs; the
+    scripts it sources are inputs and named in the note. Only what was recorded.
+  - `quarto`: a recorded render of a `.qmd` or `.Rmd` (`quarto render`, `rmarkdown::render`,
+    `quarto::quarto_render`) is one step with the document as its command, its reads and writes as
+    inputs and outputs.
 - **Interactive pharmpy** (`python/ktonpharmpy.py`): the Python recorder wraps `pharmpy.modeling` when
   it is imported. A model written in the console is followed back over the session to the file it was
   read from; the story shows the step as a child step of that file's step, and Publish signs

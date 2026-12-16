@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // `cockpit recorder doctor` tells a person how their work can be recorded where they are, layer by layer,
@@ -275,11 +277,11 @@ func doctorWith(ctx context.Context, e doctorEnv) doctorReport {
 	return r
 }
 
-// analysers are the languages L3 reads today; the others are planned.
-var analysers = map[string]bool{"NONMEM": true}
+// analysers are the languages L3 reads today, derived from the recorder's analyser registry; the others are planned.
+var analysers = watch.AnalyserLanguages()
 
 var extLanguage = map[string]string{
-	".r": "R", ".rmd": "R", ".qmd": "Quarto", ".py": "Python", ".ipynb": "Python", ".mod": "NONMEM",
+	".r": "R", ".rmd": "Quarto", ".qmd": "Quarto", ".py": "Python", ".ipynb": "Python", ".mod": "NONMEM",
 	".ctl": "NONMEM", ".sas": "SAS", ".m": "MATLAB", ".do": "Stata", ".jl": "Julia", ".mlxtran": "Monolix",
 }
 
