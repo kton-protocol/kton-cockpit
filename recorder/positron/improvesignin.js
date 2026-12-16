@@ -90,4 +90,22 @@ const signedInText = (d) => `Signed in to improve as ${who(d) || 'you'}${d && d.
 const codeText = (c, copied) => `kton: to sign in to improve, open the sign-in page and enter the code ${c.userCode}` +
   (copied ? ' (copied to the clipboard)' : '') + (c.expiresIn ? `; it is valid for ${Math.max(1, Math.round(c.expiresIn / 60))} min.` : '.');
 
-module.exports = { parseLoginLine, lines, lastLine, parseWhoami, who, statusOf, signedInText, codeText };
+// improveCmd: how to run one improve command. A cockpit built with the improve module (its `version --json`
+// features list improve.backend) has them as `cockpit improve <cmd>`; otherwise the separate binary does
+// (cockpit-improve, or the configured cockpit for an improve-mode repository, as before), with args unchanged.
+// {exe, args, label}: label is how the command is shown to a person; shell is the line for bash.
+function improveCmd(features, cockpit, fallback, args) {
+  const via = (features || []).includes('improve.backend');
+  const c = via ? { exe: cockpit, args: ['improve', ...args], label: 'cockpit improve' } : { exe: fallback, args: [...args], label: base(fallback) };
+  c.prefix = via ? `${JSON.stringify(cockpit)} improve` : JSON.stringify(fallback); // for a shell line: prefix + ' ' + its own quoted words
+  return c;
+}
+const base = (p) => String(p).split('/').pop();
+// signinSupported: a cockpit with the improve module signs in only when it lists improve.login; null: no
+// improve module in the cockpit, ask the separate binary (its whoami answers)
+function signinSupported(features) {
+  const f = features || [];
+  return f.includes('improve.backend') ? f.includes('improve.login') : null;
+}
+
+module.exports = { improveCmd, signinSupported, parseLoginLine, lines, lastLine, parseWhoami, who, statusOf, signedInText, codeText };

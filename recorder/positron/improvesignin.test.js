@@ -80,4 +80,21 @@ assert.strictEqual(s.codeText({ userCode: 'ABCD-EFGH', expiresIn: 900 }, true),
   'kton: to sign in to improve, open the sign-in page and enter the code ABCD-EFGH (copied to the clipboard); it is valid for 15 min.');
 assert.strictEqual(s.codeText({ userCode: 'C', expiresIn: 0 }, false), 'kton: to sign in to improve, open the sign-in page and enter the code C.');
 
+// which binary runs an improve command: the cockpit with the improve module, else the separate binary
+{
+  const beta = ['recorder.record', 'improve.backend', 'improve.login', 'improve.publish.parent', 'improve.reproduce'];
+  const c = s.improveCmd(beta, '/b/cockpit', '/b/cockpit-improve', ['login', '--json']);
+  assert.deepStrictEqual([c.exe, c.args, c.label, c.prefix], ['/b/cockpit', ['improve', 'login', '--json'], 'cockpit improve', '"/b/cockpit" improve']);
+  const old = s.improveCmd(['recorder.record'], '/b/cockpit', '/b/cockpit-improve', ['login', '--json']);
+  assert.deepStrictEqual([old.exe, old.args, old.label, old.prefix], ['/b/cockpit-improve', ['login', '--json'], 'cockpit-improve', '"/b/cockpit-improve"']);
+  assert.strictEqual(s.improveCmd([], '/b/cockpit', '/b/cockpit', ['plan']).exe, '/b/cockpit', 'an improve-mode repository keeps its configured cockpit');
+  assert.strictEqual(s.improveCmd(undefined, '/b/cockpit', '/b/ci', ['x']).exe, '/b/ci', 'features unknown: the separate binary');
+  const args = ['reproduce', '--json'];
+  s.improveCmd(beta, '/b/cockpit', '/b/ci', args);
+  assert.deepStrictEqual(args, ['reproduce', '--json'], 'the caller\'s args are not changed');
+  assert.strictEqual(s.signinSupported(beta), true);
+  assert.strictEqual(s.signinSupported(['improve.backend']), false, 'the improve module without login: no entry');
+  assert.strictEqual(s.signinSupported(['recorder.record']), null, 'no improve module: ask cockpit-improve whoami');
+}
+
 console.log('improvesignin: ok');

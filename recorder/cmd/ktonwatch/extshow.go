@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -21,7 +22,8 @@ import (
 // A cockpit repository in a mode an extension provides (repo.mode "improve") cannot be read by the
 // cockpit core built into ktonwatch, which refuses a mode it does not know. Its records are served by
 // that mode's own binary, cockpit-<mode> (~/.local/bin, else PATH), as `cockpit-<mode> show` on a
-// loopback port, one per repository, started on the first request and proxied to. With improve the
+// loopback port, or by a cockpit built with that mode's module (its `version --json` features list
+// "<mode>.backend") as `cockpit <mode> show`, one per repository, started on the first request and proxied to. With improve the
 // local registry is a cache of improve; the binary reads the person's improve sign-in itself (the one
 // cockpit-improve login keeps; IMPROVE_* variables set for ktonwatch still win). A show older than
 // extShowMaxAge is started again.
@@ -74,9 +76,9 @@ func (e *extShows) get(repo, mode string) (*extShow, error) {
 }
 
 func startExtShow(repo, mode string) (*extShow, error) {
-	exe := extBinary("cockpit-" + mode)
+	exe, pre, label := extCommand(mode)
 	if exe == "" {
-		return nil, fmt.Errorf("this repository is in mode %q; its records need cockpit-%s, which is not installed (~/.local/bin or PATH)", mode, mode)
+		return nil, fmt.Errorf("this repository is in mode %q; its records need cockpit-%s or a cockpit with the %s module, and neither is installed (~/.local/bin or PATH)", mode, mode, mode)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -84,7 +86,7 @@ func startExtShow(repo, mode string) (*extShow, error) {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	cmd := exec.Command(exe, "show", addr)
+	cmd := exec.Command(exe, append(pre, "show", addr)...)
 	cmd.Dir = repo
 	cmd.Env = extShowEnv()
 	var stderr bytes.Buffer
@@ -102,9 +104,9 @@ func startExtShow(repo, mode string) (*extShow, error) {
 		case <-s.done:
 			msg := strings.TrimSpace(stderr.String())
 			if strings.Contains(msg, "no improve credentials") {
-				msg = "not signed in to improve in Positron (the recorder extension keeps the sign-in for kton): sign in with the improve extension, allow kton, then open the graph again (" + msg + ")"
+				msg = "not signed in to improve: run \"kton: Sign in to improve\" in Positron (or " + label + " login), then open the graph again (" + msg + ")"
 			}
-			return nil, fmt.Errorf("cockpit-%s show: %s", mode, msg)
+			return nil, fmt.Errorf("%s show: %s", label, msg)
 		default:
 		}
 		if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
@@ -113,11 +115,43 @@ func startExtShow(repo, mode string) (*extShow, error) {
 		}
 	}
 	_ = cmd.Process.Kill()
-	return nil, fmt.Errorf("cockpit-%s show did not start in 20 s", mode)
+	return nil, fmt.Errorf("%s show did not start in 20 s", label)
 }
 
 // extShowEnv: ktonwatch's environment; the mode's binary signs in by itself (cockpit-improve login)
 func extShowEnv() []string { return os.Environ() }
+
+// extCommand: what runs a mode's commands: the cockpit (~/.local/bin, else PATH) as `cockpit <mode> …` when it
+// lists "<mode>.backend" in its features, else cockpit-<mode> as before; exe "" when there is neither.
+// pre goes before the command's own arguments; label is how it is named in messages.
+func extCommand(mode string) (exe string, pre []string, label string) {
+	if c := extBinary("cockpit"); c != "" && hasFeature(c, mode+".backend") {
+		return c, []string{mode}, "cockpit " + mode
+	}
+	return extBinary("cockpit-" + mode), nil, "cockpit-" + mode
+}
+
+// hasFeature: whether `exe version --json` lists the feature word (false when it cannot be read)
+func hasFeature(exe, word string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, exe, "version", "--json").Output()
+	if err != nil {
+		return false
+	}
+	var v struct {
+		Features []string `json:"features"`
+	}
+	if json.Unmarshal(out, &v) != nil {
+		return false
+	}
+	for _, f := range v.Features {
+		if f == word {
+			return true
+		}
+	}
+	return false
+}
 
 func extBinary(name string) string {
 	if home, err := os.UserHomeDir(); err == nil {
