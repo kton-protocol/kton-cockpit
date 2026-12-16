@@ -111,6 +111,32 @@ nm() { # nm <dir> <run>: publish a NONMEM run
   pub "$1" "nmfe75 models/$2.mod models/$2.lst" --in "models/$2.mod" --in data/derived/pk.csv --out "models/$2.lst" --out "models/$2.ext"
 }
 
+# The improve variant (improve.sh): the same project over an improve server from the environment.
+if [ "${BACKEND:-git}" = improve ]; then
+  RESULTS="$HERE/results/RESULTS-improve.md"
+  . "$HERE/improve.sh"
+  if why=$(improve_ready); then
+    world_project_improve || { echo "the improve project could not be set up" >&2; exit 2; }
+    cases_project_improve
+  else
+    for p in P1 P2 P3 P4 P5 P6 P7; do wanted $p && skip $p "no improve server: $why" ""; done
+  fi
+  {
+    echo "# Recorder whole-project results ($(date -u +%Y-%m-%d), improve, seed $SEED)"
+    echo
+    echo "From \`acceptance/recorder-project/run.sh\` (BACKEND=improve) on $(cd "$REPO" && git rev-parse --short=8 HEAD), root \`$IROOT\`."
+    echo "One row per project step: the first Then that did not hold, who builds it, and the case it maps to."
+    echo
+    echo "| step | result | first Then that did not hold | owner | case |"
+    echo "|---|---|---|---|---|"
+    awk -F'\t' '{printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5}' "$WORK/results.tsv"
+    echo
+    awk -F'\t' '{n[$2]++} END{printf "%d pass, %d fail, %d skip\n", n["PASS"], n["FAIL"], n["SKIP"]}' "$WORK/results.tsv"
+  } > "$RESULTS"
+  echo; tail -1 "$RESULTS"
+  exit 0
+fi
+
 # The project, set up once: origin with the generated project on main, user-a on branch user-a.
 person user-a
 git init -q --bare -b main "$ORIGIN"

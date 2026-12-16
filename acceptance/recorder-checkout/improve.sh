@@ -383,4 +383,195 @@ if wanted T18; then begin T18 "story across people"
 fi
 
 if wanted T19; then skip T19 "improve: user-b's records are rebuilt and signed here; who may read user-a's steps is improve's permission"; fi
+# ---- T20-T36 on improve (MH 16.12.: complete coverage). Where git checks a commit or a branch, improve checks the
+# improve steps (tree), their texts (story) and the check-out manifest. A case fails at the first Then that does not
+# hold; owner names who builds it (my coverage column: Improve_side_recorder_proposals.md, ui-design COVERAGE.md).
+RA="ci user-a recorder"
+# traced <dir> <command>: run a command in dir under the shim, into the folder's trace log (as run.sh's own, which
+# is defined after the improve cases run)
+traced() { [ -n "$SHIM" ] || { echo "no shim (gcc)"; return 1; }
+  ( cd "$1" && mkdir -p .kton/local && KTON_TRACE_LOG="$1/.kton/local/trace.tsv" KTON_TRACE_HASH="$1" LD_PRELOAD="$SHIM" sh -c "$2" ); }
+fresh_ai() { # fresh_ai: a fresh working directory of user-a on the same root, records and files rebuilt
+  AA="$WORK/a-$CASE"; rm -rf "$AA"
+  setup_dir user-a "$AA" && ( cd "$AA" && ci user-a rebuild ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
+}
+steps_in() { ( cd "$1" && ci "$2" tree ) 2>/dev/null | grep -c '^ST-'; } # steps_in <dir> <user>: improve steps in the root
+# report_from_run1_r <dir>: two unpublished R steps on run1's output: a figure, then report.html from it
+report_from_run1_r() {
+  mkdir -p "$1/R" && cat > "$1/R/04_gof.R" <<'R' && cat > "$1/R/05_report.R" <<'R' && traced "$1" "Rscript R/04_gof.R" && traced "$1" "Rscript R/05_report.R"
+dir.create("figures/run1", recursive = TRUE, showWarnings = FALSE)
+writeLines(as.character(length(readLines("models/run1.lst"))), "figures/run1/gof.txt")
+R
+writeLines(c(readLines("figures/run1/gof.txt"), readLines("figures/qc/qc.csv")), "report.html")
+R
+}
+
+if wanted T20; then begin T20 "check in a result"
+  fresh_ai; report_from_run1_r "$AA" >/dev/null 2>&1
+  then_ recorder "the two steps ran under the shim" present "$AA/report.html"
+  then_ recorder "check-in report.html --json answers" sh -c "cd '$AA' && $RA check-in report.html --json > '$WORK/ci.json'"
+  then_ recorder "it lists the 2 unpublished steps, each with its command, inputs and outputs" json "$WORK/ci.json" "len([s for s in j.get('new',[]) if s.get('command') and s.get('inputs') and s.get('outputs')])==2"
+  then_ recorder "run1 and QC are listed as already checked in" json "$WORK/ci.json" "'$RUN1' in json.dumps(j.get('checkedIn',j)) and '$QC' in json.dumps(j.get('checkedIn',j))"
+  then_ recorder "other changed files are listed as not part of it" sh -c "cd '$AA' && echo x > other.txt && $RA check-in report.html --json > '$WORK/ci2.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/ci2.json')); sys.exit(0 if 'other.txt' in json.dumps(j.get('notPart',[])) else 1)\""
+  n20=$(steps_in "$AA" user-a)
+  then_ "recorder ($IMP: publish)" "with descriptions: one improve step per step, under user-a" sh -c "cd '$AA' && rm -f other.txt && $RA check-in report.html --describe 'R/04_gof.R=goodness of fit of run1' --describe 'R/05_report.R=the report' >/dev/null && [ \$(( \$(ci user-a tree | grep -c '^ST-') - $n20 )) -ge 2 ]"
+  G20=$(cd "$AA" && $RA story figures/run1/gof.txt --json 2>/dev/null | python3 -I -c 'import json,sys; s=[x for x in json.load(sys.stdin)["steps"] if x.get("role")=="made"]; print(s[0]["id"] if s else "")' 2>/dev/null)
+  fresh_bi
+  then_ "$IMP (C5)" "the description is on the improve step: a second person's story reads it" sh -c "test -n '$G20' && cd '$B' && $RI checkout '$G20' >/dev/null && $RI story figures/run1/gof.txt --json | grep -q 'goodness of fit of run1'"
+  end_
+fi
+
+if wanted T21; then begin T21 "a draft from an assistant is not signed"
+  fresh_ai; report_from_run1_r "$AA" >/dev/null 2>&1
+  snapshot "$AA" > "$WORK/snap"; n21=$(steps_in "$AA" user-a)
+  then_ recorder "the MCP draft (kton_note) for the gof step is stored, marked as drafted" sh -c "cd '$AA' && $RA note R/04_gof.R --draft --description 'drafted: gof of run1' --json > '$WORK/d.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/d.json')); sys.exit(0 if j.get('drafted') else 1)\""
+  then_ "recorder ($IMP)" "nothing reaches improve by the draft: no new step, the folder as before" sh -c "[ \$(cd '$AA' && ci user-a tree | grep -c '^ST-') -eq $n21 ] && [ \"\$(cd '$AA' && find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum)\" = \"\$(cat '$WORK/snap')\" ]"
+  then_ recorder "check-in without confirming the drafted field refuses and names it" refuses "$AA" $RA check-in report.html --describe 'R/05_report.R=the report'
+  then_ recorder "it names the unreviewed field" says "unreviewed"
+  then_ "recorder ($IMP)" "after confirming, the steps are in improve, the draft's text on the gof step" sh -c "cd '$AA' && $RA check-in report.html --confirm-drafts --describe 'R/05_report.R=the report' >/dev/null && [ \$(ci user-a tree | grep -c '^ST-') -ge \$(( $n21 + 2 )) ] && $RA story figures/run1/gof.txt --json | grep -q 'drafted: gof of run1'"
+  end_
+fi
+
+if wanted T22; then begin T22 "select a version"
+  fresh_bi
+  then_ recorder "checkout EDA v2" runs "$B" $RI checkout "$EDA2" --take R/03_eda.R
+  then_ recorder "select EDA@v1 exits 0" runs "$B" $RI select "$EDA1"
+  then_ recorder "EDA's outputs and script are at v1's bytes" sh -c "cd '$B' && ! grep -q 'decreasing' R/03_eda.R && cmp -s figures/eda/ids.txt '$AT2/figures/eda/ids.txt' && cmp -s data/derived/pk_obs.csv '$AT2/data/derived/pk_obs.csv'"
+  then_ recorder "checkout --list says EDA v1" sh -c "cd '$B' && $RI checkout --list --json | grep -q '$EDA1'"
+  then_ recorder "the manifest names EDA v1's improve step" manifest_has "$B" "any(l.get('step','').endswith('$(step_of "$A" "$EDA1")') for l in L)"
+  then_ recorder "select EDA v2 gives back v2's bytes" sh -c "cd '$B' && $RI select '$EDA2' >/dev/null && grep -q 'decreasing' R/03_eda.R"
+  end_
+fi
+
+if wanted T23; then begin T23 "inputs changed after select"
+  fresh_bi
+  then_ recorder "checkout run1 (made from EDA v1's dataset), then EDA v2" sh -c "cd '$B' && $RI checkout '$RUN1' >/dev/null && $RI checkout '$EDA2' --take data/derived/pk_obs.csv --take R/03_eda.R --take figures/eda/ids.txt --take figures/eda/cmax.txt --take figures/eda/n.txt >/dev/null"
+  then_ recorder "select EDA v1 stops: run1's inputs would change; it says so" refuses "$B" $RI select "$EDA1"
+  then_ recorder "the refusal names run1 and the three choices" sh -c "{ grep -q '$RUN1' '$WORK/out' || grep -q run1 '$WORK/out'; } && grep -q -- --rerun '$WORK/out' && grep -q -- --with-matching '$WORK/out' && grep -q -- --keep-as-is '$WORK/out'"
+  then_ recorder "with --keep-as-is, status --json marks run1 inputs changed, with the file" sh -c "cd '$B' && $RI select '$EDA1' --keep-as-is >/dev/null && $RI status --json > '$WORK/st.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/st.json'))); sys.exit(0 if 'inputs changed' in s and 'pk_obs.csv' in s else 1)\""
+  end_
+fi
+
+if wanted T24; then begin T24 "bring several steps in one act"
+  fresh_bi
+  then_ recorder "checkout EDA v2 and run2 in one act, --json lists whose each file becomes" sh -c "cd '$B' && $RI checkout '$EDA2' '$RUN2' --json --dry-run > '$WORK/m.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/m.json'))); sys.exit(0 if '$EDA2' in s and '$RUN2' in s else 1)\""
+  then_ recorder "then both steps' files are there, and the manifest names both improve steps" sh -c "cd '$B' && $RI checkout '$EDA2' '$RUN2' --take data/derived/pk_obs.csv >/dev/null && test -f models/run2.lst -a -f figures/eda/ids.txt"
+  then_ recorder "the manifest names both improve steps" manifest_has "$B" "any(l.get('step','').endswith('$(step_of "$A" "$EDA2")') for l in L) and any(l.get('step','').endswith('$(step_of "$A" "$RUN2")') for l in L)"
+  end_
+fi
+
+if wanted T25; then begin T25 "record it as a version of mine"
+  fresh_bi
+  mkdir -p "$B/figures/b" "$B/R"; printf 'dir.create("figures/b", showWarnings = FALSE)\nwriteLines("mine", "figures/b/fig.txt")\n' > "$B/R/fig_b.R"
+  FB=$(ipub user-b "$B" "Rscript R/fig_b.R" R/fig_b.R figures/b/fig.txt 2>/dev/null)
+  then_ core "user-b's figure step is a foton and an improve step" sh -c "test -n '$FB' -a -n '$(step_of "$B" "$FB")'"
+  then_ recorder "checkout QC --as-version-of <user-b's figure step> exits 0" runs "$B" $RI checkout "$QC" --as-version-of "$FB"
+  then_ "recorder ($IMP: V7 parentStep)" "the brought step is recorded as a version of user-b's: the story says based on user-b's step" sh -c "cd '$B' && $RI story figures/qc/qc.csv --json > '$WORK/s25.json' && python3 -I -c \"import json,sys; m=[x for x in json.load(open('$WORK/s25.json'))['steps'] if x.get('role')=='made']; sys.exit(0 if m and any('$FB' in str(b) for b in m[0].get('basedOn') or []) else 1)\""
+  then_ recorder "where a based-on exists already the option is refused" refuses "$B" $RI checkout "$EDA2" --as-version-of "$EDA1"
+  end_
+fi
+
+if wanted T26; then begin T26 "leave kton (improve: the project is the improve folder)"
+  fresh_ai
+  ( cd "$AA" && ci user-a tree ) > "$WORK/tree26.before" 2>/dev/null
+  then_ core "delete .kton: the scripts rerun without kton" sh -c "cd '$AA' && rm -rf .kton && env -u LD_PRELOAD Rscript R/02_qc.R && test -f figures/qc/qc.csv"
+  B="$WORK/b-T26"; rm -rf "$B"; setup_dir user-b "$B" && ( cd "$B" && ci user-b rebuild && ci user-b tree ) > "$WORK/tree26.after" 2>&1
+  grep '^ST-' "$WORK/tree26.before" | awk '{print $1, $2, $3}' | sort > "$WORK/t26b"; grep '^ST-' "$WORK/tree26.after" | awk '{print $1, $2, $3}' | sort > "$WORK/t26a"
+  then_ "$IMP (V8)" "improve still holds every step and its parent: a fresh folder sees the same tree" sh -c "test -s '$WORK/t26b' && cmp -s '$WORK/t26b' '$WORK/t26a'"
+  then_ "$IMP (V8)" "the results stay in improve: run2's listing comes back by rebuild" same "$B/models/run2.lst" "$A/models/run2.lst"
+  end_
+fi
+
+if wanted T27; then begin T27 "record this folder"
+  F27="$WORK/f27"; rm -rf "$F27"
+  setup_dir user-a "$F27"
+  then_ "$IMP (F2: setup)" "the folder is bound to the improve root" present "$F27/.kton/cockpit.config.json"
+  mkdir -p "$F27/data/raw"; echo 'a,b' > "$F27/data/raw/x.csv"; printf 'writeLines(as.character(length(readLines("data/raw/x.csv"))), "n.txt")\n' > "$F27/count.R"
+  then_ recorder "record on exits 0" runs "$F27" ci user-a recorder record on
+  then_ shim "the script reading data/raw/x.csv runs under the shim" traced "$F27" "Rscript count.R"
+  then_ recorder "it is recorded, x.csv known by hash" sh -c "cd '$F27' && ci user-a recorder check-in n.txt --json > '$WORK/c.json' && grep -q \$(sha256sum data/raw/x.csv | cut -c1-64) '$WORK/c.json'"
+  ( cd "$F27" && ci user-a recorder check-in n.txt --hash-only data/raw/x.csv --describe 'count.R=count' ) > "$WORK/c27.out" 2>&1; c27=$?
+  B="$WORK/b-T27"; rm -rf "$B"; setup_dir user-b "$B" && ( cd "$B" && ci user-b rebuild ) >/dev/null 2>&1
+  then_ "recorder ($IMP: F2 hash-only input)" "check-in with x.csv known by hash only publishes n.txt" sh -c "[ $c27 -eq 0 ] && test -f '$B/n.txt' || { cat '$WORK/c27.out'; exit 1; }"
+  then_ "$IMP (F2)" "x.csv never reaches improve: a fresh folder gets no x.csv" absent "$B/data/raw/x.csv"
+  then_ recorder "record off: nothing in the folder changes" sh -c "cd '$F27' && s=\$(find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum) && ci user-a recorder record off >/dev/null && [ \"\$(find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum)\" = \"\$s\" ]"
+  then_ recorder "after record off, a new run is not recorded" sh -c "cd '$F27' && printf 'writeLines(\"m\", \"m.txt\")\n' > count2.R && KTON_TRACE_LOG='$F27/.kton/local/trace.tsv' KTON_TRACE_HASH='$F27' LD_PRELOAD='$SHIM' Rscript count2.R; ! ci user-a recorder check-in m.txt --json 2>/dev/null | grep -q count2.R"
+  end_
+fi
+
+if wanted T28; then begin T28 "add a note later"
+  fresh_ai
+  then_ recorder "user-a adds a note on run2, signed" sh -c "cd '$AA' && $RA note '$RUN2' 'first look: fine' >/dev/null && $RA story models/run2.lst | grep -q 'first look: fine'"
+  then_ recorder "user-a edits it before any review" runs "$AA" $RA note "$RUN2" --edit "first look: fine, OFV ok"
+  fresh_bi
+  then_ "recorder ($IMP: F5 shared statements)" "user-b sees user-a's note in a fresh folder (on improve, not by federating a folder)" sh -c "cd '$B' && $RI checkout '$RUN2' >/dev/null && $RI story models/run2.lst | grep -q 'first look: fine, OFV ok'"
+  then_ core "user-b reviews run2 (a review statement, user-b's key)" sh -c "cd '$B' && ci user-b say reviews '$RUN2' value='checked' >/dev/null"
+  then_ "recorder ($IMP: F5 shared statements)" "user-a's folder sees user-b's review" sh -c "cd '$AA' && $RA story models/run2.lst | grep -qi 'review'"
+  then_ recorder "after user-b's review, user-a's edit is refused" refuses "$AA" $RA note "$RUN2" --edit "changed"
+  then_ recorder "a new note is added instead, the earlier stays" sh -c "cd '$AA' && $RA note '$RUN2' 'second look' >/dev/null && $RA story models/run2.lst > '$WORK/s28' && grep -q 'second look' '$WORK/s28' && grep -q 'first look: fine, OFV ok' '$WORK/s28'"
+  end_
+fi
+
+if wanted T29; then begin T29 "find a story by content"
+  fresh_bi; cp "$A/figures/eda/ids.txt" "$B/ids.txt" 2>/dev/null
+  then_ recorder "story of a copied file in a fresh folder of the root finds EDA by its hash" sh -c "cd '$B' && $RI story ids.txt --json | grep -q '$EDA2\|$EDA1'"
+  then_ recorder "a changed byte finds nothing and says so" sh -c "echo x >> '$B/ids.txt' && cd '$B' && $RI story ids.txt > '$WORK/s29' 2>&1; ! grep -q '$EDA1\|$EDA2' '$WORK/s29' && grep -qi 'no step\|not known\|nothing' '$WORK/s29'"
+  end_
+fi
+
+if wanted T30; then begin T30 "hand over for review (improve: into improve's own review)"
+  fresh_ai
+  then_ "recorder ($IMP: F10 hand-over)" "review --hand-over run1 is accepted on improve" runs "$AA" $RA review --hand-over "$RUN1"
+  then_ "$IMP (F10)" "it names run1's improve step" says "$(step_of "$A" "$RUN1")"
+  end_
+fi
+
+if wanted T31; then begin T31 "a step made by an assistant"
+  fresh_ai
+  then_ shim "a script run by an assistant session runs under the shim" traced "$AA" "KTON_AGENT=assistant Rscript R/02_qc.R"
+  then_ recorder "the step is marked agent of user-a, waiting for user-a" sh -c "cd '$AA' && $RA check-in figures/qc/qc.csv --json > '$WORK/c31.json' && grep -q 'agent of user-a' '$WORK/c31.json' && grep -q 'waiting for user-a' '$WORK/c31.json'"
+  end_
+fi
+
+if wanted T32; then begin T32 "restore from a failure"
+  fresh_bi
+  then_ recorder "checkout run2, then remove EDA" sh -c "cd '$B' && $RI checkout '$RUN2' >/dev/null && $RI checkout --remove '$EDA1' >/dev/null"
+  then_ shim "the rerun fails on the missing dataset" sh -c "! ( cd '$B' && KTON_TRACE_LOG='$B/.kton/local/trace.tsv' KTON_TRACE_HASH='$B' LD_PRELOAD='$SHIM' nmfe75 models/run2.mod models/run2.lst )"
+  then_ recorder "status --json shows missing pk_obs.csv made by EDA with the restore command" sh -c "cd '$B' && $RI status --json > '$WORK/st.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/st.json'))); sys.exit(0 if 'missing' in s and 'pk_obs.csv' in s and '$EDA1' in s and 'restore' in s else 1)\""
+  then_ recorder "restore pk_obs.csv brings it and EDA's other outputs" sh -c "cd '$B' && $RI restore data/derived/pk_obs.csv >/dev/null && test -f data/derived/pk_obs.csv -a -f figures/eda/ids.txt"
+  end_
+fi
+
+if wanted T33; then begin T33 "base on"
+  fresh_bi
+  then_ recorder "base-on run2 exits 0" runs "$B" $RI base-on "$RUN2"
+  then_ recorder "only what run2 read came, not its outputs" sh -c "test -f '$B/models/run2.mod' -a -f '$B/data/derived/pk_obs.csv' -a ! -e '$B/models/run2.lst'"
+  printf '$PROBLEM run2 based on, renamed\n$DATA data/derived/pk_obs.csv\n' > "$B/models/b33.mod"
+  B33=$(ipub user-b "$B" "nmfe75 models/b33.mod models/b33.lst" models/b33.mod,data/derived/pk_obs.csv models/b33.lst 2>/dev/null)
+  then_ core "user-b's run on run2's base (another call) is a foton" test -n "$B33"
+  then_ "$IMP (C-base)" "its improve step hangs under run2's: the base mark makes the parent for any call" parent_is "$B" user-b "$(step_of "$B" "$B33")" "$(step_of "$A" "$RUN2")"
+  end_
+fi
+
+if wanted T34; then begin T34 "a working set"
+  fresh_bi
+  then_ recorder "set add run2 and EDA v2 --with-story, then set checkout: a clash between them is said first" sh -c "cd '$B' && $RI set add mine '$RUN2' '$EDA2' --with-story >/dev/null && ! $RI set checkout mine > '$WORK/out' 2>&1 && grep -q pk_obs.csv '$WORK/out'"
+  end_
+fi
+
+if wanted T35; then begin T35 "switch working sets"
+  fresh_bi
+  then_ recorder "two sets; switching away and back keeps a run made on the first" sh -c "cd '$B' && $RI set add one '$RUN1' >/dev/null && $RI set add two '$QC' >/dev/null && $RI set checkout one >/dev/null && echo r > mine.txt && $RI set checkout two >/dev/null && $RI set checkout one >/dev/null && test -f mine.txt"
+  end_
+fi
+
+if wanted T36; then begin T36 "doctor"
+  fresh_ai
+  snapshot "$AA" > "$WORK/snap"
+  then_ "recorder (doctor)" "doctor --json answers" sh -c "cd '$AA' && $RA doctor --json > '$WORK/doc.json'"
+  then_ recorder "one answer line and a row per layer with its state and reason" json "$WORK/doc.json" "isinstance(j.get('answer'),str) and {'L1','L2','L3','L4'} <= {c.get('area') for c in j.get('checks',[])} and all(c.get('verdict') and c.get('reason') for c in j['checks'])"
+  then_ "$IMP (D1)" "the improve rows: server, sign-in, CLI, tools" json "$WORK/doc.json" "all(any(w in json.dumps(c).lower() for c in j.get('checks',[])) for w in ('improve server','sign-in','cli','tool'))"
+  then_ recorder "no file in the folder changed" untouched "$AA"
+  end_
+fi
 }

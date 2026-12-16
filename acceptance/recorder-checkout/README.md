@@ -45,7 +45,7 @@ checks out with `cockpit-improve recorder`, naming user-a's fotons (the improve 
 records rebuilt from them). Where git checks commits and branches, improve checks the steps' parents in the
 tree (`cockpit-improve tree`) and the manifest's improve step and tree. T19 is git only (improve decides who
 reads a step); T11 runs real NONMEM: user-a's run1 goes through `cockpit-improve nmfe75` (the run server's
-`nmfe75` tool), user-b checks it out and reruns it changed through the shim. T37 reproduces a step whose output carries a timestamp (it differs; on improve the reproduce child step is the record, no claim is signed). T11 and T37 publish into user-a's root before T12, so later cases see those steps too; a full run checks they stay unaffected. Results go to `results/RESULTS-improve.md`; **owner**
+`nmfe75` tool), user-b checks it out and reruns it changed through the shim. T37 reproduces a step whose output carries a timestamp (it differs; on improve the reproduce child step is the record, no claim is signed). T11 and T37 publish into user-a's root before T12, so later cases see those steps too; a full run checks they stay unaffected. T20-T36 follow the coverage table's improve column: check-in and drafts land as improve steps and texts, a second person's story reads them, base-on makes the improve parent for any call (C-base), doctor names the improve rows (D1). Results go to `results/RESULTS-improve.md` (`RESULTS-improve-T20-T36.md` holds the first run of T20-T36); **owner**
 `kton-cockpit-improve` is the improve backend, with its request (C1-C6, M1-M3) in brackets.
 
 Nothing about the server is in this repository; it comes from the environment:

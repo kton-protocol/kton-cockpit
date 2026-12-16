@@ -1,0 +1,356 @@
+# The improve variant of the whole-project cases; sourced by run.sh with BACKEND=improve (MH 16.12.: complete
+# coverage on improve). The same project (gen.sh) worked through over the improve steps store: each person has a
+# folder bound to one fresh improve root (cockpit-improve setup), publishes into improve and checks out with
+# `cockpit-improve recorder`. Where git checks branches and commits, improve checks the improve steps, their
+# parents (cockpit-improve tree) and their texts. P3, P4, P5 and P7 have no git variant yet; they follow the
+# README's one-line descriptions.
+#
+# From the environment, as acceptance/recorder-checkout/improve.sh (README.md there): IMPROVE_URL,
+# IMPROVE_PARENT, IMPROVE_USER_A_TOKEN_FILE, IMPROVE_USER_B_TOKEN_FILE, IMPROVE_CLI, IMPROVE_TOOLS (Rscript
+# and nmfe75), COCKPIT_IMPROVE. The project's sh, python3, quarto and static_tool steps are labelled with the
+# Rscript tool (a published step's run is pushed, the tool is its label). The run's root stays in improve.
+
+improve_ready() {
+  local v missing=""
+  for v in IMPROVE_URL IMPROVE_PARENT IMPROVE_USER_A_TOKEN_FILE IMPROVE_USER_B_TOKEN_FILE IMPROVE_CLI IMPROVE_TOOLS COCKPIT_IMPROVE; do
+    [ -n "${!v:-}" ] || missing="$missing $v"
+  done
+  [ -z "$missing" ] || { echo "not set:$missing"; return 1; }
+  "$COCKPIT_IMPROVE" recorder help >/dev/null 2>&1 || { echo "COCKPIT_IMPROVE has no recorder module"; return 1; }
+}
+
+IROOT="${IMPROVE_PARENT:-}"; IROOT="${IROOT%/}/project-acceptance-$(date -u +%Y%m%dT%H%M%SZ)"
+for u in user-a user-b; do
+  case $u in user-a) tf=${IMPROVE_USER_A_TOKEN_FILE:-} ;; user-b) tf=${IMPROVE_USER_B_TOKEN_FILE:-} ;; esac
+  mkdir -p "$WORK/keys-$u"
+  printf '#!/bin/sh\nIMPROVE_TOKEN_FILE=%s KTON_KEYS=%s exec %s "$@"\n' "'$tf'" "'$WORK/keys-$u'" "'${COCKPIT_IMPROVE:-cockpit-improve}'" > "$WORK/bin/as-$u"
+  chmod +x "$WORK/bin/as-$u"
+done
+printf '#!/bin/sh\nu=$1; shift; exec "as-$u" "$@"\n' > "$WORK/bin/ci"; chmod +x "$WORK/bin/ci"
+settings() {
+  python3 -I -c '
+import json, sys
+tools = json.loads(sys.argv[2])
+for p in ("sh", "python3", "quarto", "static_tool"):
+    tools.setdefault(p, tools["Rscript"])
+print(json.dumps({"steps": "per-foton", "tree": "project", "cli": sys.argv[1], "tools": tools}))' "$IMPROVE_CLI" "$IMPROVE_TOOLS"
+}
+setup_dir() { ci "$1" setup --server "$IMPROVE_URL" --root "$IROOT" --dir "$2" --improve "$(settings)" >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }; }
+# ipub <user> <dir> <command> <inputs,comma> <outputs,comma>: run the step there, then publish it; prints the foton id
+ipub() {
+  local u=$1 d=$2 cmd=$3 ins=$4 outs=$5 draft
+  ( cd "$d" && sh -c "$cmd" ) >"$WORK/run.out" 2>&1 || { cat "$WORK/run.out" >&2; return 1; }
+  draft=$(python3 -I -c 'import json,sys; print(json.dumps({"cmd": sys.argv[1], "inputs": sys.argv[2].split(","), "outputs": sys.argv[3].split(",")}))' "$cmd" "$ins" "$outs")
+  ( cd "$d" && ci "$u" publish "$draft" ) >"$WORK/pub.out" 2>&1 || { cat "$WORK/pub.out" >&2; return 1; }
+  python3 -I - "$d/.kton/local/improve/steps.json" >> "$WORK/steps.tsv" <<'PY'
+import json, sys
+try:
+    steps = json.load(open(sys.argv[1]))
+except Exception:
+    steps = []
+for s in steps:
+    if s.get("foton") and s.get("entity") and s.get("state") == "pushed":
+        print(s["foton"] + "\t" + s["entity"].split(":")[-1])
+PY
+  python3 -I -c 'import json,re,sys; t=open(sys.argv[1]).read(); m=re.search(r"\"fotonId\": *\"(sha256:[0-9a-f]{64})\"", t); print(m.group(1) if m else "")' "$WORK/pub.out"
+}
+inm() { ipub "$1" "$2" "nmfe75 models/$3.mod models/$3.lst" "models/$3.mod,data/derived/pk.csv" "models/$3.lst,models/$3.ext"; } # inm <user> <dir> <run>
+step_of() { [ -n "$1" ] && awk -F'\t' -v f="$1" '$1==f{s=$2} END{if(s)print s}' "$WORK/steps.tsv" 2>/dev/null; }
+descends() { # descends <dir> <user> <step> <ancestor>: walking up the improve tree from step reaches ancestor
+  [ -n "$3" ] && [ -n "$4" ] || { echo "descends: a step is missing (the publish before failed)"; return 1; }
+  ( cd "$1" && ci "$2" tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
+  python3 -I - "$WORK/tree.out" "$3" "$4" <<'PY' || { echo "$3 does not descend from $4:"; cat "$WORK/tree.out"; return 1; }
+import re, sys
+up = {}
+for line in open(sys.argv[1]):
+    m = re.match(r"^(ST-\d+)\s+under\s+(\S+)", line)
+    if m:
+        up[m.group(1)] = m.group(2)
+s, seen = up.get(sys.argv[2]), set()
+while s and s not in seen:
+    if s == sys.argv[3]:
+        sys.exit(0)
+    seen.add(s); s = up.get(s)
+sys.exit(1)
+PY
+}
+tree_ok() { ( cd "$1" && ci "$2" tree --check ) >"$WORK/tc.out" 2>&1 && grep -q ' 0 mismatch' "$WORK/tc.out" || { tail -5 "$WORK/tc.out"; return 1; }; }
+# iinv <dir> <user> [check.py options]: the invariants over improve (I-7 is git's: --no-clean)
+iinv() { local d=$1 u=$2; shift 2; inv "$d" --no-clean "$@" --cockpit "as-$u"; }
+isnap() { python3 -I "$HERE/check.py" "$1" --take-snapshot "$WORK/snap" --cockpit as-user-b; }
+fresh_bi() { # fresh_bi <dir>: a fresh folder of user-b on the root, records rebuilt without files
+  rm -rf "$1"; setup_dir user-b "$1" && ( cd "$1" && ci user-b rebuild --no-files ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
+}
+ibase() { # what P2-P7 rest on when P1 did not run: derive, run1, run2, run20 by user-a
+  [ -n "${DERIVE:-}" ] || DERIVE=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
+  [ -n "${RUN1:-}" ] || RUN1=$(inm user-a "$A" run1)
+  [ -n "${RUN2:-}" ] || RUN2=$(inm user-a "$A" run2)
+  [ -n "${RUN20:-}" ] || RUN20=$(inm user-a "$A" run20)
+}
+RA="ci user-a recorder"; RB="ci user-b recorder"
+
+world_project_improve() {
+  A="$WORK/a"; : > "$WORK/steps.tsv"
+  setup_dir user-a "$A" && sh "$HERE/gen.sh" "$A" "$SEED" && echo "project (improve, $IROOT, seed $SEED)"
+}
+
+cases_project_improve() {
+IMP="kton-cockpit-improve"
+# ================================================================ P1 on improve
+if wanted P1; then
+begin P1.1 "derive the NONMEM dataset from the delivered data" T1
+  DERIVE=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
+  then_ "$IMP" "the derive step is published, an improve step" sh -c "[ -n '$DERIVE' ] && [ -n '$(step_of "$DERIVE")' ]"
+  iinv "$A" user-a
+end_
+begin P1.2 "QC, EDA in R, EDA in Python" T1
+  QC=$(ipub user-a "$A" "sh R/02_qc.R" data/derived/pk.csv,R/02_qc.R figures/qc/qc.csv)
+  EDA=$(ipub user-a "$A" "sh R/03_eda.R" data/derived/pk.csv,R/03_eda.R figures/eda/summary.csv)
+  EDAPY=$(ipub user-a "$A" "python3 py/eda_extra.py" data/derived/pk.csv,py/eda_extra.py figures/eda/extra.csv)
+  then_ "$IMP" "the three are published" sh -c "[ -n '$QC' ] && [ -n '$EDA' ] && [ -n '$EDAPY' ]"
+  iinv "$A" user-a --story figures/eda/extra.csv --produced $PRODUCED
+end_
+begin P1.3 "run1, run2 (based on run1)" T4
+  RUN1=$(inm user-a "$A" run1); RUN2=$(inm user-a "$A" run2)
+  then_ "$IMP" "both are published" sh -c "[ -n '$RUN1' ] && [ -n '$RUN2' ]"
+  then_ "$IMP" "run2's improve step hangs under run1's (; based_on: run1)" descends "$A" user-a "$(step_of "$RUN2")" "$(step_of "$RUN1")"
+  then_ recorder "the story of run2 says it is based on run1" sh -c "cd '$A' && $RA story models/run2.lst --json > '$WORK/s.json'"
+  then_ recorder "  (basedOn names run1)" json "$WORK/s.json" "'$RUN1' in json.dumps([s.get('basedOn') for s in j['steps']])"
+  iinv "$A" user-a --story models/run2.lst --produced $PRODUCED
+end_
+begin P1.4 "run3, covariates run10/run11, IIV run20" T4
+  RUN3=$(inm user-a "$A" run3); RUN10=$(inm user-a "$A" run10); RUN11=$(inm user-a "$A" run11); RUN20=$(inm user-a "$A" run20)
+  then_ "$IMP" "the four are published" sh -c "[ -n '$RUN3' ] && [ -n '$RUN10' ] && [ -n '$RUN11' ] && [ -n '$RUN20' ]"
+  then_ "$IMP" "run11 descends from run10 (; based_on: run10)" descends "$A" user-a "$(step_of "$RUN11")" "$(step_of "$RUN10")"
+  then_ "$IMP" "run10 descends from run2 (; based_on: run2)" descends "$A" user-a "$(step_of "$RUN10")" "$(step_of "$RUN2")"
+  iinv "$A" user-a --story models/run11.lst --produced $PRODUCED
+end_
+begin P1.5 "VPC, the compare table, the report" T1
+  VPC=$(ipub user-a "$A" "sh R/04_vpc.R" R/04_vpc.R,data/derived/pk.csv,models/run20.ext figures/vpc/vpc.csv)
+  CMP=$(ipub user-a "$A" "sh R/05_compare.R" R/05_compare.R,models/run1.ext,models/run2.ext,models/run3.ext,models/run10.ext,models/run11.ext,models/run20.ext tables/compare.csv)
+  REP=$(ipub user-a "$A" "sh bin/quarto render report/report.qmd" report/report.qmd,bin/quarto,tables/compare.csv,figures/vpc/vpc.csv report/report.html)
+  then_ "$IMP" "the three are published" sh -c "[ -n '$VPC' ] && [ -n '$CMP' ] && [ -n '$REP' ]"
+  then_ "$IMP" "tree --check: every improve parent as the records say" tree_ok "$A" user-a
+  iinv "$A" user-a --story report/report.html --produced $PRODUCED
+end_
+if [ -x "$A/bin/static_tool" ]; then
+begin P1.6 "a static binary the shim cannot see, declared by hand (L4)" P5
+  STATIC=$(ipub user-a "$A" "bin/static_tool" bin/static_tool,data/derived/pk.csv tables/static.txt)
+  then_ "$IMP" "it is published with what it read and wrote, as declared" sh -c "[ -n '$STATIC' ] && [ -n '$(step_of "$STATIC")' ]"
+  then_ recorder "its story names the dataset with the derive step's version" sh -c "cd '$A' && $RA story tables/static.txt --json > '$WORK/s.json'"
+  then_ recorder "  (used is the derive step)" json "$WORK/s.json" "any(i.get('used')=='$DERIVE' for s in j['steps'] for i in s.get('inputs') or [])"
+  iinv "$A" user-a --story tables/static.txt --produced $PRODUCED
+end_
+else skip P1.6 "no gcc -static here: the static binary is not built" P5
+fi
+begin P1.7 "a fresh folder of another person checks out the report: every step it rests on comes, same bytes" T5
+  A2="$WORK/a2"; fresh_bi "$A2"
+  then_ recorder "checkout of the report writes the whole chain" sh -c "cd '$A2' && $RB checkout '$REP' > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+  then_ recorder "every produced file is there with user-a's bytes" sh -c "cd '$A2' && for f in data/derived/pk.csv models/run20.ext tables/compare.csv figures/vpc/vpc.csv report/report.html; do cmp -s \"\$f\" '$A'/\"\$f\" || { echo \"\$f differs or missing\"; exit 1; }; done"
+  iinv "$A2" user-b --story report/report.html --produced $PRODUCED
+end_
+begin P1.8 "reproduce the report bottom-up in improve, same hashes (improve is the reference, MH)" "reproduce (MH 14.12.)"
+  then_ "$IMP (reproduce)" "cockpit-improve reproduce <report> --json: every step of the chain reproduces" sh -c "cd '$A2' && ci user-b reproduce '$REP' --json > '$WORK/r.json'"
+  then_ "$IMP (reproduce)" "  (every step: reproduces, none differs or failed)" json "$WORK/r.json" "'reproduces' in json.dumps(j) and 'differs' not in json.dumps(j) and '\"failed\"' not in json.dumps(j)"
+  then_ recorder "the story of the report shows the reproduction" sh -c "cd '$A2' && $RB story report/report.html | grep -qi 'reproduced'"
+end_
+fi
+
+# ================================================================ P2 on improve
+if wanted P2; then
+ibase
+begin P2.1 "handover: user-b checks out user-a's run2" T5
+  B="$WORK/b"; fresh_bi "$B"
+  then_ recorder "checkout run2 brings it and the derive step" sh -c "cd '$B' && $RB checkout '$RUN2' > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+  then_ recorder "run2's files and the dataset are user-a's bytes" sh -c "cd '$B' && cmp -s models/run2.lst '$A/models/run2.lst' && cmp -s data/derived/pk.csv '$A/data/derived/pk.csv'"
+  iinv "$B" user-b --story models/run2.lst --produced $PRODUCED
+end_
+begin P2.2 "user-b reads user-a's story of run2: the publisher's ids" T18
+  then_ recorder "story names run2 and the derive step by user-a's ids" sh -c "cd '$B' && $RB story models/run2.lst --json > '$WORK/s.json'"
+  then_ recorder "  (both ids in the story)" sh -c "grep -q '$RUN2' '$WORK/s.json' && grep -q '${DERIVE:-none}' '$WORK/s.json'"
+  iinv "$B" user-b
+end_
+begin P2.3 "parallel: user-a revises the derivation and reruns run2; user-b tries a variant of run2" T3
+  ( cd "$A" && sed -i 's/","\$3","/","int(\$3*10)\/10","/' R/01_derive.R && grep -q 'int(' R/01_derive.R )
+  DERIVE2=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
+  RUN2V2=$(inm user-a "$A" run2)
+  ( cd "$B" && printf '; based_on: run2\n$PROBLEM run2b\n$DATA ../data/derived/pk.csv\n$THETA 2\n' > models/run2b.mod )
+  RUN2B=$(inm user-b "$B" run2b)
+  then_ "$IMP" "user-a's derive v2 and run2 v2, user-b's run2b are published" sh -c "[ -n '$DERIVE2' ] && [ -n '$RUN2V2' ] && [ -n '$RUN2B' ]"
+  then_ "$IMP" "  (derive v2 under derive)" descends "$A" user-a "$(step_of "$DERIVE2")" "$(step_of "$DERIVE")"
+  then_ "$IMP" "  (run2b under run2)" descends "$B" user-b "$(step_of "$RUN2B")" "$(step_of "$RUN2")"
+  iinv "$A" user-a; iinv "$B" user-b
+end_
+begin P2.4 "user-b checks out run2 v2: the dataset clashes, refused, nothing changes" T7
+  isnap "$B"
+  then_ recorder "checkout of run2 v2 with no choice is refused" refuses "$B" $RB checkout "$RUN2V2"
+  then_ recorder "it names the dataset with --take and --keep" sh -c "grep -q 'data/derived/pk.csv' '$WORK/out' && grep -q -- '--keep' '$WORK/out'"
+  iinv "$B" user-b --snapshot "$WORK/snap"
+end_
+begin P2.5 "user-b keeps the dataset and takes run2 v2's outputs" T7
+  then_ recorder "checkout --keep data/derived/pk.csv --take models/run2.lst" sh -c "cd '$B' && $RB checkout '$RUN2V2' --keep data/derived/pk.csv --take models/run2.lst > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+  then_ recorder "run2.lst is v2's, the dataset is still v1's" sh -c "cd '$B' && cmp -s models/run2.lst '$A/models/run2.lst' && ! cmp -s data/derived/pk.csv '$A/data/derived/pk.csv'"
+  iinv "$B" user-b
+end_
+begin P2.6 "user-b's list: run2 here is v2, from user-a" T12
+  then_ recorder "checkout --list --json names run2.lst with v2" sh -c "cd '$B' && $RB checkout --list --json > '$WORK/l.json'"
+  then_ recorder "  (models/run2.lst: version run2 v2)" json "$WORK/l.json" "any(f['path']=='models/run2.lst' and f['version']=='$RUN2V2' for f in j['files'])"
+  iinv "$B" user-b
+end_
+fi
+
+# ================================================================ P3: data revision cascade (PROJECT-E2E.md; improve)
+# Starts from the end of P1 (run P1 with it).
+if wanted P3; then
+if [ -z "${REP:-}" ]; then skip P3 "starts from the end of P1: run P1 P3 together" P3; else
+begin P3.1 "deliver pk_v2.csv as a new version of the delivered data" P3
+  ( cd "$A" && cp data/raw/pk_v2.csv data/raw/pk.csv )
+  then_ recorder "status --json names the derive step's input data/raw/pk.csv as changed" sh -c "cd '$A' && $RA status --json > '$WORK/st.json' && grep -q 'data/raw/pk.csv' '$WORK/st.json'"
+end_
+begin P3.2 "the report's story names every step resting on v1, and nothing else" T18
+  then_ recorder "story report/report.html --json" sh -c "cd '$A' && $RA story report/report.html --json > '$WORK/s3.json'"
+  then_ recorder "  (derive, every model, VPC, compare, report in it; QC and EDA not)" json "$WORK/s3.json" "all(x in json.dumps(j) for x in ['$DERIVE','$RUN1','$RUN2','$RUN20','$VPC','$CMP','$REP']) and '$QC' not in json.dumps(j) and '$EDA' not in json.dumps(j)"
+end_
+begin P3.3 "rerun derive on v2 and publish: downstream shows input newer, one level at a time" T12
+  DERIVEV2=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
+  then_ "$IMP" "derive on v2 is a version of the derive step in improve (never a root)" descends "$A" user-a "$(step_of "$DERIVEV2")" "$(step_of "$DERIVE")"
+  then_ recorder "status names run1 (reads the dataset) with input newer, not the report (two levels down)" sh -c "cd '$A' && $RA status --json > '$WORK/st.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/st.json')); s=json.dumps(j); sys.exit(0 if 'models/run1' in s and 'report/report.html' not in s else 1)\""
+  iinv "$A" user-a
+end_
+begin P3.4 "rerun the chain to the report; publish" P3
+  R1=$(inm user-a "$A" run1); R2=$(inm user-a "$A" run2); R3=$(inm user-a "$A" run3); R10=$(inm user-a "$A" run10); R11=$(inm user-a "$A" run11); R20=$(inm user-a "$A" run20)
+  VPC3=$(ipub user-a "$A" "sh R/04_vpc.R" R/04_vpc.R,data/derived/pk.csv,models/run20.ext figures/vpc/vpc.csv)
+  CMP3=$(ipub user-a "$A" "sh R/05_compare.R" R/05_compare.R,models/run1.ext,models/run2.ext,models/run3.ext,models/run10.ext,models/run11.ext,models/run20.ext tables/compare.csv)
+  REP3=$(ipub user-a "$A" "sh bin/quarto render report/report.qmd" report/report.qmd,bin/quarto,tables/compare.csv,figures/vpc/vpc.csv report/report.html)
+  then_ "$IMP" "the whole chain is published" sh -c "[ -n '$R1' ] && [ -n '$R2' ] && [ -n '$R20' ] && [ -n '$VPC3' ] && [ -n '$CMP3' ] && [ -n '$REP3' ]"
+  then_ "$IMP" "  (run20)" descends "$A" user-a "$(step_of "$R20")" "$(step_of "$RUN20")"
+  then_ "$IMP" "  (VPC)" descends "$A" user-a "$(step_of "$VPC3")" "$(step_of "$VPC")"
+  then_ "$IMP" "  (report)" descends "$A" user-a "$(step_of "$REP3")" "$(step_of "$REP")"
+  then_ "$IMP" "tree --check: every improve parent as the records say" tree_ok "$A" user-a
+  iinv "$A" user-a --story report/report.html --produced $PRODUCED
+end_
+begin P3.5 "compare the report and the table with v1; the old report stays openable" T13
+  then_ recorder "compare report/report.html <report v1> --json" sh -c "cd '$A' && $RA compare report/report.html '$REP' --json > '$WORK/c3.json'"
+  then_ recorder "compare tables/compare.csv <compare v1> --json" sh -c "cd '$A' && $RA compare tables/compare.csv '$CMP' --json > /dev/null"
+  then_ recorder "open report/report.html@<v1> gives a read-only copy outside the folder" sh -c "cd '$A' && p=\$($RA open 'report/report.html@$REP' | tail -1) && test -f \"\$p\" && test ! -w \"\$p\""
+  then_ recorder "the new report's story reaches the v2 delivery only" sh -c "cd '$A' && $RA story report/report.html --json | grep -q \$(sha256sum data/raw/pk_v2.csv | cut -c1-64) && ! $RA story report/report.html --json | grep -q \$(sha256sum data/raw/pk_v1.csv | cut -c1-64)"
+  then_ recorder "QC, not rerun, keeps saying it used v1" sh -c "cd '$A' && $RA story figures/qc/qc.csv --json | grep -q '$DERIVE'"
+end_
+fi
+fi
+
+# ================================================================ P4: review (PROJECT-E2E.md; improve: release of the reporting tree)
+if wanted P4; then
+if [ -z "${REP:-}" ]; then skip P4 "starts from the end of P1 (and P2): run P1 P2 P4 together" P4; else
+begin P4.1 "user-a hands the report over for review in improve" F10
+  then_ "recorder ($IMP: F10 hand-over)" "review --hand-over <report> is accepted and names the report's improve step" sh -c "cd '$A' && $RA review --hand-over '$REP' > '$WORK/out' 2>&1 && grep -q '$(step_of "$REP")' '$WORK/out' || { cat '$WORK/out'; exit 1; }"
+end_
+begin P4.2 "user-b reviews: reads the story, comments, refuses" F5
+  B4="$WORK/b4"; fresh_bi "$B4"
+  then_ recorder "user-b checks out the report and reads its story" sh -c "cd '$B4' && $RB checkout '$REP' >/dev/null && $RB story report/report.html > /dev/null"
+  then_ "recorder ($IMP: F10 review)" "user-b refuses with a comment" sh -c "cd '$B4' && $RB review --refuse '$REP' --comment 'VPC bins too wide' > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+  then_ "recorder ($IMP: F5 shared statements)" "user-a's story of the report shows the refusal and the comment" sh -c "cd '$A' && $RA story report/report.html | grep -q 'VPC bins too wide'"
+end_
+begin P4.3 "user-a fixes the VPC, reruns VPC and report, hands over again; user-b approves" F10
+  ( cd "$A" && printf '\n# narrower bins\n' >> R/04_vpc.R )
+  VPC4=$(ipub user-a "$A" "sh R/04_vpc.R" R/04_vpc.R,data/derived/pk.csv,models/run20.ext figures/vpc/vpc.csv)
+  REP4=$(ipub user-a "$A" "sh bin/quarto render report/report.qmd" report/report.qmd,bin/quarto,tables/compare.csv,figures/vpc/vpc.csv report/report.html)
+  then_ "$IMP" "the new report is a version of the report in improve" descends "$A" user-a "$(step_of "$REP4")" "$(step_of "$REP")"
+  then_ "recorder ($IMP: F10)" "hand over the new report, user-b approves" sh -c "cd '$A' && $RA review --hand-over '$REP4' >/dev/null && cd '$B4' && ci user-b rebuild --no-files >/dev/null && $RB review --approve '$REP4' >/dev/null"
+  then_ "recorder ($IMP: F10)" "the story shows both rounds in order: refused, then approved" sh -c "cd '$A' && $RA story report/report.html > '$WORK/s4' && grep -n -i 'refus' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l1' && grep -n -i 'approv' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l2' && [ \$(cat '$WORK/l1') -lt \$(cat '$WORK/l2') ]"
+  then_ recorder "the story shows the description" sh -c "cd '$A' && ci user-a say describes '$REP4' value='the report, VPC fixed' >/dev/null && $RA story report/report.html | grep -q 'the report, VPC fixed'"
+end_
+fi
+fi
+
+# ================================================================ P5: capture fallbacks and mixed tools (PROJECT-E2E.md; improve)
+if wanted P5; then
+ibase
+begin P5.1 "Python under the L2 hook: its inputs are recorded" P5
+  ( cd "$A" && rm -f figures/eda/extra.csv && KTON_TRACE_LOG="$A/.kton/local/trace.tsv" python3 py/eda_extra.py ) >/dev/null 2>&1
+  then_ recorder "check-in figures/eda/extra.csv --json lists the python step with the dataset as observed input" sh -c "cd '$A' && $RA check-in figures/eda/extra.csv --json > '$WORK/c5.json' && grep -q 'eda_extra.py' '$WORK/c5.json' && grep -q 'data/derived/pk.csv' '$WORK/c5.json'"
+end_
+begin P5.2 "a static tool L1 cannot see, declared by hand (L4), reaches improve as its own step" P5
+  if [ -x "$A/bin/static_tool" ]; then
+    ( cd "$A" && bin/static_tool ) >/dev/null 2>&1
+    then_ recorder "record/link declares its inputs by hand" sh -c "cd '$A' && $RA link tables/static.txt --in bin/static_tool --in data/derived/pk.csv --cmd bin/static_tool > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+    then_ recorder "a declared input that does not exist is refused" refuses "$A" $RA link tables/static.txt --in no/such/file.csv --cmd bin/static_tool
+    then_ recorder "check-in publishes it: an improve step under the derive step" sh -c "cd '$A' && $RA check-in tables/static.txt --describe 'bin/static_tool=line count' >/dev/null"
+  else
+    then_ shim "gcc -static built the static tool" false
+  fi
+end_
+begin P5.3 "a NONMEM file run outside the shim: file analysis (L3) proposes \$DATA" P5
+  ( cd "$A" && nmfe75 models/run3.mod models/run3.lst ) >/dev/null 2>&1
+  then_ recorder "check-in models/run3.lst --json proposes data/derived/pk.csv as analysed input" sh -c "cd '$A' && $RA check-in models/run3.lst --json > '$WORK/c53.json' && grep -q 'analys' '$WORK/c53.json' && grep -q 'data/derived/pk.csv' '$WORK/c53.json'"
+end_
+begin P5.4 "doctor's layer table matches what the project captured" D1
+  then_ recorder "doctor --json" sh -c "cd '$A' && $RA doctor --json > '$WORK/d5.json'"
+  then_ recorder "L1, L2 and L4 each say what they captured" json "$WORK/d5.json" "{'L1','L2','L4'} <= {c.get('area') for c in j.get('checks',[])}"
+  then_ "$IMP (D1)" "and the improve rows (server, sign-in, CLI, tools)" json "$WORK/d5.json" "all(any(w in json.dumps(c).lower() for c in j.get('checks',[])) for w in ('improve server','sign-in','cli','tool'))"
+  then_ recorder "the story marks each input as observed, analysed or declared" sh -c "cd '$A' && $RA story tables/static.txt --json | grep -q 'declared'"
+end_
+fi
+
+# ================================================================ P7: size (PROJECT-E2E.md: P1 at x10; no limit yet, the times recorded)
+if wanted P7; then
+ibase
+N7=${P7_RUNS:-60}
+begin P7.1 "$N7 models (P1 at x10), published by user-a" P7
+  : > "$WORK/p7.times"
+  for i in $(seq 100 $((99 + N7))); do
+    ( cd "$A" && printf '; based_on: run2\n$PROBLEM run%s\n$DATA ../data/derived/pk.csv\n$THETA %s\n' "$i" "$i" > "models/run$i.mod" )
+    t0=$(date +%s); inm user-a "$A" "run$i" > /dev/null || true; echo "publish run$i $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+  done
+  then_ "$IMP" "every model is an improve step" sh -c "[ \$(cd '$A' && ci user-a tree | grep -c '^ST-') -ge $N7 ]"
+end_
+begin P7.2 "user-b at that size: rebuild, story, checkout --list, checkout; times recorded" P7
+  B7="$WORK/b7"; rm -rf "$B7"; setup_dir user-b "$B7"
+  t0=$(date +%s); ( cd "$B7" && ci user-b rebuild --no-files ) >"$WORK/rebuild.out" 2>&1; echo "rebuild --no-files $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+  LAST=$(cd "$A" && ci user-a recorder story models/run$((99 + N7)).lst --json 2>/dev/null | python3 -I -c 'import json,sys; s=[x for x in json.load(sys.stdin)["steps"] if x.get("role")=="made"]; print(s[0]["id"] if s else "")' 2>/dev/null)
+  t0=$(date +%s); ( cd "$B7" && $RB checkout "$LAST" ) >/dev/null 2>&1; echo "checkout $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+  t0=$(date +%s); ( cd "$B7" && $RB checkout --list ) >/dev/null 2>&1; echo "checkout --list $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+  t0=$(date +%s); ( cd "$B7" && $RB story models/run$((99 + N7)).lst ) >/dev/null 2>&1; echo "story $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+  cp "$WORK/p7.times" "$HERE/results/P7-improve-times.txt" 2>/dev/null
+  then_ "$IMP" "tree --check in user-b's folder: 0 mismatches" tree_ok "$B7" user-b
+  then_ recorder "the last model came with run2 and the dataset" sh -c "test -n '$LAST' && test -f '$B7/data/derived/pk.csv'"
+  iinv "$B7" user-b
+end_
+fi
+
+# ================================================================ P6 on improve: break and repair
+if wanted P6; then
+ibase
+C="$WORK/c"; fresh_bi "$C"
+begin P6.1 "put back: a check-out removed leaves the folder as before it" T14
+  isnap "$C"
+  then_ recorder "checkout run1" sh -c "cd '$C' && $RB checkout '$RUN1' > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+  then_ recorder "checkout --remove run1" sh -c "cd '$C' && $RB checkout --remove '$RUN1' > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+  iinv "$C" user-b --snapshot "$WORK/snap"
+end_
+begin P6.2 "restore: run2's dataset deleted, restore brings it back as run2 read it" T16
+  ( cd "$C" && $RB checkout "$RUN2" >/dev/null 2>&1 && rm -f data/derived/pk.csv )
+  then_ recorder "restore run2 --json offers the dataset" sh -c "cd '$C' && $RB restore '$RUN2' --json > '$WORK/r.json'"
+  then_ recorder "  (data/derived/pk.csv, missing)" json "$WORK/r.json" "any(b['path']=='data/derived/pk.csv' and b['here']=='missing' for b in j['bring'])"
+  then_ recorder "restore run2 brings it back" sh -c "cd '$C' && $RB restore '$RUN2' > '$WORK/out' 2>&1 || { cat '$WORK/out'; exit 1; }"
+  then_ recorder "  (same bytes as run2 read)" sh -c "cd '$C' && h=sha256:\$(sha256sum data/derived/pk.csv | cut -c1-64) && python3 -I -c \"import json,sys; j=json.load(open('$WORK/r.json')); sys.exit(0 if any(b['hash']=='\$h' for b in j['bring']) else 1)\""
+  iinv "$C" user-b
+end_
+begin P6.3 "an interrupted check-out is never half: undone, the folder byte-identical" T13
+  ( cd "$C" && rm -f models/run20.lst models/run20.ext data/derived/pk.csv && mkdir data/derived/pk.csv )
+  isnap "$C"
+  then_ recorder "checkout run20 fails" refuses "$C" $RB checkout "$RUN20"
+  then_ recorder "it says it is undone" says "undone"
+  iinv "$C" user-b --snapshot "$WORK/snap"
+  ( cd "$C" && rmdir data/derived/pk.csv ) 2>/dev/null
+end_
+begin P6.4 "publish first: taking over an unpublished change is refused" T8
+  ( cd "$C" && $RB checkout "$RUN2" >/dev/null 2>&1; printf '\n; my change\n' >> models/run2.mod )
+  isnap "$C"
+  then_ recorder "checkout run2 --take models/run2.mod over the unpublished change is refused" refuses "$C" $RB checkout "$RUN2" --take models/run2.mod
+  then_ recorder "it says: publish first" says "publish first"
+  iinv "$C" user-b --snapshot "$WORK/snap"
+end_
+skip P6.5 "improve: who may read user-a's steps is improve's permission, not a trust tier (as T19)" T19
+fi
+}
