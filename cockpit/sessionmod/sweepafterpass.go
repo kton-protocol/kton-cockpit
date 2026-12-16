@@ -19,22 +19,22 @@ const sweepAfterPassName = "session.sweep"
 // sweepEvery is how often the host listener sweeps: as often as a window refreshes its take.
 const sweepEvery = 30 * time.Second
 
-func init() { listenmod.AfterPass(sweepAfterPassName, sweepEvery, sweepAfterPass) }
+func init() { registerSweep(listenmod.AfterPassResult) }
+
+// registerSweep registers the sweep after a pass with reg: hostSweep under sweepAfterPassName, every sweepEvery.
+// Its result is the pass line's afterPass result ("released N, left held M"); a sweep that failed, or one that
+// left an expired take held (a docker error keeps the take, as `session sweep` does), is its error too, with why.
+func registerSweep(reg func(name string, every time.Duration, f func(context.Context) (string, error))) {
+	reg(sweepAfterPassName, sweepEvery, hostSweep)
+}
 
 // openSweepHost opens the host the listener sweeps, as `session sweep` without --home does; a test opens its own.
 var openSweepHost = func(home string) (*Host, error) { return Open(home, ClaudeAdapter{}) }
 
-// sweepAfterPass is the work registered after a pass: one sweep of the listener's session home. Its result goes
-// to the pass line only as an error: a sweep that failed, or one that left an expired take held (a docker error
-// keeps the take, as `session sweep` does), names the counts and why.
-func sweepAfterPass(ctx context.Context) error {
-	_, err := hostSweep(ctx)
-	return err
-}
-
-// hostSweep sweeps DefaultHome ($KTON_SESSION_HOME, else ~/.local/state/kton-session) and says what it did in a
-// few words. In a window it does nothing (the sweep is the host's; a window's listener is not the host's), and
-// a panic is turned into an error. Released takes are logged to state/sweep.log by Sweep, as for the verb.
+// hostSweep is the work registered after a pass: one sweep of DefaultHome ($KTON_SESSION_HOME, else
+// ~/.local/state/kton-session), and what it did in a few words. In a window it does nothing (the sweep is the
+// host's; a window's listener is not the host's), and a panic is turned into an error. Released takes are logged
+// to state/sweep.log by Sweep, as for the verb.
 func hostSweep(ctx context.Context) (res string, err error) {
 	defer func() {
 		if p := recover(); p != nil {
