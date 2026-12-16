@@ -853,7 +853,39 @@ export class SideBar {
   async openLane(lane: string): Promise<boolean> {
     const at = this.laneRow(lane);
     if (!at) return false;
+    const r = this.rowOf(at.slot, at.id);
+    if (r && r.session !== "" && !this.d.tabs?.isOpen(r.session) && !this.d.attach?.available()) {
+      // nothing would open: said, never silent
+      this.d.log(`lane ${lane}: this cockpit offers no session attach: no terminal opened`);
+      this.d.status?.(`${r.label}: this cockpit offers no session attach`);
+      return true;
+    }
     await this.click(at.slot, at.id);
+    return true;
+  }
+
+  /** A lane's state as its Sessions row says (the module's state column): undefined when no row names it or the row has no state. */
+  stateOfLane(lane: string): "running" | "not-started" | undefined {
+    const at = this.laneRow(lane);
+    const row = at ? this.slots[at.slot]?.built?.rows.get(at.id) : undefined;
+    const st = row ? stateOf(row) : "";
+    return st === "" ? undefined : st === "stopped" ? "not-started" : "running";
+  }
+
+  /** Whether the lane's Sessions row offers Start (its row's Start button). */
+  canStartLane(lane: string): boolean {
+    const at = this.laneRow(lane);
+    const s = at ? this.slots[at.slot] : undefined;
+    const row = at ? s?.built?.rows.get(at.id) : undefined;
+    if (!s || !row || !isStopped(row)) return false;
+    return offeredActs(s.placed, row, this.d.host).some((x) => x.act.id === "start");
+  }
+
+  /** The lane's Sessions row's Start, as its button (confirmed when the act asks): false when no row names the lane. */
+  async startLane(lane: string): Promise<boolean> {
+    const at = this.laneRow(lane);
+    if (!at) return false;
+    await this.button(at.slot, at.id, "start");
     return true;
   }
 
@@ -901,6 +933,7 @@ export class SideBar {
     if (!attach?.available()) return;
     // a lane that is not started has no click (its row has no command); a click that comes anyway starts nothing
     if (isStopped(row)) {
+      this.d.log(`session ${session}: ${label} is not started: nothing to open`);
       this.d.status?.(`${label} is not started: nothing to open`);
       return;
     }

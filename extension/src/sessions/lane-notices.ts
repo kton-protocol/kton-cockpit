@@ -1,6 +1,8 @@
 // Told when a lane gets a message (the workgroup view's point 7): a message that was not there at the previous read of the inbox's
 // queries, for a lane (its area routes to it: lane-routes.ts), shows a toast `<lane>: <title> (from <x>)` with Open, which opens that
-// lane's terminal as a click on its row does. A lane named in kton.sessions.bringForward opens its terminal at once instead. The window's
+// lane's terminal as a click on its row does. A lane named in kton.sessions.bringForward opens its terminal at once instead. A lane whose
+// session is not started (its Sessions row's state) is never attached: Open says `<lane> is not started` with Start (the row's Start),
+// and a lane brought forward gets the toast with Start in place of Open (no terminal). The window's
 // first read is the baseline: nothing is told for what was already there. One toast per message at most; more than BURST at once
 // become one toast `N new messages` with Open Inbox. Which messages count is the caller's: those the window shows (its areas).
 //
@@ -15,6 +17,14 @@ export interface LaneNoticeHost {
   toast(text: string, button: string, run: () => void): void;
   /** open a lane's terminal (as a click on its row) */
   openLane(lane: string): void;
+  /** the lane's state as its Sessions row says (the module's state column); undefined: no row, or no state */
+  stateOfLane?(lane: string): "running" | "not-started" | undefined;
+  /** whether the lane's Sessions row offers Start */
+  canStart?(lane: string): boolean;
+  /** the lane's Sessions row's Start (as its button) */
+  startLane?(lane: string): void;
+  /** a message without a button */
+  info?(text: string): void;
   openInbox(): void;
   /** kton.sessions.bringForward: the lane names whose terminal opens at once */
   bringForward(): readonly string[];
@@ -54,6 +64,10 @@ export class LaneNotices {
     const opened = new Set<string>();
     const told = heard.filter((x) => {
       if (!forward.has(x.lane)) return true;
+      if (this.notStarted(x.lane)) {
+        this.host.log(`lane message for ${x.lane} (bringForward): ${x.m["title"] ?? ""} (${x.id}): not started: toast with ${this.startable(x.lane) ? "Start" : "Open"}`);
+        return true;
+      }
       this.host.log(`lane message for ${x.lane} (bringForward): ${x.m["title"] ?? ""} (${x.id}); its terminal opens`);
       if (!opened.has(x.lane)) {
         opened.add(x.lane);
@@ -67,8 +81,40 @@ export class LaneNotices {
     } else
       for (const x of told) {
         this.host.log(`lane message for ${x.lane}: ${x.m["title"] ?? ""} (${x.id}): toast`);
-        this.host.toast(noticeText(x.lane, x.m), "Open", () => this.host.openLane(x.lane));
+        // a lane that is not started: its toast starts it (the row's Start); Open would attach nothing
+        if (this.notStarted(x.lane) && this.startable(x.lane)) this.host.toast(noticeText(x.lane, x.m), "Start", () => this.start(x.lane));
+        else this.host.toast(noticeText(x.lane, x.m), "Open", () => this.open(x.lane));
       }
     return fresh.length;
+  }
+
+  /**
+   * Open a lane (a toast's Open): its terminal when it runs; a lane that is not started is never attached: a message
+   * `<lane> is not started` with Start (when its row offers Start; else the message alone).
+   */
+  open(lane: string): void {
+    if (!this.notStarted(lane)) {
+      this.host.openLane(lane);
+      return;
+    }
+    const text = `${lane} is not started`;
+    if (this.startable(lane)) {
+      this.host.log(`lane ${lane}: Open: not started: message with Start`);
+      this.host.toast(text, "Start", () => this.start(lane));
+    } else {
+      this.host.log(`lane ${lane}: Open: not started, and its row offers no Start: message`);
+      this.host.info?.(text);
+    }
+  }
+
+  private start(lane: string): void {
+    this.host.log(`lane ${lane}: Start chosen on its message`);
+    this.host.startLane?.(lane);
+  }
+  private notStarted(lane: string): boolean {
+    return this.host.stateOfLane?.(lane) === "not-started";
+  }
+  private startable(lane: string): boolean {
+    return !!this.host.startLane && (this.host.canStart?.(lane) ?? false);
   }
 }
