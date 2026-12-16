@@ -68,7 +68,8 @@ DOCKER_MOUNT="-v $WORK/bin/docker:/usr/local/bin/docker:ro"
 # runner do not wait for the pull (seed.sh pins the same digest in the repo's cockpit.config.json).
 ENGINE_IMAGE=oxigraph/oxigraph@sha256:10677fb643f8c5a7bfb03dd8f7971c79a84b01e795c24201c8cfa12fd569f1c0
 echo "== engine image"
-docker pull -q "$ENGINE_IMAGE" >/dev/null
+# Only when it is not here: a pull asks the registry even then (CI loads it from its cache, .github/ci-images.txt).
+docker image inspect "$ENGINE_IMAGE" >/dev/null 2>&1 || docker pull -q "$ENGINE_IMAGE" >/dev/null
 
 # ktonpkg v0.9.11's scope CLI builds the test packages (entry scopes on review-view entries need v0.9.11 in the
 # cockpit too), from a golang image pinned by digest.

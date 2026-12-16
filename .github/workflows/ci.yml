@@ -26,6 +26,10 @@ permissions:
 
 # Every action is pinned by commit SHA (the tag it was resolved from in the comment): the repository is
 # public and one job holds the runner's docker socket (kton-review on #300).
+#
+# Every job that runs containers first restores its images from the Actions cache (ci-images): anonymous
+# docker.io pulls fail under load (429, "failed to fetch oauth token") and failed required jobs on a pull
+# alone. The list is .github/ci-images.txt, every image by digest; a miss pulls with retries and fills the cache.
 
 jobs:
   test:
@@ -164,6 +168,11 @@ jobs:
             -A R -o "$RUNNER_TEMP/r"
           echo "$RUNNER_TEMP/r/bin" >> "$GITHUB_PATH"
 
+      # The images this job runs, from the Actions cache (.github/actions/ci-images/action.yml says why).
+      - uses: ./cockpit/.github/actions/ci-images
+        with:
+          job: examples
+
       - name: examples
         working-directory: cockpit
         # 11 and 12 build R's Nix closure — about 2 GB the first time on a cold runner.
@@ -180,6 +189,11 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cockpit/go.mod
+
+      # The images this job runs, from the Actions cache (.github/actions/ci-images/action.yml says why).
+      - uses: ./cockpit/.github/actions/ci-images
+        with:
+          job: docker
 
       # Its own job so a registry hiccup pulling an image cannot be mistaken for the default suite
       # failing. These tests drive a real engine on purpose (ADR-003): asking for them without one
@@ -200,6 +214,11 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: cockpit/go.mod
+      # The images this job runs, from the Actions cache (.github/actions/ci-images/action.yml says why).
+      - uses: ./cockpit/.github/actions/ci-images
+        with:
+          job: cli
+
       - name: uat/cli.sh
         working-directory: cockpit
         timeout-minutes: 20
@@ -323,6 +342,12 @@ jobs:
         run: |
           npm ci
           npm run package
+
+      # The images this job runs, from the Actions cache (.github/actions/ci-images/action.yml says why).
+      - uses: ./cockpit/.github/actions/ci-images
+        if: steps.changed.outputs.run == 'true'
+        with:
+          job: extension-e2e
 
       # The cockpit of this checkout, built the way the script documents (a pinned Go image, from git HEAD).
       - name: build the cockpit

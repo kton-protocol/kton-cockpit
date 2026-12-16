@@ -5,7 +5,9 @@ source ../lib/common.sh
 
 docker version >/dev/null 2>&1 || { echo "07 needs a running container engine — skipping is not an option here, so this is a failure" >&2; exit 1; }
 IMAGE_TAG=python:3.12-slim
-docker pull -q "$IMAGE_TAG" >/dev/null
+# Pulled only when it is not here: a pull asks the registry even then, and CI loads it from its cache
+# (.github/ci-images.txt). The digest below is whatever the tag points at locally, as it always was.
+docker image inspect "$IMAGE_TAG" >/dev/null 2>&1 || docker pull -q "$IMAGE_TAG" >/dev/null
 # Selected by name rather than taken at index 0. An image has a RepoDigest per repository it has
 # been pulled from or pushed to, and one that was built locally and then pushed carries TWO — the
 # second of which is the only registry-resolvable one. Index 0 happens to be right for a pulled
