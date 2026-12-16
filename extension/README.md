@@ -17,6 +17,13 @@ workbench later; the workbench itself has no Lanes view, and sessions come from 
   goes through the sign dialog.
 - **Decide**: options, consequences and the recommendation, then the sign dialog. The rules shown
   on the screen are information only ("not enforced"): the cockpit's guard decides.
+- **Decisions view**: the decisions waiting for you, with a count badge. Each expands to its options, the recommended one
+  starred; a proposal without an option list shows none. A click on an option opens the sign dialog titled
+  `Sign: <option> on <decision>`, with an optional note field in that same dialog (signed as the decision's `text`); a click
+  never signs by itself, and Escape or Cancel signs nothing. `Actions…` on a decision has **Reject…** and **Answer
+  differently…** (the same dialog; the answer is typed into it and required) where the decision template takes those
+  outcomes, and **Open the lane's session** for each lane the decision's area routes to (lane@1's `routes`) that has a
+  Sessions row here. An act that would be refused is not shown.
 - **Sign dialog**: the one way to sign with the person key. It shows the template, the subject, the
   fields and the key. Sign stays disabled until "I know I sign this now" is ticked, and Enter never
   signs.

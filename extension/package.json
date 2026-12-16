@@ -59,6 +59,10 @@
           "name": "Inbox"
         },
         {
+          "id": "ktonWorkbench.decisions",
+          "name": "Decisions"
+        },
+        {
           "id": "ktonWorkbench.tree1",
           "name": "Tree 1",
           "when": "kton.tree1"
@@ -140,6 +144,15 @@
       {
         "command": "ktonWorkbench.chooseOption",
         "title": "kton workbench: choose an option of a decision"
+      },
+      {
+        "command": "ktonWorkbench.decideOption",
+        "title": "kton workbench: sign an option of a decision"
+      },
+      {
+        "command": "ktonWorkbench.decisionActions",
+        "title": "Actions…",
+        "icon": "$(ellipsis)"
       },
       {
         "command": "ktonWorkbench.openSlot",
@@ -507,6 +520,16 @@
       ],
       "view/item/context": [
         {
+          "command": "ktonWorkbench.decisionActions",
+          "when": "view == ktonWorkbench.decisions && viewItem =~ /(^| )decision( |$)/",
+          "group": "inline"
+        },
+        {
+          "command": "ktonWorkbench.decisionActions",
+          "when": "view == ktonWorkbench.decisions && viewItem =~ /(^| )decision( |$)/",
+          "group": "1_actions"
+        },
+        {
           "command": "ktonWorkbench.answerActions",
           "when": "view == ktonWorkbench.home && viewItem =~ /(^| )answer( |$)/",
           "group": "inline"
@@ -586,6 +609,14 @@
         },
         {
           "command": "ktonWorkbench.chooseOption",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.decideOption",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.decisionActions",
           "when": "false"
         },
         {

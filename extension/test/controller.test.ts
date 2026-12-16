@@ -652,7 +652,7 @@ test("S9: surface switch: same window, the views show only the surface's areas",
 test("the workbench has no tree of its own for surfaces: none is registered or set, and the surface's areas drive the filter", async () => {
   const { h, wb } = await setup();
   await wb.switchSurface("ops");
-  assert.deepEqual(Object.keys(h.trees).sort(), ["home", "inbox"], "only Home and Inbox are ever set");
+  assert.deepEqual(Object.keys(h.trees).sort(), ["decisions", "home", "inbox"], "only Home, Inbox and Decisions are ever set");
   assert.equal(h.trees["lanes"], undefined);
   assert.equal(openIn(h.trees["inbox"]).length, 0, "the surface filters by its areas");
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { views: { ktonWorkbench: Array<{ id: string }> }; viewsWelcome?: Array<{ view: string }>; menus: { [k: string]: Array<{ when?: string }> } } };

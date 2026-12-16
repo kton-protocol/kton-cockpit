@@ -10,6 +10,9 @@ export function workbenchCommands(wb: () => Workbench | undefined): ReadonlyArra
     [CMD.refresh, () => wb()?.refreshNow()],
     [CMD.openDecision, (msg: string) => wb()?.openDecision(msg)],
     [CMD.chooseOption, (msg: string, option: string) => wb()?.chooseOption(msg, option)],
+    // the Decisions view: an option opens the sign dialog; Actions… picks Reject, Answer differently or the lane's session
+    [CMD.decideOption, (msg: string, option: string) => wb()?.decideOption(msg, option)],
+    [CMD.decisionActions, (n?: { id?: string }) => wb()?.decisionActions(n?.id)],
     [CMD.openThread, (msg: string) => wb()?.openThread(msg)],
     [CMD.answerActions, (n?: { id?: string }) => wb()?.answerActions(n?.id)],
     [CMD.switchSurface, (name?: string) => wb()?.switchSurface(name)],

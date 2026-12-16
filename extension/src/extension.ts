@@ -146,6 +146,8 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
     if (n.description !== undefined) it.description = n.description;
     if (n.tooltip !== undefined) it.tooltip = n.tooltip;
     if (n.contextValue !== undefined) it.contextValue = n.contextValue;
+    if (n.accessibilityLabel !== undefined) it.accessibilityInformation = { label: n.accessibilityLabel };
+    if (n.icon) it.iconPath = new vscode.ThemeIcon(n.icon);
     if (n.disabled) {
       it.description = n.description ?? "disabled";
       it.iconPath = new vscode.ThemeIcon("circle-slash");
@@ -289,7 +291,9 @@ class VsHost implements UiHost {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   /** The latest handler per panel: a rebuilt workbench (changed setting) takes over open panels. */
   private readonly handlers = new Map<string, (msg: unknown) => void>();
-  readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree() };
+  readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree(), decisions: new Tree() };
+  /** the tree views that show a count badge (the Decisions view), once created */
+  readonly views = new Map<ViewId, vscode.TreeView<TreeNode>>();
   readonly out = vscode.window.createOutputChannel("kton cockpit workbench");
   /** host@1: the window's host-action config and what runs a line it maps */
   readonly hostActions = new VsHostActions((l) => this.out.appendLine(`${new Date().toISOString()} ${l}`));
@@ -381,6 +385,10 @@ class VsHost implements UiHost {
   }
   setTree(view: ViewId, nodes: readonly TreeNode[]): void {
     this.trees[view].set(nodes);
+  }
+  setBadge(view: ViewId, count: number, tooltip: string): void {
+    const v = this.views.get(view);
+    if (v) v.badge = count > 0 ? { value: count, tooltip } : undefined;
   }
   openPanels(): string[] {
     return [...this.panels.keys()];
@@ -483,18 +491,19 @@ class VsHost implements UiHost {
   }
   /** The sign dialogs after their Sign was pressed, by dialog id: each shows "Signing…" and then its own outcome. */
   private readonly signing = new Map<string, vscode.WebviewPanel>();
-  signDialog(dialogId: string, title: string, detail: string, person: string, view?: Parameters<UiHost["signDialog"]>[4]): Promise<boolean> {
+  signDialog(dialogId: string, title: string, detail: string, person: string, view?: Parameters<UiHost["signDialog"]>[4]): Promise<boolean | { readonly note: string }> {
     return new Promise((resolve) => {
       const panel = vscode.window.createWebviewPanel("ktonWorkbench.sign", title, vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [] });
       let done = false;
       panel.webview.onDidReceiveMessage((m: unknown) => {
         if (done) return;
-        const o = m as { type?: unknown; confirmed?: unknown };
+        const o = m as { type?: unknown; confirmed?: unknown; note?: unknown };
         done = true;
         if (o?.type === "sign" && o.confirmed === true) {
           // Signed only after this: the panel stays to show the outcome (S7.3).
           this.signing.set(dialogId, panel);
-          resolve(true);
+          // a dialog with a note field gives the note typed into it (the controller signs it in its field)
+          resolve(view && "plan" in view && view.note ? { note: typeof o.note === "string" ? o.note : "" } : true);
         } else {
           resolve(false);
           panel.dispose();
@@ -1260,6 +1269,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     // run artifacts: read-only, each read checked against the claim's sha256
     vscode.workspace.registerFileSystemProvider(ART_SCHEME, new ArtifactFs(), { isReadonly: true, isCaseSensitive: true }),
     vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),
+    // the Decisions view: its badge counts the decisions waiting for this person
+    (() => {
+      const v = vscode.window.createTreeView("ktonWorkbench.decisions", { treeDataProvider: host.trees.decisions });
+      host.views.set("decisions", v);
+      return v;
+    })(),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
     vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused)),
     ...statusTab((l) => host.log(l)),

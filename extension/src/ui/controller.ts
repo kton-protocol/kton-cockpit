@@ -12,8 +12,8 @@ import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { checkKey, hasKey, identityShown, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy, type IdentityShown } from "../identity.js";
-import type { ControlInfo, SignPlan } from "../sign.js";
-import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, storeState, templateFor, unknownSigned, FOOTER } from "../sign.js";
+import type { ControlInfo, NoteAsk, SignPlan } from "../sign.js";
+import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, storeState, templateFor, unknownSigned, withNote, FOOTER } from "../sign.js";
 import type { UiEntry, SlotContext } from "../intents.js";
 import { checkIntent } from "../intents.js";
 import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } from "../poll.js";
@@ -46,6 +46,7 @@ import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
 import { SideBar, isYes, stateOf } from "../side-bar.js";
+import { DECIDE_OPTION_CMD, DECISION_ACTIONS_CMD, actLabel, decisionsBadgeTooltip, decisionsViewNodes, type DecisionAct } from "./decisions-view.js";
 
 export interface WorkbenchConfig {
   /**
@@ -198,7 +199,16 @@ export const CMD = {
   openFederation: "ktonWorkbench.openFederation",
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
+  decideOption: DECIDE_OPTION_CMD,
+  decisionActions: DECISION_ACTIONS_CMD,
 } as const;
+
+/** decisions@1's outcomes (its README): an option chosen, the proposal rejected, an answer of one's own */
+const ACCEPT = "https://schema.org/AcceptAction";
+const REJECT = "https://schema.org/RejectAction";
+const MODIFIED = "https://kton.dev/v/decisions/Modified";
+/** the decision template's field a note (or the answer of Answer differently) is signed in: decisions@1's decides text */
+const NOTE_FIELD = "text";
 
 const SHA = /^sha256:[0-9a-f]{64}$/;
 /** While events are live, a timer tick reads the inbox anyway after this many ticks without an event (2 minutes at 30 s). */
@@ -1294,6 +1304,8 @@ export class Workbench {
       const none: TreeNode = { id: "nodata", label: "No data: the cockpit cannot be read", tooltip: this.lastError };
       this.host.setTree("home", [none]);
       this.host.setTree("inbox", [{ ...none, id: "nodata-inbox" }]);
+      this.host.setTree("decisions", [{ ...none, id: "nodata-decisions" }]);
+      this.host.setBadge?.("decisions", 0, "");
       return;
     }
     // a closing claim ends the message it is about and, about a thread's root, every message on that thread
@@ -1303,6 +1315,9 @@ export class Workbench {
     const open = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && inSurface(m["area"]) && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
+    // the lane of each decision (Open the lane's session) comes from the same routes as the messages'
+    this.laneRoutes.want(decisions.map((d) => (d["area"] ?? "").trim()).filter(Boolean));
+    this.renderDecisionsView(decisions);
     // the open messages by lane (their area's route: the lane package's routes query; none without it): the Sessions rows count
     // them; drawn again when that changes
     const routedTo = (area: string) => this.laneRoutes.routedTo(area);
@@ -2210,11 +2225,104 @@ export class Workbench {
     return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: "https://schema.org/AcceptAction", choice: option } });
   }
 
+  /**
+   * An option clicked in the Decisions view: the one person sign dialog, titled `Sign: <option> on <decision>`, with an
+   * optional note field in that same dialog. The click only opens the dialog: Sign there signs, Escape or Cancel signs nothing.
+   */
+  async decideOption(msg: string, option: string): Promise<SignResult> {
+    const row = this.openDecisions().find((d) => d["msg"] === msg);
+    const opt = row ? parseOptions(row["options"]).find((x) => x.id === option) : undefined;
+    if (!row || !opt) {
+      this.host.error(row ? "That option is not one of the decision's options." : "That decision is no longer open.");
+      return "failed";
+    }
+    const id = idOf(msg);
+    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: ACCEPT, choice: option } }, { title: `Sign: ${opt.label} on ${row["title"] ?? id}`, note: { label: "Note (optional)", required: false } });
+  }
+
+  /**
+   * Reject or Answer differently on a decision in the Decisions view: the same dialog, titled `Sign: Reject on <decision>`
+   * (an optional note) or `Sign: Answer differently on <decision>` (the answer, required, typed into the dialog).
+   */
+  async answerDecision(msg: string, how: "reject" | "answer"): Promise<SignResult> {
+    const row = this.openDecisions().find((d) => d["msg"] === msg);
+    if (!row) {
+      this.host.error("That decision is no longer open.");
+      return "failed";
+    }
+    const id = idOf(msg);
+    const reject = how === "reject";
+    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: reject ? REJECT : MODIFIED } }, {
+      title: `Sign: ${reject ? "Reject" : "Answer differently"} on ${row["title"] ?? id}`,
+      note: reject ? { label: "Note (optional)", required: false } : { label: "Your answer", required: true },
+    });
+  }
+
+  /**
+   * The acts a decision in the Decisions view has: Reject and Answer differently where its decision template takes that
+   * outcome (and, for an answer, a text) and this window can sign; Open the lane's session for each lane its area routes to
+   * that has a Sessions row here. An act that would be refused is not shown.
+   */
+  decisionActs(row: Row): DecisionAct[] {
+    const out: DecisionAct[] = [];
+    const choice = this.cannotSign("decision") ? undefined : this.decideControlFor(row, {});
+    const tpl = choice?.control ? templateFor(choice.control, this.templates) : undefined;
+    const outcomes = tpl?.fields["outcome"]?.values ?? [];
+    if (outcomes.includes(REJECT)) out.push({ kind: "reject" });
+    if (outcomes.includes(MODIFIED) && tpl?.fields[NOTE_FIELD]) out.push({ kind: "answer" });
+    const area = (row["area"] ?? "").trim();
+    for (const lane of area ? (this.laneRoutes.routedTo(area) ?? []) : []) if (this.sideBar?.hasLane(lane)) out.push({ kind: "session", lane });
+    return out;
+  }
+
+  /** `Actions…` on a decision in the Decisions view: a pick of its acts (decisionActs); nothing is signed from the pick itself. */
+  async decisionActions(nodeId: string | undefined): Promise<SignResult | "opened" | undefined> {
+    const msg = nodeId?.startsWith("dv:") ? nodeId.slice(3) : undefined;
+    const row = msg ? this.openDecisions().find((d) => d["msg"] === msg) : undefined;
+    if (!row || !msg) return undefined;
+    const acts = this.decisionActs(row);
+    if (!acts.length) return undefined;
+    const labels = acts.map(actLabel);
+    const chosen = await this.host.pick(`Actions: ${row["title"] ?? "decision"}`, labels);
+    const act = acts[labels.indexOf(chosen ?? "")];
+    if (!act) return undefined;
+    if (act.kind === "session") {
+      await this.openLane(act.lane);
+      return "opened";
+    }
+    return this.answerDecision(msg, act.kind);
+  }
+
+  /** The Decisions view and its badge: the decisions waiting for this person (the same list as Home's). */
+  private renderDecisionsView(decisions: readonly Row[]): void {
+    const notRead = this.notReadLine("decisions");
+    this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
+    const n = notRead ? 0 : decisions.length;
+    this.host.setBadge?.("decisions", n, decisionsBadgeTooltip(n));
+  }
+
+  /**
+   * The plan the dialog's Sign stands for: with a note field, the note typed into the dialog in its field (withNote: the digest
+   * covers it); an answer that must have text and has none, or a note the template cannot take, signs nothing and says so
+   * in the dialog.
+   */
+  private notedPlan(dialogId: string, p: SignPlan, answer: boolean | { readonly note: string }, note: NoteAsk | undefined): SignPlan | undefined {
+    if (!note) return p;
+    const text = typeof answer === "object" ? answer.note : "";
+    const why = note.required && text.trim() === "" ? `${note.label} is empty` : undefined;
+    const out = why === undefined ? withNote(p, note.field, text, this.templates) : undefined;
+    if (out?.ok) return out.value;
+    const reason = `Not signed: ${why ?? (out && !out.ok ? out.refusal.reason : "")}`;
+    this.host.signOutcome(dialogId, false, reason);
+    this.signRefused(reason);
+    return undefined;
+  }
+
   /** the decision clicks being prepared (proposal and option): a second click on one starts no second plan */
   private readonly clicking = new Set<string>();
 
   /** An intent from the decision page or the Home card: untrusted. Checked, planned, shown in the dialog, then signed. */
-  async onDecisionIntent(row: Row, raw: unknown): Promise<SignResult> {
+  async onDecisionIntent(row: Row, raw: unknown, o: { readonly title?: string; readonly note?: Omit<NoteAsk, "field"> } = {}): Promise<SignResult> {
     const id = idOf(row["msg"] ?? "");
     const r = raw as { fields?: Record<string, unknown> } | null;
     const option = typeof r?.fields?.["choice"] === "string" ? r.fields["choice"] : typeof r?.fields?.["outcome"] === "string" ? r.fields["outcome"] : "?";
@@ -2249,7 +2357,13 @@ export class Workbench {
         this.signRefused(`Not signed: ${choice.cannot}`);
         return "failed";
       }
-      return await this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track);
+      // a note asked in the dialog goes into the decision template's text field; a template without one gets no note field
+      const note = o.note && templateFor(choice.control, this.templates)?.fields[NOTE_FIELD] ? { field: NOTE_FIELD, ...o.note } : undefined;
+      if (o.note?.required && !note) {
+        this.signRefused(`Not signed: ${choice.control.template} has no ${NOTE_FIELD} field for the answer`);
+        return "failed";
+      }
+      return await this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, o.title ?? `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track, undefined, note);
     } finally {
       track.end();
       this.clicking.delete(key);
@@ -2311,7 +2425,7 @@ export class Workbench {
    * status bar (S7.4); a timeout or any failure after the say was sent is "unknown whether signed", and the
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
-  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS, wording?: SignWording): Promise<SignResult> {
+  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS, wording?: SignWording, note?: NoteAsk): Promise<SignResult> {
     if (await this.startupStale()) {
       this.signRefused(`Not signed: ${Workbench.REBUILT}`);
       return "failed";
@@ -2332,6 +2446,8 @@ export class Workbench {
       return "failed";
     }
     let consent: DialogConsent | undefined;
+    // what is signed: the plan, with the note typed into the dialog when it has a note field
+    let planned: SignPlan = p.value;
     let dialogId = "";
     const viaDialog = p.value.keyRole === "person" || p.value.needsDialog;
     if (viaDialog) {
@@ -2356,13 +2472,16 @@ export class Workbench {
         this.host.log(`commit: not checked (${describe(e)})`);
       }
       track.shown();
-      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who, ...(wording ? { wording } : {}) });
+      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who, ...(wording ? { wording } : {}), ...(note ? { note } : {}) });
       if (!yes) {
         this.host.log(`not signed: the dialog was closed (${p.value.template} about ${p.value.subject})`);
         this.host.info("Not signed.");
         return "cancelled";
       }
-      consent = DialogConsent.fromDialog(p.value);
+      const noted = this.notedPlan(dialogId, p.value, yes, note);
+      if (!noted) return "failed";
+      consent = DialogConsent.fromDialog(noted);
+      planned = noted;
     }
     const fail = (text: string): SignResult => {
       if (viaDialog) this.host.signOutcome(dialogId, false, text);
@@ -2379,7 +2498,7 @@ export class Workbench {
     // request, and say refuses template.changed when the template it would sign with is another (SPEC §8.5)
     for (let attempt = 1; ; attempt++) {
       try {
-        const out = await sign(this.t, p.value, consent);
+        const out = await sign(this.t, planned, consent);
         if (!out.ok) {
           // A refusal store.busy (cockpit v0.5.2) means the registry was busy and NOTHING was signed: retry.
           if (out.refusal.code === "store.busy" && attempt < this.cfg.lockRetry.attempts) {
@@ -2400,12 +2519,12 @@ export class Workbench {
           if (viaDialog) this.host.signOutcome(dialogId, true, text);
           this.host.info(text);
           this.host.log(`signed, stored, refused after (${a.code}): ${out.value.id}`);
-          onSigned?.({ id: out.value.id, fields: p.value.fields });
+          onSigned?.({ id: out.value.id, fields: planned.fields });
           break;
         }
         this.noteKept(out.value.id, out.value.kept);
         // the claim chained onto another key's head: said with the result (the window's own other key muted, another person's as a warning)
-        const note = await this.signedNote(out.value.chain, p.value.keyRole === "person" ? this.identity.person.keyId : this.identity.agent.keyId);
+        const note = await this.signedNote(out.value.chain, planned.keyRole === "person" ? this.identity.person.keyId : this.identity.agent.keyId);
         if (note) this.host.log(`signed into a scope another key started: ${note.text}`);
         if (out.value.pending) {
           // Signed and stored, not yet committed: the next write commits it. Never sign it again.
@@ -2413,12 +2532,12 @@ export class Workbench {
           if (viaDialog) this.host.signOutcome(dialogId, true, text, note);
           this.showSigned(text, note);
           this.host.log(`signed, pending ${out.value.pending.code}: ${out.value.id}`);
-          onSigned?.({ id: out.value.id, fields: p.value.fields });
+          onSigned?.({ id: out.value.id, fields: planned.fields });
           break;
         }
         if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`, note);
         this.showSigned(wording?.signed ?? `Signed ${out.value.id}`, note);
-        onSigned?.({ id: out.value.id, fields: p.value.fields });
+        onSigned?.({ id: out.value.id, fields: planned.fields });
         break;
       } catch (e) {
         // "Not signed" only when the say never reached the cockpit (kton-review N2 on #196). After it was sent, a

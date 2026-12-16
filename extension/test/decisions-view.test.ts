@@ -1,0 +1,313 @@
+// The Decisions view (yardstick point 9): the decisions waiting for this person with a count badge; each expands to its
+// options, the recommended one starred. A click on an option opens the one person sign dialog, titled
+// `Sign: <option> on <decision>`, with an optional note field in that same dialog; Sign signs, Escape or Cancel signs
+// nothing; a click never signs by itself. Reject and Answer differently are acts on the decision, and Open the lane's
+// session is shown only where the decision's area routes to a lane that has a Sessions row.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Workbench, DEFAULT_CONFIG, CMD } from "../src/ui/controller.js";
+import { Scheduler, type Clock } from "../src/poll.js";
+import type { AskRequest, Outcome, QueryInfo, SayRequest, SayResult, TemplateInfo, Transport } from "../src/transport/port.js";
+import type { TreeNode, UiHost } from "../src/ui/host.js";
+import type { SignView } from "../src/ui/pages.js";
+import { signDialogPage } from "../src/ui/pages.js";
+import type { WindowIdentity } from "../src/identity.js";
+import type { UiListing } from "../src/packages/listing.js";
+import { listed, reader, type Fixture } from "./pkg-helpers.js";
+import { workbenchCommands } from "../src/ui/commands.js";
+import { decisionsViewNodes } from "../src/ui/decisions-view.js";
+
+const HEX = (c: string) => c.repeat(64);
+const iri = (c: string) => `https://kton.dev/o/${HEX(c)}`;
+const P1 = iri("1");
+const P2 = iri("2");
+const T1 = iri("5");
+const PKID = "1111222233334444";
+const AKID = "aaaabbbbccccdddd";
+const ACCEPT = "https://schema.org/AcceptAction";
+const REJECT = "https://schema.org/RejectAction";
+const MODIFIED = "https://kton.dev/v/decisions/Modified";
+const PROPOSES = "https://kton.dev/v/decisions/proposes";
+const OPTIONS = JSON.stringify([{ id: "a", label: "Build 39", consequence: "the tested build" }, { id: "b", label: "Build 41", consequence: "newer, untested" }]);
+const identity: WindowIdentity = { hintName: "qa-decider", person: { role: "person", keyName: "qa-decider", keyId: PKID }, agent: { role: "agent", keyName: "qa-decider-agent", keyId: AKID } };
+const manualClock: Clock = { now: () => 0, setTimeout: () => 0, clearTimeout: () => undefined };
+
+/** decisions@1's templates as the cockpit lists them */
+const TEMPLATES: TemplateInfo[] = [
+  { name: "proposes", package: "decisions", predicate: PROPOSES, fields: { title: { type: "string", required: true }, text: { type: "string", required: true }, why: { type: "string", required: true }, options: { type: "string", required: true }, recommended: { type: "string" }, decider: { type: "string" }, fullText: { type: "string" } } },
+  { name: "decides", package: "decisions", predicate: "https://kton.dev/v/decisions/decides", answers: "proposes", fields: { outcome: { type: "enum", required: true, values: [ACCEPT, REJECT, MODIFIED] }, choice: { type: "string" }, text: { type: "string" }, via: { type: "string" }, thread: { type: "ref" } } },
+  { name: "withdraws", package: "decisions", predicate: "https://kton.dev/v/decisions/withdraws", answers: "proposes", fields: { text: { type: "string" }, thread: { type: "ref" } } },
+];
+const QUERIES: QueryInfo[] = [
+  { name: "proposals", parameters: [], package: "decisions" },
+  { name: "decides", parameters: [], package: "decisions" },
+  { name: "messages", parameters: [], package: "threads" },
+  { name: "answers", parameters: [], package: "threads" },
+  { name: "routes", parameters: [], package: "lane" },
+];
+const PROPOSALS = [
+  { msg: P1, thread: T1, area: "qa", title: "Which build?", text: "Two candidates", why: "a release", options: OPTIONS, recommended: "a", from: "qa-requestor-claims", fromTier: "self", when: "2026-12-15T10:00:00Z" },
+  // no option list: shown without options, never with invented ones
+  { msg: P2, thread: iri("6"), area: "ops", title: "What next?", text: "Open question", why: "w", options: "", from: "qa-requestor-claims", fromTier: "self", when: "2026-12-15T11:00:00Z" },
+];
+
+/** decisions@1 (its controls and templates) and a lane package that brings the routes query */
+function packages(lane = true): Fixture[] {
+  const dir = mkdtempSync(join(tmpdir(), "lane-"));
+  mkdirSync(join(dir, "queries"));
+  writeFileSync(join(dir, "queries", "routes.rq"), "SELECT ?lane ?session WHERE { }");
+  try {
+    const decisions = listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions");
+    return lane ? [decisions, listed(dir, "lane")] : [decisions];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** a cockpit: named queries answer from `rows` (routes by the AREA bound: `routes` maps an area to its sessions) */
+function cockpit(o: { routes?: Record<string, string[]>; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean } = {}) {
+  const state = { says: [] as SayRequest[], asked: [] as string[] };
+  const fx = packages(!o.noLane);
+  const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [] };
+  const no = (): never => {
+    throw new Error("not used");
+  };
+  const t = {
+    ask: async (req: AskRequest) => {
+      if (req.name !== undefined) state.asked.push(req.name);
+      const r = req.name !== undefined ? (rows[req.name] ?? []) : [];
+      if (req.name === "routes") {
+        const area = String(req.bindTerms?.["AREA"]?.value ?? req.bind?.["AREA"] ?? "");
+        const bindings = (o.routes?.[area] ?? []).map((s) => ({ lane: { type: "uri", value: `urn:kton:lane:${s}` }, session: { type: "literal", value: s } }));
+        return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["lane", "session"] }, results: { bindings } } } } };
+      }
+      return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: r } } };
+    },
+    say: async (req: SayRequest): Promise<Outcome<SayResult>> => {
+      state.says.push(req);
+      return { ok: true, value: { claimId: `sha256:${HEX("9")}`, confirmation: "registered" } };
+    },
+    templates: async () => ({ ok: true, value: TEMPLATES.map((x) => ({ hash: `sha256:${HEX("e")}`, revision: `sha256:${HEX("f")}`, ...x })) }),
+    list: async () => ({ ok: true, value: { templates: TEMPLATES, queries: o.queries ?? QUERIES, workflows: [] } }),
+    uiList: async () => ({ ok: true, value: { packages: fx.map((f) => f.pkg) } as UiListing }),
+    uiCat: (pkg: string, h: string) => reader(...fx)(pkg, h),
+    publish: no, workflowRun: no, install: no, doctor: no, version: no, federationList: no, trustList: no, configGet: no, indexStatus: no, indexRegistries: no, graph: no,
+  } as unknown as Transport;
+  return { t, state };
+}
+
+/** a host whose sign dialog answers `answer` (true: Sign; false: Escape or Cancel; {note}: Sign with that note typed in) */
+function host(saysNow: () => number) {
+  const h = {
+    trees: {} as Record<string, readonly TreeNode[]>,
+    badges: [] as Array<{ view: string; count: number; tooltip: string }>,
+    dialogs: [] as Array<{ title: string; view?: SignView; saysBefore: number }>,
+    outcomes: [] as Array<{ ok: boolean; text: string }>,
+    picks: [] as Array<{ title: string; items: readonly string[] }>,
+    pickAnswer: undefined as string | undefined,
+    answer: false as boolean | { note: string },
+    errors: [] as string[],
+    infos: [] as string[],
+  };
+  const ui: UiHost = {
+    showComposition: () => ({ post: () => undefined, urls: new Map() }),
+    showLeaf: () => ({ post: () => undefined }),
+    setStatus: () => undefined,
+    setTree: (view, nodes) => void (h.trees[view] = nodes),
+    setBadge: (view, count, tooltip) => void h.badges.push({ view, count, tooltip }),
+    showPanel: () => undefined,
+    openPanels: () => [],
+    // the number of says when the dialog opens: a click signs nothing before the dialog's answer
+    signDialog: async (_id, title, _detail, _person, view) => (h.dialogs.push({ title, ...(view ? { view } : {}), saysBefore: saysNow() }), h.answer),
+    signOutcome: (_id, ok, text) => void h.outcomes.push({ ok, text }),
+    closePanel: () => undefined,
+    pick: async (title, items) => (h.picks.push({ title, items }), h.pickAnswer),
+    input: async () => undefined,
+    info: (x) => void h.infos.push(x),
+    error: (x) => void h.errors.push(x),
+    log: () => undefined,
+    runExternal: async () => false,
+  };
+  return { h, ui };
+}
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+};
+
+/** a window; `rows`: the sessions the side bar has a row for (Open the lane's session needs one) */
+async function window(o: Parameters<typeof cockpit>[0] = {}, rows: string[] = []) {
+  const c = cockpit(o);
+  const { h, ui } = host(() => c.state.says.length);
+  const wb = new Workbench(c.t, ui, new Map(), identity, { ...DEFAULT_CONFIG, lockRetry: { attempts: 1, delayMs: 1 } }, new Scheduler(manualClock));
+  const opened: string[] = [];
+  const stub: Record<string, unknown> = { hasLane: (l: string) => rows.includes(l), openLane: async (l: string) => (opened.push(l), rows.includes(l)) };
+  (wb as unknown as { sideBar: unknown }).sideBar = new Proxy(stub, { get: (t, k) => t[k as string] ?? (() => undefined) });
+  await wb.start();
+  await wb.refresh();
+  await settle();
+  return { c, h, wb, opened };
+}
+
+const decisionsTree = (h: { trees: Record<string, readonly TreeNode[]> }) => h.trees["decisions"] ?? [];
+
+test("Decisions view rows: each open decision with its options below it, the recommended one starred; a click on an option is the decideOption command; a proposal without options shows none", async () => {
+  const { h } = await window();
+  const [one, two] = decisionsTree(h);
+  assert.equal(one?.id, `dv:${P1}`);
+  assert.equal(one?.label, "Which build?");
+  assert.match(one?.description ?? "", /^qa · .* · from qa-requestor-claims \(self\)$/);
+  assert.equal(one?.contextValue, "decision", "the row has Actions…");
+  assert.match(one?.tooltip ?? "", /Two candidates\nWhy: a release\nActions…: Reject…, Answer differently…/);
+  assert.deepEqual(one?.children?.map((n) => [n.label, n.description, n.icon, n.command?.id, n.command?.args]), [
+    ["a · Build 39", "recommended", "star-full", CMD.decideOption, [P1, "a"]],
+    ["b · Build 41", undefined, undefined, CMD.decideOption, [P1, "b"]],
+  ]);
+  assert.equal(one?.children?.[0]?.accessibilityLabel, "a · Build 39, recommended", "starred in words for a screen reader");
+  assert.match(one?.children?.[1]?.tooltip ?? "", /^newer, untested\nClick: opens the sign dialog "Sign: Build 41 on Which build\?"\. Nothing is signed before you press Sign there\.$/);
+  assert.equal(two?.label, "What next?");
+  assert.deepEqual(two?.children?.map((n) => [n.label, n.command]), [["No options in this proposal", undefined]], "no option is invented");
+  assert.match(two?.children?.[0]?.tooltip ?? "", /Answer differently/);
+  assert.equal(one?.command, undefined, "the decision row itself runs nothing");
+});
+
+test("Decisions view: the commands are registered from the workbench's table and run the view's handlers", async () => {
+  const { h, wb } = await window();
+  const ids = workbenchCommands(() => wb).map(([id]) => id);
+  assert.ok(ids.includes(CMD.decideOption) && ids.includes(CMD.decisionActions));
+  const run = workbenchCommands(() => wb).find(([id]) => id === CMD.decideOption)?.[1] as (m: string, o: string) => Promise<unknown>;
+  assert.equal(await run(P1, "a"), "cancelled");
+  assert.equal(h.dialogs.length, 1);
+});
+
+test("Decisions view badge: the count of decisions waiting for this person; a person's decision takes one off; none: no badge and the view says so", async () => {
+  const { h } = await window();
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 2, tooltip: "2 decisions waiting for you" });
+  const decided = await window({ decides: [{ d: iri("8"), answers: P1, outcome: ACCEPT, choice: "a", s: `https://kton.dev/agent/${PKID}`, by: "qa-decider-claims", byTier: "self", when: "2026-12-15T12:00:00Z" }] });
+  assert.deepEqual(decided.h.badges.at(-1), { view: "decisions", count: 1, tooltip: "1 decision waiting for you" });
+  assert.deepEqual(decisionsTree(decided.h).map((n) => n.label), ["What next?"]);
+  const none = await window({ proposals: [] });
+  assert.deepEqual(none.h.badges.at(-1), { view: "decisions", count: 0, tooltip: "" });
+  assert.deepEqual(decisionsTree(none.h).map((n) => n.label), ["No decisions waiting for you"]);
+});
+
+test("Decisions view: a window whose packages bring no decisions queries says so in the view and counts nothing", async () => {
+  const { h } = await window({ queries: QUERIES.filter((q) => q.package !== "decisions") });
+  assert.equal(decisionsTree(h).length, 1);
+  assert.match(decisionsTree(h)[0]?.label ?? "", /can't be shown|not/);
+  assert.equal(h.badges.at(-1)?.count, 0);
+});
+
+test("Decisions view: an option opens the one sign dialog titled 'Sign: <option> on <decision>' with an optional note field; Sign with a note signs the note in text", async () => {
+  const { c, h, wb } = await window();
+  h.answer = { note: "  tested on the bench  " };
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.equal(h.dialogs.length, 1, "one dialog: no note box before it");
+  assert.equal(h.dialogs[0]?.title, "Sign: Build 39 on Which build?");
+  assert.deepEqual(h.dialogs[0]?.view && "plan" in h.dialogs[0].view ? h.dialogs[0].view.note : undefined, { field: "text", label: "Note (optional)", required: false });
+  assert.equal(c.state.says.length, 1);
+  assert.equal(c.state.says[0]?.template, "decides");
+  assert.deepEqual(c.state.says[0]?.fields, { outcome: ACCEPT, choice: "a", thread: `sha256:${HEX("5")}`, text: "tested on the bench" });
+  assert.equal(c.state.says[0]?.as, "qa-decider", "the person key");
+  // Sign with the note left empty: no text field
+  h.answer = { note: "" };
+  assert.equal(await wb.decideOption(P1, "b"), "signed");
+  assert.deepEqual(c.state.says[1]?.fields, { outcome: ACCEPT, choice: "b", thread: `sha256:${HEX("5")}` });
+  // an option that is not the proposal's is refused, no dialog
+  assert.equal(await wb.decideOption(P1, "z"), "failed");
+  assert.equal(h.dialogs.length, 2);
+});
+
+test("Decisions view: the dialog page has the note field in the same dialog: Sign posts the note, Escape and Cancel post cancel, Enter does nothing", () => {
+  const plan = { control: { package: "decisions", name: "decide", template: "decides", kind: "decision" }, template: "decides", subject: `sha256:${HEX("1")}`, fields: { outcome: ACCEPT, choice: "a" }, as: "qa-decider", keyRole: "person", needsDialog: true, footer: "f", rules: "r", expect: {}, digest: "d", shown: {} } as never;
+  const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
+  const html = signDialogPage("Sign: Build 39 on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Note (optional)", required: false } });
+  assert.match(html, /<section class="blk dlg" data-testid="sign-note-field"><h2>Note<\/h2>/);
+  assert.match(html, /<input id="note-text" type="text" data-testid="sign-note-input" aria-labelledby="note-label">/);
+  assert.match(html, /Signed as text with this decision; leave it empty for none\./);
+  assert.match(html, /vscode\.postMessage\(\{type:'sign',confirmed:true,note:note\.value\}\)/);
+  assert.match(html, /if\(e\.key==='Enter'\)\{e\.preventDefault\(\)/);
+  assert.match(html, /if\(e\.key==='Escape'\)\{e\.preventDefault\(\);vscode\.postMessage\(\{type:'cancel'\}\);\}/);
+  assert.match(html, /cancelBtn\.addEventListener\('click',\(\)=>vscode\.postMessage\(\{type:'cancel'\}\)\)/);
+  assert.match(html, /const ready=\(\)=>box\.checked&&\(!false\|\|/, "an optional note does not hold Sign back");
+  const answer = signDialogPage("Sign: Answer differently on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Your answer", required: true } });
+  assert.match(answer, /<h2>Your answer<\/h2>/);
+  assert.match(answer, /aria-labelledby="note-label" required>/);
+  assert.match(answer, /const ready=\(\)=>box\.checked&&\(!true\|\|note\.value\.trim\(\)!==''\)/, "Sign stays off until the answer has text");
+  const plain = signDialogPage("t", "", "p", "n", { plan, signer });
+  assert.doesNotMatch(plain, /sign-note-field/, "no note field where none is asked");
+});
+
+test("Decisions view: a click never signs by itself: the option only opens the dialog, and nothing is said before the dialog's Sign", async () => {
+  const { c, h, wb } = await window();
+  h.answer = true;
+  assert.equal(await wb.decideOption(P1, "a"), "signed");
+  assert.equal(h.dialogs[0]?.saysBefore, 0, "nothing was said when the dialog opened");
+  assert.equal(c.state.says.length, 1, "said once, after Sign");
+  // the tree's option rows carry a command that opens the dialog, never a sign
+  for (const n of decisionsTree(h).flatMap((d) => d.children ?? [])) if (n.command) assert.equal(n.command.id, CMD.decideOption);
+});
+
+test("Decisions view: Escape or Cancel in the dialog leaves nothing signed (an option, Reject, Answer differently)", async () => {
+  const { c, h, wb } = await window();
+  h.answer = false;
+  assert.equal(await wb.decideOption(P1, "a"), "cancelled");
+  assert.equal(await wb.answerDecision(P1, "reject"), "cancelled");
+  assert.equal(await wb.answerDecision(P2, "answer"), "cancelled");
+  assert.equal(h.dialogs.length, 3);
+  assert.equal(c.state.says.length, 0, "nothing signed");
+  assert.deepEqual(h.infos, ["Not signed.", "Not signed.", "Not signed."]);
+  assert.equal(h.badges.at(-1)?.count, 2, "still waiting");
+});
+
+test("Decisions view: Reject and Answer differently are acts on the decision, each through the same dialog; an empty answer signs nothing", async () => {
+  const { c, h, wb } = await window();
+  h.pickAnswer = "Reject…";
+  h.answer = { note: "neither build" };
+  assert.equal(await wb.decisionActions(`dv:${P1}`), "signed");
+  assert.deepEqual(h.picks[0], { title: "Actions: Which build?", items: ["Reject…", "Answer differently…"] });
+  assert.equal(h.dialogs[0]?.title, "Sign: Reject on Which build?");
+  assert.deepEqual(c.state.says[0]?.fields, { outcome: REJECT, thread: `sha256:${HEX("5")}`, text: "neither build" });
+  // Answer differently: the answer is typed into the dialog and required
+  h.pickAnswer = "Answer differently…";
+  h.answer = { note: "Build 40, with the fix" };
+  assert.equal(await wb.decisionActions(`dv:${P2}`), "signed");
+  assert.equal(h.dialogs[1]?.title, "Sign: Answer differently on What next?");
+  assert.deepEqual(h.dialogs[1]?.view && "plan" in h.dialogs[1].view ? h.dialogs[1].view.note : undefined, { field: "text", label: "Your answer", required: true });
+  assert.deepEqual(c.state.says[1]?.fields, { outcome: MODIFIED, thread: `sha256:${HEX("6")}`, text: "Build 40, with the fix" });
+  h.answer = { note: "   " };
+  assert.equal(await wb.answerDecision(P2, "answer"), "failed");
+  assert.equal(c.state.says.length, 2, "an empty answer is not signed");
+  assert.deepEqual(h.outcomes.at(-1), { ok: false, text: "Not signed: Your answer is empty" });
+  // the pick dismissed: nothing
+  h.pickAnswer = undefined;
+  assert.equal(await wb.decisionActions(`dv:${P1}`), undefined);
+  assert.equal(h.dialogs.length, 3);
+});
+
+test("Decisions view: Open the lane's session is shown only when the decision's area routes to a lane with a Sessions row; it opens that lane's terminal", async () => {
+  const { h, wb, opened } = await window({ routes: { qa: ["core-1"] } }, ["core-1"]);
+  const [one, two] = decisionsTree(h);
+  assert.match(one?.tooltip ?? "", /Actions…: Reject…, Answer differently…, Open the lane's session: core-1$/);
+  assert.doesNotMatch(two?.tooltip ?? "", /session/, "ops routes to no lane: not shown");
+  assert.deepEqual(wb.decisionActs({ ...PROPOSALS[1] }).map((a) => a.kind), ["reject", "answer"]);
+  h.pickAnswer = "Open the lane's session: core-1";
+  assert.equal(await wb.decisionActions(`dv:${P1}`), "opened");
+  assert.deepEqual(opened, ["core-1"]);
+  assert.equal(h.dialogs.length, 0, "opening a session signs nothing");
+  // a route to a lane that has no Sessions row here: not shown (never refused after the click)
+  const noRow = await window({ routes: { qa: ["core-1"] } }, []);
+  assert.deepEqual(noRow.wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"]);
+  // no lane package (no routes query): not shown
+  const noRoutes = await window({ queries: QUERIES.filter((q) => q.name !== "routes"), noLane: true, routes: { qa: ["core-1"] } }, ["core-1"]);
+  assert.deepEqual(noRoutes.wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"]);
+});
+
+test("Decisions view: a window without a person key shows the options disabled and offers no signing act", () => {
+  const nodes = decisionsViewNodes({ decisions: PROPOSALS, now: 0, acts: () => [], cannotSign: "no person key" });
+  assert.deepEqual(nodes[0]?.children?.map((n) => [n.disabled, n.tooltip, n.command]), [[true, "no person key", undefined], [true, "no person key", undefined]]);
+  assert.equal(nodes[0]?.contextValue, undefined, "no acts: no Actions…");
+});
