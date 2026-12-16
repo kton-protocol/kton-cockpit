@@ -3833,7 +3833,8 @@ installed workflow when a trusted claim matches a rule, with one hole filled fro
 templates, fields, workflows and holes, and no consumer's vocabulary.
 
 - It MUST do nothing until `listen.rules` names at least one scope (a name in `claims.scopes` or a scope id):
-  `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`. An entry that is neither
+  `listen run`, `listen rules` and their Go functions MUST refuse with `listen.off`, except that `listen run` starts
+  when a module registered work after a pass (`AfterPass`, below). An entry that is neither
   MUST be refused when the configuration loads.
 - The module MUST bring no template of its own. A rule is a claim of the template named `listen-rule` that
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
@@ -3945,7 +3946,12 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   ERROR`; a failed pass's error names them) and MUST NOT stop the listener. Nothing is called once the listener's
   context has ended. An empty or duplicate name, a non-positive `every`, no `f`, or a registration after a
   listener started MUST panic (a programming error, as `module.Register`). No other listen command runs them, and
-  the core registers none. Checked by `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
+  the core registers none. Without `listen.rules`, `listen run` MUST still start when at least one registration
+  exists (and refuse `listen.off` when none does), and then only drive that work: its passes MUST read no rule,
+  pull no source, run nothing and keep the cursor, and their line says `rules: 0` with a `note` saying why; the
+  configuration is not read again while it runs. Every pass line carries `rules`, the number of rules the pass
+  followed. Checked by `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
+  `TestListen_WithoutRulesAfterPassWorkStillRuns`, `TestListen_OffUntilConfigured`,
   `TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn`,
   `TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce`, `TestListen_AfterPassStopsWithTheListenersContext`,
   `TestAfterPass_RefusesWhatIsAProgrammingError`.

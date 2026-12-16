@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 )
 
 // freshAfterPass gives the test a registry no listener has started, and puts the package's back after it.
@@ -69,6 +71,7 @@ func names(runs []AfterPassRun) []string {
 func TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery(t *testing.T) {
 	freshAfterPass(t)
 	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
 	var mu sync.Mutex
 	calls := map[string]int{}
 	count := func(name string) func(context.Context) error {
@@ -80,6 +83,9 @@ func TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery(t *testing.T) {
 	passes := listenPasses(t, f, 9, passClock(t, 25*time.Millisecond))
 	if got := strings.Join(names(passes[0].AfterPass), ","); got != "often,seldom" {
 		t.Errorf("the first pass's line lists %q, want often,seldom", got)
+	}
+	if passes[0].Rules != 1 || passes[0].Note != "" {
+		t.Errorf("with listen.rules the pass follows its rule: rules %d, note %q", passes[0].Rules, passes[0].Note)
 	}
 	if calls["often"] != 3 || calls["seldom"] != 1 {
 		t.Errorf("9 passes 25 ms apart: often (60 ms) ran %d times, want 3; seldom (1 h) %d, want 1", calls["often"], calls["seldom"])
@@ -240,5 +246,47 @@ func TestAfterPass_RefusesWhatIsAProgrammingError(t *testing.T) {
 		return r
 	}()), ","); got != "sweep,another" {
 		t.Errorf("registered %q, want sweep,another", got)
+	}
+}
+
+// Without listen.rules a listener with work registered after a pass starts anyway and only drives that work: its
+// passes read no rule, pull nothing, run nothing on a matching claim, keep the cursor and say rules 0. Without
+// such work it stays off (TestListen_OffUntilConfigured).
+func TestListen_WithoutRulesAfterPassWorkStillRuns(t *testing.T) {
+	freshAfterPass(t)
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	raw := f.r.Config(t).Raw
+	raw.Listen.Rules = nil
+	f.r.WriteConfig(t, raw)
+	f.describe(t, "x")
+	pulls := 0
+	was := pullSources
+	pullSources = func(ctx context.Context, c *cockpit.Cockpit) ([]cockpit.Synced, error) { pulls++; return was(ctx, c) }
+	t.Cleanup(func() { pullSources = was })
+	if err := Listen(context.Background(), f.c, ListenRequest{Once: true}, func(*PassResult, error) {}); refusal(t, err) != "listen.off" {
+		t.Fatalf("no rules and no work after a pass: want listen.off, got %v", err)
+	}
+	freshAfterPass(t)
+	calls := 0
+	AfterPass("sweep", time.Millisecond, func(context.Context) error { calls++; return nil })
+	passes := listenPasses(t, f, 3, passClock(t, time.Second))
+	if calls != 3 {
+		t.Errorf("3 passes without rules called the work %d times, want 3", calls)
+	}
+	for i, p := range passes {
+		if p.Rules != 0 || p.Note != afterOnlyNote || len(p.Ran) != 0 || len(p.Skipped) != 0 || p.Cursor != "" ||
+			len(p.AfterPass) != 1 || p.AfterPass[0].Name != "sweep" {
+			t.Errorf("pass %d without rules: %+v", i, p)
+		}
+	}
+	if pulls != 0 || len(f.runs) != 0 {
+		t.Errorf("without rules: %d pulls, %d runs; want none", pulls, len(f.runs))
+	}
+	if err := Listen(context.Background(), f.c, ListenRequest{Once: true, PullEvery: time.Hour}, func(*PassResult, error) {}); err != nil {
+		t.Errorf("--once without rules but with work: %v", err)
+	}
+	if pulls != 0 {
+		t.Errorf("--once without rules pulled %d times", pulls)
 	}
 }

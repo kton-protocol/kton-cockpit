@@ -45,7 +45,8 @@ var afterPasses = &afterPassRegistry{}
 // f is called after a pass at most once per every, the first time after the listener's first pass, one
 // registration after the other in the order registered, never two calls of it at once, under the listener's
 // context bounded by min(every, AfterPassCap). An error or a panic of f is reported in that pass's line
-// (afterPass: name and error) and never stops the listener. It is called from a module's init: an empty or
+// (afterPass: name and error) and never stops the listener. A registration keeps `listen run` on without
+// listen.rules: its passes then only do this work. It is called from a module's init: an empty or
 // duplicate name, a non-positive every, a nil f, or a registration after a listener started panics.
 func AfterPass(name string, every time.Duration, f func(ctx context.Context) error) {
 	if err := afterPasses.register(name, every, f); err != nil {
