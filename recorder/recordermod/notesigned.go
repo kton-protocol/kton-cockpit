@@ -33,8 +33,9 @@ var noteDraft func(ctx context.Context, args []string) error
 type storyNote struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
-	// By is the signer as this repository's trust tiers name its key, else "key <keyid>"; Own is this
-	// checkout's own key (trust tier self).
+	// By is the signer: the name of the trust file whose key verified the claim (RecordVerification.Key, never
+	// a keyid the envelope declares, which its signature does not cover); Own is this checkout's own key (trust
+	// tier self, verified).
 	By   string `json:"by,omitempty"`
 	Own  bool   `json:"own,omitempty"`
 	When string `json:"when,omitempty"`
@@ -44,7 +45,7 @@ type storyNote struct {
 	// On is the version of the step the note is about, when it is not the step itself: an earlier version this
 	// step is based on (one that wrote the same paths).
 	On  string `json:"on,omitempty"`
-	key string // the key id the claim declares, to tell an edit (the same key) from another's replaces
+	key string // the trust file whose key verified the claim, to tell an edit (the same key) from another's replaces
 }
 
 // stepNotes are the notes and reviews about one step.
@@ -54,10 +55,11 @@ type stepNotes struct {
 	Reviews []storyNote
 }
 
-// reviewedByOther is the first review of the step signed by another key than this checkout's, nil when none.
+// reviewedByOther is the first review of the step whose signature a key other than this checkout's verified,
+// nil when none.
 func (s stepNotes) reviewedByOther() *storyNote {
 	for i := range s.Reviews {
-		if !s.Reviews[i].Own {
+		if !s.Reviews[i].Own && s.Reviews[i].key != "" {
 			return &s.Reviews[i]
 		}
 	}
@@ -75,17 +77,18 @@ func (s stepNotes) ownCurrent() *storyNote {
 	return cur
 }
 
-// notesOf reads the notes and reviews out of an "about" answer. names maps a key id to the name its trust tier
-// file gives it.
-func notesOf(res *cockpit.AskResult, names map[string]string) stepNotes {
+// notesOf reads the notes and reviews out of an "about" answer. Who signed a claim is the key that verified it
+// (kton-review F1 on #744): the declared keyids of its envelope decide nothing.
+func notesOf(res *cockpit.AskResult) stepNotes {
 	var s stepNotes
 	if res == nil {
 		return s
 	}
-	own := map[string]bool{}
+	own, signedBy := map[string]bool{}, map[string]string{}
 	for _, r := range res.Records {
-		if r.Verified && r.Tier == "self" {
-			own[r.ID] = true
+		if r.Verified {
+			signedBy[r.ID] = r.Key
+			own[r.ID] = r.Tier == "self"
 		}
 	}
 	var notes []storyNote
@@ -93,11 +96,8 @@ func notesOf(res *cockpit.AskResult, names map[string]string) stepNotes {
 		if cl.Predicate != noteIRI && cl.Predicate != reviewsIRI {
 			continue
 		}
-		n := storyNote{ID: cl.ID, Text: clean(value(cl.Object)), Own: own[cl.ID], When: cl.When, By: signerName(cl.SignatureKeyIDs, cl.DeclaredBy, names),
-			key: strings.TrimPrefix(cl.DeclaredBy, "key:")}
-		if len(cl.SignatureKeyIDs) > 0 {
-			n.key = cl.SignatureKeyIDs[0]
-		}
+		k := signedBy[cl.ID]
+		n := storyNote{ID: cl.ID, Text: clean(value(cl.Object)), Own: own[cl.ID] && k != "", When: cl.When, By: keyFileName(k), key: k}
 		if cl.Predicate == reviewsIRI {
 			s.Reviews = append(s.Reviews, n)
 			continue
@@ -113,7 +113,7 @@ func notesOf(res *cockpit.AskResult, names map[string]string) stepNotes {
 	// not retire a person's note.
 	for i := range notes {
 		for j := range notes {
-			if i != j && notes[j].Replaces != "" && sameHash(notes[j].Replaces, notes[i].ID) && notes[j].key == notes[i].key {
+			if i != j && notes[j].Replaces != "" && sameHash(notes[j].Replaces, notes[i].ID) && notes[j].key != "" && notes[j].key == notes[i].key {
 				notes[i].ReplacedBy = notes[j].ID
 			}
 		}
@@ -131,52 +131,18 @@ func notesOf(res *cockpit.AskResult, names map[string]string) stepNotes {
 	return s
 }
 
-// signerName is the name of the key that signed a claim, by the trust tiers' files (<name>-claims.pub), else
-// "key <keyid>".
-func signerName(keyIDs []string, declared string, names map[string]string) string {
-	ids := append([]string{}, keyIDs...)
-	if d := strings.TrimPrefix(declared, "key:"); d != "" {
-		ids = append(ids, d)
+// keyFileName is the name a trust file gives its key: .kton/keys/peers/user-b-claims.pub is user-b.
+func keyFileName(file string) string {
+	n := file
+	if i := strings.LastIndexAny(n, `/\`); i >= 0 {
+		n = n[i+1:]
 	}
-	for _, id := range ids {
-		for k, n := range names {
-			if id != "" && (strings.HasPrefix(k, id) || strings.HasPrefix(id, k)) {
-				return n
-			}
-		}
-	}
-	if len(ids) > 0 && ids[0] != "" {
-		return "key " + clean(ids[0])
-	}
-	return ""
-}
-
-// keyNames maps every key id in this repository's trust tiers to the name its file gives it.
-func keyNames(ctx context.Context, c *cockpit.Cockpit) map[string]string {
-	out := map[string]string{}
-	tiers, err := c.TrustList(ctx)
-	if err != nil {
-		return out
-	}
-	for _, t := range tiers {
-		for _, k := range t.Keys {
-			if k.KeyID == "" {
-				continue
-			}
-			n := k.File
-			if i := strings.LastIndexAny(n, `/\`); i >= 0 {
-				n = n[i+1:]
-			}
-			n = strings.TrimSuffix(strings.TrimSuffix(n, ".pub"), "-claims")
-			out[k.KeyID] = clean(n)
-		}
-	}
-	return out
+	return clean(strings.TrimSuffix(strings.TrimSuffix(n, ".pub"), "-claims"))
 }
 
 // versionNotes are the notes and reviews on the versions of f among ids: the based-on steps that wrote a path f
 // writes, so a note on run2 stays in the story of run2's next version. Each is marked with the version it is on.
-func versionNotes(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, ids []string, names map[string]string) stepNotes {
+func versionNotes(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, ids []string) stepNotes {
 	var out stepNotes
 	writes := map[string]bool{}
 	for _, x := range f.Files {
@@ -206,7 +172,7 @@ func versionNotes(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, ids
 		if err != nil {
 			continue
 		}
-		sn := notesOf(res, names)
+		sn := notesOf(res)
 		for _, l := range []*[]storyNote{&sn.Notes, &sn.Earlier, &sn.Reviews} {
 			for i := range *l {
 				(*l)[i].On = v.ID
@@ -307,7 +273,7 @@ func noteSigned(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("recorder note: reading the claims about %s: %w", short(f.ID), err)
 	}
-	sn := notesOf(res, keyNames(ctx, c))
+	sn := notesOf(res)
 	a := noteAnswer{Foton: f.ID}
 	fields := map[string]string{"value": text}
 	if edit {

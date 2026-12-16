@@ -254,8 +254,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 			}
 		}
 	}
-	names := keyNames(ctx, c)
-	sn := notesOf(res, names)
+	sn := notesOf(res)
 	st.Notes, st.EarlierNotes, st.SignedReviews = sn.Notes, sn.Earlier, sn.Reviews
 	// A backend that keeps the words on its step (improve) is read when there are no claims here.
 	if w, ok := stepWords(ctx, root, f.ID); ok {
@@ -279,7 +278,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	}
 	// the notes and reviews on the versions this step is based on (a based-on step that wrote the same paths),
 	// each marked with the version it is on
-	vn := versionNotes(ctx, c, f, append(append(append([]string{}, st.BasedOn...), st.StepBasedOn), st.SaidBasedOn...), names)
+	vn := versionNotes(ctx, c, f, append(append(append([]string{}, st.BasedOn...), st.StepBasedOn), st.SaidBasedOn...))
 	st.Notes, st.EarlierNotes, st.SignedReviews = append(st.Notes, vn.Notes...), append(st.EarlierNotes, vn.Earlier...), append(st.SignedReviews, vn.Reviews...)
 	for _, in := range f.Files {
 		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {

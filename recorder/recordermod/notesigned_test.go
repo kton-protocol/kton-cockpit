@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -137,19 +140,21 @@ func TestANoteIsEditedUntilSomeoneElseReviews(t *testing.T) {
 	}
 }
 
-// Another key's replaces does not retire a person's note: only an edit by the same key does.
+// Another key's replaces does not retire a person's note: only an edit by the same key does. The key is the one
+// that verified the claim: n2 declares user-a's keyid, which its signature does not cover (kton-review F1 on #744).
 func TestOnlyTheSameKeyRetiresANote(t *testing.T) {
 	res := &cockpit.AskResult{}
-	b := []byte(`{"records":[{"id":"sha256:n1","tier":"self","verified":true},{"id":"sha256:n2","tier":"peers","verified":true},
-	  {"id":"sha256:n3","tier":"self","verified":true}],
+	b := []byte(`{"records":[{"id":"sha256:n1","tier":"self","verified":true,"key":".kton/keys/self/user-a-claims.pub"},
+	  {"id":"sha256:n2","tier":"peers","verified":true,"key":".kton/keys/peers/user-b-claims.pub"},
+	  {"id":"sha256:n3","tier":"self","verified":true,"key":".kton/keys/self/user-a-claims.pub"}],
 	  "claims":[{"id":"sha256:n1","predicate":"` + noteIRI + `","object":{"value":"mine"},"signatureKeyIds":["aaaa"],"when":"2026-12-16T09:00:00Z"},
-	  {"id":"sha256:n2","predicate":"` + noteIRI + `","object":{"value":"theirs","replaces":"sha256:n1"},"signatureKeyIds":["bbbb"],"when":"2026-12-16T09:01:00Z"},
+	  {"id":"sha256:n2","predicate":"` + noteIRI + `","object":{"value":"theirs","replaces":"sha256:n1"},"signatureKeyIds":["aaaa"],"declaredBy":"key:aaaa","when":"2026-12-16T09:01:00Z"},
 	  {"id":"sha256:n3","predicate":"` + reviewsIRI + `","object":{"value":"checked"},"signatureKeyIds":["aaaa"],"when":"2026-12-16T09:02:00Z"}]}`)
 	if err := json.Unmarshal(b, res); err != nil {
 		t.Fatal(err)
 	}
-	s := notesOf(res, map[string]string{"aaaa0000": "user-a"})
-	if len(s.Notes) != 2 || len(s.Earlier) != 0 || s.Notes[0].By != "user-a" || s.Notes[1].By != "key bbbb" {
+	s := notesOf(res)
+	if len(s.Notes) != 2 || len(s.Earlier) != 0 || s.Notes[0].By != "user-a" || s.Notes[1].By != "user-b" || s.Notes[1].Own {
 		t.Fatalf("notes %+v earlier %+v", s.Notes, s.Earlier)
 	}
 	if cur := s.ownCurrent(); cur == nil || cur.ID != "sha256:n1" {
@@ -159,6 +164,68 @@ func TestOnlyTheSameKeyRetiresANote(t *testing.T) {
 		t.Fatalf("the person's own review locks their notes: %+v", r)
 	}
 }
+
+// kton-review F1 on #744: a note signed with this checkout's key whose stored envelope declares user-b's keyid is
+// not user-b's note: who signed is the key that verified it, never the keyid the envelope declares.
+func TestANotesSignerIsTheKeyThatVerifiedIt(t *testing.T) {
+	r := testrepo.New(t)
+	r.Write(t, ".kton/templates/note.json", string(noteTemplate))
+	ring := t.TempDir()
+	pubB := ringKey(t, ring, "user-b")
+	r.Write(t, ".kton/keys/peers/user-b-claims.pub", pubB+"\n")
+	raw := testrepo.DefaultConfig()
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "note")
+	raw.Trust.Tiers = append(raw.Trust.Tiers, "peers")
+	r.SetKeyring(t, ring)
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	t.Chdir(r.Root)
+	r.Write(t, "models/run2.lst", "run2\n")
+	ctx := context.Background()
+	id := author(t, r, nil, []string{"models/run2.lst"}, "nmfe75 models/run2.mod models/run2.lst")
+	var a noteAnswer
+	out := capture(t, func() error { return cmdNote(ctx, []string{id, "mine, signed by me", "--json"}) })
+	if err := json.Unmarshal([]byte(out), &a); err != nil || a.Claim == "" {
+		t.Fatalf("%v: %s", err, out)
+	}
+	raw32, err := hex.DecodeString(pubB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw32)
+	keyB := hex.EncodeToString(sum[:])[:16]
+	// the stored envelope's declared keyids, changed to user-b's (not covered by the signature)
+	changed := false
+	err = filepath.WalkDir(filepath.Join(r.Root, ".kton", "nekton"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		lines := strings.Split(string(b), "\n")
+		for i, l := range lines {
+			if strings.Contains(l, a.Claim) {
+				lines[i] = keyidField.ReplaceAllString(l, `"keyid":"`+keyB+`"`)
+				changed = changed || lines[i] != l
+			}
+		}
+		return os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644)
+	})
+	if err != nil || !changed {
+		t.Fatalf("the claim's keyid was not changed (%v)", err)
+	}
+	for _, st := range storyOf(t, "models/run2.lst").Steps {
+		for _, n := range append(append([]storyNote{}, st.Notes...), st.EarlierNotes...) {
+			if n.Text == "mine, signed by me" && (n.By == "user-b" || !n.Own) {
+				t.Fatalf("a note signed with this checkout's key shows as %q (own %v), by its declared keyid", n.By, n.Own)
+			}
+		}
+	}
+}
+
+var keyidField = regexp.MustCompile(`"keyid"\s*:\s*"[0-9a-fA-F]*"`)
 
 // T29 (F7): the story is found by the bytes' hash: of a file outside the checkout, or of a bare sha256; a
 // changed byte finds nothing and says so.
