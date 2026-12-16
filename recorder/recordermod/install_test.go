@@ -259,3 +259,38 @@ func TestInstallProfileReachesABashLoginFile(t *testing.T) {
 		}
 	}
 }
+
+// A ~/.bash_profile that only mentions ~/.bashrc or ~/.profile (its own name in a header, an alias that edits
+// .bashrc, a comment about it) sources neither and still gets the line; one that sources them, however
+// written, is left alone.
+func TestInstallBashProfileMentionIsNotSourcing(t *testing.T) {
+	exe, _ := os.Executable()
+	nvm := "export NVM_DIR=\"$HOME/.nvm\"\n[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"\n"
+	for name, c := range map[string]struct {
+		profile string
+		want    int
+	}{
+		"own name in header":     {"# ~/.bash_profile: executed by bash(1) for login shells.\n" + nvm, 1},
+		"alias edits .bashrc":    {"alias rc='vi ~/.bashrc'\n" + nvm, 1},
+		"comment about .bashrc":  {"# nvm; note: this does not read ~/.bashrc\n" + nvm, 1},
+		"commented-out source":   {"# . ~/.bashrc\n" + nvm, 1},
+		"sources .bashrc_local":  {". ~/.bashrc_local\n", 1},
+		"sources .profile":       {". \"$HOME/.profile\"\n" + nvm, 0},
+		"bare . .bashrc":         {". .bashrc\n", 0},
+		"bare . .profile":        {". .profile\n", 0},
+		"sources ~/.bashrc":      {"[ -f ~/.bashrc ] && source ~/.bashrc\n", 0},
+		"test -r ~/.profile src": {"if [ -r ~/.profile ]; then . ~/.profile; fi\n", 0},
+		"indented, braced HOME":  {"if true; then\n    source \"${HOME}/.bashrc\"\nfi\n", 0},
+		"source with trailing #": {"source ~/.bashrc # aliases\n", 0},
+	} {
+		in := testInstaller(t)
+		put(t, filepath.Join(in.home, ".bash_profile"), c.profile)
+		if _, err := in.install(context.Background(), exe, true); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(filepath.Join(in.home, ".bash_profile"))
+		if got := strings.Count(string(b), profileMark); got != c.want {
+			t.Errorf("%s: %d marked lines, want %d:\n%s", name, got, c.want, b)
+		}
+	}
+}

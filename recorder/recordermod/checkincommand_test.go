@@ -101,3 +101,38 @@ func TestCheckoutNamesTheBranchThatHoldsTheRecord(t *testing.T) {
 		t.Fatal("the test expects the record not to be readable on user-b's branch")
 	}
 }
+
+// kton-review #785: the kernel logs a script it started through its #! line as <interpreter> <the script's
+// path>, but a person can type the same: "/usr/bin/python3 /p/x.py a". Only a script that begins with "#!" is
+// rewritten; one without stays as typed; one that cannot be read is rewritten as before.
+func TestTheTypedInterpreterOfAScriptWithoutShebangStays(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, body string, mode os.FileMode) string {
+		p := filepath.Join(root, name)
+		if err := os.WriteFile(p, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	withLine := write("run.py", "#!/usr/bin/python3\nprint(1)\n", 0o755)
+	without := write("x.py", "print(1)\n", 0o644)
+	empty := write("empty.sh", "", 0o644)
+	locked := write("locked.py", "print(1)\n", 0o000)
+	roots := []string{root}
+	cases := []struct{ cmdline, want string }{
+		{"/usr/bin/python3 " + withLine + " a", "./run.py a"},
+		{"/usr/bin/python3 " + without + " a", "/usr/bin/python3 " + without + " a"},
+		{"/usr/bin/python3 ./x.py a", "/usr/bin/python3 ./x.py a"},
+		{"/usr/bin/env python3 " + without, "/usr/bin/env python3 " + without},
+		{"/bin/sh " + empty, "/bin/sh " + empty},
+		{"/usr/bin/python3 " + filepath.Join(root, "gone.py") + " a", "./gone.py a"}, // cannot be read: as before
+	}
+	if _, err := os.ReadFile(locked); err != nil { // not as root: a file this user cannot read
+		cases = append(cases, struct{ cmdline, want string }{"/usr/bin/python3 " + locked, "./locked.py"})
+	}
+	for _, c := range cases {
+		if got, _ := command(c.cmdline, "", root, roots); got != c.want {
+			t.Errorf("command(%q) = %q, want %q", c.cmdline, got, c.want)
+		}
+	}
+}

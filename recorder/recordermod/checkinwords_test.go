@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
 // madeStep is the step of the story that made its file.
@@ -110,5 +113,46 @@ func TestCheckInReadsTheWordsTheBackendKeepsOnACheckedInStep(t *testing.T) {
 	})
 	if !strings.Contains(out, "already said: gof, said on the step") || !strings.Contains(out, "said rationale about") {
 		t.Fatalf("check-in said:\n%s", out)
+	}
+}
+
+// kton-review #779 (a): two checked-in steps answer to one name: the word is refused with both ids, and none is
+// taken. (b): a checked-in step that was not checked in from here (the improve shim's data step: no recorded run)
+// answers to a file its record wrote, beside the one of this result it made.
+func TestAWordOnCheckedInStepsIsRefusedForTwoAndFoundByARecordOutput(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	t.Chdir(r.Root)
+	for p, b := range map[string]string{"data/raw.csv": "ID,DV\n1,5\n", "nm_data.csv": "ID,DV\n1,5\n", "qc.html": "<p>qc</p>\n",
+		"raw.png": "png\n"} {
+		r.Write(t, p, b)
+	}
+	qc := author(t, r, []string{"data/raw.csv"}, []string{"nm_data.csv", "qc.html"}, "Rscript qc.R data/raw.csv")
+	plot := author(t, r, []string{"data/raw.csv"}, []string{"raw.png"}, "Rscript plot.R data/raw.csv")
+	ctx := context.Background()
+	c, err := cockpit.Open(ctx, cockpit.Start{Dir: r.Root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	cand := func(id, cmd, path string) checkedInCandidate {
+		f, err := fotonOf(ctx, c, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checkedInCandidate{checkedInStep: checkedInStep{ID: id, Command: cmd, Path: path}, foton: f} // no recorded run
+	}
+	cands := []checkedInCandidate{cand(qc, "Rscript qc.R data/raw.csv", "nm_data.csv"), cand(plot, "Rscript plot.R data/raw.csv", "raw.png")}
+	desc := func(s storyStep) []string { return s.Description }
+
+	_, err = wordOnCheckedIn(ctx, c, r.Root, cands, "data/raw.csv=the delivered data", "--describe", "describes", desc)
+	if err == nil || !strings.Contains(err.Error(), "several checked-in steps answer to it") ||
+		!strings.Contains(err.Error(), short(qc)) || !strings.Contains(err.Error(), short(plot)) {
+		t.Fatalf("a name two checked-in steps answer to: %v", err)
+	}
+
+	w, err := wordOnCheckedIn(ctx, c, r.Root, cands, "qc.html=the QC report's step", "--describe", "describes", desc)
+	if err != nil || w.Step != qc || w.Status != wordToSay || w.Text != "the QC report's step" {
+		t.Fatalf("a file the record wrote: %+v, %v", w, err)
 	}
 }

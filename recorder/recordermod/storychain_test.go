@@ -142,3 +142,33 @@ func TestTheStoryTellsTheChainWithTheStepsWords(t *testing.T) {
 		}
 	}
 }
+
+// kton-review #783: the chain is the past. An input changed in this checkout since its step ran still shows the step
+// that made the version that was used upstream: nm_data.csv and data/raw.csv are rewritten after the chain was
+// published, and gof.png's story still has qc and pull upstream, and names the change.
+func TestTheStoryFollowsTheUsedVersionOfAnInputChangedSince(t *testing.T) {
+	r, ids := chainRepo(t)
+	r.Write(t, "nm_data.csv", "ID,DV\n1,5\n2,7\n")
+	r.Write(t, "data/raw.csv", "ID,DV\n1,5\n2,7\n")
+	s, text := chainStory(t, "gof.png")
+	role := map[string]string{}
+	for _, st := range s.Steps {
+		role[st.ID] = st.Role
+	}
+	for name, want := range map[string]string{"gof": "made", "run1": "upstream", "qc": "upstream", "pull": "upstream"} {
+		if role[ids[name]] != want {
+			t.Errorf("%s: role %q, want %q (steps %+v)", name, role[ids[name]], want, role)
+		}
+	}
+	changed := false
+	for _, st := range s.Steps {
+		for _, in := range st.Inputs {
+			if in.Path == "nm_data.csv" && in.Used == ids["qc"] && in.HereHash != "" && !sameHash(in.HereHash, in.Hash) {
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		t.Errorf("no step's nm_data.csv input names qc as used and the checkout's version as different:\n%s", text)
+	}
+}
