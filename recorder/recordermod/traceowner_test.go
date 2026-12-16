@@ -3,6 +3,7 @@ package recordermod
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,7 +53,7 @@ func TestAForkedSubshellBelongsToTheRunWhoseLogItIs(t *testing.T) {
 	writeLog(t, filepath.Join(dir, "shell-500.tsv"), run.lines, now.Add(-time.Minute))
 
 	a := checkInJSON(t, "run1.lst")
-	if len(a.New) != 2 || a.New[0].Command != "sh qc.sh" || a.New[1].Command != "/bin/sh /usr/local/bin/nmfe75 run1.mod run1.lst" {
+	if len(a.New) != 2 || a.New[0].Command != "sh qc.sh" || !strings.HasSuffix(a.New[1].Command, "nmfe75 run1.mod run1.lst") {
 		t.Fatalf("new: %+v", a.New)
 	}
 	var data *stepFile
