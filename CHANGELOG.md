@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Test fixture: `COCKPIT_TEST_KTON`** overrides the kton binary as `COCKPIT_TEST_PLANKTON`/`_NEKTON` do; nothing
+  overridden is built, so a test from another module (its root the read-only module cache) can use the fixture.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
   sources of `packages/steps/` (not sealed until the ADR is accepted): `based-on`, `parent-step`, the marks
   `final-model`, `base-model`, `key-step`, `reference-model`, `full-model` (`replace: previous`, optional `value`,

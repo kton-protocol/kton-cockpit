@@ -4433,6 +4433,47 @@ test("serve pulls: without it (no federation.pull, or pullSeconds 0) the window'
   assert.ok(h.logs.some((l) => /federation pull: user-a moved \(\d+ ms\)/.test(l)));
 });
 
+test("a say that chained onto another key's head says so with the result: the window's own key muted in the toast, another person's as a warning", async () => {
+  const { t, h, wb } = await setup();
+  const notes: Array<{ text: string; tone: string } | undefined> = [];
+  h.signOutcome = (id: string, ok: boolean, text: string, note?: { text: string; tone: string }) => { h.outcomes.push({ id, ok, text }); notes.push(note); };
+  const warns: string[] = [];
+  const chain = { scope: "branch/master", prev: sha("7"), headSigner: AKID, branch: "master", warning: "scope branch/master: its head was signed by another key" };
+  h.confirmAnswer = true;
+  t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain } });
+  assert.equal(await wb.onDecisionIntent({ msg: P1, title: "Which build?" }, decisionIntent("a")), "signed");
+  assert.deepEqual(notes.at(-1), { text: "Signed into branch master, started by your agent key", tone: "muted" });
+  assert.equal(h.infos.at(-1), `Signed ${sha("9")}. Signed into branch master, started by your agent key.`);
+  // another person's key: named from the trust ring, a warning of its own (no warn on the host: said with info)
+  (h as unknown as { warn: (s: string) => void }).warn = (s) => void warns.push(s);
+  (t as unknown as { graph: () => Promise<unknown> }).graph = async () => ({ ok: true, value: { records: [], keys: {}, names: { "9999888877776666": "user-a (self)" }, packages: {} } });
+  t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain: { ...chain, headSigner: "9999888877776666" } } });
+  assert.equal(await wb.onDecisionIntent({ msg: P1, title: "Which build?" }, decisionIntent("b")), "signed");
+  assert.deepEqual(notes.at(-1), { text: "Signed into branch master, which user-a started: a branch has one writer", tone: "warning" });
+  assert.equal(h.infos.at(-1), `Signed ${sha("9")}`);
+  assert.deepEqual(warns, ["Signed into branch master, which user-a started: a branch has one writer."]);
+  // no headSigner: the result as before
+  assert.equal(await wb.onDecisionIntent({ msg: P1, title: "Which build?" }, decisionIntent("a")), "signed");
+  assert.equal(notes.at(-1), undefined);
+  assert.equal(h.infos.at(-1), `Signed ${sha("9")}`);
+});
+
+test("a message that chained after another key's head: its page's meta line gains ' · in branch b, also written by …' once read", async () => {
+  const { t, h, wb } = await setup();
+  const { WRITERS_QUERY } = await import("../src/ui/writers.js");
+  t.answers[WRITERS_QUERY] = [{ s: agentIri(AKID), scope: iri("a"), scopeLabel: "branch/master", prev: iri("7"), ps: agentIri(PKID), pfrom: "qa-decider-claims" }];
+  wb.openThread(M1);
+  assert.doesNotMatch(h.panels.at(-1)?.html ?? "", /also-written/, "the page shows at once, before the read");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(t.asked.some((a) => a.sparql === WRITERS_QUERY && a.bindTerms?.["C"]?.value === M1));
+  assert.match(h.panels.at(-1)?.html ?? "", /<span class="nw muted" data-testid="also-written" title="key id 1111222233334444">· in branch master, also written by your person key<\/span>/);
+  // a message with no other writer keeps its meta line as it is
+  t.answers[WRITERS_QUERY] = [];
+  wb.openThread(M2);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.doesNotMatch(h.panels.filter((p) => p.key === `thread:${M2}`).at(-1)?.html ?? "", /also-written/);
+});
+
 test("an empty Inbox says so: one line 'Nothing open for <name>', never a blank pane; a message brings the list back", async () => {
   const { h, wb } = await setup();
   await wb.switchSurface("ops");
