@@ -50,6 +50,11 @@ const WHY = "Pre-dose concentrations are kept and flagged, as the data order ask
   assert.deepStrictEqual(v2.done, { 's/qc-run2': true }, 'only the run that wrote the bytes checked in');
   assert.deepStrictEqual(Object.keys(v2.plan), ['s/qc-run2']);
   fs.rmSync(tdir, { recursive: true, force: true });
+  // the roles of the CLI story: made, upstream (it made an input further up the chain), read
+  const roles = ss.cliStoryHtml({ path: 'gof.txt', hash: RUN, steps: [{ id: 'sha256:aa', role: 'made', cmd: 'Rscript gof.R' },
+    { id: 'sha256:bb', role: 'upstream', cmd: 'Rscript qc.R' }, { id: 'sha256:cc', role: 'read', cmd: 'quarto render' }] }, 'x');
+  assert.ok(roles.includes('made by <code>Rscript gof.R') && roles.includes('upstream: made an input, by <code>Rscript qc.R') &&
+    roles.includes('read by <code>quarto render') && !roles.includes('read by <code>Rscript qc.R'), roles);
   const html = ss.cliStoryHtml({ path: 'run1.lst', hash: RUN, steps: [{ id: RUN, role: 'made', cmd: 'nmfe75 run1.mod run1.lst', description: ['<b>run1</b>'], rationale: [WHY], inputs: [{ path: 'nm_data.csv', hash: 'h', hereHash: 'h', used: ID }] }] }, 'no recording');
   assert.ok(html.includes('&lt;b&gt;run1&lt;/b&gt;') && !html.includes('<b>run1'), 'escaped');
   assert.ok(html.includes('it&#39;s &lt;documented&gt;') && html.includes('nm_data.csv') && html.includes('(same here)'), html);

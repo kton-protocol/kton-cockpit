@@ -59,13 +59,17 @@ function mergePlan(plan, cli) {
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// roleLabel: what a step of `cockpit recorder story --json` is to the file: it made it, made one of its inputs
+// further up the chain (upstream), or read it.
+const roleLabel = { made: 'made by', upstream: 'upstream: made an input, by', read: 'read by' };
+
 // cliStoryHtml: the story of a file ktonwatch has no recording of (a run a `cockpit improve` call published, a
 // colleague's check-out), as `cockpit recorder story --json` gives it: each published step with its words and
 // inputs. Read-only; check-in and reproduce stay in the terminal.
 function cliStoryHtml(s, why) {
   const steps = (s && s.steps) || [];
   const rows = steps.map((st) => `<section class="step">
-  <h3>${esc(st.role === 'made' ? 'made by' : 'read by')} <code>${esc(st.cmd || '')}</code> <span class="muted">${esc(short(st.id))}</span></h3>
+  <h3>${esc(roleLabel[st.role] || 'read by')} <code>${esc(st.cmd || '')}</code> <span class="muted">${esc(short(st.id))}</span></h3>
   ${(st.description || []).map((d) => `<div class="pub"><span class="nl">Description</span> ${esc(d)}</div>`).join('')}
   ${(st.rationale || []).map((d) => `<div class="pub"><span class="nl">Rationale</span> ${esc(d)}</div>`).join('')}
   <ul>${(st.inputs || []).map((i) => `<li>in <code>${esc(i.path)}</code>${i.used ? ` used ${esc(short(i.used))}` : ''}${i.hereHash && i.hereHash === i.hash ? ' (same here)' : i.hereHash ? ' (differs here)' : ' (not here)'}</li>`).join('')}</ul>
