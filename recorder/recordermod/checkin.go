@@ -71,6 +71,9 @@ type checkInAnswer struct {
 	Origins []stepFile `json:"origins"`
 	// NotPart are files changed here that are not part of this result.
 	NotPart []string `json:"notPart"`
+	// WordsOnCheckedIn are the --describe and --rationale that name no new step but a checked-in one: words about
+	// a step already published (one published without words, as the nmfe shim's check-in of a data step).
+	WordsOnCheckedIn []checkedInWord `json:"wordsOnCheckedIn,omitempty"`
 }
 
 type stepFile struct {
@@ -111,6 +114,8 @@ type checkedInStep struct {
 	ID      string `json:"id"`
 	Command string `json:"command,omitempty"`
 	Path    string `json:"path"` // the file of this result it made
+
+	step *traceStep // the recorded run, when it was checked in from here
 }
 
 func cmdCheckIn(ctx context.Context, args []string) error {
@@ -142,10 +147,14 @@ func cmdCheckIn(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	w, err := checkInWords(ctx, c, root, a, o)
+	if err != nil {
+		return err
+	}
 	if o.json {
 		return printJSON(a)
 	}
-	return publishCheckIn(ctx, c, root, a, o)
+	return publishCheckIn(ctx, c, root, a, o, w)
 }
 
 // planCheckIn finds what check-in of path would publish; it writes nothing.
@@ -213,7 +222,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 				from[k] = id
 				if !checked[id] {
 					checked[id] = true
-					a.CheckedIn = append(a.CheckedIn, checkedInStep{ID: id, Command: made.Command, Path: p})
+					a.CheckedIn = append(a.CheckedIn, checkedInStep{ID: id, Command: made.Command, Path: p, step: made})
 					for _, in := range made.Reads {
 						need(in.Path, in.Hash)
 					}
@@ -331,9 +340,15 @@ func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, p
 	return false
 }
 
-// missingTemplates are the templates the steps' descriptions and rationales need that the project does not allow.
-func missingTemplates(ctx context.Context, c *cockpit.Cockpit, steps []newStep, desc, why map[string]string) []string {
+// missingTemplates are the templates the steps' descriptions and rationales, and the words to say about checked-in
+// steps, need that the project does not allow.
+func missingTemplates(ctx context.Context, c *cockpit.Cockpit, steps []newStep, desc, why map[string]string, words []checkedInWord) []string {
 	need := map[string]bool{}
+	for _, w := range words {
+		if w.Status == wordToSay {
+			need[w.Template] = true
+		}
+	}
 	for _, n := range steps {
 		d, ok := desc[n.ID]
 		if !ok {
@@ -366,20 +381,10 @@ func missingTemplates(ctx context.Context, c *cockpit.Cockpit, steps []newStep, 
 	return out
 }
 
-// publishCheckIn publishes the plan's new steps, oldest first, with what was described.
-func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAnswer, o *checkInOpts) error {
-	desc, err := byStep(a.New, o.describe, "--describe")
-	if err != nil {
-		return err
-	}
-	why, err := byStep(a.New, o.why, "--rationale")
-	if err != nil {
-		return err
-	}
-	if len(a.New) == 0 {
-		fmt.Printf("%s: nothing new to check in; it comes from %d steps already checked in\n", a.File, len(a.CheckedIn))
-		return nil
-	}
+// publishCheckIn publishes the plan's new steps, oldest first, with what was described, and says the words given
+// about checked-in steps (checkInWords).
+func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAnswer, o *checkInOpts, w *givenWords) error {
+	desc, why := w.desc, w.why
 	// refuse before anything is written: a run whose files changed, a drafted field nobody reviewed
 	var problems []string
 	for _, n := range a.New {
@@ -405,9 +410,16 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 	}
 	// the descriptions and rationales are signed with the describes and rationale templates: a project that does
 	// not allow them is told how before anything is written
-	if missing := missingTemplates(ctx, c, a.New, desc, why); len(missing) > 0 {
+	if missing := missingTemplates(ctx, c, a.New, desc, why, a.WordsOnCheckedIn); len(missing) > 0 {
 		return fmt.Errorf("recorder check-in: %s is not checked in, nothing was written: this project does not allow the %s template%s; run `cockpit recorder record on` (it adds them), then check in again",
 			a.File, andList(missing), map[bool]string{true: "s", false: ""}[len(missing) > 1])
+	}
+	if err := sayOnCheckedIn(ctx, c, a); err != nil {
+		return err
+	}
+	if len(a.New) == 0 {
+		fmt.Printf("%s: nothing new to check in; it comes from %d steps already checked in\n", a.File, len(a.CheckedIn))
+		return nil
 	}
 	local := openCheckInState(root)
 	notes := openDrafts(root)
@@ -514,13 +526,14 @@ func heading(n newStep, desc, who string) string {
 	return words + tail
 }
 
-// byStep reads KEY=TEXT arguments into texts per new step; a key no new step answers to is refused.
-func byStep(steps []newStep, args []string, flagName string) (map[string]string, error) {
-	out := map[string]string{}
+// byStep reads KEY=TEXT arguments into texts per new step; the arguments whose key no new step answers to are
+// given back in rest (checkInWords tries them on the checked-in steps).
+func byStep(steps []newStep, args []string, flagName string) (out map[string]string, rest []string, err error) {
+	out = map[string]string{}
 	for _, arg := range args {
 		key, text, ok := strings.Cut(arg, "=")
 		if !ok || strings.TrimSpace(key) == "" {
-			return nil, fmt.Errorf("recorder check-in: %s wants <script>=<text>, got %q", flagName, arg)
+			return nil, nil, fmt.Errorf("recorder check-in: %s wants <script>=<text>, got %q", flagName, arg)
 		}
 		var hit []newStep
 		for _, n := range steps {
@@ -530,7 +543,7 @@ func byStep(steps []newStep, args []string, flagName string) (map[string]string,
 		}
 		switch len(hit) {
 		case 0:
-			return nil, fmt.Errorf("recorder check-in: %s %s: no new step of this result runs or writes %s", flagName, key, key)
+			rest = append(rest, arg)
 		case 1:
 			out[hit[0].ID] = text
 		default:
@@ -538,10 +551,10 @@ func byStep(steps []newStep, args []string, flagName string) (map[string]string,
 			for _, n := range hit {
 				cmds = append(cmds, n.Command)
 			}
-			return nil, fmt.Errorf("recorder check-in: %s %s: several new steps answer to it (%s); name the file only one of them writes", flagName, key, strings.Join(cmds, "; "))
+			return nil, nil, fmt.Errorf("recorder check-in: %s %s: several new steps answer to it (%s); name the file only one of them writes", flagName, key, strings.Join(cmds, "; "))
 		}
 	}
-	return out, nil
+	return out, rest, nil
 }
 
 // answers says whether key names the step: its id, its key, a file its command names, or a file it wrote.
