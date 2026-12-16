@@ -46,10 +46,10 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
 | 6 doctor | `cockpit recorder doctor --json` | L1 works, every publish row works |
 | 7 work | `Rscript qc.R` (data/raw.csv → nm_data.csv), `nmfe75 run1.mod run1.lst` (improve: `cockpit improve nmfe75 …`), `Rscript gof.R run1` | each runs |
 | 8 R console | `Rscript -e 'source("eda.R")'` | the R hook's own lines are in the trace (ENV, TASK, SOURCE of eda.R: L2, not the shim alone); `check-in eda.csv --json` proposes the step that writes eda.csv, from eda.R |
-| 9 preview | `cockpit recorder check-in gof.png --json` | the recording has gof.png's write (closew) with the sha256 of its bytes; new steps are exactly qc, run1, gof (improve: qc and gof, run1 is checked in by the nmfe75 shim already); no NONMEM scratch file (INTER, LINK.LNK, PRSIZES.f90, FDATA, gfortran.txt, nmprd4p.mod); gof's run1.lst and nm_data.csv name the very steps that wrote them |
-| 10 check-in | `check-in gof.png --describe …=… --rationale …=…` per step, push | nothing new is left; `recorder story gof.png` shows every word |
+| 9 preview | `cockpit recorder check-in gof.png --json` | the recording has gof.png's write (closew) with the sha256 of its bytes; new steps are exactly qc, run1, gof (improve: only gof; `cockpit improve nmfe75` checked in the qc step and its own run1, and check-in lists both as checked in); no NONMEM scratch file (INTER, LINK.LNK, PRSIZES.f90, FDATA, gfortran.txt, nmprd4p.mod); gof's run1.lst and nm_data.csv name the very steps that wrote them |
+| 10 check-in | `check-in gof.png --describe …=… --rationale …=…` per step (improve: also for the checked-in qc step, which has no words yet), push | nothing new is left; `recorder story gof.png` shows every word |
 | 11 ktonwatch story | the extension's view: `/api/story` of gof.png | it names every checked-in record (so the extension does not offer "Check in" again) |
-| 12 checkout | user-b: git clone, own branch at the commit before user-a's check-in (so the files can only come from the checkout), `cockpit keygen user-b`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | before: none of gof.png, run1.lst, nm_data.csv is there; after: they are user-a's bytes |
+| 12 checkout | user-b: git clone, own branch at the commit before user-a's check-in (so the files can only come from the checkout), `cockpit keygen user-b`, `cockpit federation add user-a <origin> --branch main`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | before: none of gof.png, run1.lst, nm_data.csv is there; after: they are user-a's bytes |
 | 13 story (user-b) | `cockpit recorder story gof.png --json` | it names user-a, every checked-in record and every word |
 | 14 reproduce | `cockpit recorder reproduce <gof.png's step> --json` | every step of the chain, same |
 | 15 improve tree | improve only: `cockpit improve tree` | run1 is one step (not published twice); gof under run1 under qc; the words on the steps |
@@ -65,6 +65,15 @@ The fixture (`project/`) is synthetic: six subjects of made-up concentrations, a
 on improve's NONMEM tool), and small R scripts. On git, `nonmem/nmfe75` stands in for NONMEM (no licence in CI): it
 reads the control stream and its `$DATA`, writes the listing and `.ext`, and leaves NONMEM's scratch files behind
 like the real one, so row 9 sees whether check-in keeps them out.
+
+### Why user-b adds a federation source (row 12, git)
+
+user-b's branch starts at the commit before user-a's check-in, so user-a's records and outputs are not in user-b's
+tree. A cockpit reads its own tree and the sources its configuration names (`federation.sources`); a new clone names
+none. Reading a colleague's branch is a step every person takes once, with the person's own verb:
+`cockpit federation add user-a <origin> --branch main`, committed with the keys. It is not an edit of the
+configuration by hand and declares nothing about the steps: gof.png, run1.lst and nm_data.csv are still absent before
+the checkout (a Then asserts it) and can only arrive through `recorder checkout` from that source.
 
 ## The improve variant
 
