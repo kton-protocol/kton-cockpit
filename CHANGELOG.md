@@ -164,6 +164,13 @@
 
 ### Changed
 
+- **decisions@1 revision 3: a decider's linked keys decide** (SPEC §8.11, decided 16.12.): in `open` and `decided`
+  (`byDecider`) a proposal naming its `decider` is decided by a `decides` of that key or of any key linked to it by
+  member@1 revision 2 (both keys signed the link, neither withdrew it); a one-sided, withdrawn or reversed link and an
+  unrelated key decide nothing, and without member@1 installed the queries answer as before. The decides and
+  withdraws exclusions of `open` are MINUS (the decided proposals found once) instead of a per-row FILTER NOT EXISTS.
+  Revision `sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d` of the same package (`sha256:8c860c9a…`), sealed with the package key `f0e3240cff7089ab`, built
+  with `scope verticle` onto the existing folder.
 - **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
   `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
   earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
