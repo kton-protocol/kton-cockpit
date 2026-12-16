@@ -16,6 +16,13 @@
   timeout and is refused `index.busy` past the same bound as the wait for a flush or restart. A query the
   cockpit gives up on answers its caller at once but keeps its slot until the engine has answered (at most 130 s):
   the engine evaluates it either way.
+- **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
+  the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
+  `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
+  second folder, and the six things the tester is given.
+- **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
+  file whose signature verified the record, never a keyid the record declares (that is not covered by the
+  signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
@@ -216,6 +223,13 @@
 
 ### Fixed
 
+- **`cockpit recorder doctor` gives hints a released binary can follow.** The ktonwatch and shim rows no longer
+  send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
+  them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.
+  The cockpit row names the program that runs (`os.Executable`, so `cockpit-improve` or a download's own name
+  counts) instead of requiring one called `cockpit` on the path, and says whether it is the cockpit the
+  kton-recorder extension runs: `<prefix>/bin/cockpit` (`~/.local/bin/cockpit` by default), unless `kton.recorder.cockpitPath`
+  is set; the extension never looks at PATH, so neither does the row.
 - **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
   through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
   dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never
@@ -333,6 +347,28 @@
   `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
+
+## v0.5.37 — 2026-12-16
+
+v0.5.36 plus #722, #727, #729 and #730, for the workbench window's slow polls (MH 16.12.). kton stays pinned at
+v0.5.6, ktonpkg at v0.12.0. #727's numbering checks are left out: this line numbers no checkout's stores. Each PR
+reviewed by kton-review.
+
+### Added
+
+- **A slow ask says where its time went** (#727): an `ask` over 5 s prints one stderr line with its phases.
+
+### Changed
+
+- **Closing a chat tab in a window hands the session back to tmux on the host** (#722, session module).
+- **The query timeout counts only the engine** (#727): a wait for another process's flush or restart is not the
+  query's time; past the same bound the refusal is `index.busy`, not `query.timeout`. The index daemon starts with
+  `serve --timeout-s 120`, so a query the cockpit gave up on no longer keeps running (from the daemon's next start).
+  Parallel asks share `fetch.lock` when nothing has to be fetched.
+- **A moved federation source projects only its new lines** (#729): a source read through git (every pull a read
+  from 0) no longer re-projects and re-checks every record; 42 s → 4.5 s per ask at 25,000 claims on a test machine.
+- **A growing shared scope is patched in place, not copied per claim** (#730): index write-ahead log per claim with
+  two views of the same keys 9.2 MB → 0.11 MB.
 
 ## v0.5.36 — 2026-12-16
 
