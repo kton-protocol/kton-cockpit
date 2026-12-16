@@ -210,7 +210,7 @@ export function clickLine(session: string, o: { readonly tabHere: boolean; reado
 }
 /** The lane's state in the workgroup's words: running, or not started (a window without the agent has no state of the module yet). */
 export function runStateText(row: Row): string | undefined {
-  const st = (row["state"] ?? "").trim();
+  const st = stateOf(row);
   if (st === "") return undefined;
   if (st === "stopped") return "— not started";
   // the module's word stays beside it when it says more than running (busy, prompt, held, attached, or a state it adds later)
@@ -226,7 +226,19 @@ export function otherHost(row: Row, treeMachine: string | undefined, here: strin
   return here !== undefined && short(h) === short(here) ? undefined : h;
 }
 /** A session row's state is `stopped` (the session module's list): the click opens nothing. */
-export const isStopped = (row: Row): boolean => (row["state"] ?? "") === "stopped";
+export const isStopped = (row: Row): boolean => stateOf(row) === "stopped";
+/**
+ * The module's state word of a session row: its `state` column (trimmed, lower case); a row with no state but a `running` column
+ * that says no is stopped. Only the rows the module answers decide it: nothing this window recorded does.
+ */
+export function stateOf(row: Row): string {
+  const st = (row["state"] ?? "").trim().toLowerCase();
+  if (st !== "") return st;
+  const running = (row["running"] ?? "").trim().toLowerCase();
+  return running === "false" || running === "no" || running === "0" ? "stopped" : "";
+}
+/** A conversation process an earlier window left that still runs while the module says stopped: the tooltip says so (never ended). */
+export const orphanLine = (pid: number): string => `a conversation process from a closed window still runs (process ${pid})`;
 /** A cell that says yes: true, "true", "yes", or a count above 0 (cells are strings: true and 1 arrive as "true" and "1"). */
 export const isYes = (v: string | undefined): boolean => {
   const t = (v ?? "").trim().toLowerCase();
@@ -379,6 +391,10 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const lines = [
         ...fields,
         ...(lane && (row["state"] ?? "") !== "" ? [`state: ${row["state"]}`] : []),
+        ...((): string[] => {
+          const pid = isStopped(row) ? ctx.tabs?.orphan?.(session) : undefined;
+          return pid !== undefined ? [orphanLine(pid)] : [];
+        })(),
         ...(attached ? [ATTACHED_MEANING] : []),
         ...(open.length ? [`${open.length} open ${open.length === 1 ? "message" : "messages"}:`, ...open.map((m) => `  ${m["title"] || "(no title)"} · from ${m["fromLabel"] || m["from"] || "?"}${m["area"] ? ` · ${m["area"]}` : ""}`)] : []),
         ...buttons.map((b) => `${b.title}\n${b.cli !== undefined ? `CLI: ${b.cli}` : b.does ?? ""}`),
@@ -505,6 +521,8 @@ export interface SessionTabs {
   /** `dir`: the session's folder when the row has it (a second window opens on it at once); `surface`: its surface's label (a terminal tab's name) */
   open(session: string, lane: string, dir?: string, surface?: string): Promise<void>;
   sendBack(session: string): void;
+  /** a conversation process an earlier window recorded that still runs, not in this window (its pid); undefined when none */
+  orphan?(session: string): number | undefined;
 }
 
 /** A session's folder on its row, when the tree's columns carry it (a `dir`, `cwd` or `folder` column with an absolute path). */
@@ -523,6 +541,8 @@ interface Slot {
   badgeLogged?: string;
   /** the row count as last logged */
   rowsLogged?: number;
+  /** the session rows' states last logged */
+  statesLogged?: string;
   /** the number of the newest read started: an older answer that arrives later is dropped */
   seq?: number;
   /** when a focus last read it again (a session tree) */
@@ -596,6 +616,15 @@ export class SideBar {
     if (r.ok && s.rowsLogged !== r.rows.length) {
       s.rowsLogged = r.rows.length;
       this.d.log(`side bar: ${s.placed.title}: ${r.rows.length} rows`);
+    }
+    // a session tree: each row's state as the module answered it, once per change (what the rows show comes from this alone)
+    const col = s.placed.tree.bySurface;
+    if (r.ok && col) {
+      const states = r.rows.map((row) => `${row[col] ?? "?"}=${(row["state"] ?? "").trim() || "(none)"}`).join(", ");
+      if (states !== s.statesLogged) {
+        s.statesLogged = states;
+        this.d.log(`side bar: ${s.placed.title}: states ${states}`);
+      }
     }
     // a Failed note goes when this read shows its row changed (or gone)
     if ([...s.states.values()].some((v) => v.phase === "failed")) {

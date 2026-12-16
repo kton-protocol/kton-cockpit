@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
 
@@ -884,4 +884,31 @@ test("a lane's terminal by its name (a toast's Open): the session row whose sess
   await tick();
   assert.equal(other.last()?.sessions, undefined);
   assert.equal(await other.sb.openLane("a"), false, "only session trees");
+});
+
+test("a session row's state is the module's alone: stopped (any case or spacing) says not started whatever this window holds; a conversation process left running is named in the tooltip; each read's states are logged once per change", async () => {
+  const rows = [
+    { name: "a", state: " Stopped ", surface: "s1", owner: "", up: "", n: "", id: "c0ffee" },
+    { name: "b", state: "STOPPED", surface: "s1", owner: "", up: "", n: "" },
+    { name: "d", state: "idle", surface: "s1", owner: "", up: "", n: "" },
+  ];
+  const tabs = { ...tabsOf([]), orphan: (s: string) => (s === "a" ? 3989 : undefined) };
+  const at = attachOf({ attached: ["a"] });
+  const b = bar({ rows: () => rows, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: MAPPED });
+  await b.sb.sync();
+  await tick();
+  const [a, bb, d] = b.last()?.nodes ?? [];
+  assert.match(a?.description ?? "", /^— not started/, "this window's records never make it running");
+  assert.ok(!(a?.contextValue ?? "").includes("conversation"), "no Open conversation on a stopped row");
+  assert.ok((a?.tooltip ?? "").includes("a conversation process from a closed window still runs (process 3989)"));
+  assert.match(bb?.description ?? "", /^— not started/, "any case");
+  assert.equal(stateOf({ state: "", running: "false" }), "stopped", "no state, running false: stopped");
+  assert.equal(d?.description, "● running");
+  assert.ok(!(d?.tooltip ?? "").includes("closed window"), "only on a stopped row");
+  assert.equal(stateOf({ state: "IDLE" }), "idle");
+  assert.equal(stateOf({}), "");
+  assert.ok(b.logs.some((l) => /^side bar: .+: states a=Stopped, b=STOPPED, d=idle$/.test(l)), b.logs.join("\n"));
+  const before = b.logs.filter((l) => /: states /.test(l)).length;
+  await b.sb.refresh(0);
+  assert.equal(b.logs.filter((l) => /: states /.test(l)).length, before, "logged once per change");
 });
