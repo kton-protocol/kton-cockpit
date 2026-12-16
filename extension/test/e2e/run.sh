@@ -212,9 +212,11 @@ if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; 
 # session module does (kton-cockpit #617; cockpit-session v0.5.31; a build that lists it already is not changed); each such call is logged to faults/session.log
 if [ "\$1" = version ] && [ -e "$WORK/faults/session-open" ]; then
   printf '%s\\n' "\$*" >> "$WORK/faults/session.log"
-  # a build with the module lists the word itself: its answer is passed on as it is (the word once)
+  # a build with the module lists the word itself: its answer is passed on as it is (the word once). The stand-in below answers
+  # take --refresh, so a build that lists session.open but not session.take-refresh (the module before its take refresh) gets that word added after it
   V=\$(/usr/local/bin/cockpit "\$@"); RC=\$?
-  case "\$V" in *'"session.open"'*) printf '%s\\n' "\$V"; exit \$RC;; esac
+  case "\$V" in *'"session.take-refresh"'*) printf '%s\\n' "\$V"; exit \$RC;; esac
+  case "\$V" in *'"session.open"'*) printf '%s\\n' "\$V" | sed -e 's/"session\\.open"/"session.open", "session.take-refresh"/'; exit \$RC;; esac
   printf '%s\\n' "\$V" | sed -e 's/"features": *\\[\\]/"features": ["session.open","session.take-refresh"]/' -e 't' -e 's/"features": *\\[/"features": ["session.open","session.take-refresh",/'
   exit 0
 fi
