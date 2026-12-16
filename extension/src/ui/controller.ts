@@ -5,6 +5,7 @@ import { OpenTabs } from "../sessions/open-tabs.js";
 import { SessionTerminals } from "../sessions/attach.js";
 import { LaneNotices } from "../sessions/lane-notices.js";
 import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
+import { LaneOfKey } from "../sessions/lane-of-key.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { EventsSource, KeptAnswer, Outcome, SayResult, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
@@ -199,6 +200,7 @@ export const CMD = {
   openFederation: "ktonWorkbench.openFederation",
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
+  focusDecisions: "ktonWorkbench.decisions.focus",
   decideOption: DECIDE_OPTION_CMD,
   decisionActions: DECISION_ACTIONS_CMD,
 } as const;
@@ -241,6 +243,14 @@ export class Workbench {
     openInbox: () => this.host.openInbox?.(),
     bringForward: () => this.cfg.bringForward ?? [],
     log: (l) => this.host.log(l),
+  });
+  /** the lane of a key (the lane package's lane query, KEY bound): a proposal signer's session */
+  private readonly laneOfKey = new LaneOfKey({
+    available: () => this.packages.hasQuery("lane", "lane"),
+    lane: (key) => this.packages.askQuery("lane", "lane", { KEY: { type: "literal", value: key } }, 20),
+    changed: () => this.render(),
+    log: (l) => this.host.log(l),
+    now: () => Date.now(),
   });
   /** which lane an area routes to (the lane package's routes query) */
   private readonly laneRoutes = new LaneRoutes({
@@ -1315,8 +1325,8 @@ export class Workbench {
     const open = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && inSurface(m["area"]) && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
-    // the lane of each decision (Open the lane's session) comes from the same routes as the messages'
-    this.laneRoutes.want(decisions.map((d) => (d["area"] ?? "").trim()).filter(Boolean));
+    // the lane of each decision's signer (Open the lane's session): lane@1's lane query by the signer's key id
+    this.laneOfKey.want(decisions.map((d) => signerKeyId(d["s"]) ?? "").filter(Boolean));
     this.renderDecisionsView(decisions);
     // the open messages by lane (their area's route: the lane package's routes query; none without it): the Sessions rows count
     // them; drawn again when that changes
@@ -1355,7 +1365,7 @@ export class Workbench {
     // the item goes away. Without the decisions queries Home leaves decisions out, so this item is the one place that says
     // why: muted, no count, no link.
     if (this.notReadLine("decisions")) this.host.setStatus("decisions", DECISIONS_UNAVAILABLE, DECISIONS_UNAVAILABLE_TOOLTIP);
-    else this.host.setStatus("decisions", decisionsText(decisions.length), decisions.length ? "Proposals waiting for your decision: Home → Decisions waiting" : undefined, decisions.length ? CMD.focusHome : undefined);
+    else this.host.setStatus("decisions", decisionsText(decisions.length), decisions.length ? "Proposals waiting for your decision: the Decisions view" : undefined, decisions.length ? CMD.focusDecisions : undefined);
   }
 
   private areaFilter(): (area: string | undefined) => boolean {
@@ -2260,8 +2270,9 @@ export class Workbench {
 
   /**
    * The acts a decision in the Decisions view has: Reject and Answer differently where its decision template takes that
-   * outcome (and, for an answer, a text) and this window can sign; Open the lane's session for each lane its area routes to
-   * that has a Sessions row here. An act that would be refused is not shown.
+   * outcome (and, for an answer, a text) and this window can sign; Open the lane's session for each lane of the proposal's
+   * signer (lane@1's lane query bound KEY to the signer's key id, never an area's route) that has a Sessions row here. An act
+   * that would be refused is not shown (decisionNoSession says why there is none).
    */
   decisionActs(row: Row): DecisionAct[] {
     const out: DecisionAct[] = [];
@@ -2270,9 +2281,37 @@ export class Workbench {
     const outcomes = tpl?.fields["outcome"]?.values ?? [];
     if (outcomes.includes(REJECT)) out.push({ kind: "reject" });
     if (outcomes.includes(MODIFIED) && tpl?.fields[NOTE_FIELD]) out.push({ kind: "answer" });
-    const area = (row["area"] ?? "").trim();
-    for (const lane of area ? (this.laneRoutes.routedTo(area) ?? []) : []) if (this.sideBar?.hasLane(lane)) out.push({ kind: "session", lane });
+    for (const lane of this.proposerSessions(row) ?? []) if (this.sideBar?.hasLane(lane)) out.push({ kind: "session", lane });
     return out;
+  }
+
+  /** The sessions of the proposal signer's lane (lane@1 `lane`, KEY = the signer's key id); undefined while not known yet. */
+  private proposerSessions(row: Row): readonly string[] | undefined {
+    const key = signerKeyId(row["s"]);
+    if (key === undefined) return [];
+    if (!this.laneOfKey.available()) return [];
+    return this.laneOfKey.sessionsOf(key);
+  }
+
+  /**
+   * Why a decision has no Open the lane's session: its signer has no lane here (no key id, no lane package, no lane claim for
+   * the key) or that lane has no Sessions row here. A muted row, never a working act; nothing is guessed from the area.
+   * Undefined while the lane is still being asked, or when there is an act.
+   */
+  decisionNoSession(row: Row): { readonly label: string; readonly tooltip: string } | undefined {
+    const sessions = this.proposerSessions(row);
+    if (sessions === undefined) return undefined;
+    if (sessions.some((x) => this.sideBar?.hasLane(x))) return undefined;
+    const who = signerLabel(row["from"], row["fromTier"]);
+    const why =
+      signerKeyId(row["s"]) === undefined
+        ? "The proposal names no signer key, so its lane cannot be found."
+        : !this.laneOfKey.available()
+          ? "No admitted package brings the lane query, so the proposer's lane cannot be found."
+          : sessions.length
+            ? `The proposer's lane runs as ${sessions.join(", ")}, which has no Sessions row in this window.`
+            : "No current lane claim names the proposer's key.";
+    return { label: `${who} has no session here`, tooltip: why };
   }
 
   /** `Actions…` on a decision in the Decisions view: a pick of its acts (decisionActs); nothing is signed from the pick itself. */
@@ -2296,7 +2335,7 @@ export class Workbench {
   /** The Decisions view and its badge: the decisions waiting for this person (the same list as Home's). */
   private renderDecisionsView(decisions: readonly Row[]): void {
     const notRead = this.notReadLine("decisions");
-    this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
+    this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), noSession: (r) => this.decisionNoSession(r), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
     const n = notRead ? 0 : decisions.length;
     this.host.setBadge?.("decisions", n, decisionsBadgeTooltip(n));
   }

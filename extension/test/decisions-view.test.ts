@@ -2,7 +2,8 @@
 // options, the recommended one starred. A click on an option opens the one person sign dialog, titled
 // `Sign: <option> on <decision>`, with an optional note field in that same dialog; Sign signs, Escape or Cancel signs
 // nothing; a click never signs by itself. Reject and Answer differently are acts on the decision, and Open the lane's
-// session is shown only where the decision's area routes to a lane that has a Sessions row.
+// session opens the proposer's lane (lane@1's lane query by the signer's key id), only where it has a Sessions row; else a
+// muted row says the signer has no session here. Nothing is guessed from the area.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -47,18 +48,23 @@ const QUERIES: QueryInfo[] = [
   { name: "messages", parameters: [], package: "threads" },
   { name: "answers", parameters: [], package: "threads" },
   { name: "routes", parameters: [], package: "lane" },
+  { name: "lane", parameters: [], package: "lane" },
 ];
+/** the proposers' key ids: P1 is signed by K1, P2 by K2 */
+const K1 = "cccc000011112222";
+const K2 = "dddd000011112222";
 const PROPOSALS = [
-  { msg: P1, thread: T1, area: "qa", title: "Which build?", text: "Two candidates", why: "a release", options: OPTIONS, recommended: "a", from: "qa-requestor-claims", fromTier: "self", when: "2026-12-15T10:00:00Z" },
+  { msg: P1, thread: T1, area: "qa", title: "Which build?", text: "Two candidates", why: "a release", options: OPTIONS, recommended: "a", from: "qa-requestor-claims", fromTier: "self", s: `https://kton.dev/agent/${K1}`, when: "2026-12-15T10:00:00Z" },
   // no option list: shown without options, never with invented ones
-  { msg: P2, thread: iri("6"), area: "ops", title: "What next?", text: "Open question", why: "w", options: "", from: "qa-requestor-claims", fromTier: "self", when: "2026-12-15T11:00:00Z" },
+  { msg: P2, thread: iri("6"), area: "ops", title: "What next?", text: "Open question", why: "w", options: "", from: "ops-requestor-claims", fromTier: "self", s: `https://kton.dev/agent/${K2}`, when: "2026-12-15T11:00:00Z" },
 ];
 
-/** decisions@1 (its controls and templates) and a lane package that brings the routes query */
+/** decisions@1 (its controls and templates) and a lane package that brings the routes and lane queries */
 function packages(lane = true): Fixture[] {
   const dir = mkdtempSync(join(tmpdir(), "lane-"));
   mkdirSync(join(dir, "queries"));
   writeFileSync(join(dir, "queries", "routes.rq"), "SELECT ?lane ?session WHERE { }");
+  writeFileSync(join(dir, "queries", "lane.rq"), "SELECT ?lane ?session ?state WHERE { }");
   try {
     const decisions = listed(join(process.cwd(), "test", "fixtures", "neutral", "decisions"), "decisions");
     return lane ? [decisions, listed(dir, "lane")] : [decisions];
@@ -67,8 +73,8 @@ function packages(lane = true): Fixture[] {
   }
 }
 
-/** a cockpit: named queries answer from `rows` (routes by the AREA bound: `routes` maps an area to its sessions) */
-function cockpit(o: { routes?: Record<string, string[]>; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean } = {}) {
+/** a cockpit: named queries answer from `rows`; `routes` maps an area to sessions (AREA bound), `byKey` a key id to sessions (KEY bound) */
+function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; queries?: QueryInfo[]; noLane?: boolean } = {}) {
   const state = { says: [] as SayRequest[], asked: [] as string[] };
   const fx = packages(!o.noLane);
   const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [] };
@@ -79,10 +85,11 @@ function cockpit(o: { routes?: Record<string, string[]>; proposals?: Array<Recor
     ask: async (req: AskRequest) => {
       if (req.name !== undefined) state.asked.push(req.name);
       const r = req.name !== undefined ? (rows[req.name] ?? []) : [];
-      if (req.name === "routes") {
-        const area = String(req.bindTerms?.["AREA"]?.value ?? req.bind?.["AREA"] ?? "");
-        const bindings = (o.routes?.[area] ?? []).map((s) => ({ lane: { type: "uri", value: `urn:kton:lane:${s}` }, session: { type: "literal", value: s } }));
-        return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["lane", "session"] }, results: { bindings } } } } };
+      if (req.name === "routes" || req.name === "lane") {
+        const by = req.name === "routes" ? "AREA" : "KEY";
+        const v = String(req.bindTerms?.[by]?.value ?? req.bind?.[by] ?? "");
+        const bindings = ((req.name === "routes" ? o.routes : o.byKey)?.[v] ?? []).map((s) => ({ lane: { type: "uri", value: `urn:kton:lane:${s}` }, session: { type: "literal", value: s }, state: { type: "literal", value: o.closed?.includes(s) ? "closed" : "open" } }));
+        return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["lane", "session", "state"] }, results: { bindings } } } } };
       }
       return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: r } } };
     },
@@ -155,7 +162,7 @@ async function window(o: Parameters<typeof cockpit>[0] = {}, rows: string[] = []
 const decisionsTree = (h: { trees: Record<string, readonly TreeNode[]> }) => h.trees["decisions"] ?? [];
 
 test("Decisions view rows: each open decision with its options below it, the recommended one starred; a click on an option is the decideOption command; a proposal without options shows none", async () => {
-  const { h } = await window();
+  const { h } = await window({ byKey: { [K1]: ["proposer-1"] } }, ["proposer-1"]);
   const [one, two] = decisionsTree(h);
   assert.equal(one?.id, `dv:${P1}`);
   assert.equal(one?.label, "Which build?");
@@ -169,7 +176,7 @@ test("Decisions view rows: each open decision with its options below it, the rec
   assert.equal(one?.children?.[0]?.accessibilityLabel, "a · Build 39, recommended", "starred in words for a screen reader");
   assert.match(one?.children?.[1]?.tooltip ?? "", /^newer, untested\nClick: opens the sign dialog "Sign: Build 41 on Which build\?"\. Nothing is signed before you press Sign there\.$/);
   assert.equal(two?.label, "What next?");
-  assert.deepEqual(two?.children?.map((n) => [n.label, n.command]), [["No options in this proposal", undefined]], "no option is invented");
+  assert.deepEqual(two?.children?.map((n) => [n.label, n.command]), [["No options in this proposal", undefined], ["ops-requestor-claims (self) has no session here", undefined]], "no option is invented");
   assert.match(two?.children?.[0]?.tooltip ?? "", /Answer differently/);
   assert.equal(one?.command, undefined, "the decision row itself runs nothing");
 });
@@ -241,6 +248,26 @@ test("Decisions view: the dialog page has the note field in the same dialog: Sig
   assert.doesNotMatch(plain, /sign-note-field/, "no note field where none is asked");
 });
 
+test("Decisions view: in the dialog with a note field, Cancel keeps the initial focus (the default), the note field takes none, and Enter in it neither signs nor submits", () => {
+  const plan = { control: { package: "decisions", name: "decide", template: "decides", kind: "decision" }, template: "decides", subject: `sha256:${HEX("1")}`, fields: { outcome: ACCEPT, choice: "a" }, as: "qa-decider", keyRole: "person", needsDialog: true, footer: "f", rules: "r", expect: {}, digest: "d", shown: {} } as never;
+  const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
+  for (const required of [false, true]) {
+    const html = signDialogPage("Sign: Build 39 on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Note (optional)", required } });
+    assert.match(html, /box\.checked=false;signBtn\.disabled=true;cancelBtn\.focus\(\);/, "Cancel has the initial focus");
+    assert.doesNotMatch(html, /autofocus/, "nothing else takes it");
+    assert.doesNotMatch(html, /note\.focus\(\)/, "the note field never takes the focus by itself");
+    assert.doesNotMatch(html, /<form/, "no form: Enter submits nothing");
+    assert.match(html, /<button id="sign" type="button"[^>]* disabled>/, "Sign is a plain button, off until ticked");
+    assert.match(html, /<button id="cancel" type="button"/);
+    // Enter is swallowed in the capture phase for the whole page, the note field included, before any field sees it
+    assert.match(html, /document\.addEventListener\('keydown',\(e\)=>\{if\(e\.key==='Enter'\)\{e\.preventDefault\(\);e\.stopPropagation\(\);\}/);
+    assert.match(html, /\},true\);/, "a capture listener");
+    // the only post that signs is the click on the enabled Sign button
+    assert.equal((html.match(/type:'sign'/g) ?? []).length, 1);
+    assert.match(html, /signBtn\.addEventListener\('click',\(\)=>\{if\(ready\(\)&&!signBtn\.disabled\)/);
+  }
+});
+
 test("Decisions view: a click never signs by itself: the option only opens the dialog, and nothing is said before the dialog's Sign", async () => {
   const { c, h, wb } = await window();
   h.answer = true;
@@ -288,22 +315,38 @@ test("Decisions view: Reject and Answer differently are acts on the decision, ea
   assert.equal(h.dialogs.length, 3);
 });
 
-test("Decisions view: Open the lane's session is shown only when the decision's area routes to a lane with a Sessions row; it opens that lane's terminal", async () => {
-  const { h, wb, opened } = await window({ routes: { qa: ["core-1"] } }, ["core-1"]);
+test("Decisions view: Open the lane's session opens the proposer's lane (lane@1 lane by the signer's key), never the area's route; it opens that lane's terminal", async () => {
+  // qa routes to area-lane, but P1's signer (K1) is proposer-1's key: the act is proposer-1's
+  const { c, h, wb, opened } = await window({ routes: { qa: ["area-lane"] }, byKey: { [K1]: ["proposer-1"] } }, ["proposer-1", "area-lane"]);
+  assert.ok(c.state.asked.includes("lane"), "the lane query is asked");
+  assert.ok(!c.state.asked.includes("routes"), "no area route is asked for a decision");
   const [one, two] = decisionsTree(h);
-  assert.match(one?.tooltip ?? "", /Actions…: Reject…, Answer differently…, Open the lane's session: core-1$/);
-  assert.doesNotMatch(two?.tooltip ?? "", /session/, "ops routes to no lane: not shown");
-  assert.deepEqual(wb.decisionActs({ ...PROPOSALS[1] }).map((a) => a.kind), ["reject", "answer"]);
-  h.pickAnswer = "Open the lane's session: core-1";
+  assert.match(one?.tooltip ?? "", /Actions…: Reject…, Answer differently…, Open the lane's session: proposer-1$/);
+  assert.ok(!(one?.children ?? []).some((n) => /no session/.test(n.label)), "an act: no muted row");
+  h.pickAnswer = "Open the lane's session: proposer-1";
   assert.equal(await wb.decisionActions(`dv:${P1}`), "opened");
-  assert.deepEqual(opened, ["core-1"]);
+  assert.deepEqual(opened, ["proposer-1"]);
   assert.equal(h.dialogs.length, 0, "opening a session signs nothing");
-  // a route to a lane that has no Sessions row here: not shown (never refused after the click)
-  const noRow = await window({ routes: { qa: ["core-1"] } }, []);
+  // P2's signer (K2) has no lane claim: a muted row, no act
+  assert.doesNotMatch(two?.tooltip ?? "", /session/);
+  const muted = two?.children?.at(-1);
+  assert.deepEqual([muted?.label, muted?.command, muted?.icon, muted?.tooltip], ["ops-requestor-claims (self) has no session here", undefined, "circle-slash", "No current lane claim names the proposer's key."]);
+});
+
+test("Decisions view: the proposer's lane without a Sessions row, closed, or no lane package: a muted '<signer> has no session here' row, never an act", async () => {
+  const noRow = await window({ byKey: { [K1]: ["proposer-1"] } }, []);
   assert.deepEqual(noRow.wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"]);
-  // no lane package (no routes query): not shown
-  const noRoutes = await window({ queries: QUERIES.filter((q) => q.name !== "routes"), noLane: true, routes: { qa: ["core-1"] } }, ["core-1"]);
-  assert.deepEqual(noRoutes.wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"]);
+  assert.deepEqual(noRow.wb.decisionNoSession({ ...PROPOSALS[0] }), { label: "qa-requestor-claims (self) has no session here", tooltip: "The proposer's lane runs as proposer-1, which has no Sessions row in this window." });
+  const closed = await window({ byKey: { [K1]: ["proposer-1"] }, closed: ["proposer-1"] }, ["proposer-1"]);
+  assert.deepEqual(closed.wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"], "a closed lane runs no session");
+  const noLane = await window({ queries: QUERIES.filter((q) => q.package !== "lane"), noLane: true, routes: { qa: ["proposer-1"] } }, ["proposer-1"]);
+  assert.deepEqual(noLane.wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"]);
+  assert.match(noLane.wb.decisionNoSession({ ...PROPOSALS[0] })?.tooltip ?? "", /No admitted package brings the lane query/);
+  const unsigned = { ...PROPOSALS[0] } as Record<string, string>;
+  delete unsigned["s"];
+  assert.match(noLane.wb.decisionNoSession(unsigned)?.label ?? "", /has no session here$/);
+  // while the lane is still asked, neither act nor row
+  assert.equal(decisionsViewNodes({ decisions: [{ ...PROPOSALS[0] }], now: 0, acts: () => [], noSession: () => undefined })[0]?.children?.length, 2);
 });
 
 test("Decisions view: a window without a person key shows the options disabled and offers no signing act", () => {

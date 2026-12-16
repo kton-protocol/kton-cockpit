@@ -22,8 +22,10 @@ workbench later; the workbench itself has no Lanes view, and sessions come from 
   `Sign: <option> on <decision>`, with an optional note field in that same dialog (signed as the decision's `text`); a click
   never signs by itself, and Escape or Cancel signs nothing. `Actions…` on a decision has **Reject…** and **Answer
   differently…** (the same dialog; the answer is typed into it and required) where the decision template takes those
-  outcomes, and **Open the lane's session** for each lane the decision's area routes to (lane@1's `routes`) that has a
-  Sessions row here. An act that would be refused is not shown.
+  outcomes, and **Open the lane's session** for the proposer's lane (lane@1's `lane` query bound to the proposal signer's
+  key id; never guessed from the area) when it has a Sessions row here. Otherwise the decision shows a muted row
+  `<signer> has no session here`. An act that would be refused is not shown. The status item's decision count opens
+  this view.
 - **Sign dialog**: the one way to sign with the person key. It shows the template, the subject, the
   fields and the key. Sign stays disabled until "I know I sign this now" is ticked, and Enter never
   signs.

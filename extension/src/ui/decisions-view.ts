@@ -27,6 +27,8 @@ export interface DecisionsViewInput {
   readonly now: number;
   /** the acts of a decision (only those that would not be refused) */
   acts(row: Row): readonly DecisionAct[];
+  /** why the decision has no Open the lane's session (its signer has no session here): a muted row, no act; absent: none */
+  noSession?(row: Row): { readonly label: string; readonly tooltip: string } | undefined;
   /** why decisions cannot be read in this window (no admitted package brings their queries) */
   readonly notRead?: string;
   /** why this window cannot sign a decision (no person key): the options are shown, disabled */
@@ -61,6 +63,9 @@ function decisionNode(d: Row, v: DecisionsViewInput): TreeNode {
         };
       })
     : [{ id: `dv:${msg}:no-options`, label: "No options in this proposal", ...(answers ? { tooltip: "Actions… → Answer differently… to answer it in your own words" } : {}) }];
+  // the proposer's lane has no session here: said in a muted row (no command), never offered as an act
+  const none = v.noSession?.(d);
+  if (none) children.push({ id: `dv:${msg}:no-session`, label: none.label, tooltip: none.tooltip, icon: "circle-slash" });
   const line = [d["area"] ?? "", ageText(d["when"], v.now), `from ${signerLabel(d["from"], d["fromTier"])}`].filter(Boolean).join(" · ");
   const tip = [d["text"] ?? "", d["why"] ? `Why: ${d["why"]}` : "", acts.length ? `Actions…: ${acts.map(actLabel).join(", ")}` : ""].filter(Boolean).join("\n");
   return {

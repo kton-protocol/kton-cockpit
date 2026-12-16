@@ -282,9 +282,9 @@ test("S1.1: status bar shows who the window is, not checked without an identity 
   assert.ok(!/qa-requestor/.test(s), "no name comes from a claim's signer");
   assert.equal(h.status.get("mode"), "TEST MODE");
   assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/);
-  // proposals are not inbox messages: their own item, singular/plural, a click shows Home's Decisions waiting
+  // proposals are not inbox messages: their own item, singular/plural, a click shows the Decisions view
   assert.equal(h.status.get("decisions"), "2 unread decisions");
-  assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.home.focus");
+  assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.decisions.focus");
 });
 
 test("S1.3: a signer the view gives no tier for is shown as unknown, never by its label", async () => {
