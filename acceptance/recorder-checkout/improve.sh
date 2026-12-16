@@ -391,6 +391,32 @@ RA="ci user-a recorder"
 # is defined after the improve cases run)
 traced() { [ -n "$SHIM" ] || { echo "no shim (gcc)"; return 1; }
   ( cd "$1" && mkdir -p .kton/local && KTON_TRACE_LOG="$1/.kton/local/trace.tsv" KTON_TRACE_HASH="$1" LD_PRELOAD="$SHIM" sh -c "$2" ); }
+# improve_raw <folder path>: improve's own listing of a folder, through its REST API and nothing of kton: one
+# line per step ("step <path>") and per file ("file <path> <sha256>"), sorted. The token file is only read.
+improve_raw() {
+  python3 -I - "$IMPROVE_URL" "$IMPROVE_USER_A_TOKEN_FILE" "$1" <<'PY'
+import json, sys, urllib.parse, urllib.request
+base, tokfile, root = sys.argv[1].rstrip("/"), sys.argv[2], sys.argv[3]
+tok = json.load(open(tokfile))["access_token"]
+def get(path, q=None):
+    url = base + path + ("?" + urllib.parse.urlencode(q) if q else "")
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + tok, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+out = []
+def walk(r):
+    kind = (r.get("nodeType") or "").lower()
+    if "step" in kind:
+        out.append("step " + r.get("path", r.get("name", "")))
+    elif "file" in kind:
+        out.append("file %s %s" % (r.get("path", r.get("name", "")), (r.get("sha256Hash") or "").lower()))
+    if r.get("hasChildrenIncludingFiles") or r.get("hasChildren") or "folder" in kind or "tree" in kind:
+        for c in get("/resources/" + urllib.parse.quote(r["resourceId"], safe="") + "/resources"):
+            walk(c)
+walk(get("/resources/path", {"path": root}))
+print("\n".join(sorted(out)))
+PY
+}
 fresh_ai() { # fresh_ai: a fresh working directory of user-a on the same root, records and files rebuilt
   AA="$WORK/a-$CASE"; rm -rf "$AA"
   setup_dir user-a "$AA" && ( cd "$AA" && ci user-a rebuild ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
@@ -438,7 +464,9 @@ if wanted T22; then begin T22 "select a version"
   then_ recorder "select EDA@v1 exits 0" runs "$B" $RI select "$EDA1"
   then_ recorder "EDA's outputs and script are at v1's bytes" sh -c "cd '$B' && ! grep -q 'decreasing' R/03_eda.R && cmp -s figures/eda/ids.txt '$AT2/figures/eda/ids.txt' && cmp -s data/derived/pk_obs.csv '$AT2/data/derived/pk_obs.csv'"
   then_ recorder "checkout --list says EDA v1" sh -c "cd '$B' && $RI checkout --list --json | grep -q '$EDA1'"
-  then_ recorder "the manifest names EDA v1's improve step" manifest_has "$B" "any(l.get('step','').endswith('$(step_of "$A" "$EDA1")') for l in L)"
+  s22=$(step_of "$A" "$EDA1")
+  then_ recorder "the manifest names EDA v1's improve step" sh -c "test -n '$s22' || { echo 'no improve step for EDA v1'; exit 1; }"
+  then_ recorder "  (in the manifest)" manifest_has "$B" "any(l.get('step','').endswith('$s22') for l in L)"
   then_ recorder "select EDA v2 gives back v2's bytes" sh -c "cd '$B' && $RI select '$EDA2' >/dev/null && grep -q 'decreasing' R/03_eda.R"
   end_
 fi
@@ -456,7 +484,9 @@ if wanted T24; then begin T24 "bring several steps in one act"
   fresh_bi
   then_ recorder "checkout EDA v2 and run2 in one act, --json lists whose each file becomes" sh -c "cd '$B' && $RI checkout '$EDA2' '$RUN2' --json --dry-run > '$WORK/m.json' && python3 -I -c \"import json,sys; s=json.dumps(json.load(open('$WORK/m.json'))); sys.exit(0 if '$EDA2' in s and '$RUN2' in s else 1)\""
   then_ recorder "then both steps' files are there, and the manifest names both improve steps" sh -c "cd '$B' && $RI checkout '$EDA2' '$RUN2' --take data/derived/pk_obs.csv >/dev/null && test -f models/run2.lst -a -f figures/eda/ids.txt"
-  then_ recorder "the manifest names both improve steps" manifest_has "$B" "any(l.get('step','').endswith('$(step_of "$A" "$EDA2")') for l in L) and any(l.get('step','').endswith('$(step_of "$A" "$RUN2")') for l in L)"
+  s24e=$(step_of "$A" "$EDA2"); s24r=$(step_of "$A" "$RUN2")
+  then_ recorder "the manifest names both improve steps" sh -c "test -n '$s24e' -a -n '$s24r' || { echo 'an improve step id is missing'; exit 1; }"
+  then_ recorder "  (both in the manifest)" manifest_has "$B" "any(l.get('step','').endswith('$s24e') for l in L) and any(l.get('step','').endswith('$s24r') for l in L)"
   end_
 fi
 
@@ -473,12 +503,11 @@ fi
 
 if wanted T26; then begin T26 "leave kton (improve: the project is the improve folder)"
   fresh_ai
-  ( cd "$AA" && ci user-a tree ) > "$WORK/tree26.before" 2>/dev/null
+  improve_raw "$IROOT" > "$WORK/raw26.before" 2>"$WORK/raw26.err"
   then_ core "delete .kton: the scripts rerun without kton" sh -c "cd '$AA' && rm -rf .kton && env -u LD_PRELOAD Rscript R/02_qc.R && test -f figures/qc/qc.csv"
-  B="$WORK/b-T26"; rm -rf "$B"; setup_dir user-b "$B" && ( cd "$B" && ci user-b rebuild && ci user-b tree ) > "$WORK/tree26.after" 2>&1
-  grep '^ST-' "$WORK/tree26.before" | awk '{print $1, $2, $3}' | sort > "$WORK/t26b"; grep '^ST-' "$WORK/tree26.after" | awk '{print $1, $2, $3}' | sort > "$WORK/t26a"
-  then_ "$IMP (V8)" "improve still holds every step and its parent: a fresh folder sees the same tree" sh -c "test -s '$WORK/t26b' && cmp -s '$WORK/t26b' '$WORK/t26a'"
-  then_ "$IMP (V8)" "the results stay in improve: run2's listing comes back by rebuild" same "$B/models/run2.lst" "$A/models/run2.lst"
+  improve_raw "$IROOT" > "$WORK/raw26.after" 2>>"$WORK/raw26.err"
+  then_ "$IMP (V8)" "improve itself (its REST API, no kton) still lists every step and file of the root" sh -c "grep -q '^step ' '$WORK/raw26.before' && cmp -s '$WORK/raw26.before' '$WORK/raw26.after' || { cat '$WORK/raw26.err'; diff '$WORK/raw26.before' '$WORK/raw26.after' | head; exit 1; }"
+  then_ "$IMP (V8)" "  (run2's listing is in improve with its bytes)" sh -c "grep -q \"/run2.lst \$(sha256sum '$A/models/run2.lst' | cut -c1-64)\$\" '$WORK/raw26.after'"
   end_
 fi
 
@@ -506,7 +535,7 @@ if wanted T28; then begin T28 "add a note later"
   fresh_bi
   then_ "recorder ($IMP: F5 shared statements)" "user-b sees user-a's note in a fresh folder (on improve, not by federating a folder)" sh -c "cd '$B' && $RI checkout '$RUN2' >/dev/null && $RI story models/run2.lst | grep -q 'first look: fine, OFV ok'"
   then_ core "user-b reviews run2 (a review statement, user-b's key)" sh -c "cd '$B' && ci user-b say reviews '$RUN2' value='checked' >/dev/null"
-  then_ "recorder ($IMP: F5 shared statements)" "user-a's folder sees user-b's review" sh -c "cd '$AA' && $RA story models/run2.lst | grep -qi 'review'"
+  then_ "recorder ($IMP: F5 shared statements)" "user-a's folder sees user-b's review" sh -c "cd '$AA' && $RA story models/run2.lst | grep -q 'checked'"
   then_ recorder "after user-b's review, user-a's edit is refused" refuses "$AA" $RA note "$RUN2" --edit "changed"
   then_ recorder "a new note is added instead, the earlier stays" sh -c "cd '$AA' && $RA note '$RUN2' 'second look' >/dev/null && $RA story models/run2.lst > '$WORK/s28' && grep -q 'second look' '$WORK/s28' && grep -q 'first look: fine, OFV ok' '$WORK/s28'"
   end_
@@ -515,7 +544,7 @@ fi
 if wanted T29; then begin T29 "find a story by content"
   fresh_bi; cp "$A/figures/eda/ids.txt" "$B/ids.txt" 2>/dev/null
   then_ recorder "story of a copied file in a fresh folder of the root finds EDA by its hash" sh -c "cd '$B' && $RI story ids.txt --json | grep -q '$EDA2\|$EDA1'"
-  then_ recorder "a changed byte finds nothing and says so" sh -c "echo x >> '$B/ids.txt' && cd '$B' && $RI story ids.txt > '$WORK/s29' 2>&1; ! grep -q '$EDA1\|$EDA2' '$WORK/s29' && grep -qi 'no step\|not known\|nothing' '$WORK/s29'"
+  then_ recorder "a changed byte finds nothing and says so" sh -c "echo x >> '$B/ids.txt' && cd '$B' && $RI story ids.txt > '$WORK/s29' 2>&1; ! grep -q '$EDA1\|$EDA2' '$WORK/s29' && grep -qi 'no published step\|no step\|not known\|nothing' '$WORK/s29'"
   end_
 fi
 
@@ -570,7 +599,7 @@ if wanted T36; then begin T36 "doctor"
   snapshot "$AA" > "$WORK/snap"
   then_ "recorder (doctor)" "doctor --json answers" sh -c "cd '$AA' && $RA doctor --json > '$WORK/doc.json'"
   then_ recorder "one answer line and a row per layer with its state and reason" json "$WORK/doc.json" "isinstance(j.get('answer'),str) and {'L1','L2','L3','L4'} <= {c.get('area') for c in j.get('checks',[])} and all(c.get('verdict') and c.get('reason') for c in j['checks'])"
-  then_ "$IMP (D1)" "the improve rows: server, sign-in, CLI, tools" json "$WORK/doc.json" "all(any(w in json.dumps(c).lower() for c in j.get('checks',[])) for w in ('improve server','sign-in','cli','tool'))"
+  then_ "$IMP (D1)" "rows of area improve for server, sign-in, CLI and tools, each with verdict and reason" json "$WORK/doc.json" "{'server','sign-in','cli','tools'} <= {c.get('item','').lower() for c in j.get('checks',[]) if c.get('area')=='improve' and c.get('verdict') and c.get('reason')}"
   then_ recorder "no file in the folder changed" untouched "$AA"
   end_
 fi

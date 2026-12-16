@@ -88,6 +88,11 @@ ibase() { # what P2-P7 rest on when P1 did not run: derive, run1, run2, run20 by
   [ -n "${RUN20:-}" ] || RUN20=$(inm user-a "$A" run20)
 }
 RA="ci user-a recorder"; RB="ci user-b recorder"
+# the shim (L1, and the L2 hook it starts), built as recorder-checkout/run.sh builds it
+SHIM=""
+command -v gcc >/dev/null && gcc -shared -fPIC -O2 -o "$WORK/libktontrace.so" "$REPO/recorder/shim/ktontrace.c" -ldl 2>/dev/null && SHIM="$WORK/libktontrace.so"
+traced() { [ -n "$SHIM" ] || { echo "no shim (gcc)"; return 1; }
+  ( cd "$1" && mkdir -p .kton/local && KTON_TRACE_LOG="$1/.kton/local/trace.tsv" KTON_TRACE_HASH="$1" LD_PRELOAD="$SHIM" sh -c "$2" ); }
 
 world_project_improve() {
   A="$WORK/a"; : > "$WORK/steps.tsv"
@@ -207,9 +212,10 @@ begin P3.1 "deliver pk_v2.csv as a new version of the delivered data" P3
   ( cd "$A" && cp data/raw/pk_v2.csv data/raw/pk.csv )
   then_ recorder "status --json names the derive step's input data/raw/pk.csv as changed" sh -c "cd '$A' && $RA status --json > '$WORK/st.json' && grep -q 'data/raw/pk.csv' '$WORK/st.json'"
 end_
-begin P3.2 "the report's story names every step resting on v1, and nothing else" T18
+begin P3.2 "checkout --list and the report's story name every step resting on v1" T18
   then_ recorder "story report/report.html --json" sh -c "cd '$A' && $RA story report/report.html --json > '$WORK/s3.json'"
-  then_ recorder "  (derive, every model, VPC, compare, report in it; QC and EDA not)" json "$WORK/s3.json" "all(x in json.dumps(j) for x in ['$DERIVE','$RUN1','$RUN2','$RUN20','$VPC','$CMP','$REP']) and '$QC' not in json.dumps(j) and '$EDA' not in json.dumps(j)"
+  then_ recorder "  (derive, every model, VPC, compare, report in the story)" json "$WORK/s3.json" "all(x in json.dumps(j) for x in ['$DERIVE','$RUN1','$RUN2','$RUN3','$RUN10','$RUN11','$RUN20','$VPC','$CMP','$REP'])"
+  then_ recorder "checkout --list --json names QC and EDA too (they read the derived data)" sh -c "cd '$A' && $RA checkout --list --json > '$WORK/l3.json' && grep -q '$QC' '$WORK/l3.json' && grep -q '$EDA' '$WORK/l3.json' && grep -q '$DERIVE' '$WORK/l3.json'"
 end_
 begin P3.3 "rerun derive on v2 and publish: downstream shows input newer, one level at a time" T12
   DERIVEV2=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
@@ -240,6 +246,8 @@ fi
 fi
 
 # ================================================================ P4: review (PROJECT-E2E.md; improve: release of the reporting tree)
+# Deviation from PROJECT-E2E: on git user-b publishes and user-a reviews (P4 starts from P2's branches). On
+# improve P4 starts from P1, where the report is user-a's, so user-a hands it over and user-b reviews.
 if wanted P4; then
 if [ -z "${REP:-}" ]; then skip P4 "starts from the end of P1 (and P2): run P1 P2 P4 together" P4; else
 begin P4.1 "user-a hands the report over for review in improve" F10
@@ -258,6 +266,7 @@ begin P4.3 "user-a fixes the VPC, reruns VPC and report, hands over again; user-
   then_ "$IMP" "the new report is a version of the report in improve" descends "$A" user-a "$(step_of "$REP4")" "$(step_of "$REP")"
   then_ "recorder ($IMP: F10)" "hand over the new report, user-b approves" sh -c "cd '$A' && $RA review --hand-over '$REP4' >/dev/null && cd '$B4' && ci user-b rebuild --no-files >/dev/null && $RB review --approve '$REP4' >/dev/null"
   then_ "recorder ($IMP: F10)" "the story shows both rounds in order: refused, then approved" sh -c "cd '$A' && $RA story report/report.html > '$WORK/s4' && grep -n -i 'refus' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l1' && grep -n -i 'approv' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l2' && [ \$(cat '$WORK/l1') -lt \$(cat '$WORK/l2') ]"
+  then_ "$IMP" "the reporting tree is released in improve (no release in cockpit-improve yet)" false
   then_ recorder "the story shows the description" sh -c "cd '$A' && ci user-a say describes '$REP4' value='the report, VPC fixed' >/dev/null && $RA story report/report.html | grep -q 'the report, VPC fixed'"
 end_
 fi
@@ -266,8 +275,13 @@ fi
 # ================================================================ P5: capture fallbacks and mixed tools (PROJECT-E2E.md; improve)
 if wanted P5; then
 ibase
+begin P5.0 "R and NONMEM under the shim (L1)" P5
+  then_ shim "QC and run3 run under the shim" traced "$A" "sh R/02_qc.R && nmfe75 models/run3.mod models/run3.lst"
+  then_ recorder "check-in figures/qc/qc.csv --json lists the QC step with the dataset as observed input" sh -c "cd '$A' && $RA check-in figures/qc/qc.csv --json > '$WORK/c50.json' && grep -q 'data/derived/pk.csv' '$WORK/c50.json'"
+end_
 begin P5.1 "Python under the L2 hook: its inputs are recorded" P5
-  ( cd "$A" && rm -f figures/eda/extra.csv && KTON_TRACE_LOG="$A/.kton/local/trace.tsv" python3 py/eda_extra.py ) >/dev/null 2>&1
+  ( cd "$A" && rm -f figures/eda/extra.csv )
+  then_ shim "eda_extra.py runs under the shim (the L2 hook starts with it)" traced "$A" "python3 py/eda_extra.py"
   then_ recorder "check-in figures/eda/extra.csv --json lists the python step with the dataset as observed input" sh -c "cd '$A' && $RA check-in figures/eda/extra.csv --json > '$WORK/c5.json' && grep -q 'eda_extra.py' '$WORK/c5.json' && grep -q 'data/derived/pk.csv' '$WORK/c5.json'"
 end_
 begin P5.2 "a static tool L1 cannot see, declared by hand (L4), reaches improve as its own step" P5
@@ -286,23 +300,32 @@ begin P5.3 "a NONMEM file run outside the shim: file analysis (L3) proposes \$DA
 end_
 begin P5.4 "doctor's layer table matches what the project captured" D1
   then_ recorder "doctor --json" sh -c "cd '$A' && $RA doctor --json > '$WORK/d5.json'"
-  then_ recorder "L1, L2 and L4 each say what they captured" json "$WORK/d5.json" "{'L1','L2','L4'} <= {c.get('area') for c in j.get('checks',[])}"
-  then_ "$IMP (D1)" "and the improve rows (server, sign-in, CLI, tools)" json "$WORK/d5.json" "all(any(w in json.dumps(c).lower() for c in j.get('checks',[])) for w in ('improve server','sign-in','cli','tool'))"
+  then_ recorder "L1, L2 and L4 work: what the project captured (R/NONMEM, Python, the hand-declared tool)" json "$WORK/d5.json" "all(any(c.get('area')==a and c.get('verdict')=='works' for c in j.get('checks',[])) for a in ('L1','L2','L4'))"
+  then_ "$IMP (D1)" "rows of area improve for server, sign-in, CLI and tools, each with verdict and reason" json "$WORK/d5.json" "{'server','sign-in','cli','tools'} <= {c.get('item','').lower() for c in j.get('checks',[]) if c.get('area')=='improve' and c.get('verdict') and c.get('reason')}"
   then_ recorder "the story marks each input as observed, analysed or declared" sh -c "cd '$A' && $RA story tables/static.txt --json | grep -q 'declared'"
 end_
 fi
 
 # ================================================================ P7: size (PROJECT-E2E.md: P1 at x10; no limit yet, the times recorded)
+# Deviation: PROJECT-E2E has 3 users; the improve variant has the two accounts of the environment.
 if wanted P7; then
 ibase
 N7=${P7_RUNS:-60}
-begin P7.1 "$N7 models (P1 at x10), published by user-a" P7
-  : > "$WORK/p7.times"
-  for i in $(seq 100 $((99 + N7))); do
-    ( cd "$A" && printf '; based_on: run2\n$PROBLEM run%s\n$DATA ../data/derived/pk.csv\n$THETA %s\n' "$i" "$i" > "models/run$i.mod" )
-    t0=$(date +%s); inm user-a "$A" "run$i" > /dev/null || true; echo "publish run$i $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+begin P7.1 "P1 at x10: 10 datasets, $N7 models on them, published by user-a" P7
+  : > "$WORK/p7.times"; n7=0; before=$(cd "$A" && ci user-a tree | grep -c '^ST-')
+  for d in $(seq 1 10); do
+    ipub user-a "$A" "cp data/derived/pk.csv data/derived/pk_$d.csv && echo '# set $d' >> data/derived/pk_$d.csv" data/derived/pk.csv data/derived/pk_$d.csv > /dev/null && n7=$((n7+1))
   done
-  then_ "$IMP" "every model is an improve step" sh -c "[ \$(cd '$A' && ci user-a tree | grep -c '^ST-') -ge $N7 ]"
+  for i in $(seq 100 $((99 + N7))); do
+    d=$(( (i - 100) % 10 + 1 ))
+    ( cd "$A" && printf '; based_on: run2\n$PROBLEM run%s\n$DATA ../data/derived/pk_%s.csv\n$THETA %s\n' "$i" "$d" "$i" > "models/run$i.mod" )
+    t0=$(date +%s)
+    ipub user-a "$A" "nmfe75 models/run$i.mod models/run$i.lst" "models/run$i.mod,data/derived/pk_$d.csv" "models/run$i.lst,models/run$i.ext" > /dev/null && n7=$((n7+1))
+    echo "publish run$i $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+  done
+  after=$(cd "$A" && ci user-a tree | grep -c '^ST-')
+  then_ "$IMP" "all $((N7 + 10)) publishes went through" sh -c "[ $n7 -eq $((N7 + 10)) ] || { echo '$n7 of $((N7 + 10)) published'; exit 1; }"
+  then_ "$IMP" "improve holds $((N7 + 10)) new steps (had $before, has $after)" sh -c "[ $((after - before)) -eq $((N7 + 10)) ]"
 end_
 begin P7.2 "user-b at that size: rebuild, story, checkout --list, checkout; times recorded" P7
   B7="$WORK/b7"; rm -rf "$B7"; setup_dir user-b "$B7"

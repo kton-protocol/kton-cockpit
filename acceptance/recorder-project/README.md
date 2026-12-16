@@ -57,5 +57,5 @@ root (`cockpit-improve setup`), steps are published with `cockpit-improve publis
 (`cockpit-improve tree`, `tree --check`). The project's `sh`, `python3`, `quarto` and `static_tool` steps are
 labelled with the `Rscript` tool. P3, P4, P5 and P7 follow the project definitions (PROJECT-E2E): P3 and P4
 start from the end of P1 (run them with it); P4 on improve is a review in improve (hand-over, refuse, approve);
-P7 is P1 at x10 (60 models) and writes its times to `results/P7-improve-times.txt`, no limit set. P6.5 is git
+P7 is P1 at x10 (10 datasets, 60 models) and writes its times to `results/P7-improve-times.txt`, no limit set. Deviations from the definitions: P4 starts from P1, so user-a hands over and user-b reviews (on git the roles swap); P7 has the environment's two accounts, not 3 users. The release of the reporting tree is a Then that fails until cockpit-improve has one. P6.5 is git
 only (improve decides who reads a step). Results go to `results/RESULTS-improve.md`.
