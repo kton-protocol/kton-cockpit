@@ -31,6 +31,8 @@ type Host struct {
 	sleep    func(float64)              // seconds
 	watched  func(string) int           // terminals attached to a session
 	spawn    func(args ...string) error // runs this module's command line in the background
+	docker   dockerFunc                 // runs `docker <args>` (the sweep ends a window's process in its container)
+	mounts   string                     // the mount table a window marker reads its container id from ("" = /proc/self/mountinfo)
 }
 
 // Open reads the instance at home.
@@ -160,6 +162,14 @@ type Marker struct {
 	// Transcript is the transcript path the program itself reported to its hook. A wake checks arrival there:
 	// the caller's HOME (a listener runs under a window's HOME) need not be the program's.
 	Transcript string `json:"transcript,omitempty"`
+	// Container is the window container the process runs in (its docker name or id, as the window names it in
+	// KTON_SESSION_CONTAINER), set when the marker is written with KTON_SESSION_NO_START: PID is then a pid of that
+	// container's namespace, and the host's sweep ends it there (docker exec). Empty: never swept.
+	Container string `json:"container,omitempty"`
+	// ContainerID is the full id of the container the marker was written in (from its mount table): a container
+	// recreated under the same name has another id, so the sweep never signals a pid of the new one by the old
+	// marker. Empty when it could not be read.
+	ContainerID string `json:"containerId,omitempty"`
 }
 
 func (h *Host) markerPath(name string) string { return filepath.Join(h.Home, "state", name+".json") }
@@ -457,6 +467,10 @@ func newID() string {
 // closing a chat tab hands the lane back to tmux (MH 16.12.: closing leaves the lane running). With no server
 // up, the host starts the session on its next wake; a wake that comes through the window is kept for it.
 const noStartEnv = "KTON_SESSION_NO_START"
+
+// containerEnv names the window's container (its docker name or id), set by whoever starts the window; the
+// host's sweep reaches the window's conversation process through it (takesweep.go).
+const containerEnv = "KTON_SESSION_CONTAINER"
 
 func noStart(name string) error {
 	return fmt.Errorf("session.nostart: %s is not started here: this cockpit runs in a window (%s) and the host's tmux server is not up, so only the host starts it; a wake there starts it", name, noStartEnv)

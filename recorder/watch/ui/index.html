@@ -376,16 +376,19 @@ function renderKtonWeb() {
     kwebSrc = "";
     return;
   }
-  const g = `/kton/graph.json?project=${enc(project)}`;
+  // page-relative (the page is ktonwatch's root, the viewer three levels under it; its own addresses are
+  // resolved against its page): behind a proxy such as code-server's /proxy/<port>/ the host root is not ktonwatch
+  const k = "../../../kton/";
+  const g = `${k}graph.json?project=${enc(project)}`;
   const reg = registries[project];
   // with a cockpit repository: its signed records and the observations in one graph, joined by
   // file hash (recorded only / signed only / both); the focus is then the file, which kton-web
   // finds whether a record or only a recorded step has it
   // a file in focus: only the portion of the store around it (?select=, expandable in the viewer);
   // the whole project: the repository's records whole (?union=)
-  let src = !reg ? `/web/viewers/graph/?graph=${enc(g)}`
-    : focusHash ? `/web/viewers/graph/?select=${enc(`/kton/reg/${reg}/data/select`)}&graph=${enc(g)}`
-    : `/web/viewers/graph/?union=${enc(`/kton/reg/${reg}/data/union.json`)}&graph=${enc(g)}`;
+  let src = !reg ? `web/viewers/graph/?graph=${enc(g)}`
+    : focusHash ? `web/viewers/graph/?select=${enc(`${k}reg/${reg}/data/select`)}&graph=${enc(g)}`
+    : `web/viewers/graph/?union=${enc(`${k}reg/${reg}/data/union.json`)}&graph=${enc(g)}`;
   if (reg && focusHash) src += `&focus=${enc("sha256:" + focusHash)}&mode=anc`;
   else if (focusNode) src += `&focus=${enc(focusNode)}&mode=anc`;
   src += `&view=pmx&sketch=pmx`; // the pmx view's configuration (kton-web ADR-001 step 5: no built-in fallback)

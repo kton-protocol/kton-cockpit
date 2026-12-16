@@ -4,16 +4,29 @@
 
 ### Added
 
+- **Several steps' files in one act** (SPEC §12.3, K1a of the recorder's check-out, T24): Go
+  `Cockpit.FetchFotons(ctx, FetchFotonsRequest{Fotons: []FetchFotonRequest{…}, Dir, Base})` fetches the files of
+  several fotons, checks each against its record's hash and places them all or nothing, as `FetchFoton` does for
+  one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
+  paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
+  naming the file and its foton). `FetchFoton` is the same code with one foton.
+- **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
+  the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
+  `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
+  second folder, and the six things the tester is given.
+- **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
+  file whose signature verified the record, never a keyid the record declares (that is not covered by the
+  signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
+- **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
+  `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
+  check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
+  `COCKPIT_TRACE`.
 - **Inputs known by hash only** (SPEC §7.1): `publish` takes inputs the record names by hash that are never committed
   and get no locator (Go `PublishRequest.HashOnly`, MCP `cockpit_publish`'s `hashOnly`, serve's `publish`,
   `publish --hash-only FILE`, repeatable, which is also an input; `--in FILE --hash-only FILE` names it once): a file git ignores, data not to be shared. The
   record is the one a committed input gives, less the locator; unlike `Regenerable` (ADR-030, Go only) nothing claims
   anyone holding the repository writes the bytes again, so whoever checks the record gets them some other way. A path
   that is no input is refused `argument`, and so is `hashOnly` on a ray.
-- **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
-  `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
-  check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
-  `COCKPIT_TRACE`.
 - **Test fixture: `COCKPIT_TEST_KTON`** overrides the kton binary as `COCKPIT_TEST_PLANKTON`/`_NEKTON` do; nothing
   overridden is built, so a test from another module (its root the read-only module cache) can use the fixture.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
@@ -124,6 +137,12 @@
 
 ### Changed
 
+- **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
+  `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
+  earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
+  (`sha256:3da81c9e…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
+  folder. threads@1 also has a `reviews` (another predicate): where both packages are allowed, `say reviews` refuses
+  `template.collision` naming both (SPEC §9.11), and each is said as `steps/reviews` or `threads/reviews`.
 - **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
   module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
   (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),
@@ -210,6 +229,13 @@
 
 ### Fixed
 
+- **`cockpit recorder doctor` gives hints a released binary can follow.** The ktonwatch and shim rows no longer
+  send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
+  them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.
+  The cockpit row names the program that runs (`os.Executable`, so `cockpit-improve` or a download's own name
+  counts) instead of requiring one called `cockpit` on the path, and says whether it is the cockpit the
+  kton-recorder extension runs: `<prefix>/bin/cockpit` (`~/.local/bin/cockpit` by default), unless `kton.recorder.cockpitPath`
+  is set; the extension never looks at PATH, so neither does the row.
 - **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
   through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
   dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never
@@ -327,6 +353,28 @@
   `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
+
+## v0.5.37 — 2026-12-16
+
+v0.5.36 plus #722, #727, #729 and #730, for the workbench window's slow polls (MH 16.12.). kton stays pinned at
+v0.5.6, ktonpkg at v0.12.0. #727's numbering checks are left out: this line numbers no checkout's stores. Each PR
+reviewed by kton-review.
+
+### Added
+
+- **A slow ask says where its time went** (#727): an `ask` over 5 s prints one stderr line with its phases.
+
+### Changed
+
+- **Closing a chat tab in a window hands the session back to tmux on the host** (#722, session module).
+- **The query timeout counts only the engine** (#727): a wait for another process's flush or restart is not the
+  query's time; past the same bound the refusal is `index.busy`, not `query.timeout`. The index daemon starts with
+  `serve --timeout-s 120`, so a query the cockpit gave up on no longer keeps running (from the daemon's next start).
+  Parallel asks share `fetch.lock` when nothing has to be fetched.
+- **A moved federation source projects only its new lines** (#729): a source read through git (every pull a read
+  from 0) no longer re-projects and re-checks every record; 42 s → 4.5 s per ask at 25,000 claims on a test machine.
+- **A growing shared scope is patched in place, not copied per claim** (#730): index write-ahead log per claim with
+  two views of the same keys 9.2 MB → 0.11 MB.
 
 ## v0.5.36 — 2026-12-16
 

@@ -24,6 +24,13 @@ import { run } from "./query.js";
 /** Lineage only: these two questions are about derivation, and a claim would muddy them. */
 const LINEAGE = "builds-on";
 
+/**
+ * kton SPEC §9's reader rule, as data: a reproduces claim is well-formed only with its level, and at
+ * L1 only with the normalizer it was compared under. An ill-formed one is not counted as a
+ * reproduction, here or in the coverage list.
+ */
+export const WELL_FORMED_REPRODUCES = [{ level: ["L0", "L2"] }, { level: "L1", normalizer: "*" }];
+
 export const BUILTIN = [
     {
         id: "inputs", label: "Herkunft", gloss: "woraus das gebaut wurde - alle Eltern, nicht ein Pfad",
@@ -41,7 +48,7 @@ export const BUILTIN = [
         tally: [
             { id: "approve", pred: "reviewedBy", value: ["approve", "accept"] },
             { id: "reject", pred: "reviewedBy", value: "reject" },
-            { id: "reproducedBy", pred: "reproduces", distinct: "signer" },
+            { id: "reproducedBy", pred: "reproduces", fields: WELL_FORMED_REPRODUCES, distinct: "signer" },
         ],
     },
     {
@@ -50,7 +57,7 @@ export const BUILTIN = [
     },
     {
         id: "repro", label: "Reproduktionsabdeckung", gloss: "bestätigt gegen unbestätigt",
-        at: "graph", from: "fotons", where: [{ lacks: { pred: "reproduces" } }], as: "list",
+        at: "graph", from: "fotons", where: [{ lacks: { pred: "reproduces", fields: WELL_FORMED_REPRODUCES } }], as: "list",
     },
 ];
 
