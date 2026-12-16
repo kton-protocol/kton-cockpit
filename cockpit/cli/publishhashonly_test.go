@@ -51,3 +51,18 @@ func TestShellPublish_HashOnlyIsAnInputNeverCommitted(t *testing.T) {
 		t.Errorf("the record does not name the hash-only input by hash: %+v", f.Inputs)
 	}
 }
+
+// --in FILE --hash-only FILE names one input: the kernel refuses a path listed twice.
+func TestShellPublish_InAndHashOnlyOnOneFileNameItOnce(t *testing.T) {
+	r := testrepo.New(t)
+	r.Write(t, "data/private.csv", "a\n2\n")
+	r.Write(t, "work/out.csv", "a\n3\n")
+	out, _, code := r.CockpitSplit(t, "publish", "--in", "data/private.csv", "--hash-only", "data/private.csv",
+		"--out", "work/out.csv", "--json", "--", "iq", "check")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if tracked := r.Git(t, "ls-files", "--", "data"); strings.Contains(tracked, "data/private.csv") {
+		t.Errorf("the hash-only input was committed:\n%s", tracked)
+	}
+}

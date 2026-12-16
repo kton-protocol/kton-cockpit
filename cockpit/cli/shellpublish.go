@@ -42,10 +42,11 @@ func shellPublish(ctx context.Context, args []string) error {
 		i++
 		switch a {
 		case "--in":
-			in.Inputs = append(in.Inputs, v)
+			in.Inputs = addOnce(in.Inputs, v)
 		case "--hash-only":
 			// An input, recorded by hash and neither committed nor located (SPEC §7.1).
-			in.Inputs = append(in.Inputs, v)
+			// --in FILE --hash-only FILE names the input once: the kernel refuses a path listed twice.
+			in.Inputs = addOnce(in.Inputs, v)
 			in.HashOnly = append(in.HashOnly, v)
 		case "--out":
 			in.Outputs = append(in.Outputs, v)
@@ -187,4 +188,14 @@ func firstLine(s string) string {
 		return "the store gave no reason"
 	}
 	return line
+}
+
+// addOnce appends v unless list already holds it.
+func addOnce(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
 }
