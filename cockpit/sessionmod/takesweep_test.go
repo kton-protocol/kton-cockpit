@@ -344,9 +344,16 @@ func TestMarkerRecordsTheWindowContainer(t *testing.T) {
 	}
 	os.Remove(h.markerPath("a"))
 	t.Setenv(noStartEnv, "1")
+	t.Setenv(containerEnv, "")
+	hook(t, h, 4244, "", "SessionStart")
+	if m := h.marker("a"); m == nil || m.Container != "" {
+		t.Fatalf("a window that names no container: %+v (its hostname is no container name)", m)
+	}
+	os.Remove(h.markerPath("a"))
+	want := "kton-wb-test"
+	t.Setenv(containerEnv, want)
 	hook(t, h, 4243, "", "SessionStart")
-	want, _ := os.Hostname()
-	if m := h.marker("a"); m == nil || m.Container != want || want == "" {
+	if m := h.marker("a"); m == nil || m.Container != want {
 		t.Fatalf("in a window: %+v, want container %q", m, want)
 	}
 	hook(t, h, 4243, "", "Stop")

@@ -25,10 +25,6 @@ const (
 	reviewsIRI = "https://kton.dev/v/pmx/reviews" // the reviews template record on writes
 )
 
-// noteDraft is `note <file> --draft`: a draft on an unpublished step (T21), nothing signed. The draft path sets
-// it when it is built in; without it, --draft is refused.
-var noteDraft func(ctx context.Context, args []string) error
-
 // storyNote is one note or review on a step, as the story shows it.
 type storyNote struct {
 	ID   string `json:"id"`
@@ -224,14 +220,12 @@ type noteAnswer struct {
 	Says     string `json:"says"`
 }
 
-// cmdNote dispatches `note`: --draft goes to the draft path; every other form signs.
+// cmdNote is `note`: with --draft, an assistant's unsigned draft for a step (notedraft.go, T21); every other form
+// signs a note on a published step (T28).
 func cmdNote(ctx context.Context, args []string) error {
 	for _, a := range args {
 		if a == "--draft" || a == "-draft" {
-			if noteDraft == nil {
-				return errors.New("recorder note --draft: drafts are not built into this cockpit")
-			}
-			return noteDraft(ctx, args)
+			return cmdNoteDraft(ctx, args)
 		}
 	}
 	return noteSigned(ctx, args)

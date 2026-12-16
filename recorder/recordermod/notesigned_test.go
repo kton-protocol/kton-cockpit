@@ -133,11 +133,6 @@ func TestANoteIsEditedUntilSomeoneElseReviews(t *testing.T) {
 		!strings.Contains(text, "on "+short(id)+", a version this is based on") {
 		t.Fatalf("v2's story text:\n%s", text)
 	}
-	if noteDraft == nil {
-		if err := note("models/run2.lst", "--draft", "x"); err == nil || !strings.Contains(err.Error(), "--draft") {
-			t.Fatalf("--draft without the draft path: %v", err)
-		}
-	}
 }
 
 // Another key's replaces does not retire a person's note: only an edit by the same key does. The key is the one

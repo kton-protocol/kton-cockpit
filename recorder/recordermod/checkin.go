@@ -1,0 +1,597 @@
+package recordermod
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
+)
+
+// `cockpit recorder check-in <file>` keeps a result with its story on the person's branch (FLOWS.md part 4, VIEWS V1):
+// it starts from the result, walks back through the folder's trace to the steps that made it, and lists the
+// unpublished ones (new), the published ones it rests on (checked in), and the files that changed here but are
+// not part of it. Without --json it publishes the new steps, oldest first, each through the core's own publish
+// with its description and rationale as claims: one step, its two commits, on the branch. A step whose files
+// changed since it ran is not checked in (MH 15.12.: rerun it first); a field an assistant drafted is not signed
+// until the person confirms it (VIEWS V2); an input the repository ignores is recorded by its hash and never
+// committed (FLOWS.md part 2).
+
+type checkInOpts struct {
+	json, confirm bool
+	describe, why []string
+}
+
+func parseCheckIn(args []string) (*checkInOpts, []string, error) {
+	o := &checkInOpts{}
+	fs := flag.NewFlagSet("recorder check-in", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.BoolVar(&o.json, "json", false, "")
+	fs.BoolVar(&o.confirm, "confirm-drafts", false, "")
+	fs.Var(many{&o.describe}, "describe", "")
+	fs.Var(many{&o.why}, "rationale", "")
+	var pos []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return nil, nil, fmt.Errorf("recorder check-in: %w", err)
+		}
+		args = fs.Args()
+		if len(args) > 0 {
+			pos = append(pos, args[0])
+			args = args[1:]
+		}
+	}
+	return o, pos, nil
+}
+
+// checkInAnswer is what check-in --json says, and what check-in publishes.
+type checkInAnswer struct {
+	File   string `json:"file"`
+	Hash   string `json:"hash"`
+	Says   string `json:"says"`
+	Person string `json:"person"`
+	// Recording is off while the folder's recording is switched off (record off).
+	Recording string `json:"recording"`
+	// New are the unpublished steps the result rests on, oldest first.
+	New []newStep `json:"new"`
+	// CheckedIn are the published steps it rests on, by foton id.
+	CheckedIn []checkedInStep `json:"checkedIn"`
+	// Origins are files no step here made: they came in from outside (delivered data, scripts).
+	Origins []stepFile `json:"origins"`
+	// NotPart are files changed here that are not part of this result.
+	NotPart []string `json:"notPart"`
+}
+
+type stepFile struct {
+	Path string `json:"path"`
+	Hash string `json:"hash"`
+	// From is the step that made the version used: a new step's id or a foton.
+	From string `json:"from,omitempty"`
+	// NotCommitted: the repository ignores the file (.gitignore); it is known by its hash, never committed.
+	NotCommitted bool `json:"notCommitted,omitempty"`
+}
+
+type newStep struct {
+	ID string `json:"id"`
+	// Key is how --describe and note name the step: the script it ran, else its command.
+	Key         string     `json:"key"`
+	Command     string     `json:"command"`
+	Cwd         string     `json:"cwd,omitempty"`
+	Inputs      []stepFile `json:"inputs"`
+	Outputs     []stepFile `json:"outputs"`
+	Description string     `json:"description,omitempty"`
+	Rationale   string     `json:"rationale,omitempty"`
+	// Drafted says who drafted the description or rationale: unsigned until the person confirms it.
+	Drafted string `json:"drafted,omitempty"`
+	// Agent and Waiting mark a step an assistant's session ran: agent of <person>, waiting for <person>.
+	Agent     string `json:"agent,omitempty"`
+	AgentName string `json:"agentName,omitempty"` // the agent as its session named itself (KTON_AGENT)
+	Waiting   string `json:"waiting,omitempty"`
+	// SameAs are published steps that made the same bytes.
+	SameAs []string `json:"sameAs,omitempty"`
+	// Changed says which of its files differ here from the run: such a step is rerun before it is checked in.
+	Changed []string `json:"changed,omitempty"`
+
+	step  *traceStep
+	draft *watch.Note
+}
+
+type checkedInStep struct {
+	ID      string `json:"id"`
+	Command string `json:"command,omitempty"`
+	Path    string `json:"path"` // the file of this result it made
+}
+
+func cmdCheckIn(ctx context.Context, args []string) error {
+	o, pos, err := parseCheckIn(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage("check-in")
+	}
+	c, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(pos[0])
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("recorder check-in: %s is not in this checkout", pos[0])
+	}
+	a, err := planCheckIn(ctx, c, root, filepath.ToSlash(rel))
+	if err != nil {
+		return err
+	}
+	if o.json {
+		return printJSON(a)
+	}
+	return publishCheckIn(ctx, c, root, a, o)
+}
+
+// planCheckIn finds what check-in of path would publish; it writes nothing.
+func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*checkInAnswer, error) {
+	h, err := fileHash(filepath.Join(root, path))
+	if err != nil {
+		return nil, fmt.Errorf("recorder check-in: %w", err)
+	}
+	steps, err := readTrace(root)
+	if err != nil {
+		return nil, fmt.Errorf("recorder check-in: the folder's trace: %w", err)
+	}
+	local := openCheckInState(root)
+	notes := openDrafts(root)
+	a := &checkInAnswer{File: path, Hash: h, Person: person(ctx, c), Recording: "on",
+		New: []newStep{}, CheckedIn: []checkedInStep{}, Origins: []stepFile{}, NotPart: []string{}}
+	if recordingOff(root) {
+		a.Recording = "off"
+	}
+	fresh := map[string]*traceStep{}
+	from := map[string]string{} // path\x00hash -> the step or foton that made that version
+	seen := map[string]bool{}
+	checked := map[string]bool{}
+	var origins []stepFile
+	var need func(p, hash string)
+	need = func(p, hash string) {
+		k := p + "\x00" + strings.TrimPrefix(hash, "sha256:")
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		var made *traceStep
+		for i := len(steps) - 1; i >= 0 && hash != ""; i-- {
+			if w, ok := steps[i].wrote(p); ok && sameHash(w, hash) {
+				made = steps[i]
+				break
+			}
+		}
+		if made != nil {
+			if id := local.Steps[made.ID]; id != "" {
+				// checked in from here before: greyed in the story, and what it rests on with it
+				from[k] = id
+				if !checked[id] {
+					checked[id] = true
+					a.CheckedIn = append(a.CheckedIn, checkedInStep{ID: id, Command: made.Command, Path: p})
+					for _, in := range made.Reads {
+						need(in.Path, in.Hash)
+					}
+				}
+				return
+			}
+			from[k] = made.ID
+			if fresh[made.ID] == nil {
+				fresh[made.ID] = made
+				for _, in := range made.Reads {
+					need(in.Path, in.Hash)
+				}
+			}
+			return
+		}
+		if hash != "" {
+			if ids := producers(ctx, c, hash); len(ids) > 0 {
+				from[k] = ids[0]
+				for _, id := range ids {
+					if checked[id] {
+						continue
+					}
+					checked[id] = true
+					cs := checkedInStep{ID: id, Path: p}
+					if f, err := fotonOf(ctx, c, id); err == nil && f != nil {
+						cs.Command = f.Cmd
+					}
+					a.CheckedIn = append(a.CheckedIn, cs)
+				}
+				return
+			}
+		}
+		origins = append(origins, stepFile{Path: p, Hash: hash})
+	}
+	need(path, h)
+	if len(fresh) == 0 && len(a.CheckedIn) == 0 {
+		return nil, fmt.Errorf("recorder check-in: %s: no recorded step made it as it is now (was it run here with recording on?)", path)
+	}
+	// the files the repository keeps out: known by hash, never committed
+	var paths []string
+	for _, s := range fresh {
+		for _, f := range s.Reads {
+			paths = append(paths, f.Path)
+		}
+	}
+	for _, f := range origins {
+		paths = append(paths, f.Path)
+	}
+	ignored := ignoredPaths(ctx, c, paths)
+	var order []*traceStep
+	for _, s := range fresh {
+		order = append(order, s)
+	}
+	sort.SliceStable(order, func(i, j int) bool { return order[i].Start < order[j].Start })
+	for _, s := range order {
+		n := newStep{ID: s.ID, Key: stepKey(s), Command: s.Command, Cwd: s.Cwd, Inputs: []stepFile{}, Outputs: []stepFile{}, step: s}
+		for _, f := range s.Reads {
+			n.Inputs = append(n.Inputs, stepFile{Path: f.Path, Hash: f.Hash, NotCommitted: ignored[f.Path],
+				From: from[f.Path+"\x00"+strings.TrimPrefix(f.Hash, "sha256:")]})
+			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
+				n.Changed = append(n.Changed, f.Path+" is gone since this run")
+			} else if f.Hash == "" || !sameHash(now, f.Hash) {
+				n.Changed = append(n.Changed, f.Path+" changed since this run")
+			}
+		}
+		for _, f := range s.Writes {
+			n.Outputs = append(n.Outputs, stepFile{Path: f.Path, Hash: f.Hash})
+			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
+				n.Changed = append(n.Changed, f.Path+" is gone since this run")
+			} else if f.Hash == "" || !sameHash(now, f.Hash) {
+				n.Changed = append(n.Changed, f.Path+" changed since this run")
+			}
+			for _, id := range producers(ctx, c, f.Hash) {
+				if !contains(n.SameAs, id) {
+					n.SameAs = append(n.SameAs, id)
+				}
+			}
+		}
+		if s.Agent != "" {
+			n.Agent, n.AgentName = "agent of "+a.Person+" ("+s.Agent+")", s.Agent
+			n.Waiting = "waiting for " + a.Person
+		}
+		if d, ok := notes.Get(s.ID); ok {
+			n.Description, n.Rationale = d.Description, d.Rationale
+			if drafted(d) {
+				dd := d
+				n.draft = &dd
+				n.Drafted = "drafted by " + d.By + " · review before checking in"
+				n.Waiting = "waiting for " + a.Person
+			}
+		}
+		a.New = append(a.New, n)
+	}
+	for _, f := range origins {
+		f.NotCommitted = ignored[f.Path]
+		a.Origins = append(a.Origins, f)
+	}
+	a.NotPart = notPart(ctx, root, a)
+	a.Says = fmt.Sprintf("%s comes from %d steps: %d new, %d already checked in.", path, len(a.New)+len(a.CheckedIn), len(a.New), len(a.CheckedIn))
+	return a, nil
+}
+
+// publishCheckIn publishes the plan's new steps, oldest first, with what was described.
+func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAnswer, o *checkInOpts) error {
+	desc, err := byStep(a.New, o.describe, "--describe")
+	if err != nil {
+		return err
+	}
+	why, err := byStep(a.New, o.why, "--rationale")
+	if err != nil {
+		return err
+	}
+	if len(a.New) == 0 {
+		fmt.Printf("%s: nothing new to check in; it comes from %d steps already checked in\n", a.File, len(a.CheckedIn))
+		return nil
+	}
+	// refuse before anything is written: a run whose files changed, a drafted field nobody reviewed
+	var problems []string
+	for _, n := range a.New {
+		if len(n.Changed) > 0 {
+			problems = append(problems, fmt.Sprintf("%s (%s): %s; rerun it, then check in", n.Key, n.Command, strings.Join(n.Changed, ", ")))
+		}
+		if n.draft != nil && !o.confirm {
+			var fields []string
+			if _, given := desc[n.ID]; !given && n.draft.Description != "" {
+				fields = append(fields, "description")
+			}
+			if _, given := why[n.ID]; !given && n.draft.Rationale != "" {
+				fields = append(fields, "rationale")
+			}
+			if len(fields) > 0 {
+				problems = append(problems, fmt.Sprintf("%s (%s): the %s drafted by %s is unreviewed; read it with --json, then --confirm-drafts, or give your own with --describe '%s=…'",
+					n.Key, n.Command, strings.Join(fields, " and "), n.draft.By, n.Key))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("recorder check-in: %s is not checked in, nothing was written:\n  %s", a.File, strings.Join(problems, "\n  "))
+	}
+	local := openCheckInState(root)
+	notes := openDrafts(root)
+	var last string
+	for _, n := range a.New {
+		d, ok := desc[n.ID]
+		if !ok {
+			d = n.Description
+		}
+		r, ok := why[n.ID]
+		if !ok {
+			r = n.Rationale
+		}
+		req, err := publishRequest(n, d, r, a.Person)
+		if err != nil {
+			return err
+		}
+		res, err := c.Publish(ctx, req)
+		if err != nil {
+			return fmt.Errorf("recorder check-in: %s (%s): %w", n.Key, n.Command, err)
+		}
+		local.Steps[n.ID] = res.FotonID
+		if err := local.save(); err != nil {
+			return err
+		}
+		if n.draft != nil {
+			notes.Put(n.ID, watch.Note{}) // signed now: the draft is gone
+		}
+		last = res.Revision
+		fmt.Printf("checked in %s as %s\n", n.Command, res.FotonID)
+	}
+	at := ""
+	if last != "" {
+		at = " · commit " + short(last)
+	}
+	fmt.Printf("Checked in %s with %d new steps%s on your branch\n", a.File, len(a.New), at)
+	return nil
+}
+
+// publishRequest is the core's publish of one new step: its files relative to where it ran, its command, its
+// words as claims, the person who checks it in on its commits.
+func publishRequest(n newStep, desc, why, who string) (cockpit.PublishRequest, error) {
+	req := cockpit.PublishRequest{Cmd: n.Command, Base: n.Cwd}
+	at := func(p string) (string, error) {
+		if n.Cwd == "" {
+			return p, nil
+		}
+		r, err := filepath.Rel(n.Cwd, p)
+		if err != nil || !filepath.IsLocal(r) {
+			return "", fmt.Errorf("recorder check-in: %s (%s) ran in %s but touched %s above it: not checked in", n.Key, n.Command, n.Cwd, p)
+		}
+		return filepath.ToSlash(r), nil
+	}
+	for _, f := range n.Inputs {
+		p, err := at(f.Path)
+		if err != nil {
+			return req, err
+		}
+		req.Inputs = append(req.Inputs, p)
+		if f.NotCommitted {
+			req.Regenerable = append(req.Regenerable, p)
+		}
+	}
+	for _, f := range n.Outputs {
+		p, err := at(f.Path)
+		if err != nil {
+			return req, err
+		}
+		req.Outputs = append(req.Outputs, p)
+	}
+	if strings.TrimSpace(desc) != "" {
+		req.Claims = append(req.Claims, cockpit.PublishClaim{Template: "describes", Fields: map[string]string{"value": strings.TrimSpace(desc)}})
+	}
+	if strings.TrimSpace(why) != "" {
+		req.Claims = append(req.Claims, cockpit.PublishClaim{Template: "rationale", Fields: map[string]string{"value": strings.TrimSpace(why)}})
+	}
+	req.Heading = heading(n, desc, who)
+	return req, nil
+}
+
+// heading heads the step's commits: its description (else its command), then who checked it in, and the agent
+// that ran it, so `git log` says whose word it is. Cut to the core's 72 characters at the words, never the names.
+func heading(n newStep, desc, who string) string {
+	words := strings.TrimSpace(strings.SplitN(strings.TrimSpace(desc), "\n", 2)[0])
+	if words == "" {
+		words = n.Command
+	}
+	tail := " · checked in by " + who
+	if n.AgentName != "" {
+		tail = " · run by " + n.AgentName + " for " + who + ", checked in by " + who
+	}
+	if r := []rune(words); len(r)+len([]rune(tail)) > 72 {
+		keep := 72 - len([]rune(tail)) - 1
+		if keep < 8 {
+			keep = 8
+		}
+		if keep < len(r) {
+			words = strings.TrimSpace(string(r[:keep])) + "…"
+		}
+	}
+	return words + tail
+}
+
+// byStep reads KEY=TEXT arguments into texts per new step; a key no new step answers to is refused.
+func byStep(steps []newStep, args []string, flagName string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, arg := range args {
+		key, text, ok := strings.Cut(arg, "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			return nil, fmt.Errorf("recorder check-in: %s wants <script>=<text>, got %q", flagName, arg)
+		}
+		var hit []newStep
+		for _, n := range steps {
+			if n.answers(key) {
+				hit = append(hit, n)
+			}
+		}
+		switch len(hit) {
+		case 0:
+			return nil, fmt.Errorf("recorder check-in: %s %s: no new step of this result runs or writes %s", flagName, key, key)
+		case 1:
+			out[hit[0].ID] = text
+		default:
+			var cmds []string
+			for _, n := range hit {
+				cmds = append(cmds, n.Command)
+			}
+			return nil, fmt.Errorf("recorder check-in: %s %s: several new steps answer to it (%s); name the file only one of them writes", flagName, key, strings.Join(cmds, "; "))
+		}
+	}
+	return out, nil
+}
+
+// answers says whether key names the step: its id, its key, a file its command names, or a file it wrote.
+func (n newStep) answers(key string) bool {
+	if key == n.ID || key == n.Key || key == n.Command {
+		return true
+	}
+	if n.step != nil && n.step.names(key) {
+		return true
+	}
+	for _, f := range n.Outputs {
+		if f.Path == filepath.ToSlash(filepath.Clean(key)) {
+			return true
+		}
+	}
+	return false
+}
+
+// stepKey is the script the step ran (the first file of the checkout its command names and it read), else its
+// command.
+func stepKey(s *traceStep) string {
+	for _, r := range s.Reads {
+		if s.names(r.Path) {
+			return r.Path
+		}
+	}
+	return s.Command
+}
+
+// person is the name this checkout signs as: its identity's session_id (what cockpit identity names, read from
+// the configuration so a repository that turns the identity verb off still says who signs).
+func person(ctx context.Context, c *cockpit.Cockpit) string {
+	if cfg, err := c.Config(ctx); err == nil && cfg.Identity.SessionID != "" {
+		return cfg.Identity.SessionID
+	}
+	return "you"
+}
+
+// ignoredPaths are the paths the repository keeps out (git: .gitignore), asked of the backend.
+func ignoredPaths(ctx context.Context, c *cockpit.Cockpit, paths []string) map[string]bool {
+	out := map[string]bool{}
+	if len(paths) == 0 {
+		return out
+	}
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return out
+	}
+	ig, ok := cfg.Backend.(backend.Ignorer)
+	if !ok {
+		return out
+	}
+	got, err := ig.Ignored(ctx, cfg.Repo, paths)
+	if err != nil {
+		return out
+	}
+	for _, p := range got {
+		out[p] = true
+	}
+	return out
+}
+
+// notPart are the files changed in the working tree (git status) that are none of the result's steps' files.
+func notPart(ctx context.Context, root string, a *checkInAnswer) []string {
+	part := map[string]bool{a.File: true}
+	for _, n := range a.New {
+		for _, f := range append(append([]stepFile{}, n.Inputs...), n.Outputs...) {
+			part[f.Path] = true
+		}
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain", "-z", "-uall").Output()
+	if err != nil {
+		return []string{}
+	}
+	list := []string{}
+	recs := bytes.Split(out, []byte{0})
+	for i := 0; i < len(recs); i++ {
+		r := string(recs[i])
+		if len(r) < 4 {
+			continue
+		}
+		p := r[3:]
+		if r[0] == 'R' || r[0] == 'C' {
+			i++ // the path it came from
+		}
+		if part[p] || p == ".kton" || strings.HasPrefix(p, ".kton/") {
+			continue
+		}
+		list = append(list, p)
+	}
+	return list
+}
+
+// checkInState is what this checkout checked in from its trace: step id -> foton.
+type checkInState struct {
+	path  string
+	Steps map[string]string `json:"steps"`
+}
+
+func openCheckInState(root string) *checkInState {
+	s := &checkInState{path: filepath.Join(traceDir(root), "recorder", "checked-in.json"), Steps: map[string]string{}}
+	if b, err := os.ReadFile(s.path); err == nil {
+		json.Unmarshal(b, s)
+		if s.Steps == nil {
+			s.Steps = map[string]string{}
+		}
+	}
+	return s
+}
+
+func (s *checkInState) save() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(s, "", "  ")
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+// openDrafts is the drafts store of this checkout's traced steps: kton_note's store (watch.Notes), kept in the
+// checkout's local state.
+func openDrafts(root string) *watch.Notes {
+	return watch.OpenNotes(filepath.Join(traceDir(root), "recorder", "notes"))
+}
+
+// drafted: a note somebody other than the person wrote (an assistant through kton_note or note --draft).
+func drafted(n watch.Note) bool { return n.By != "" && n.By != "you" }
+
+// recordingOff says whether the folder's recording is switched off (record off: PAUSED beside the trace).
+func recordingOff(root string) bool {
+	_, err := os.Stat(filepath.Join(traceDir(root), "PAUSED"))
+	return err == nil
+}
