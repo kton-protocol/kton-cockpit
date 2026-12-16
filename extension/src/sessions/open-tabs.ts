@@ -435,7 +435,7 @@ export class OpenTabs {
   /** when the closed windows' conversations were last looked at */
   private sweptAt: number | undefined;
   private sweeping = false;
-  /** the idle looks in a row at each closed window's conversation */
+  /** the idle looks in a row at each closed window's conversation, by record (window, session, pid): a count never carries over to another record of the session */
   private readonly idleLooks = new Map<string, number>();
 
   /**
@@ -452,9 +452,12 @@ export class OpenTabs {
     this.sweptAt = t;
     this.sweeping = true;
     let moved = false;
+    const seen = new Set<string>();
     try {
       for (const e of rec.earlier()) {
         const { from, key: session, value: r } = e;
+        const lk = `${from} ${session} ${r.pid}`;
+        seen.add(lk);
         if (this.open.has(session)) continue;
         if (!windowGone(e, t)) {
           this.host.log(`session ${session}: left running: conversation, process ${r.pid}: window ${from} is alive (heartbeat ${e.alive ?? "never"})`);
@@ -463,7 +466,7 @@ export class OpenTabs {
         const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
         if (state === "runs") {
           if (this.host.busy?.(session)) {
-            this.idleLooks.delete(session);
+            this.idleLooks.delete(lk);
             this.host.log(`session ${session}: waiting: busy (process ${r.pid}; its row says busy), left by a closed window; looked at again later`);
             continue;
           }
@@ -475,7 +478,7 @@ export class OpenTabs {
             if (second) {
               const act = activityBetween(first, second);
               if (act.busy) {
-                this.idleLooks.delete(session);
+                this.idleLooks.delete(lk);
                 this.host.log(`session ${session}: waiting: busy (process ${r.pid}; ${act.text}), left by a closed window; looked at again later`);
                 continue;
               }
@@ -483,13 +486,13 @@ export class OpenTabs {
             }
           }
           // ended only after IDLE_LOOKS idle looks in a row, each on its own look (a turn may start between two)
-          const idle = (this.idleLooks.get(session) ?? 0) + 1;
+          const idle = (this.idleLooks.get(lk) ?? 0) + 1;
           if (idle < IDLE_LOOKS) {
-            this.idleLooks.set(session, idle);
+            this.idleLooks.set(lk, idle);
             this.host.log(`session ${session}: idle ${idle} of ${IDLE_LOOKS} (process ${r.pid}): looked at again later`);
             continue;
           }
-          this.idleLooks.delete(session);
+          this.idleLooks.delete(lk);
           this.host.log(`session ${session}: idle ${idle} of ${IDLE_LOOKS}: ending (process ${r.pid})`);
           const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
           if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
@@ -508,6 +511,8 @@ export class OpenTabs {
         rec.dropEarlier?.(from, session);
         moved = true;
       }
+      // a record that went (adopted, dropped) takes its count with it
+      for (const k of [...this.idleLooks.keys()]) if (!seen.has(k)) this.idleLooks.delete(k);
       rec.pruneClosed?.();
     } finally {
       this.sweeping = false;
