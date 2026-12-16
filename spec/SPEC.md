@@ -1203,8 +1203,25 @@ offered: byte-identical outputs are L0 even when one was, because the substrate 
 consulting it (kton §9). Inferring otherwise mislabels a genuine L0 in any repository with a default
 normalizer, which an L0 policy then rejects.
 
-If the outputs do not reproduce, **no claim is written at all.** (ADR-037: a `differs` claim instead,
-in a follow-up; §8.12.)
+If the outputs do not reproduce, **no `reproduces` claim is written.** Where the repository admits a
+`differs` template (steps@1, §8.12: allowed, with the fields `reproducedBy` and `differs`), say MUST sign a
+`differs` claim instead (ADR-037 section 4), filled from its own comparison and never from fields a caller
+gives: subject the reproduced record, `reproducedBy` the reproducing record, `differs` a JSON array of the
+subject's outputs whose bytes the reproduction did not give (the one compared, and every other whose bytes the
+reproducing record does not name), `normalizer` the normaliser the comparison was offered when there was one,
+no level. The answer's `differs` lists those paths and its `level` is empty; the commit's subject names the
+reproduction and the files (`claim: differs on <subject> (its rerun reproduces other bytes: <paths>)`). Where
+no such template is admitted, no claim is written at all (`reproduction.not-met`). Only a comparison whose
+outputs do not match is a difference: a call that cannot be compared (a field missing, a hash that fails) or a
+level the repository's policy does not take stays `reproduction.not-met`. A difference MUST be grounded in the records, never
+in what the caller names: the compared hash an output of the subject, the reproducing record one a key of the
+trust tiers verified, and the reproduced file's bytes one of its outputs; otherwise say MUST refuse
+`reproduction.not-met` naming which, and sign nothing (kton-review #754). `say differs` itself, `SayIn` and a
+batch refuse the template (`argument`).
+
+> **Checked by:** `TestReproducesFromRun_ARunThatDiffersIsSignedAsDiffers`, `TestSay_DiffersIsSignedOnlyFromSaysOwnComparison`,
+> `TestSay_DiffersOnlyComparesTheSubjectsOwnOutput`, `TestSay_DiffersIsGroundedInTheRecords`,
+> `TestStepsPackage_AReproductionThatDiffersIsSignedWithItsDiffers`.
 
 `reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`
 (normalised ones too); any other value MUST be refused when the configuration is read, naming the key.
@@ -1238,7 +1255,10 @@ MUST fill `Subject` (the record the folder's RUN.md names), `SubjectOutputHash`,
 `ReproducedFotonID` (the folder's own run's record, `Cockpit.RunFoton`) from an output whose bytes both records
 name, sign nothing, and return the line a frontend prints. It MUST refuse a record id or a folder outside the
 repository (`argument`), a RUN.md that names no record (`reproduces.norecord`), a folder with no record of its
-own run (`run.unrecorded`), and a run none of whose outputs has bytes the record names (`reproduces.nomatch`).
+own run (`run.unrecorded`), and a run none of whose outputs has bytes the record names (`reproduces.nomatch`),
+except where the repository admits a `differs` template and an output of the run has the name of one of the
+record's: then it MUST fill the claim for those two, set `differs`, and say so in its line (`(<folder> does not
+reproduce <id>: <output> has other bytes than its <output>)`); saying it signs the `differs` claim above.
 It is Go and the command line only: `cockpit_say` takes the filled fields.
 
 > **Checked by:** `TestReproducesFromRun_FillsTheClaimSaySigns`, `TestReproducesFromRun_RefusesWhatItCannotClaim`, `TestReproducesFromRun_AnotherFoldersRecordIsNotThisRun`, `TestReproducesFromRun_ARecordNotHereIsFotonUnknown`,
@@ -1742,8 +1762,9 @@ the marks, and the core's for `describes`, `rationale`, `reproduces`; its new wo
 `full-model`, `differs`, `reviews`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
 It names no IRI outside kton.dev, the standard vocabularies and the ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
 byte, and its `based-on` the recorder's. The sealed build MUST pass ktonpkg's check; each
-mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by no
-verb yet: §8.2 still writes no claim when the outputs do not reproduce (ADR-037 section 4, a follow-up).
+mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by
+`say` from its own comparison when the outputs do not reproduce, never with fields a caller fills in (§8.2,
+ADR-037 section 4).
 `reviews` (a review of a step: `value` required, `why` optional; not a mark, so earlier reviews stand) shares its name
 with threads@1's `reviews` (a review on a thread, another predicate); where both packages are allowed, §9.11's rule
 holds: neither is offered as `reviews` (`say reviews` refuses `template.collision`, naming both) and each is offered
