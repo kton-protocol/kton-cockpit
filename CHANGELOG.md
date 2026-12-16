@@ -26,6 +26,11 @@
   the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
   `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
   second folder, and the six things the tester is given.
+- **After-pass work says what it did** (SPEC §12.7): `listenmod.AfterPassResult(name string, every time.Duration,
+  f func(ctx context.Context) (string, error))` registers work whose result ("released 2, left held 1") shows in
+  the pass's line (`afterPass: [{name, error, result}]`, `result` left out when empty, trimmed and cut at
+  `AfterPassResultRunes`, 200 characters) and on stderr (`listen: after the pass, NAME: RESULT`, escaped); a
+  result returned with an error is kept beside it. `AfterPass` is unchanged and is this form with no result.
 - **`cockpit index ls` and `cockpit index prune`** (SPEC §12.4, MH 16.12.). `ls [--json]` lists every
   `kton-cockpit-index-*` container on the engine's host with its index directory (from its `/data` mount), whether
   that directory, its `store.id` and its `daemon.json` still claim it, its last use (`busy.lock`), whether it is a
