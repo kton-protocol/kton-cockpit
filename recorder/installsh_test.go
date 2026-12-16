@@ -31,13 +31,22 @@ func TestInstallShShellSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a new account: /etc/skel as the system gives it, else the stock ~/.profile (sources ~/.bashrc, puts
+	// ~/.local/bin on the PATH when it is there)
 	home := t.TempDir()
-	profile := "if [ -n \"$BASH_VERSION\" ] && [ -f \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n"
-	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("# the person's own\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat("/etc/skel/.profile"); err == nil {
+		if out, err := exec.Command("cp", "-r", "/etc/skel/.", home+"/").CombinedOutput(); err != nil {
+			t.Fatalf("cp /etc/skel: %v: %s", err, out)
+		}
+	} else {
+		profile := "if [ -n \"$BASH_VERSION\" ] && [ -f \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n" +
+			"if [ -d \"$HOME/.local/bin\" ]; then PATH=\"$HOME/.local/bin:$PATH\"; fi\n"
+		if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("# the person's own\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(home, ".hushlogin"), nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -88,18 +97,23 @@ func TestInstallShShellSetup(t *testing.T) {
 	}
 
 	// a new login shell of the person, with nothing but what install wrote
-	sh := exec.Command("bash", "-l", "-i", "-c", `printf '%s\n' "${LD_PRELOAD:-}" "${KTON_TRACE_LOG:-}" "${KTON_TRACE_HASH:-}"`)
+	sh := exec.Command("bash", "-l", "-i", "-c", `printf '%s\n' "${LD_PRELOAD:-}" "${KTON_TRACE_LOG:-}" "${KTON_TRACE_HASH:-}" "$(command -v cockpit)"`)
 	sh.Dir = home
-	sh.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "SHELL=/bin/bash", "TERM=dumb", "LANG=C.UTF-8"}
+	sh.Env = []string{"HOME=" + home, "USER=person", "LOGNAME=person", "PATH=/usr/bin:/bin", "SHELL=/bin/bash", "TERM=dumb", "LANG=C.UTF-8"}
+	var stderr strings.Builder
+	sh.Stderr = &stderr
 	out, err := sh.Output()
 	if err != nil {
-		t.Fatalf("login shell: %v", err)
+		t.Fatalf("login shell: %v\nstdout: %s\nstderr: %s\nhome: %s", err, out, stderr.String(), startupFiles(home))
 	}
 	got := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-	if len(got) < 3 {
-		t.Fatalf("login shell said %q", out)
+	if len(got) < 4 {
+		t.Fatalf("login shell said %q\nstderr: %s\nhome: %s", out, stderr.String(), startupFiles(home))
 	}
-	got = got[len(got)-3:] // after what the system's login files print
+	got = got[len(got)-4:] // after what the system's login files print
+	if want := filepath.Join(home, ".local", "bin", "cockpit"); got[3] != want {
+		t.Errorf("a new login shell finds cockpit at %q, want %q\nstderr: %s\nhome: %s", got[3], want, stderr.String(), startupFiles(home))
+	}
 	cache := filepath.Join(home, ".cache", "kton-cockpit")
 	if want := filepath.Join(home, ".local", "lib", "kton", "libktontrace.so"); got[0] != want {
 		t.Errorf("LD_PRELOAD = %q, want %q", got[0], want)
@@ -110,4 +124,17 @@ func TestInstallShShellSetup(t *testing.T) {
 	if want := "@" + filepath.Join(cache, "watched"); got[2] != want {
 		t.Errorf("KTON_TRACE_HASH = %q, want %q", got[2], want)
 	}
+}
+
+// startupFiles names the shell's startup files in home with their lines, for a failure message.
+func startupFiles(home string) string {
+	var b strings.Builder
+	for _, f := range []string{".bash_profile", ".bash_login", ".profile", ".bashrc", ".zshrc"} {
+		c, err := os.ReadFile(filepath.Join(home, f))
+		if err != nil {
+			continue
+		}
+		b.WriteString("\n--- ~/" + f + "\n" + string(c))
+	}
+	return b.String()
 }

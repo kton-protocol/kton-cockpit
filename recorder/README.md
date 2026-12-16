@@ -39,7 +39,8 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 ```sh
 sh recorder/install.sh        # builds; installs into ~/.local (lib/kton, bin/ktonwatch, share/kton)
                               # then `cockpit recorder install --profile` with the shim it built: share/kton/recorder.sh,
-                              # positron-settings.json and a line in ~/.bashrc (~/.zshrc), so a new shell records;
+                              # positron-settings.json and a line in ~/.bashrc (~/.zshrc; also in a ~/.bash_profile
+                              # that sources neither ~/.bashrc nor ~/.profile), so a new shell records;
                               # KTON_PROFILE=no leaves the rc file alone
 ktonwatch serve &             # follows ~/.cache/kton-cockpit/trace, viewer at http://127.0.0.1:8378/
 ```

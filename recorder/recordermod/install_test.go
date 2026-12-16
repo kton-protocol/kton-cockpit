@@ -206,3 +206,56 @@ func TestInstallFindsTheAssetBesideTheProgram(t *testing.T) {
 		}
 	}
 }
+
+// --profile reaches a bash login shell too: a ~/.bash_profile that sources neither ~/.bashrc nor ~/.profile (a
+// CI runner's, an nvm install's) gets the same line, once; one that sources ~/.bashrc is left alone. recorder.sh
+// puts <prefix>/bin on the PATH, once however often it is sourced.
+func TestInstallProfileReachesABashLoginFile(t *testing.T) {
+	exe, _ := os.Executable() // an ELF of this machine; the probe is faked
+	in := testInstaller(t)
+	nvm := "export NVM_DIR=\"$HOME/.nvm\"\n[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"\n"
+	put(t, filepath.Join(in.home, ".bash_profile"), nvm)
+	for i := 0; i < 2; i++ {
+		if _, err := in.install(context.Background(), exe, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{".bashrc", ".bash_profile"} {
+		b, _ := os.ReadFile(filepath.Join(in.home, f))
+		if strings.Count(string(b), profileMark) != 1 {
+			t.Errorf("%s after two runs:\n%s", f, b)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(in.home, ".bash_profile")); !strings.HasPrefix(string(b), nvm) {
+		t.Errorf(".bash_profile lost its own lines:\n%s", b)
+	}
+
+	env := filepath.Join(in.prefix, "share", "kton", "recorder.sh")
+	bin := filepath.Join(in.prefix, "bin")
+	cmd := exec.Command("/bin/sh", "-c", ". '"+env+"' && . '"+env+"' && echo \"$PATH\"")
+	cmd.Env = []string{"HOME=" + in.home, "XDG_CACHE_HOME=" + in.cache, "PATH=/usr/bin:/bin"}
+	out, err := cmd.Output() // stdout: the fake shim makes ld.so complain on stderr
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != bin+":/usr/bin:/bin" {
+		t.Errorf("PATH after sourcing recorder.sh twice: %q", got)
+	}
+
+	for name, profile := range map[string]string{
+		"sources .bashrc": "if [ -f ~/.bashrc ]; then . ~/.bashrc; fi\n",
+		"zsh":             nvm,
+	} {
+		in := testInstaller(t)
+		if name == "zsh" {
+			in.shell = "/usr/bin/zsh"
+		}
+		put(t, filepath.Join(in.home, ".bash_profile"), profile)
+		if _, err := in.install(context.Background(), exe, true); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(in.home, ".bash_profile")); string(b) != profile {
+			t.Errorf("%s: .bash_profile changed:\n%s", name, b)
+		}
+	}
+}

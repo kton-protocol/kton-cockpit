@@ -15,8 +15,9 @@
 #   $PREFIX/share/kton/stubs/          nmfe75, execute, vpc … → kton-call; active only with
 #                                      PATH="$PREFIX/share/kton/stubs:$PATH"
 #   $PREFIX/share/kton/recorder.sh     the variables that record a shell (LD_PRELOAD of the shim, KTON_TRACE_LOG,
-#                                      KTON_TRACE_HASH …), and one line in ~/.bashrc (~/.zshrc for zsh) that
-#                                      sources it, so a new shell records the programs it starts;
+#                                      KTON_TRACE_HASH …, $PREFIX/bin on the PATH), and one line in ~/.bashrc
+#                                      (~/.zshrc for zsh; also in a ~/.bash_profile that reaches neither
+#                                      ~/.bashrc nor ~/.profile) that sources it, so a new shell records;
 #                                      KTON_PROFILE=no leaves the rc file alone
 #   $PREFIX/share/kton/positron-settings.json   the same for Positron's R console and terminals, to paste
 # These two, the rc line and 50-kton.py are written by the cockpit just built (cockpit recorder install), the same
