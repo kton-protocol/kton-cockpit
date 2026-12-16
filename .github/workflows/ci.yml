@@ -121,13 +121,10 @@ jobs:
         run: |
           set -eu
           for f in *.js media/*.js; do node --check "$f"; done
-          node newrun.test.js
-          node recorderverbs.test.js
-          node words.test.js
-          node storystate.test.js
-          node improvesignin.test.js
-          node externalurl.test.js
-          node tokenfile.test.js
+          # every test the checked-out tree carries, not a list from this file: a workflow_dispatch runs main's
+          # workflow over an older tag, whose tree may not have a test main has since added
+          n=0; for t in *.test.js; do [ -e "$t" ] || continue; node "$t"; n=$((n+1)); done
+          [ "$n" -gt 0 ] || { echo "::error::no *.test.js in recorder/positron"; exit 1; }
           vsix=$(python3 pack.py)
           v=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
           unzip -p "$vsix" extension/package.json | grep -F "\"version\": \"$v\""
