@@ -35,8 +35,8 @@ export interface WindowKeys {
   readonly agent: { readonly keyId: string; readonly keyName: string };
   readonly hintName: string;
   /**
-   * Further key ids (16 hex) of this window's person (kton.identity.alsoMine): a proposal naming one as its decider waits for
-   * this window too. Never used to sign, never to count a decision.
+   * Further key ids (16 hex) of this window's person (kton.identity.alsoMine, and the keys member@1's keys query answers for
+   * the person): a proposal naming one as its decider waits for this window too. Never used to sign, never to count a decision.
    */
   readonly alsoMine?: readonly string[];
 }
@@ -55,7 +55,8 @@ export function namedForMe(proposal: Row, k: WindowKeys): boolean {
 
 /**
  * Whether a decider names one of this window's person's keys: the person (isThisWindow), the window's agent key (its key id,
- * its signer IRI, its key name or signer label), or a key id in kton.identity.alsoMine (as an id or a signer IRI). Only for
+ * its signer IRI, its key name or signer label), or a further key id of the person (alsoMine: the setting and member@1's keys
+ * answer; as an id or a signer IRI). Only for
  * what waits for this window, never for who signs.
  */
 export function isMyKey(x: string, k: WindowKeys): boolean {
