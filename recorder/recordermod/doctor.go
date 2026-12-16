@@ -470,31 +470,29 @@ func unescapeMount(s string) string {
 
 // cockpitCheck is the row for the cockpit itself. The program that runs is a cockpit whatever its name (a
 // download keeps cockpit-<preset>-<os>-<arch>, a backend's build may be cockpit-improve), so the row names that
-// program. What it checks is whether the kton-recorder extension, which runs `cockpit` from <prefix>/bin unless
-// its setting kton.recorder.cockpitPath names another, finds this same program.
+// program. What it checks is whether it is the cockpit the kton-recorder extension runs: <prefix>/bin/cockpit,
+// unless the extension's setting kton.recorder.cockpitPath names another (extension.js bin()). The extension
+// never looks at PATH, so neither does this row.
 func cockpitCheck(e doctorEnv, prefix string) doctorCheck {
 	c := doctorCheck{Area: "install", Item: "cockpit", Verdict: "works"}
 	ext := filepath.Join(prefix, "bin", "cockpit")
-	other := ""
-	if p, err := e.lookPath("cockpit"); err == nil {
-		other = p
-	} else if e.exists(ext) {
-		other = ext
-	}
+	const unless = ", unless kton.recorder.cockpitPath is set"
+	there := e.exists(ext)
 	switch {
-	case e.self == "" && other != "":
-		c.Reason = "on the path as " + other + ": publish and check-out have their verbs"
+	case e.self == "" && there:
+		c.Reason = "the cockpit the kton-recorder extension runs: " + ext + unless + "; publish and check-out have their verbs"
 	case e.self == "":
-		c.Verdict, c.Reason, c.Fix = "missing", "not on the path", "add "+filepath.Join(prefix, "bin")+" to PATH"
-	case other != "" && e.sameFile != nil && e.sameFile(other, e.self):
-		c.Reason = e.self + " runs, and is the cockpit on the path (" + other + "): publish and check-out have their verbs"
-	case other != "":
+		c.Verdict, c.Reason, c.Fix = "missing", "no cockpit at "+ext+", which the kton-recorder extension runs"+unless,
+			"put the cockpit at "+ext+", or set kton.recorder.cockpitPath"
+	case there && e.sameFile != nil && e.sameFile(ext, e.self):
+		c.Reason = e.self + " runs, and is the cockpit the kton-recorder extension runs: " + ext + unless + "; publish and check-out have their verbs"
+	case there:
 		c.Verdict = "falls back"
-		c.Reason = e.self + " runs; the cockpit on the path is another program (" + other + "), and the kton-recorder extension calls that one"
+		c.Reason = e.self + " runs; the cockpit the kton-recorder extension runs is another program: " + ext + unless
 		c.Fix = "set kton.recorder.cockpitPath to " + e.self + ", or put this program at " + ext
 	default:
-		c.Reason = e.self + " runs: publish and check-out have their verbs; no cockpit on the path, so the kton-recorder extension does not find it"
-		c.Fix = "put this program at " + ext + " (with " + filepath.Join(prefix, "bin") + " on PATH), or set kton.recorder.cockpitPath to " + e.self
+		c.Reason = e.self + " runs: publish and check-out have their verbs; the cockpit the kton-recorder extension runs is " + ext + unless + ", and there is none there"
+		c.Fix = "put this program at " + ext + ", or set kton.recorder.cockpitPath to " + e.self
 	}
 	return c
 }

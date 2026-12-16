@@ -212,8 +212,9 @@
   send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
   them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.
   The cockpit row names the program that runs (`os.Executable`, so `cockpit-improve` or a download's own name
-  counts) instead of requiring one called `cockpit` on the path, and says whether the `cockpit` the kton-recorder
-  extension calls is this same program (`kton.recorder.cockpitPath` otherwise).
+  counts) instead of requiring one called `cockpit` on the path, and says whether it is the cockpit the
+  kton-recorder extension runs: `<prefix>/bin/cockpit` (`~/.local/bin/cockpit` by default), unless `kton.recorder.cockpitPath`
+  is set; the extension never looks at PATH, so neither does the row.
 - **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
   through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
   dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never

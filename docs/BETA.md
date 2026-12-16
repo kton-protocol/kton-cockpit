@@ -28,8 +28,8 @@ cockpit version --json                          # modules and features as above
 ```
 
 On macOS use `shasum -a 256 -c`; on Windows `certutil -hashfile <file> SHA256` and compare by eye. The
-recorder extension calls `~/.local/bin/cockpit`; if you put the binary elsewhere, set the extension's setting
-`kton.recorder.cockpitPath` to it.
+recorder extension runs `~/.local/bin/cockpit`, not the first `cockpit` on your PATH; if you put the binary
+elsewhere, set the extension's setting `kton.recorder.cockpitPath` to it.
 
 ## 2 Sign in to improve
 

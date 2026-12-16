@@ -289,14 +289,27 @@ func TestDoctorFromAReleasedBinary(t *testing.T) {
 		t.Fatalf("cockpit, none on the path %+v", c)
 	}
 
+	// the extension runs <home>/.local/bin/cockpit (or kton.recorder.cockpitPath), never the cockpit first on PATH
 	e = fakeMachine(t, "linux", nil, map[string]string{}, "cockpit")
+	ext := filepath.Join(e.home, ".local", "bin", "cockpit")
+	e.exists = func(p string) bool { return p == ext }
 	e.self = "/opt/beta/cockpit-improve"
 	e.sameFile = func(a, b string) bool { return false }
-	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "falls back" || !strings.Contains(c.Reason, "/usr/bin/cockpit") || !strings.Contains(c.Fix, "cockpitPath") {
-		t.Fatalf("cockpit, another on the path %+v", c)
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "falls back" || !strings.Contains(c.Reason, ext) || !strings.Contains(c.Fix, "cockpitPath") {
+		t.Fatalf("cockpit, another at the extension's path %+v", c)
 	}
-	e.sameFile = func(a, b string) bool { return a == "/usr/bin/cockpit" && b == "/opt/beta/cockpit-improve" }
-	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "works" || c.Fix != "" {
-		t.Fatalf("cockpit, this one on the path %+v", c)
+	e.sameFile = func(a, b string) bool { return a == ext && b == "/opt/beta/cockpit-improve" }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "works" || c.Fix != "" || !strings.Contains(c.Reason, "unless kton.recorder.cockpitPath is set") {
+		t.Fatalf("cockpit, this one at the extension's path %+v", c)
+	}
+	// another cockpit on PATH (/usr/bin/cockpit) does not matter to the extension: this one at its path works
+	e.self, e.sameFile = ext, func(a, b string) bool { return a == b }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "works" || strings.Contains(c.Reason, "/usr/bin/cockpit") {
+		t.Fatalf("cockpit, this one at the extension's path with another on PATH %+v", c)
+	}
+	// this program first on PATH does not hide a stale cockpit at the extension's path
+	e.self = "/usr/bin/cockpit"
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "falls back" || !strings.Contains(c.Reason, ext) {
+		t.Fatalf("cockpit, this one on PATH and another at the extension's path %+v", c)
 	}
 }
