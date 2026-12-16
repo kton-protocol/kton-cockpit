@@ -90,15 +90,18 @@ const signedInText = (d) => `Signed in to improve as ${who(d) || 'you'}${d && d.
 const codeText = (c, copied) => `kton: to sign in to improve, open the sign-in page and enter the code ${c.userCode}` +
   (copied ? ' (copied to the clipboard)' : '') + (c.expiresIn ? `; it is valid for ${Math.max(1, Math.round(c.expiresIn / 60))} min.` : '.');
 
-// improveCmd: how to run one improve command. A cockpit built with the improve module (its `version --json`
-// features list improve.backend) has them as `cockpit improve <cmd>`; otherwise the separate binary does
-// (cockpit-improve, or the configured cockpit for an improve-mode repository, as before), with args unchanged.
-// {exe, args, label}: label is how the command is shown to a person; shell is the line for bash.
+// improveCmd: how to run one command the separate improve binary (cockpit-improve) has. A cockpit built with the
+// improve module (its `version --json` features list improve.backend) has the module's own commands as
+// `cockpit improve <cmd>` and the core verbs (say, show, ask, doctor …) as plain `cockpit <verb>`, reading improve
+// repositories itself; otherwise the separate binary runs it (cockpit-improve, or the configured cockpit for an
+// improve-mode repository, as before), args unchanged. args[0] is the command.
+// {exe, args, label, prefix}: label names it for a person; prefix starts a bash line (prefix + ' ' + the rest).
+const MODULE_COMMANDS = new Set(['setup', 'login', 'logout', 'whoami', 'reproduce', 'reconfigure', 'tree', 'rebuild', 'document',
+  'publish', 'publish-executed', 'model-claims', 'rename-identity', 'plan']);
 function improveCmd(features, cockpit, fallback, args) {
-  const via = (features || []).includes('improve.backend');
-  const c = via ? { exe: cockpit, args: ['improve', ...args], label: 'cockpit improve' } : { exe: fallback, args: [...args], label: base(fallback) };
-  c.prefix = via ? `${JSON.stringify(cockpit)} improve` : JSON.stringify(fallback); // for a shell line: prefix + ' ' + its own quoted words
-  return c;
+  if (!(features || []).includes('improve.backend')) return { exe: fallback, args: [...args], label: base(fallback), prefix: JSON.stringify(fallback) };
+  if (MODULE_COMMANDS.has(args[0])) return { exe: cockpit, args: ['improve', ...args], label: 'cockpit improve', prefix: `${JSON.stringify(cockpit)} improve` };
+  return { exe: cockpit, args: [...args], label: 'cockpit', prefix: JSON.stringify(cockpit) }; // a core verb
 }
 const base = (p) => String(p).split('/').pop();
 // signinSupported: a cockpit with the improve module signs in only when it lists improve.login; null: no
@@ -108,4 +111,4 @@ function signinSupported(features) {
   return f.includes('improve.backend') ? f.includes('improve.login') : null;
 }
 
-module.exports = { improveCmd, signinSupported, parseLoginLine, lines, lastLine, parseWhoami, who, statusOf, signedInText, codeText };
+module.exports = { MODULE_COMMANDS, improveCmd, signinSupported, parseLoginLine, lines, lastLine, parseWhoami, who, statusOf, signedInText, codeText };

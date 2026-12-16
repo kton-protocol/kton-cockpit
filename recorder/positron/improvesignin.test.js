@@ -92,6 +92,16 @@ assert.strictEqual(s.codeText({ userCode: 'C', expiresIn: 0 }, false), 'kton: to
   const args = ['reproduce', '--json'];
   s.improveCmd(beta, '/b/cockpit', '/b/ci', args);
   assert.deepStrictEqual(args, ['reproduce', '--json'], 'the caller\'s args are not changed');
+  // core verbs of the beta cockpit: plain `cockpit <verb>`; with the separate binary as before
+  const say = s.improveCmd(beta, '/b/cockpit', '/b/cockpit-improve', ['say', '{}']);
+  assert.deepStrictEqual([say.exe, say.args, say.label, say.prefix], ['/b/cockpit', ['say', '{}'], 'cockpit', '"/b/cockpit"']);
+  const show = s.improveCmd(beta, '/b/cockpit', '/b/cockpit-improve', ['show', '127.0.0.1:1']);
+  assert.deepStrictEqual([show.exe, show.args], ['/b/cockpit', ['show', '127.0.0.1:1']]);
+  const oldSay = s.improveCmd([], '/b/cockpit', '/b/cockpit-improve', ['say', '{}']);
+  assert.deepStrictEqual([oldSay.exe, oldSay.args, oldSay.prefix], ['/b/cockpit-improve', ['say', '{}'], '"/b/cockpit-improve"']);
+  for (const m of ['publish', 'model-claims', 'plan', 'reproduce', 'whoami', 'logout']) {
+    assert.deepStrictEqual(s.improveCmd(beta, '/b/cockpit', '/b/ci', [m]).args, ['improve', m], m + ' is a module command');
+  }
   assert.strictEqual(s.signinSupported(beta), true);
   assert.strictEqual(s.signinSupported(['improve.backend']), false, 'the improve module without login: no entry');
   assert.strictEqual(s.signinSupported(['recorder.record']), null, 'no improve module: ask cockpit-improve whoami');

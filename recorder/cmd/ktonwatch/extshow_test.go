@@ -3,11 +3,10 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 )
 
-// extCommand: `cockpit <mode> show` when the cockpit lists "<mode>.backend", else cockpit-<mode> as before
+// extCommand: plain `cockpit show` when the cockpit lists "<mode>.backend", else cockpit-<mode> show as before
 func TestExtCommand(t *testing.T) {
 	home := t.TempDir()
 	bin := filepath.Join(home, ".local", "bin")
@@ -23,25 +22,25 @@ func TestExtCommand(t *testing.T) {
 		}
 		return p
 	}
-	check := func(what, wantExe string, wantPre []string, wantLabel string) {
+	check := func(what, wantExe, wantLabel string) {
 		t.Helper()
-		exe, pre, label := extCommand("improve")
-		if exe != wantExe || !reflect.DeepEqual(pre, wantPre) || label != wantLabel {
-			t.Errorf("%s: got %q %q %q, want %q %q %q", what, exe, pre, label, wantExe, wantPre, wantLabel)
+		exe, label := extCommand("improve")
+		if exe != wantExe || label != wantLabel {
+			t.Errorf("%s: got %q %q, want %q %q", what, exe, label, wantExe, wantLabel)
 		}
 	}
 
-	check("neither installed", "", nil, "cockpit-improve")
+	check("neither installed", "", "cockpit-improve")
 	ci := script("cockpit-improve", "exit 0")
-	check("only cockpit-improve", ci, nil, "cockpit-improve")
+	check("only cockpit-improve", ci, "cockpit-improve")
 	script("cockpit", `echo '{"version":"x","features":["recorder.record"]}'`)
-	check("a cockpit without the improve module", ci, nil, "cockpit-improve")
+	check("a cockpit without the improve backend", ci, "cockpit-improve")
 	script("cockpit", "exit 2")
-	check("a cockpit whose version fails", ci, nil, "cockpit-improve")
+	check("a cockpit whose version fails", ci, "cockpit-improve")
 	c := script("cockpit", `[ "$1 $2" = "version --json" ] && echo '{"version":"beta","features":["recorder.record","improve.backend","improve.login"]}'`)
-	check("a cockpit with the improve module", c, []string{"improve"}, "cockpit improve")
+	check("a cockpit with the improve backend: cockpit show", c, "cockpit")
 	if err := os.Remove(ci); err != nil {
 		t.Fatal(err)
 	}
-	check("the one binary alone", c, []string{"improve"}, "cockpit improve")
+	check("the one binary alone", c, "cockpit")
 }

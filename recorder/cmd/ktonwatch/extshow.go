@@ -22,8 +22,8 @@ import (
 // A cockpit repository in a mode an extension provides (repo.mode "improve") cannot be read by the
 // cockpit core built into ktonwatch, which refuses a mode it does not know. Its records are served by
 // that mode's own binary, cockpit-<mode> (~/.local/bin, else PATH), as `cockpit-<mode> show` on a
-// loopback port, or by a cockpit built with that mode's module (its `version --json` features list
-// "<mode>.backend") as `cockpit <mode> show`, one per repository, started on the first request and proxied to. With improve the
+// loopback port, or by a cockpit built with that mode's backend (its `version --json` features list
+// "<mode>.backend"), whose core reads such a repository itself, as plain `cockpit show`, one per repository, started on the first request and proxied to. With improve the
 // local registry is a cache of improve; the binary reads the person's improve sign-in itself (the one
 // cockpit-improve login keeps; IMPROVE_* variables set for ktonwatch still win). A show older than
 // extShowMaxAge is started again.
@@ -76,9 +76,9 @@ func (e *extShows) get(repo, mode string) (*extShow, error) {
 }
 
 func startExtShow(repo, mode string) (*extShow, error) {
-	exe, pre, label := extCommand(mode)
+	exe, label := extCommand(mode)
 	if exe == "" {
-		return nil, fmt.Errorf("this repository is in mode %q; its records need cockpit-%s or a cockpit with the %s module, and neither is installed (~/.local/bin or PATH)", mode, mode, mode)
+		return nil, fmt.Errorf("this repository is in mode %q; its records need cockpit-%s or a cockpit with the %s backend, and neither is installed (~/.local/bin or PATH)", mode, mode, mode)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -86,7 +86,7 @@ func startExtShow(repo, mode string) (*extShow, error) {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	cmd := exec.Command(exe, append(pre, "show", addr)...)
+	cmd := exec.Command(exe, "show", addr)
 	cmd.Dir = repo
 	cmd.Env = extShowEnv()
 	var stderr bytes.Buffer
@@ -121,14 +121,14 @@ func startExtShow(repo, mode string) (*extShow, error) {
 // extShowEnv: ktonwatch's environment; the mode's binary signs in by itself (cockpit-improve login)
 func extShowEnv() []string { return os.Environ() }
 
-// extCommand: what runs a mode's commands: the cockpit (~/.local/bin, else PATH) as `cockpit <mode> …` when it
-// lists "<mode>.backend" in its features, else cockpit-<mode> as before; exe "" when there is neither.
-// pre goes before the command's own arguments; label is how it is named in messages.
-func extCommand(mode string) (exe string, pre []string, label string) {
+// extCommand: what runs show (a core verb) for a mode's repository: the cockpit (~/.local/bin, else PATH) when it
+// lists "<mode>.backend" in its features (its core reads the mode itself), else cockpit-<mode> as before; exe ""
+// when there is neither. label is how it is named in messages.
+func extCommand(mode string) (exe, label string) {
 	if c := extBinary("cockpit"); c != "" && hasFeature(c, mode+".backend") {
-		return c, []string{mode}, "cockpit " + mode
+		return c, "cockpit"
 	}
-	return extBinary("cockpit-" + mode), nil, "cockpit-" + mode
+	return extBinary("cockpit-" + mode), "cockpit-" + mode
 }
 
 // hasFeature: whether `exe version --json` lists the feature word (false when it cannot be read)

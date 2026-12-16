@@ -38,9 +38,10 @@ function traceDir() {
 const pauseFile = () => path.join(traceDir(), 'PAUSED');
 const viewerUrl = () => (cfg().get('viewerUrl') || 'http://127.0.0.1:8378/').replace(/\/?$/, '/');
 const bin = (name) => cfg().get(name + 'Path') || path.join(home, '.local', 'bin', name);
-// improveCmd: an improve command as `cockpit improve <cmd>` when the cockpit has the improve module (features:
-// improve.backend; asked once per cockpit path, again when the setting changes), else as before: the separate
-// cockpit-improve, or for an improve-mode repository the configured cockpit (fallback). See improvesignin.js.
+// improveCmd: a cockpit-improve command, in a cockpit with the improve module (features: improve.backend; asked once
+// per cockpit path, again when the setting changes) as `cockpit improve <cmd>` for the module's commands and plain
+// `cockpit <verb>` for core verbs (say …); else as before: the separate cockpit-improve, or for an improve-mode
+// repository the configured cockpit (fallback). See improvesignin.js.
 const improveCmd = async (args, fallback = bin('cockpit-improve')) => si.improveCmd(await verbs.features(bin('cockpit')), bin('cockpit'), fallback, args);
 
 // The improve backend (repo.mode "improve", kton-cockpit-improve) keeps the person's sign-in itself:
@@ -332,7 +333,8 @@ async function publish(repo, text, onProgress = () => {}) {
   const cockpit = bin('cockpit');
   const improve = repoMode(repo) === 'improve';
   // an improve-mode repository runs its lines as improve commands (`cockpit improve publish …` in the beta build)
-  const c = improve ? (await improveCmd([], cockpit)).prefix : JSON.stringify(cockpit);
+  const c = improve ? (await improveCmd(['publish'], cockpit)).prefix : JSON.stringify(cockpit);
+  const cs = improve ? (await improveCmd(['say'], cockpit)).prefix : JSON.stringify(cockpit); // say: a core verb
   const mc = (await improveCmd(['model-claims'])).prefix;
   // `cockpit claim <template> '<text>'` is ours: a say with that template, its field "value",
   // about the foton the publish before it returned (its JSON answer, kept in KTON_OUT and shown)
@@ -342,11 +344,11 @@ async function publish(repo, text, onProgress = () => {}) {
   const steps = [];
   for (const line of text.split('\n')) {
     if (line.startsWith('cockpit publish ')) steps.push({ kind: 'publish', cmd: c + line.slice('cockpit'.length) });
-    else if (line.startsWith('cockpit say ')) steps.push({ kind: 'say', cmd: c + line.slice('cockpit'.length) }); // about a foton already in kton
+    else if (line.startsWith('cockpit say ')) steps.push({ kind: 'say', cmd: cs + line.slice('cockpit'.length) }); // about a foton already in kton
     else if (line === 'cockpit model-claims') steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && env -u LD_PRELOAD KTON_TRACE_LOG= ${mc} model-claims "$(python3 -c ${sq("import json,sys; print(json.loads(sys.argv[1])['fotonId'])")} "$KTON_OUT")" || true` });
     else if (line.startsWith('cockpit claim ')) {
       const [, template, t] = line.match(/^cockpit claim (\S+) (.*)$/s);
-      steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && ${c} say "$(python3 -c ${sq(claim)} "$KTON_OUT" ${template} ${t})"` });
+      steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && ${cs} say "$(python3 -c ${sq(claim)} "$KTON_OUT" ${template} ${t})"` });
     } else if (line.trim()) steps.push({ kind: 'comment', cmd: line });
   }
   if (improve) return publishImprove(repo, steps, onProgress);
