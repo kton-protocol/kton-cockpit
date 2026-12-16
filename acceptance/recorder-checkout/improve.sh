@@ -392,11 +392,14 @@ RA="ci user-a recorder"
 traced() { [ -n "$SHIM" ] || { echo "no shim (gcc)"; return 1; }
   ( cd "$1" && mkdir -p .kton/local && KTON_TRACE_LOG="$1/.kton/local/trace.tsv" KTON_TRACE_HASH="$1" LD_PRELOAD="$SHIM" sh -c "$2" ); }
 # improve_raw <folder path>: improve's own listing of a folder, through its REST API and nothing of kton: one
-# line per step ("step <path>") and per file ("file <path> <sha256>"), sorted. The token file is only read.
+# line per step ("step <path>") and per file ("file <path> <sha256>": sha256Hash, or fileHash where 4.4.6 lists it
+# so), sorted. The token file is only read.
 improve_raw() {
   python3 -I - "$IMPROVE_URL" "$IMPROVE_USER_A_TOKEN_FILE" "$1" <<'PY'
 import json, sys, urllib.parse, urllib.request
 base, tokfile, root = sys.argv[1].rstrip("/"), sys.argv[2], sys.argv[3]
+if not base.endswith("/v1"):
+    base += "/v1"  # the API root names no version; the client appends it
 t = json.load(open(tokfile)); tok = t.get("accessToken") or t.get("access_token")
 def get(path, q=None):
     url = base + path + ("?" + urllib.parse.urlencode(q) if q else "")
@@ -409,7 +412,7 @@ def walk(r, here):
     if "step" in kind:
         out.append("step " + here)
     elif "file" in kind:
-        out.append("file %s %s" % (here, (r.get("sha256Hash") or "").lower()))
+        out.append("file %s %s" % (here, (r.get("sha256Hash") or r.get("fileHash") or "").lower()))
     if r.get("hasChildrenIncludingFiles") or r.get("hasChildren") or "folder" in kind or "tree" in kind:
         for c in get("/resources/" + urllib.parse.quote(r["resourceId"], safe="") + "/resources"):
             walk(c, c.get("path") or (here.rstrip("/") + "/" + c.get("name", "")))

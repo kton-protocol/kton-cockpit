@@ -322,6 +322,28 @@
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
 
+## v0.5.37 — 2026-12-16
+
+v0.5.36 plus #722, #727, #729 and #730, for the workbench window's slow polls (MH 16.12.). kton stays pinned at
+v0.5.6, ktonpkg at v0.12.0. #727's numbering checks are left out: this line numbers no checkout's stores. Each PR
+reviewed by kton-review.
+
+### Added
+
+- **A slow ask says where its time went** (#727): an `ask` over 5 s prints one stderr line with its phases.
+
+### Changed
+
+- **Closing a chat tab in a window hands the session back to tmux on the host** (#722, session module).
+- **The query timeout counts only the engine** (#727): a wait for another process's flush or restart is not the
+  query's time; past the same bound the refusal is `index.busy`, not `query.timeout`. The index daemon starts with
+  `serve --timeout-s 120`, so a query the cockpit gave up on no longer keeps running (from the daemon's next start).
+  Parallel asks share `fetch.lock` when nothing has to be fetched.
+- **A moved federation source projects only its new lines** (#729): a source read through git (every pull a read
+  from 0) no longer re-projects and re-checks every record; 42 s → 4.5 s per ask at 25,000 claims on a test machine.
+- **A growing shared scope is patched in place, not copied per claim** (#730): index write-ahead log per claim with
+  two views of the same keys 9.2 MB → 0.11 MB.
+
 ## v0.5.36 — 2026-12-16
 
 v0.5.35 plus #713 only: the recorder's graph embeds (the editor extension and the watch UI) name the pmx sketch
