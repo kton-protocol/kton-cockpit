@@ -10,6 +10,7 @@ import { programAsTyped } from "../src/host-actions.js";
 import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
+import { TreeRedraw, type Redraw } from "../src/ui/redraw-guard.js";
 
 const ROWS = [
   { name: "a", state: "idle", surface: "s1", owner: "me", up: "true", n: "3" },
@@ -179,7 +180,7 @@ function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[];
     port: { show: (s) => void shown.push(s), pick: async (title, items) => (picked.push({ title, items }), await opts.onPick?.(picked.length), (opts.picks ?? []).shift()) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
   });
   const last = () => shown[shown.length - 1]?.[0];
-  return { sb, clock, runs, last, logs, sources, picked, statuses };
+  return { sb, clock, runs, last, logs, sources, picked, statuses, shown };
 }
 
 test("sync: the tree is read once (open for the badge) and shows its rows, badge and title", async () => {
@@ -939,4 +940,58 @@ test("a lane's state by its name is its Sessions row's state column (stopped: no
   assert.equal(await c.sb.openLane("a"), true);
   assert.ok(c.logs.some((l) => /lane a: this cockpit offers no session attach/.test(l)));
   assert.deepEqual(none.calls, []);
+});
+
+test("redraw: a session tree read again with equal rows fires nothing; one row's state fires that row alone; a badge change alone fires no row", async () => {
+  let rows = ROWS.map((r) => ({ ...r }));
+  const b = bar({ bySurface: "name", rows: () => rows });
+  await b.sb.sync();
+  await tick();
+  // what the slot's provider (VsSideBar) fires for each show
+  const redraw = new TreeRedraw();
+  const fires: Redraw[] = [];
+  let seen = 0;
+  const replay = () => {
+    for (; seen < b.shown.length; seen++) {
+      const r = redraw.set(b.shown[seen]?.[0]?.nodes ?? []);
+      if (r.kind !== "none") fires.push(r);
+    }
+  };
+  replay();
+  const drawn = fires.length;
+  assert.ok(drawn >= 1);
+  assert.deepEqual(b.last()?.nodes.map((n) => n.label), ["a", "b", "c"]);
+  // reads again (a focus, a tick) with the same rows
+  await b.sb.refresh(0);
+  await tick();
+  await b.sb.refresh(0);
+  await tick();
+  replay();
+  assert.equal(fires.length, drawn, "equal rows: no redraw");
+  assert.ok(redraw.skipped >= 2);
+  // b is now owned by me: the badge counts it, the rows (which do not show the owner) look the same
+  rows = rows.map((r) => (r.name === "b" ? { ...r, owner: "me" } : r));
+  await b.sb.refresh(0);
+  await tick();
+  replay();
+  assert.deepEqual(b.last()?.badge, { value: 3, tooltip: "3 rows where owner is me" });
+  assert.equal(fires.length, drawn, "the badge changed alone: no row is redrawn");
+  // a's state changes: a alone is redrawn, as the same element the view holds
+  const [elA] = redraw.children();
+  rows = rows.map((r) => (r.name === "a" ? { ...r, state: "busy" } : r));
+  await b.sb.refresh(0);
+  await tick();
+  replay();
+  assert.equal(fires.length, drawn + 1);
+  const last = fires.at(-1) as Redraw;
+  assert.equal(last.kind, "rows");
+  assert.deepEqual(last.kind === "rows" ? last.elements.map((e) => e.id) : [], [elA?.id]);
+  assert.equal(last.kind === "rows" ? last.elements[0] : undefined, elA, "the element the view holds");
+  assert.match(redraw.node(elA as never).description ?? "", /busy/);
+  // a row more: the whole tree
+  rows = [...rows, { name: "d", state: "idle", surface: "s1", owner: "me", up: "", n: "" }];
+  await b.sb.refresh(0);
+  await tick();
+  replay();
+  assert.equal(fires.at(-1)?.kind, "all");
 });

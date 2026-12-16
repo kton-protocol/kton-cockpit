@@ -20,6 +20,7 @@ import type { UiListing } from "../src/packages/listing.js";
 import { listed, reader, type Fixture } from "./pkg-helpers.js";
 import { workbenchCommands } from "../src/ui/commands.js";
 import { decisionsViewNodes } from "../src/ui/decisions-view.js";
+import { TreeRedraw } from "../src/ui/redraw-guard.js";
 
 const HEX = (c: string) => c.repeat(64);
 const iri = (c: string) => `https://kton.dev/o/${HEX(c)}`;
@@ -122,6 +123,9 @@ function host(saysNow: () => number) {
   const h = {
     trees: {} as Record<string, readonly TreeNode[]>,
     badges: [] as Array<{ view: string; count: number; tooltip: string }>,
+    /** what each view's provider would fire (src/ui/redraw-guard.ts): "all" or "rows", never a set that changed nothing */
+    redraws: { home: new TreeRedraw(), inbox: new TreeRedraw(), decisions: new TreeRedraw() } as Record<string, TreeRedraw>,
+    fires: [] as Array<{ view: string; kind: string }>,
     dialogs: [] as Array<{ title: string; view?: SignView; saysBefore: number }>,
     outcomes: [] as Array<{ ok: boolean; text: string }>,
     picks: [] as Array<{ title: string; items: readonly string[] }>,
@@ -134,7 +138,11 @@ function host(saysNow: () => number) {
     showComposition: () => ({ post: () => undefined, urls: new Map() }),
     showLeaf: () => ({ post: () => undefined }),
     setStatus: () => undefined,
-    setTree: (view, nodes) => void (h.trees[view] = nodes),
+    setTree: (view, nodes) => {
+      h.trees[view] = nodes;
+      const r = h.redraws[view]?.set(nodes);
+      if (r && r.kind !== "none") h.fires.push({ view, kind: r.kind });
+    },
     setBadge: (view, count, tooltip) => void h.badges.push({ view, count, tooltip }),
     showPanel: () => undefined,
     openPanels: () => [],
@@ -405,4 +413,31 @@ test("Decisions view: an option's dialog does not wait for the reference check w
   assert.equal(out, "cancelled", "the dialog opened at once and was closed");
   assert.equal(h.dialogs.length, 1);
   assert.ok(!c.state.asked.includes("thread"), "outcome, choice and thread hold no prose: the thread query is not asked");
+});
+
+test("redraw: a refresh that changes nothing fires neither Home nor Decisions; a decision answered fires Decisions once; the badge is no row", async () => {
+  const decides: Array<Record<string, string>> = [];
+  const { h, wb } = await window({ decides });
+  const fired = (view: string) => h.fires.filter((f) => f.view === view).length;
+  const home = fired("home");
+  const decisions = fired("decisions");
+  assert.ok(home >= 1 && decisions >= 1, "the first rows are drawn");
+  await wb.refresh();
+  await settle();
+  await wb.refresh();
+  await settle();
+  assert.equal(fired("home"), home, "Home: equal data, no redraw");
+  assert.equal(fired("decisions"), decisions, "Decisions: equal data, no redraw");
+  assert.ok((h.redraws["decisions"] as TreeRedraw).skipped >= 2);
+  const badges = h.badges.length;
+  // P1 is answered: one decision less, the rows and the badge change
+  decides.push({ d: iri("8"), answers: P1, outcome: ACCEPT, choice: "a", s: `https://kton.dev/agent/${PKID}`, by: "qa-decider-claims", byTier: "self", when: "2026-12-15T12:00:00Z" });
+  await wb.refresh();
+  await settle();
+  assert.equal(fired("decisions"), decisions + 1, "the changed rows are drawn once");
+  assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 1, tooltip: "1 decision waiting for you" });
+  assert.ok(h.badges.length > badges);
+  await wb.refresh();
+  await settle();
+  assert.equal(fired("decisions"), decisions + 1, "and not again");
 });
