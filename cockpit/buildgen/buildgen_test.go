@@ -420,6 +420,16 @@ func TestBuild_AGeneratedBuildSaysWhatItHolds(t *testing.T) {
 	if !strings.Contains(log.String(), "preset minimal: container git local") {
 		t.Errorf("the build did not say what it holds:\n%s", log.String())
 	}
+	// The build information names the checkout's modules by a relative path, never the machine's: -trimpath does
+	// not cover replace targets, and a release must not carry the builder's folder (account name, home).
+	if info, err := exec.Command("go", "version", "-m", res.Output).Output(); err != nil {
+		t.Errorf("go version -m: %v", err)
+	} else if strings.Contains(string(info), root) || !strings.Contains(string(info), "=>\t..\t") {
+		t.Errorf("the build information names the checkout's path, or not by \"..\":\n%s", info)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, ".cockpit-build-*")); len(left) > 0 {
+		t.Errorf("the build left its directory in the checkout: %v", left)
+	}
 
 	log.Reset()
 	res, err = Build(context.Background(), Options{Spec: Spec{With: []string{"listen"}}, Output: filepath.Join(dir, "custom"), From: root, Log: &log})
