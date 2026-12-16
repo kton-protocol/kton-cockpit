@@ -148,6 +148,17 @@
   never list one graph. Measured with two readers of a 3,000-claim source in 3 scopes: 9.2 MB of log per claim
   (5.8 MB copy + 3.4 MB adoption) → 0.11 MB once each scope's first claim gave the copy (the reader's read of the
   source included).
+- **A moved federation source projects only its new lines** (SPEC §12.4). A source read through git has no
+  numbering, so every pull is a read from 0, which projected every record again (and checked every signature
+  under every trusted key) to write the few graphs the pull brought: about 80% of the 3.3 s a workbench window's
+  ask spent in "delta projection" against a source of 25,000 claims gaining one claim every 15–30 s. The index now
+  keeps per nekton registry the kernel's key of every line it took in (`urn:kton:lines:<id>`, `urn:kton:lined`) and
+  projects only the lines it lacks; a key trusted since is attributed over the lines taken in alone (as for a
+  numbered registry); a listed line gone (a reset checkout) projects every line and removes what left, as before.
+  The kernel still opens and admits every claim. The store and the view are what a full build writes. A registry
+  read before is read in full once, which writes its list. Measured on a 25,081-line source without `.seq`, one claim
+  pulled per ask (a loaded test machine, so read the ratio): 42 s → 4.5 s per ask, of which the kernel's open and
+  position are 2.6 s and the cockpit's own share of the read 0.2 s; the log per ask 250 KB → 63 KB.
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
