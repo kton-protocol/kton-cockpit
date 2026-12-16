@@ -31,6 +31,7 @@ type Host struct {
 	sleep    func(float64)              // seconds
 	watched  func(string) int           // terminals attached to a session
 	spawn    func(args ...string) error // runs this module's command line in the background
+	docker   dockerFunc                 // runs `docker <args>` (the sweep ends a window's process in its container)
 }
 
 // Open reads the instance at home.
@@ -160,6 +161,10 @@ type Marker struct {
 	// Transcript is the transcript path the program itself reported to its hook. A wake checks arrival there:
 	// the caller's HOME (a listener runs under a window's HOME) need not be the program's.
 	Transcript string `json:"transcript,omitempty"`
+	// Container is the window container the process runs in (its host name, a docker container's id prefix), set
+	// when the marker is written with KTON_SESSION_NO_START: PID is then a pid of that container's namespace, and
+	// the host's sweep ends it there (docker exec).
+	Container string `json:"container,omitempty"`
 }
 
 func (h *Host) markerPath(name string) string { return filepath.Join(h.Home, "state", name+".json") }

@@ -77,6 +77,9 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 			}
 		}
 		nm := &Marker{Owner: owner, PID: pid, Pane: os.Getenv("TMUX_PANE"), Busy: ev.Event == "UserPromptSubmit", Since: now(), Transcript: ev.Transcript}
+		if NoStart() { // a window container: its pid means something only there (takesweep.go)
+			nm.Container, _ = os.Hostname()
+		}
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err
 		}
