@@ -1751,6 +1751,14 @@ success on the strength of having written it.
 
 Queries the graph. Six queries: `producer`, `uses`, `lineage`, `reproductions`, `about`, `by`.
 
+An `ask` that takes longer than 5 s SHOULD say on stderr, in one line, where its time went: `slow ask: <total>s:`
+and its phases that took a hundredth of a second or more, in order, as `COCKPIT_TRACE` names them (the
+configuration, the sources, the view's position check or build, a wait for the index, the engine). It does so at
+the command line, over MCP and under `serve` (whose log is its stderr), without `COCKPIT_TRACE`; with it set the
+trace prints its lines instead.
+
+> **Checked by:** `TestAsk_ASlowAskSaysWhereTheTimeWentInOneLine`, `TestTrace_ASlowLineNamesThePhasesThatTookTime`.
+
 ### 9.1 Verified, not declared
 
 Every record a query finds MUST be verified before it is returned: the cockpit resolves its trust
@@ -2053,7 +2061,14 @@ listener's own pull (§12.7), or serve's `federation/pull` and `pullMs` (§12.5)
 can be pulled (a `dir` source has nothing to pull) and MUST NOT let one that fails keep the others from being
 pulled; it names every one that failed.
 
-> **Checked by:** `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
+Reads of a source cache that holds every source already (its clone, its branch, its stores numbered) MUST NOT
+wait for one another: they hold the cache's lock (`fetch.lock`) shared, and a kind that can tell (the Go
+interface `source.ReadFetcher`; `git` and `dir`) is fetched for reading only. A read that has to write the cache
+(a first clone, a branch not fetched yet, a worktree or a numbering missing) or a kind that cannot tell takes the
+lock exclusively, as a pull does, and fetches as before; what a read sees is the same either way.
+
+> **Checked by:** `TestInputs_ReadsOfAClonedSourceShareTheLockAndAFetchExcludes`, `TestGit_FetchReadWritesNothing`,
+> `TestGit_FetchReadOfABranchNotFetchedNeedsAWrite`, `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
 > `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
 > `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
 
@@ -2175,6 +2190,20 @@ reaches no record outside that dataset, so it is under the same ceiling as every
 - The answer MUST carry the variables in the query's order, the rows or the ASK's boolean, and where
   it was evaluated (`via`). Rows beyond the limit (default 1000, at most 10000) MUST be cut, and the
   answer MUST say so (`truncated`). Evaluation is bounded by a timeout (default 30 s, at most 120 s).
+  Through the index the timeout MUST count only the time the query is with the engine (sent, evaluated, its
+  answer read), not a wait for the index: for `busy.lock` while a flush or restart of the daemon holds it, or
+  for a restart that dropped the query before it is sent again (§12.4). A query the engine takes longer for
+  MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
+  sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
+  restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  The index daemon MUST be started with the engine's own query timeout at the maximum (`serve --timeout-s 120`),
+  so a query the cockpit cut off does not run on in the engine past it; a running daemon keeps the arguments it
+  was started with, and its next start takes them.
+
+  > **Checked by:** `TestQuery_AWaitForAnothersFlushIsNotTheQuerysTimeout`,
+  > `TestQuery_AnIndexBusyLongerThanTheTimeoutIsSaidSo`, `TestQuery_AQueryTheEngineTakesTooLongForIsATimeout`,
+  > `TestQuery_TheCallersContextEndsTheWait`, `TestQuery_AWaitForARestartIsNotTheQuerysTimeout`,
+  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`.
 - It reads one of two datasets, both chosen for the trust tiers (ADR-013). `claims`, the default:
   the records, and every claim a trusted key signed as one node with its subject, fields, signers,
   scope, position in the scope's chain and whether it is current. `nanopub`: the records, and each
@@ -3241,7 +3270,8 @@ flushes; one still in use then is put off. A configuration asking for more memor
 restarts it only while it is unused; in use, the daemon is kept and used, stderr says once that the raise waits
 (`cockpit index stop` makes it now). Asks for one view that come together build it once: a build takes the view's
 build lock (waited for while the ask's context lasts), and an ask that waited finds the view kept and builds
-nothing. A request waits for a restart that holds `busy.lock` only while its context lasts, and one the daemon
+nothing. A request waits for a restart that holds `busy.lock` only while its context lasts (a free query's timeout does not
+count that wait, §9.9), and one the daemon
 dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
 requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
 again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within

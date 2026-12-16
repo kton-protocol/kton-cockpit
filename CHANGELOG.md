@@ -4,6 +4,10 @@
 
 ### Added
 
+- **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
+  `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
+  check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
+  `COCKPIT_TRACE`.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
   sources of `packages/steps/` (not sealed until the ADR is accepted): `based-on`, `parent-step`, the marks
   `final-model`, `base-model`, `key-step`, `reference-model`, `full-model` (`replace: previous`, optional `value`,
@@ -157,6 +161,23 @@
 
 ### Fixed
 
+- **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
+  through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
+  dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never
+  reached the engine (a window's poll of four asks at load 5.6, its daemon idle). The timeout now runs only while the
+  query is with the engine; a wait for the index longer than the timeout is refused `index.busy` (new code), the
+  query not sent. `query.timeout` stays the engine's overrun.
+- **The index daemon stops a query at the ask's maximum itself** (SPEC §9.9). A query whose request the cockpit cut
+  off kept evaluating in oxigraph to its end (92 % CPU for 170 s after the client was gone; three such 283 %). The
+  daemon is now started with `serve --timeout-s 120` (oxigraph 0.5.11, the pinned image; the Go constant
+  `oxigraph.MaxQueryTimeout`, which is also the ask's maximum). A running daemon keeps its arguments (the lock
+  compares image and schema only, so nothing restarts for it); its next start (a flush's restart, `index stop`)
+  takes the flag. An `index.image`/`query.image` whose oxigraph lacks `--timeout-s` no longer starts.
+- **Parallel asks share `fetch.lock`** (SPEC §9.8). Every read of a federated repository took the source cache's
+  lock exclusively, though the clone was there and nothing was fetched, so a window's parallel asks queued there.
+  A read of a cache that holds every source now takes it shared and fetches for reading only (`source.ReadFetcher`:
+  `git`, `dir`); a first clone, a branch not fetched yet or a missing worktree or numbering takes it exclusively and
+  fetches as before. What is read does not change: a git source still moves only on a pull.
 - **A head's signer is the key that verifies, not the keyid it declares** (SPEC §8.5): `say`'s `chain.headSigner`
   was built from the keyids the head record's signatures declare, which no signature backs, so a head another key
   signed that declared the signing key's own keyid was named as the own key's, and a declared colleague's keyid

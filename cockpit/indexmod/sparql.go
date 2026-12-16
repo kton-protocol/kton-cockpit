@@ -22,7 +22,7 @@ const (
 	sparqlLimit      = 1000
 	sparqlMaxLimit   = 10000
 	sparqlTimeout    = 30 * time.Second
-	sparqlMaxTimeout = 120 * time.Second
+	sparqlMaxTimeout = oxigraph.MaxQueryTimeout // the daemon's own query timeout too
 )
 
 // datasetLine is the dataset a query names in its first line (`# dataset: nanopub`), a comment to

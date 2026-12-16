@@ -155,6 +155,9 @@ func (s *Shared) bare(ctx context.Context, remote, base, branch string, fetch bo
 		return gitRun(ctx, append([]string{"--git-dir", dir}, args...)...)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		if readOnly(ctx) {
+			return "", ErrNeedsWrite
+		}
 		os.RemoveAll(dir)
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return "", err
@@ -181,6 +184,9 @@ func (s *Shared) bare(ctx context.Context, remote, base, branch string, fetch bo
 		fetch = err != nil
 	}
 	if fetch && !s.fetched[dir] {
+		if readOnly(ctx) {
+			return "", ErrNeedsWrite
+		}
 		if _, err := g("fetch", "--quiet", "--prune", "origin"); err != nil {
 			return "", err
 		}
@@ -217,6 +223,9 @@ func tree(ctx context.Context, bareDir, branch, clone string, move bool) (string
 			// renumbered, and the listener runs none of it.
 			return "", fmt.Errorf("git rev-parse: %w", err)
 		}
+		if readOnly(ctx) {
+			return "", ErrNeedsWrite
+		}
 		// No worktree here, or a clone of the older layout or of another remote: it is not this source.
 		os.RemoveAll(clone)
 		_, _ = gitRun(ctx, "--git-dir", bareDir, "worktree", "prune")
@@ -249,7 +258,7 @@ func open(ctx context.Context, s Spec, base, cache string, move bool) (gitBlock,
 	if err != nil {
 		return b, err
 	}
-	return b, number(filepath.Join(clone, filepath.FromSlash(b.Path)), before != now)
+	return b, number(ctx, filepath.Join(clone, filepath.FromSlash(b.Path)), before != now)
 }
 
 // number gives the checkout's stores their numbering (.seq) where the commit moved or a store has none: a
@@ -257,7 +266,7 @@ func open(ctx context.Context, s Spec, base, cache string, move bool) (gitBlock,
 // a source from a cursor (ask feed, the listener) needs one of its own that keeps every position it handed
 // out. The kernel's writing open numbers what a store holds and appends what is new. The checkout is this
 // cache's own, detached and never shared; .seq is all it writes there. A store not there is left alone.
-func number(root string, moved bool) error {
+func number(ctx context.Context, root string, moved bool) error {
 	for _, l := range layouts {
 		for i, d := range []string{filepath.Join(root, l[0]), filepath.Join(root, l[1])} {
 			if _, err := os.Stat(filepath.Join(d, "objects")); err != nil {
@@ -265,6 +274,9 @@ func number(root string, moved bool) error {
 			}
 			if _, err := os.Stat(filepath.Join(d, ".seq")); err == nil && !moved {
 				continue
+			}
+			if readOnly(ctx) {
+				return ErrNeedsWrite
 			}
 			var err error
 			if i == 0 {
@@ -278,6 +290,22 @@ func number(root string, moved bool) error {
 		}
 	}
 	return nil
+}
+
+type readOnlyKey struct{}
+
+// readOnly: the fetch under ctx is FetchRead's, which writes nothing and answers ErrNeedsWrite where it would.
+func readOnly(ctx context.Context) bool {
+	v, _ := ctx.Value(readOnlyKey{}).(bool)
+	return v
+}
+
+// FetchRead is Fetch over a cache that holds the source already: the bare repository with the branch, the
+// worktree of it, the stores numbered. It runs only git's reads (rev-parse) and answers ErrNeedsWrite where Fetch
+// would init, fetch, add the worktree or number a store, so the same Fetch is then made under the exclusive lock.
+// What a read sees is what Fetch would show: Fetch does not move a clone either (a pull does).
+func (k gitKind) FetchRead(ctx context.Context, s Spec, base, cache string) ([]Registry, error) {
+	return k.Fetch(context.WithValue(ctx, readOnlyKey{}, true), s, base, cache)
 }
 
 func (gitKind) Fetch(ctx context.Context, s Spec, base, cache string) ([]Registry, error) {
