@@ -240,6 +240,7 @@ test("the window closes: the processes are ended first, before the records file,
 
 test("recorded attach terminals in other activations' files: a gone one is dropped from its file, an adopted one moves into this window's own, one left running stays where it is", async () => {
   const files: Record<string, AttachRecords> = { old: { back: { pid: 900, window: "old" }, gone: { pid: 901, window: "old" } }, tab1: { live: { pid: 6831, window: "tab1" } }, now: {} };
+  const alive: Record<string, string> = { old: new Date(1000).toISOString(), tab1: new Date(1000).toISOString() };
   const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
     openTerminal: () => ({ show: () => undefined, close: () => undefined, onClosed: () => undefined }),
     status: () => undefined,
@@ -248,7 +249,7 @@ test("recorded attach terminals in other activations' files: a gone one is dropp
     records: {
       get: () => files["now"] ?? {},
       set: (v) => void (files["now"] = v),
-      earlier: () => Object.entries(files).filter(([f]) => f !== "now").flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value }))),
+      earlier: () => Object.entries(files).filter(([f]) => f !== "now").flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: alive[from] }))),
       dropEarlier: (from, key) => {
         const { [key]: _gone, ...rest } = files[from] ?? {};
         if (Object.keys(rest).length) files[from] = rest;
@@ -257,6 +258,7 @@ test("recorded attach terminals in other activations' files: a gone one is dropp
     },
     terminalRuns: (pid) => pid !== 901,
     reconnected: async (pid) => (pid === 900 ? { show: () => undefined, close: () => undefined, onClosed: () => undefined } : undefined),
+    now: () => 1000,
   }, () => undefined, async () => undefined);
   await t.init();
   await t.takenUp;
@@ -289,4 +291,47 @@ test("a terminal of this activation closed while its process may run on (a windo
   assert.deepEqual(Object.keys(records), ["g6"], "kept: the next start drops it once the process is gone");
   t.dispose();
   assert.deepEqual(ended, ["1946 g6"], "nothing of its own is left to end");
+});
+
+test("closed windows' attach terminals: after the adoption window, one whose window's heartbeat is stale (or that said closing) is ended and dropped; a live window's is left; looked at again at most once a minute", async () => {
+  const files: Record<string, AttachRecords> = { gone: { g6: { pid: 1946, window: "gone" } }, shut: { s2: { pid: 1950, window: "shut" } }, live: { l1: { pid: 6831, window: "live" } } };
+  const alive: Record<string, string> = { gone: new Date(100_000 - 31_000).toISOString(), shut: new Date(100_000).toISOString(), live: new Date(100_000 - 5_000).toISOString() };
+  const ended: string[] = [];
+  const logs: string[] = [];
+  let now = 100_000;
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), lineOf, {
+    openTerminal: () => ({ show: () => undefined, close: () => undefined, onClosed: () => undefined }),
+    status: () => undefined,
+    log: (l) => void logs.push(l),
+    window: "now",
+    records: {
+      get: () => ({}),
+      set: () => undefined,
+      earlier: () => Object.entries(files).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: alive[from], ...(from === "shut" ? { closing: true } : {}) }))),
+      dropEarlier: (from, key) => {
+        const { [key]: _gone, ...rest } = files[from] ?? {};
+        if (Object.keys(rest).length) files[from] = rest;
+        else delete files[from];
+      },
+    },
+    terminalRuns: () => true,
+    reconnected: async () => undefined,
+    endOwn: (pid, session) => (ended.push(`${pid} ${session}`), "ended"),
+    now: () => now,
+  }, () => undefined, async () => undefined);
+  t.sweep(true);
+  assert.deepEqual(ended, [], "not before the adoption window passed");
+  await t.init();
+  await t.takenUp;
+  assert.deepEqual(ended, ["1946 g6", "1950 s2"]);
+  assert.deepEqual(files, { live: { l1: { pid: 6831, window: "live" } } });
+  assert.ok(logs.some((l) => l.startsWith("session g6: ended an attach terminal left by a closed window (process 1946, window gone, heartbeat")));
+  assert.ok(logs.some((l) => l.startsWith("session s2: ended an attach terminal left by a closed window (process 1950, window shut, closing)")));
+  assert.ok(logs.some((l) => l.startsWith("session l1: left running: attach terminal, process 6831: window live is alive")));
+  alive["live"] = new Date(0).toISOString();
+  t.sweep();
+  assert.deepEqual(ended.length, 2, "within the minute: not looked at again");
+  now += 60_000;
+  t.sweep();
+  assert.deepEqual(ended.at(-1), "6831 l1", "its heartbeat went stale: ended at the next look");
 });

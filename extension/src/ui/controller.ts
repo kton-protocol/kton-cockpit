@@ -44,7 +44,9 @@ import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, 
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
-import { SideBar } from "../side-bar.js";
+import { SideBar, isYes, stateOf } from "../side-bar.js";
+/** A conversation whose folder was written this recently counts as in a turn: a closed window's is not ended then. */
+const BUSY_WRITTEN_MS = 60_000;
 
 export interface WorkbenchConfig {
   /**
@@ -366,6 +368,7 @@ export class Workbench {
           web: () => host.isWeb?.() ?? false,
           folder: () => this.cfg.cockpit?.cwd,
           ...(host.sessionChatHere ? { chatHere: host.sessionChatHere.bind(host) } : {}),
+          busy: (session: string) => this.sessionBusy(session),
         },
         () => this.identity.hintName,
         () => this.sessionsMoved(),
@@ -445,6 +448,13 @@ export class Workbench {
     const beforeScope = JSON.stringify([this.surfaces, [...this.held]]);
     this.surfaces = found;
     this.held = this.cfg.surfaceSource?.held?.() ?? new Map();
+    // what a closed window left (its heartbeat stale): looked at again on this read, at most once a minute each (after the adoption window)
+    try {
+      this.terminals?.sweep();
+    } catch (e) {
+      this.host.log(`session terminals: the look at closed windows' terminals threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    void this.tabs?.sweepClosed(this.held).catch((e: unknown) => this.host.log(`session tabs: the look at closed windows' conversations failed: ${e instanceof Error ? e.message : String(e)}`));
     // a window that closed with tabs open left its takes: the first read releases the ones held by this identity with no tab here
     if (!this.surfacesRead && this.tabs && this.tabsAvailable) void this.tabs.releaseStale(this.held);
     // the first read picks the surface the setting names; a surface that is gone puts the views back on everything
@@ -1404,6 +1414,25 @@ export class Workbench {
   }
   private surfaceLabel(): string {
     return this.surfaceChoices().find((c) => c.surface.name === this.surface)?.shown ?? this.surface;
+  }
+
+  /**
+   * Whether a session's conversation is in a turn now: its row in a session tree says busy (the busy column, or the state busy),
+   * or else its folder (the session tree's, else the one its last open answered) has an entry written in the last minute.
+   */
+  private sessionBusy(session: string): boolean {
+    const row = this.sideBar?.sessionRow(session);
+    if (row && (isYes(row["busy"]) || stateOf(row) === "busy")) {
+      this.host.log(`session ${session}: busy: its row says ${row["busy"] ? `busy ${row["busy"]}` : "state busy"}`);
+      return true;
+    }
+    const dir = this.cfg.surfaceSource?.dirs?.().get(session) ?? this.host.sessionDirs?.get(session);
+    const at = dir ? this.host.writtenAt?.(dir) : undefined;
+    if (at !== undefined && Date.now() - at < BUSY_WRITTEN_MS) {
+      this.host.log(`session ${session}: busy: ${dir} was written ${Math.round((Date.now() - at) / 1000)} s ago`);
+      return true;
+    }
+    return false;
   }
 
   /** The chosen surface's sessions and what holds each session, for the side-bar trees that name a session column. */

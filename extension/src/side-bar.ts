@@ -839,6 +839,16 @@ export class SideBar {
     this.render();
   }
 
+  /** A session's row in the session trees as last read (the module's answer); undefined when no session tree shows it. */
+  sessionRow(session: string): Row | undefined {
+    for (const s of this.slots) {
+      const col = s?.placed.tree.bySurface;
+      if (!col || !s.built) continue;
+      for (const row of s.built.rows.values()) if ((row[col] ?? "") === session) return row;
+    }
+    return undefined;
+  }
+
   /** Open a lane's terminal by its name (its session or its row's label), as a click on its row: false when no session row names it. */
   async openLane(lane: string): Promise<boolean> {
     for (let i = 0; i < this.slots.length; i++) {

@@ -6,41 +6,68 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { activationRecords, recordPath } from "../src/sessions/record-file.js";
+import { activationRecords, recordPath, windowGone } from "../src/sessions/record-file.js";
 
 type R = { pid: number };
 
-test("records files: each activation writes only its own file, at once; another window's set never touches it; an empty file is deleted", () => {
+test("records files: each activation writes only its own file, at once, with its heartbeat (also with no records); another window's set never touches it", () => {
   const dir = join(mkdtempSync(join(tmpdir(), "kton-rec-")), "session-records");
-  const one = activationRecords<R>(() => dir, () => "/w/repo", "attach", "act1");
-  const two = activationRecords<R>(() => dir, () => "/w/repo", "attach", "act2");
+  let now = Date.parse("2026-12-16T10:00:00.000Z");
+  const one = activationRecords<R>(() => dir, () => "/w/repo", "attach", "act1", undefined, undefined, () => now);
+  const two = activationRecords<R>(() => dir, () => "/w/repo", "attach", "act2", undefined, undefined, () => now);
   one.set({ a: { pid: 1946 } });
-  assert.deepEqual(JSON.parse(readFileSync(recordPath(dir, "/w/repo", "attach", "act1"), "utf8")), { a: { pid: 1946 } }, "on disk when set returns");
-  two.set({});
+  assert.deepEqual(JSON.parse(readFileSync(recordPath(dir, "/w/repo", "attach", "act1"), "utf8")), { alive: "2026-12-16T10:00:00.000Z", records: { a: { pid: 1946 } } }, "on disk when set returns");
   two.set({ b: { pid: 6831 } });
   two.set({});
   assert.deepEqual(one.get(), { a: { pid: 1946 } }, "the second window's writes leave the first's file alone");
-  assert.equal(existsSync(recordPath(dir, "/w/repo", "attach", "act2")), false, "an empty file is deleted");
+  assert.deepEqual(JSON.parse(readFileSync(recordPath(dir, "/w/repo", "attach", "act2"), "utf8")).records, {}, "kept with no records: its heartbeat");
+  now += 10_000;
+  one.beat();
+  assert.equal(JSON.parse(readFileSync(recordPath(dir, "/w/repo", "attach", "act1"), "utf8")).alive, "2026-12-16T10:00:10.000Z");
+  assert.deepEqual(one.get(), { a: { pid: 1946 } }, "the beat keeps the records");
+  one.close();
+  assert.deepEqual(JSON.parse(readFileSync(recordPath(dir, "/w/repo", "attach", "act1"), "utf8")), { alive: "2026-12-16T10:00:10.000Z", closing: true, records: { a: { pid: 1946 } } });
   assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp")), [], "no temp file left");
 });
 
-test("records files: a start reads the other activations' records of its folder and kind; it drops one from another's file, which goes when empty", () => {
+test("records files: a window is gone when it said closing or its heartbeat is older than 30 s (or missing)", () => {
+  const t = Date.parse("2026-12-16T10:00:30.000Z");
+  assert.equal(windowGone({ alive: "2026-12-16T10:00:01.000Z" }, t), false, "29 s: alive");
+  assert.equal(windowGone({ alive: "2026-12-16T09:59:59.000Z" }, t), true, "31 s: gone");
+  assert.equal(windowGone({ alive: "2026-12-16T10:00:30.000Z", closing: true }, t), true, "closing: gone at once");
+  assert.equal(windowGone({}, t), true, "a file written before heartbeats");
+});
+
+test("records files: a start reads the other activations' records with their heartbeats; a dropped record leaves a live window's file, deletes a closed window's empty one", () => {
   const dir = join(mkdtempSync(join(tmpdir(), "kton-rec-")), "session-records");
-  const old1 = activationRecords<R>(() => dir, () => "/w/repo", "attach", "old1");
-  const old2 = activationRecords<R>(() => dir, () => "/w/repo", "attach", "old2");
-  old1.set({ a: { pid: 1 }, b: { pid: 2 } });
-  old2.set({ c: { pid: 3 } });
+  let now = Date.parse("2026-12-16T10:00:00.000Z");
+  const at = (a: string) => activationRecords<R>(() => dir, () => "/w/repo", "attach", a, undefined, undefined, () => now);
+  at("old1").set({ a: { pid: 1 }, b: { pid: 2 } });
+  at("old2").set({ c: { pid: 3 } });
+  at("empty").set({});
   activationRecords<R>(() => dir, () => "/w/other", "attach", "x").set({ z: { pid: 9 } });
   activationRecords<R>(() => dir, () => "/w/repo", "tabs", "old1").set({ t: { pid: 8 } });
-  const now = activationRecords<R>(() => dir, () => "/w/repo", "attach", "now");
-  now.set({ mine: { pid: 4 } });
-  assert.deepEqual(now.earlier(), [{ from: "old1", key: "a", value: { pid: 1 } }, { from: "old1", key: "b", value: { pid: 2 } }, { from: "old2", key: "c", value: { pid: 3 } }], "its own, another folder's and another kind's are not earlier");
-  now.dropEarlier("old2", "c");
-  assert.equal(existsSync(recordPath(dir, "/w/repo", "attach", "old2")), false, "empty: deleted");
-  now.dropEarlier("old1", "a");
-  assert.deepEqual(old1.get(), { b: { pid: 2 } });
-  now.dropEarlier("now", "mine");
-  assert.deepEqual(now.get(), { mine: { pid: 4 } }, "its own records are not dropped as earlier");
+  writeFileSync(recordPath(dir, "/w/repo", "attach", "legacy"), JSON.stringify({ l: { pid: 5 } }));
+  const nowR = at("now");
+  nowR.set({ mine: { pid: 4 } });
+  const alive = "2026-12-16T10:00:00.000Z";
+  assert.deepEqual(nowR.earlier(), [
+    { from: "legacy", key: "l", value: { pid: 5 }, alive: undefined },
+    { from: "old1", key: "a", value: { pid: 1 }, alive },
+    { from: "old1", key: "b", value: { pid: 2 }, alive },
+    { from: "old2", key: "c", value: { pid: 3 }, alive },
+  ], "its own, another folder's and another kind's are not earlier; a file from before heartbeats has none");
+  nowR.dropEarlier("old2", "c");
+  assert.equal(existsSync(recordPath(dir, "/w/repo", "attach", "old2")), true, "a live window's empty file stays (its heartbeat)");
+  now += 31_000;
+  nowR.dropEarlier("old1", "a");
+  nowR.dropEarlier("old1", "b");
+  assert.equal(existsSync(recordPath(dir, "/w/repo", "attach", "old1")), false, "a closed window's empty file is deleted");
+  nowR.pruneClosed();
+  assert.equal(existsSync(recordPath(dir, "/w/repo", "attach", "empty")), false, "closed and empty: pruned");
+  assert.equal(existsSync(recordPath(dir, "/w/repo", "attach", "legacy")), true, "a closed window's file with records stays");
+  nowR.dropEarlier("now", "mine");
+  assert.deepEqual(nowR.get(), { mine: { pid: 4 } }, "its own records are not dropped as earlier");
   const logs: string[] = [];
   const file = join(dir, "..", "a-file");
   writeFileSync(file, "");

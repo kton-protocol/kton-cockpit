@@ -13,6 +13,8 @@
 // Pure (no VS Code): the terminal itself is the host's (src/extension.ts).
 
 /** The session module call this needs (a Transport's optional attach check). */
+import { windowGone } from "./record-file.js";
+
 export interface AttachCalls {
   sessionAttachAvailable?(): Promise<boolean>;
 }
@@ -54,10 +56,14 @@ export interface AttachHost {
     get(): AttachRecords;
     set(v: AttachRecords): void;
     /** the other activations' records of this folder (src/sessions/record-file.ts); absent: those in `get()` of another window */
-    earlier?(): Array<{ from: string; key: string; value: AttachRecords[string] }>;
+    earlier?(): Array<{ from: string; key: string; value: AttachRecords[string]; alive?: string | undefined; closing?: boolean }>;
     /** drop a record from another activation's file */
     dropEarlier?(from: string, key: string): void;
+    /** delete the closed windows' files that hold no records */
+    pruneClosed?(): void;
   };
+  /** the time now (ms), for the closed windows' heartbeats */
+  now?(): number;
   /** End this window's own attach terminal process (started in this activation) and its client, as the window closes. */
   endOwn?(pid: number, session: string, start?: string): "ended" | "gone" | "other";
   /** Whether a recorded attach terminal's process still runs that session's attach line (the start time, when recorded, the same). */
@@ -72,6 +78,8 @@ export interface AttachHost {
 export const attachCli = (session: string): string => `cockpit session attach ${session}`;
 /** What the row's tooltip says while a terminal is attached (here or elsewhere). */
 export const ATTACHED_MEANING = "A terminal is attached: posts wait until it is closed";
+/** The closed windows' terminals are looked at again at most this often (on session tree reads). */
+export const SWEEP_MS = 60_000;
 /** How long Open in a tab waits for this window's attached terminal to close before it takes the session. */
 export const DETACH_WAIT_MS = 3000;
 
@@ -80,6 +88,10 @@ export class SessionTerminals {
   private known = false;
   /** the look at the recorded terminals that init started (done once each is adopted, dropped or left) */
   takenUp: Promise<void> = Promise.resolve();
+  /** the recorded terminals have each been adopted or not (their adoption window passed) */
+  private adoptionOver = false;
+  /** when the closed windows' terminals were last looked at (at most every SWEEP_MS but the first) */
+  private sweptAt: number | undefined;
   constructor(
     private readonly calls: () => AttachCalls,
     /** the command line of a session's terminal */
@@ -93,7 +105,11 @@ export class SessionTerminals {
   /** Ask once whether the session module has attach; the rows offer the click after the answer. The recorded terminals are looked at first. */
   async init(): Promise<boolean> {
     // the recorded terminals: a reconnected one may come up to RECONNECT_WAIT_MS after the start, so this goes on beside the rows
-    this.takenUp = this.takeUp();
+    this.takenUp = this.takeUp().then(() => {
+      // the adoption window has passed: what a closed window left and nobody adopted is ended now
+      this.adoptionOver = true;
+      this.sweep(true);
+    });
     this.known = (await this.calls().sessionAttachAvailable?.().catch(() => false)) ?? false;
     this.host.log(this.known ? "session attach: offered (a click on a session row opens it in a terminal)" : "session attach: not offered by this cockpit (a click on a session row selects it)");
     return this.known;
@@ -250,6 +266,41 @@ export class SessionTerminals {
         this.changed();
       }),
     );
+  }
+
+  /**
+   * The attach terminals other activations recorded whose window is gone (its heartbeat older than STALE_MS, or it said closing)
+   * and that nobody adopted: each one whose process still runs that session's attach is ended (its process group, as a window's
+   * close does) and its record dropped. A live window's are left. Only after the adoption window; at most every SWEEP_MS unless
+   * `now` (the end of the adoption window).
+   */
+  sweep(now = false): void {
+    const rec = this.host.records;
+    if (!rec?.earlier || !this.adoptionOver) return;
+    const t = this.host.now?.() ?? Date.now();
+    if (!now && this.sweptAt !== undefined && t - this.sweptAt < SWEEP_MS) return;
+    this.sweptAt = t;
+    for (const e of rec.earlier()) {
+      const { from, key: session, value: r } = e;
+      if (!(this.host.terminalRuns?.(r.pid, session, r.start) ?? false)) {
+        this.host.log(`session ${session}: attach terminal, process ${r.pid} (window ${from}): gone (record dropped)`);
+        rec.dropEarlier?.(from, session);
+        continue;
+      }
+      if (!windowGone(e, t)) {
+        this.host.log(`session ${session}: left running: attach terminal, process ${r.pid}: window ${from} is alive (heartbeat ${e.alive ?? "never"})`);
+        continue;
+      }
+      let how: string;
+      try {
+        how = this.host.endOwn ? this.host.endOwn(r.pid, session, r.start) : "no end here";
+      } catch (err) {
+        how = `failed: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      this.host.log(`session ${session}: ended an attach terminal left by a closed window (process ${r.pid}, window ${from}, ${e.closing ? "closing" : `heartbeat ${e.alive ?? "never"}`}): ${how}`);
+      rec.dropEarlier?.(from, session);
+    }
+    rec.pruneClosed?.();
   }
 
   /** the attach terminals this activation started, by session: their processes are ours to end as the window closes */

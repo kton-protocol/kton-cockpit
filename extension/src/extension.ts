@@ -39,9 +39,9 @@ import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
 import { VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { activationRecords } from "./sessions/record-file.js";
+import { activationRecords, HEARTBEAT_MS } from "./sessions/record-file.js";
 import { eventsLog } from "./sessions/events-log.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
@@ -971,6 +971,49 @@ class VsHost implements UiHost {
   private recordsDir = (): string => join(this.ctx.globalStorageUri.fsPath, "session-records");
   private recordsFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   /** The attach terminals' processes: this activation's own file, the folder's other files read at a start (src/sessions/record-file.ts). */
+  /** When a folder was last written: the newest modification time of the folder and its direct entries. */
+  writtenAt(dir: string): number | undefined {
+    try {
+      let newest = statSync(dir).mtimeMs;
+      for (const n of readdirSync(dir)) {
+        try {
+          newest = Math.max(newest, statSync(join(dir, n)).mtimeMs);
+        } catch {
+          // gone in between
+        }
+      }
+      return newest;
+    } catch {
+      return undefined;
+    }
+  }
+  /** The records files' heartbeat (every HEARTBEAT_MS, also with no records): other windows tell a live window from a closed one by it. */
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  startHeartbeat(): void {
+    const beat = (): void => {
+      try {
+        this.attachRecords.beat();
+        this.tabRecords.beat();
+      } catch (e) {
+        this.trace(`heartbeat failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
+    beat();
+    this.heartbeat = setInterval(beat, HEARTBEAT_MS);
+    this.trace(`heartbeat: every ${HEARTBEAT_MS / 1000} s (activation ${this.windowMark})`);
+  }
+  /** The window goes: no more heartbeat; each records file says closing (synchronous). */
+  closeRecords(): void {
+    if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    for (const [what, r] of [["attach", this.attachRecords], ["tabs", this.tabRecords]] as const) {
+      try {
+        r.close();
+      } catch (e) {
+        this.trace(`records ${what}: closing not written: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
   /** The session records' events log: appended at once, so the lines of a host that exits right after are kept. */
   readonly trace = eventsLog(() => join(this.recordsDir(), "events.log"));
   readonly attachRecords = activationRecords<import("./sessions/attach.js").AttachRecords[string]>(this.recordsDir, this.recordsFolder, "attach", this.windowMark, (l) => (this.trace(l), this.log(l)), (l) => this.trace(l));
@@ -987,10 +1030,12 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalRuns", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "writtenAt"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;
+/** The records files' closing write (set at activate): deactivate stops the heartbeat with it. */
+let closeRecordsNow: (() => void) | undefined;
 let wb: Workbench | undefined;
 let stdio: StdioTransport | undefined;
 /** The viewers vendored from kton-web, read and tree-hashed once (src/packages/vendored.ts). */
@@ -1148,6 +1193,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
   const host = new VsHost(ctx);
   traceNow = (l) => host.trace(l);
+  closeRecordsNow = () => host.closeRecords();
+  host.startHeartbeat();
   host.trace(`activate (activation ${host.windowMark})`);
   // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once. Such a
   // window runs no workbench: found at the start, it never starts; found later (up to 120 s), the running one stops.
@@ -1284,6 +1331,12 @@ export function deactivate(): void {
     traceNow?.(`deactivate: stop threw: ${e instanceof Error ? e.message : String(e)}`);
   }
   traceNow?.("deactivate: workbench stopped");
+  try {
+    closeRecordsNow?.();
+    traceNow?.("deactivate: records say closing");
+  } catch (e) {
+    traceNow?.(`deactivate: closing the records threw: ${e instanceof Error ? e.message : String(e)}`);
+  }
   try {
     stdio?.dispose();
   } catch {

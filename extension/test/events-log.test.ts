@@ -46,6 +46,6 @@ test("the records folder is made when the first record is written (the storage f
   assert.deepEqual(r.get(), { g6: { pid: 1946 } });
   assert.match(lines[0] ?? "", /^records attach: written .*attach-[0-9a-f]{16}-act1\.json: g6=1946$/);
   activationRecords<{ pid: number }>(() => dir, () => "/w/repo", "attach", "act2", undefined, (l) => void lines.push(l)).earlier();
-  assert.ok(lines.some((l) => /^records attach: read attach-[0-9a-f]{16}-act1\.json: g6=1946$/.test(l)));
+  assert.ok(lines.some((l) => /^records attach: read attach-[0-9a-f]{16}-act1\.json: alive \S+: g6=1946$/.test(l)), lines.join("\n"));
   assert.ok(lines.includes(`records attach: 1 from earlier activations in ${dir}`));
 });

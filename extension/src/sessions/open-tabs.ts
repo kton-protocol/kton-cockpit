@@ -9,6 +9,7 @@
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
 import type { ChatWindow } from "./chat-handoff.js";
+import { windowGone } from "./record-file.js";
 
 /** The session module calls this needs (a Transport's optional session-tab calls). */
 export interface SessionTabCalls {
@@ -55,10 +56,16 @@ export interface TabHost {
     get(): TabRecords;
     set(v: TabRecords): void;
     /** the other activations' records of this folder (src/sessions/record-file.ts); absent: those in `get()` of another window */
-    earlier?(): Array<{ from: string; key: string; value: TabRecords[string] }>;
+    earlier?(): Array<{ from: string; key: string; value: TabRecords[string]; alive?: string | undefined; closing?: boolean }>;
     /** drop a record from another activation's file */
     dropEarlier?(from: string, key: string): void;
+    /** delete the closed windows' files that hold no records */
+    pruneClosed?(): void;
   };
+  /** Whether a session's conversation is in a turn now (the module's rows say busy, or its folder was written in the last minute). */
+  busy?(session: string): boolean;
+  /** wait (ms); default a timer */
+  wait?(ms: number): Promise<void>;
   /** this window's activation: a record of another one is an earlier window's */
   readonly window?: string;
   /** Whether a recorded process still runs its conversation (`mark` among its words; the start time, when recorded, the same): never ends it. */
@@ -80,6 +87,11 @@ export interface TabHost {
   /** Open the chat on conversation `id` in this window (the configured chat open command); its process watched like a tab. Throws when it did not resume. */
   chatHere?(id: string, session: string): Promise<OpenedTab>;
 }
+
+/** The closed windows' conversations are looked at again at most this often (on session tree reads). */
+export const SWEEP_MS = 60_000;
+/** How long an ended conversation of a closed window is waited for before its hand back. */
+export const END_WAIT_MS = 5000;
 
 /** A tab that ends this soon after it opened, with an error code, failed to start: the person is told (the terminal is gone). */
 export const QUICK_EXIT_S = 15;
@@ -406,6 +418,77 @@ export class OpenTabs {
       moved = true;
     }
     if (moved) this.changed();
+    // the adoption window has passed: what a closed window left and nobody adopted is ended now
+    this.adoptionOver = true;
+    await this.sweepClosed(held, true);
+  }
+
+  /** the recorded conversations have each been adopted or not (their adoption window passed) */
+  private adoptionOver = false;
+  /** when the closed windows' conversations were last looked at */
+  private sweptAt: number | undefined;
+  private sweeping = false;
+
+  /**
+   * The conversations other activations recorded whose window is gone (heartbeat older than STALE_MS, or it said closing) and
+   * that nobody adopted: each process still running its conversation is ended (SIGTERM, waited for up to END_WAIT_MS), then handed
+   * back and its take released, as a tab close does; never while it is busy (a turn would be cut: it waits for the next look). A live
+   * window's are left. Only after the adoption window; at most every SWEEP_MS unless `now`.
+   */
+  async sweepClosed(held: ReadonlyMap<string, { by?: string; state: string }>, now = false): Promise<void> {
+    const rec = this.host.records;
+    if (!rec?.earlier || !this.adoptionOver || this.sweeping) return;
+    const t = this.now();
+    if (!now && this.sweptAt !== undefined && t - this.sweptAt < SWEEP_MS) return;
+    this.sweptAt = t;
+    this.sweeping = true;
+    let moved = false;
+    try {
+      for (const e of rec.earlier()) {
+        const { from, key: session, value: r } = e;
+        if (this.open.has(session)) continue;
+        if (!windowGone(e, t)) {
+          this.host.log(`session ${session}: left running: conversation, process ${r.pid}: window ${from} is alive (heartbeat ${e.alive ?? "never"})`);
+          continue;
+        }
+        const state = this.host.processState?.(r.pid, r.mark, r.start) ?? "gone";
+        if (state === "runs") {
+          if (this.host.busy?.(session)) {
+            this.host.log(`session ${session}: waiting: busy (process ${r.pid}), left by a closed window; looked at again later`);
+            continue;
+          }
+          const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
+          if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
+          await this.handover(session, ended === "other" ? undefined : r.pid);
+          await this.release(session);
+          this.host.log(`session ${session}: ended a conversation left by a closed window (process ${r.pid}), handed back`);
+        } else {
+          this.host.log(`session ${session}: conversation, process ${r.pid} (closed window ${from}): ${state === "gone" ? "gone" : "the pid runs something else now"}: handed back`);
+          const h = held.get(session);
+          if (h?.state === "held" && h.by === this.identity()) {
+            await this.handover(session, state === "other" ? undefined : r.pid);
+            await this.release(session);
+          }
+        }
+        this.leftRunning.delete(session);
+        rec.dropEarlier?.(from, session);
+        moved = true;
+      }
+      rec.pruneClosed?.();
+    } finally {
+      this.sweeping = false;
+    }
+    if (moved) this.changed();
+  }
+
+  /** Wait until an ended process no longer runs its conversation, at most END_WAIT_MS: false when it still does. */
+  private async untilEnded(pid: number, mark: string, start?: string): Promise<boolean> {
+    const wait = this.host.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    for (let waited = 0; ; waited += 200) {
+      if ((this.host.processState?.(pid, mark, start) ?? "gone") !== "runs") return true;
+      if (waited >= END_WAIT_MS) return false;
+      await wait(200);
+    }
   }
 
   /**
