@@ -223,6 +223,8 @@
 
 ### Fixed
 
+- **`docs/BETA.md` names the beta build as it is released**: `cockpit-<os>-<arch>` (the one `cockpit` a tester installs as
+  `~/.local/bin/cockpit`), not `cockpit-improve-<os>-<arch>`.
 - **`cockpit recorder doctor` gives hints a released binary can follow.** The ktonwatch and shim rows no longer
   send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
   them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.

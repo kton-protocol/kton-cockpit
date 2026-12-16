@@ -7,7 +7,7 @@ and the features `improve.backend`, `improve.login`, `improve.publish.parent`, `
 
 ## What you get from the person running the beta
 
-1. **The build** for your platform, `cockpit-improve-<os>-<arch>[.exe]`, and its line of `SHA256SUMS`.
+1. **The build** for your platform, `cockpit-<os>-<arch>[.exe]`, and its line of `SHA256SUMS`.
 2. **The improve server's API root**, `<URL>` below (it ends in `/repository/api`).
 3. **Your improve account** (you sign in with it in the browser).
 4. **The test folder** in improve you may write in, `<FOLDER>` below. Make one subfolder of it per try.
@@ -20,9 +20,9 @@ improve installation (`<IMP>` below, its `improve-cli.sh`), which pushes a step'
 ## 1 Install
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS        # must say: cockpit-improve-linux-amd64: OK
+sha256sum -c --ignore-missing SHA256SUMS        # must say: cockpit-linux-amd64: OK
 mkdir -p ~/.local/bin
-install -m 0755 cockpit-improve-linux-amd64 ~/.local/bin/cockpit
+install -m 0755 cockpit-linux-amd64 ~/.local/bin/cockpit
 export PATH="$HOME/.local/bin:$PATH"            # put it in your shell's profile too
 cockpit version --json                          # modules and features as above
 ```
