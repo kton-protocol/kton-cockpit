@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,5 +78,71 @@ func TestGit_AClonOfAnotherURLIsReplaced(t *testing.T) {
 	regs, err := gitKind{}.Fetch(context.Background(), gitSpec(t, now, ""), "", cache)
 	if err != nil || len(regs) != 1 || filepath.Base(regs[0].PlanktonDir) != "plankton-data" {
 		t.Errorf("the old clone was read: %v, %v", regs, err)
+	}
+}
+
+// FetchRead reads a cache that holds the source and writes nothing to one that does not: where Fetch would make
+// the bare repository, add the worktree or number a store, it answers ErrNeedsWrite and leaves the cache as it
+// was, so several readers can fetch under a shared lock and only a write takes it alone.
+func TestGit_FetchReadWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	repo := gitRepoWith(t, ".kton/plankton", ".kton/nekton")
+	spec := gitSpec(t, repo, "")
+	cache := t.TempDir()
+	entries := func() int {
+		n := 0
+		_ = filepath.Walk(cache, func(string, os.FileInfo, error) error { n++; return nil })
+		return n
+	}
+	before := entries()
+	if _, err := (gitKind{}).FetchRead(ctx, spec, "", cache); !errors.Is(err, ErrNeedsWrite) {
+		t.Fatalf("an empty cache read without a write: %v", err)
+	}
+	if entries() != before {
+		t.Fatal("FetchRead wrote into an empty cache")
+	}
+	if _, err := (gitKind{}).Fetch(ctx, spec, "", cache); err != nil {
+		t.Fatal(err)
+	}
+	regs, err := gitKind{}.FetchRead(ctx, spec, "", cache)
+	if err != nil || len(regs) != 1 {
+		t.Fatalf("a cloned source: %v, %v", regs, err)
+	}
+
+	// The worktree gone: Fetch would add it again.
+	if err := os.RemoveAll(filepath.Join(cache, "clone")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (gitKind{}).FetchRead(ctx, spec, "", cache); !errors.Is(err, ErrNeedsWrite) {
+		t.Fatalf("a cache without its worktree read without a write: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "clone")); err == nil {
+		t.Fatal("FetchRead added the worktree")
+	}
+	if _, err := (gitKind{}).Fetch(ctx, spec, "", cache); err != nil {
+		t.Fatal(err)
+	}
+
+	// (v0.5.37: this line numbers no checkout's stores, so there is no numbering for a read to miss.)
+}
+
+// A branch the bare repository has not fetched yet is a fetch, so FetchRead does not read it.
+func TestGit_FetchReadOfABranchNotFetchedNeedsAWrite(t *testing.T) {
+	ctx := context.Background()
+	repo := gitRepoWith(t, ".kton/plankton", ".kton/nekton")
+	cache := t.TempDir()
+	if _, err := (gitKind{}).Fetch(ctx, gitSpec(t, repo, ""), "", cache); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "branch", "other").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	b, _ := json.Marshal(map[string]string{"name": "hub", "kind": "git", "url": repo, "branch": "other"})
+	var s Spec
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (gitKind{}).FetchRead(ctx, s, "", cache); !errors.Is(err, ErrNeedsWrite) {
+		t.Fatalf("a branch not fetched was read without a fetch: %v", err)
 	}
 }

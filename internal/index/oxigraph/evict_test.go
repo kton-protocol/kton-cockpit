@@ -111,6 +111,7 @@ func (w *evWorld) bHeld() int64 {
 	var n int64
 	for _, r := range w.bregs {
 		n += w.triples(r)
+		n += w.triples(strings.Replace(r, "urn:kton:reg:", "urn:kton:lines:", 1)) // its line list (lines.go)
 	}
 	return n
 }
@@ -162,6 +163,23 @@ func TestEvict_ARegistryNoViewReadsAnyMoreLeavesTheStore(t *testing.T) {
 				t.Errorf("RegistryList still lists %+v", r)
 			}
 		}
+	}
+}
+
+// The line list of an evicted nekton registry (lines.go) leaves with it.
+func TestEvict_ARegistrysLineListLeavesWithIt(t *testing.T) {
+	w := newEvWorld(t, false)
+	w.b.SeedScope(t, "b-only")
+	w.ask()
+	lines := strings.Replace(w.bregs[1], "urn:kton:reg:", "urn:kton:lines:", 1)
+	if w.triples(lines) == 0 {
+		t.Fatal("B's nekton registry has no line list")
+	}
+	w.withSource(false)
+	w.at = w.t0.Add(8 * 24 * time.Hour)
+	w.ask()
+	if n := w.triples(lines); n != 0 {
+		t.Errorf("B's evicted nekton registry still lists %d lines", n)
 	}
 }
 

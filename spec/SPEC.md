@@ -1485,6 +1485,14 @@ success on the strength of having written it.
 
 Queries the graph. Six queries: `producer`, `uses`, `lineage`, `reproductions`, `about`, `by`.
 
+An `ask` that takes longer than 5 s SHOULD say on stderr, in one line, where its time went: `slow ask: <total>s:`
+and its phases that took a hundredth of a second or more, in order, as `COCKPIT_TRACE` names them (the
+configuration, the sources, the view's position check or build, a wait for the index, the engine). It does so at
+the command line, over MCP and under `serve` (whose log is its stderr), without `COCKPIT_TRACE`; with it set the
+trace prints its lines instead.
+
+> **Checked by:** `TestAsk_ASlowAskSaysWhereTheTimeWentInOneLine`, `TestTrace_ASlowLineNamesThePhasesThatTookTime`.
+
 ### 9.1 Verified, not declared
 
 Every record a query finds MUST be verified before it is returned: the cockpit resolves its trust
@@ -1762,7 +1770,14 @@ listener's own pull (§12.7), or serve's `federation/pull` and `pullMs` (§12.5)
 can be pulled (a `dir` source has nothing to pull) and MUST NOT let one that fails keep the others from being
 pulled; it names every one that failed.
 
-> **Checked by:** `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
+Reads of a source cache that holds every source already (its clone, its branch, its stores numbered) MUST NOT
+wait for one another: they hold the cache's lock (`fetch.lock`) shared, and a kind that can tell (the Go
+interface `source.ReadFetcher`; `git` and `dir`) is fetched for reading only. A read that has to write the cache
+(a first clone, a branch not fetched yet, a worktree or a numbering missing) or a kind that cannot tell takes the
+lock exclusively, as a pull does, and fetches as before; what a read sees is the same either way.
+
+> **Checked by:** `TestInputs_ReadsOfAClonedSourceShareTheLockAndAFetchExcludes`, `TestGit_FetchReadWritesNothing`,
+> `TestGit_FetchReadOfABranchNotFetchedNeedsAWrite`, `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
 > `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
 > `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
 
@@ -1878,6 +1893,20 @@ reaches no record outside that dataset, so it is under the same ceiling as every
 - The answer MUST carry the variables in the query's order, the rows or the ASK's boolean, and where
   it was evaluated (`via`). Rows beyond the limit (default 1000, at most 10000) MUST be cut, and the
   answer MUST say so (`truncated`). Evaluation is bounded by a timeout (default 30 s, at most 120 s).
+  Through the index the timeout MUST count only the time the query is with the engine (sent, evaluated, its
+  answer read), not a wait for the index: for `busy.lock` while a flush or restart of the daemon holds it, or
+  for a restart that dropped the query before it is sent again (§12.4). A query the engine takes longer for
+  MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
+  sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
+  restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  The index daemon MUST be started with the engine's own query timeout at the maximum (`serve --timeout-s 120`),
+  so a query the cockpit cut off does not run on in the engine past it; a running daemon keeps the arguments it
+  was started with, and its next start takes them.
+
+  > **Checked by:** `TestQuery_AWaitForAnothersFlushIsNotTheQuerysTimeout`,
+  > `TestQuery_AnIndexBusyLongerThanTheTimeoutIsSaidSo`, `TestQuery_AQueryTheEngineTakesTooLongForIsATimeout`,
+  > `TestQuery_TheCallersContextEndsTheWait`, `TestQuery_AWaitForARestartIsNotTheQuerysTimeout`,
+  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`.
 - It reads one of two datasets, both chosen for the trust tiers (ADR-013). `claims`, the default:
   the records, and every claim a trusted key signed as one node with its subject, fields, signers,
   scope, position in the scope's chain and whether it is current. `nanopub`: the records, and each
@@ -2734,6 +2763,24 @@ empty store.
 
 > **Checked by:** `TestOxigraph_AnIncrementalRefreshAnswersAsAFullRebuild` (`-tags docker`).
 
+Such a read projects only the lines the index has not taken in. The index keeps, per nekton registry, the kernel's
+key of every line its reads took in (`core.EnvelopeKey`, a hash of the whole envelope, its signatures included), as
+`<urn:kton:lines:<id>> urn:kton:line "<key>"` in `urn:kton:index`, and `<urn:kton:reg:<id>> urn:kton:lined "1"`
+while that list is every line the registry's last read took in; both are written with the read's mark and leave with
+the registry when it is evicted (below). A read from 0 of a lined registry whose list it still finds whole projects only the
+lines the list lacks (a new claim, or a co-signature, which is a line of its own), and, for a key trusted since,
+only that key's attribution of the lines taken in. The kernel still opens and admits every claim (its own
+verification), and is still asked what it says of each; what the cockpit no longer does is project every record
+again, check every signature under every trusted key and parse every envelope for its chain, to keep the few
+graphs it did not list (at 25,000 claims, a read of 42 s became one of 4.5 s on the same machine, nearly all of it
+the kernel's open). A line the list has and the registry no longer returns (a reset checkout, a rewritten
+file) makes the read project every line and remove what left, as before. A registry read before the list existed
+is read in full once, which writes it. Either way the store and the view answer as a full build of the same
+registries in an empty store.
+
+> **Checked by:** `TestOxigraph_AMovedSourceProjectsOnlyItsNewLines`, `TestEvict_ARegistrysLineListLeavesWithIt`
+> (`-tags docker`).
+
 Bounding each transaction does not bound the daemon: its memory grows with the log written since it started (a
 512m daemon held 0.97 GB, part of it swapped, after 0.78 GB of log written in loads of 4 MB). And a view was
 put in place by one update that copied every record into the view's records graph and every scope graph into
@@ -2796,7 +2843,8 @@ flushes; one still in use then is put off. A configuration asking for more memor
 restarts it only while it is unused; in use, the daemon is kept and used, stderr says once that the raise waits
 (`cockpit index stop` makes it now). Asks for one view that come together build it once: a build takes the view's
 build lock (waited for while the ask's context lasts), and an ask that waited finds the view kept and builds
-nothing. A request waits for a restart that holds `busy.lock` only while its context lasts, and one the daemon
+nothing. A request waits for a restart that holds `busy.lock` only while its context lasts (a free query's timeout does not
+count that wait, §9.9), and one the daemon
 dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
 requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
 again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within
@@ -2936,8 +2984,14 @@ when a registry is read). No registry path is in it. Equal identities MUST mean 
 registered under the identity it computed (adopt), else derives it from the graph it lists (patched in place only
 while no other reader's mark lists it, on a copy otherwise), else builds it; every listed graph MUST equal what a
 full build of the reader's own inputs puts there, and every `nk:signer` in it MUST be one of the reader's trusted
-keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy at
-`shareMaxClaims` (2000) claims or more, carries the reader's slot in its identity and is its own; a later claim in
+keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy because
+another reader's mark lists the graph it derives from (its scope grew), carries the reader's slot in its identity
+and is its own, patched in place from then on; the other reader, left the only one to list the graph, patches it in
+place too. A growing scope is so copied once per reader, never once per claim: shared, each claim copied the whole
+scope graph for the other readers to adopt and then emptied the old one, twice the graph in the store's
+write-ahead log per claim (about 9 MB for a scope of 1,000 claims, 1.3–1.8 GB between flushes for a workbench window
+asking every 30 s beside another view of the same keys). What a build projects is still shared, as is a copy made
+because a query of a reader that released the graph still reads it; a later claim in
 another scope that replaces a claim of a scope touches that scope. A replaced claim's `nk:replacedBy` follows the
 replacer's signers (a co-signature by the replaced claim's signer retires it), so the identity of a graph whose
 scope is replaced into from other scopes also names, for each of them, its heads and attestation digests. Before adopting, a reader asks whether a graph has
@@ -2956,7 +3010,8 @@ each graph it lists by its metadata; the old generation goes by the same rule. T
 reader's own and is edited in place: a query in flight may read its newer state beside the graphs it listed, as it
 could before the graphs were shared.
 
-> **Checked by:** `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
+> **Checked by:** `TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows`, `TestShared_AGrowingScopeOfReadersOfOtherKeysStaysEachOnesOwn`,
+> `TestShared_AGrowingSharedScopeIsNotCopiedPerClaim`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
 > `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner`,
 > `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`, `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt`,
 > `TestShared_EveryDaemonShares`, `TestShared_AQueryInFlightKeepsTheGraphsItsViewListed`,
@@ -2997,7 +3052,7 @@ no repository read it within `evictAfter` (seven days; a read is the note above)
 note, one read before notes were kept, is first marked `urn:kton:unreadSince` and kept; it is evicted once
 that mark is older than `evictAfter` and no read note has appeared, so an absent note never means "evict
 now". Eviction removes the record graphs and attribution graphs no other registry holds, the registry's own
-triples in `urn:kton:index` and the chain links of claims no other registry holds, and takes the key mark
+triples in `urn:kton:index` (its line list included) and the chain links of claims no other registry holds, and takes the key mark
 off every view that listed it, so such a view is built whole (or seeded from its root's current view when
 that view never listed the registry, ADR-025 D3) and the registry read from 0 at its next query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
 registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never

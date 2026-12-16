@@ -352,9 +352,17 @@ func (h *harness) step(label string, wants ...string) {
 		h.trustedOnly(label, r.name, got, ks)
 		mine := h.listings(label, got.Slot)
 		if r.twin != nil {
-			// Readers whose inputs are equal share every graph that is not one of their own (ADR-025 D2.1).
+			// Readers whose inputs are equal share every graph that is not one of their own (ADR-025 D2.1). A scope
+			// that grew while both listed its graph is the own of the one that derived it first (patch.go), and the
+			// other patches the graph it lists alone; neither lists the other's own.
 			theirs := h.listings(label, r.twin.slot)
 			for sc, l := range mine {
+				if theirs[sc].Private {
+					if theirs[sc].Graph == l.Graph {
+						h.fail("%s: reader %s lists %s for scope %s, its twin %s's own", label, r.name, l.Graph, sc, r.twin.name)
+					}
+					continue
+				}
 				if !l.Private && theirs[sc].Graph != l.Graph {
 					h.fail("%s: reader %s lists %s for scope %s, its twin %s lists %s: equal inputs share their graphs", label, r.name, l.Graph, sc, r.twin.name, theirs[sc].Graph)
 				}

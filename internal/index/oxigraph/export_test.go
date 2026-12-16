@@ -324,8 +324,8 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 	batched, single = map[string]string{}, map[string]string{}
 	for _, reg := range regs {
 		batched[reg] = fmt.Sprintf("%+v", all[reg])
-		q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>, <%s>)) } }`,
-			indexGraph, reg, kNS, kNS, kNS, kNS, kNS, kNS, digestedP)
+		q := fmt.Sprintf(`SELECT ?p ?o WHERE { GRAPH <%s> { <%s> ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>, <%s>, <%s>)) } }`,
+			indexGraph, reg, kNS, kNS, kNS, kNS, kNS, kNS, digestedP, linedP)
 		rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
 		if err != nil {
 			return nil, nil, err
@@ -348,6 +348,8 @@ func (d *Daemon) RegStates(ctx context.Context, regs []string) (batched, single 
 				s.numbered = true
 			case digestedP:
 				s.digested = true
+			case linedP:
+				s.lined = true
 			}
 		}
 		single[reg] = fmt.Sprintf("%+v", s)
@@ -720,4 +722,29 @@ func SetFlushWait(w time.Duration) func() {
 	was := flushWait
 	flushWait = w
 	return func() { flushWait = was }
+}
+
+// GrownPrivate counts the scopes patches made their reader's own because they grew while another reader listed them.
+func GrownPrivate() int64 { return grownPrivate.Load() }
+
+// SetKeepSharingGrowth makes a scope that grows while another reader lists its graph derive on a public copy for the
+// others to adopt, as before such a scope became the reader's own (as a copy made because a query reads the graph
+// still is).
+func SetKeepSharingGrowth(on bool) func() {
+	old := keepSharingGrowth
+	keepSharingGrowth = on
+	return func() { keepSharingGrowth = old }
+}
+
+// LineCounts are the reads from 0 that projected only the lines their registry's list lacked, the reads of a lined
+// registry that found a listed line gone and projected every line, and the lines apply projected (lines.go).
+func LineCounts() (reads, fallbacks, projected int64) {
+	return lineReads.Load(), lineFallbacks.Load(), projectedLines.Load()
+}
+
+// SetProjectEveryLine makes a read from 0 project every line, as before lines.go.
+func SetProjectEveryLine(on bool) func() {
+	old := projectEveryLine
+	projectEveryLine = on
+	return func() { projectEveryLine = old }
 }

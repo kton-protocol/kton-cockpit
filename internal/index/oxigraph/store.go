@@ -407,6 +407,7 @@ type regState struct {
 	keys     map[string]bool // public keys, hex
 	held     string          // core.Position.Held the index expects of the registry; "" when none was written
 	stat     string          // binaries.Stat read before position, as String; "" when none was written
+	lined    bool            // its line list is every line its last read took in (lines.go)
 }
 
 // stateChunk is how many registries one state request names: well within what a query carries.
@@ -429,8 +430,8 @@ func (d *Daemon) states(ctx context.Context, regs []string) (map[string]regState
 		for j, r := range chunk {
 			vals[j] = "<" + r + ">"
 		}
-		q := fmt.Sprintf(`SELECT ?r ?p ?o WHERE { GRAPH <%s> { VALUES ?r { %s } ?r ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>, <%s>)) } }`,
-			indexGraph, strings.Join(vals, " "), kNS, kNS, kNS, kNS, kNS, kNS, digestedP)
+		q := fmt.Sprintf(`SELECT ?r ?p ?o WHERE { GRAPH <%s> { VALUES ?r { %s } ?r ?p ?o FILTER(?p IN (<%sposition>, <%scursor>, <%skey>, <%sarrivals>, <%sheld>, <%sstat>, <%s>, <%s>)) } }`,
+			indexGraph, strings.Join(vals, " "), kNS, kNS, kNS, kNS, kNS, kNS, digestedP, linedP)
 		stateRequests.Add(1)
 		rows, err := d.selectCSV(ctx, url.Values{"query": {q}})
 		if err != nil {
@@ -454,6 +455,8 @@ func (d *Daemon) states(ctx context.Context, regs []string) (map[string]regState
 				s.stat = r["o"]
 			case digestedP:
 				s.digested = true
+			case linedP:
+				s.lined = true
 			case kNS + "arrivals":
 				s.arrivals, _ = strconv.Atoi(r["o"])
 				s.numbered = true
@@ -624,6 +627,13 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	// claims, the chain records that file them under their scopes.
 	var byKey []projected
 	var byKeyChain []chainRecord
+	// The line list of a nekton registry (lines.go): what this read took in that the list lacks (newLines), and what
+	// the list has that this read no longer returns (goneLines, on a read from 0); onlyNew when the read projected
+	// only newLines, lined when the list is complete once the mark is written.
+	var newLines, goneLines []string
+	var old []nregistry.Record     // the lines taken in already, on a read of only the new ones
+	var saidBefore map[string]bool // what the index holds of what the kernel said (kernelSaidBefore), once read
+	onlyNew, lined := false, false
 	cursor := 0
 	if _, err := os.Stat(dir); err == nil {
 		switch layer {
@@ -676,15 +686,88 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 					since, recs = 0, r.Records(0)
 				}
 			}
-			ps = projectNekton(recs, keys)
+			lk := lineKeys(recs)
+			todo := recs
+			if since == 0 {
+				had, err := d.lines(ctx, reg)
+				if err != nil {
+					return false, false, err
+				}
+				now := make(map[string]bool, len(lk))
+				for _, k := range lk {
+					now[k] = true
+				}
+				for k := range had {
+					if !now[k] {
+						goneLines = append(goneLines, k)
+					}
+				}
+				// Only what the list lacks is projected when the list is complete, nothing it has left, and what
+				// the index holds of the registry is what a read from 0 would keep (the same conditions under which
+				// a read from the cursor would be taken, but for the numbering git does not bring).
+				onlyNew = !projectEveryLine && s.lined && len(goneLines) == 0 && s.position != "" && s.numbered && s.digested && s.held != "" &&
+					last.Epoch == pos.Epoch && !(rereadOnNewKey && len(added) > 0)
+				if s.lined && len(goneLines) > 0 {
+					lineFallbacks.Add(1)
+				}
+				if onlyNew {
+					todo = nil
+					for i, rec := range recs {
+						if had[lk[i]] {
+							old = append(old, rec)
+						} else {
+							todo = append(todo, rec)
+						}
+					}
+					lineReads.Add(1)
+				}
+				for _, k := range lk {
+					if !had[k] {
+						newLines = append(newLines, k)
+						had[k] = true // a line two records share is written once
+					}
+				}
+				if onlyNew && len(added) > 0 {
+					// What the keys added signed of the lines taken in already (keyjoin.go); the new lines are
+					// projected under every key below.
+					byKey, byKeyChain = addedAttributionNekton(old, added)
+				}
+				lined = true
+			} else {
+				newLines, lined = lk, s.lined
+			}
+			projectedLines.Add(int64(len(todo)))
+			ps = projectNekton(todo, keys)
 			if since > 0 && len(added) > 0 {
 				byKey, byKeyChain = addedAttributionNekton(r.Records(0), added)
 			}
 			cursor = min(r.MaxSeq(), pos.MaxSeq)
-			chain = chainRecords(recs)
+			// The kernel is asked about every claim the read returned, as a read of every line asks: a full read
+			// replaces what it said of each (saidAnew). The chain records of the lines taken in are not written
+			// again, nor counted again in the digests.
+			chain = chainRecords(todo)
 			ids := make([]string, len(chain))
 			for i, c := range chain {
 				ids[i] = c.hex
+			}
+			if onlyNew {
+				// A line taken in had its chain record read by the read that took it in, and its claim is in what
+				// the kernel said then (resolved or waiting) exactly when that read could read it: those claims are
+				// asked again by id, without parsing every envelope again.
+				if saidBefore, err = d.kernelSaidBefore(ctx, reg); err != nil {
+					return false, false, err
+				}
+				asked := map[string]bool{}
+				for _, id := range ids {
+					asked[id] = true
+				}
+				for _, rec := range old {
+					h := strings.TrimPrefix(rec.ClaimID, "sha256:")
+					if !asked[h] && (saidBefore[kNS+"resolves "+h] || saidBefore[kNS+"defers "+h]) {
+						asked[h] = true
+						ids = append(ids, h)
+					}
+				}
 			}
 			// The kernel does not feed a claim again when it settles (its feed entry keeps the number it
 			// had while it waited), so what this registry held waiting at the last read is asked by id.
@@ -768,10 +851,10 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	var attDel, attIns string
 	if layer == "nekton" {
 		var only map[string]bool
-		if since > 0 {
+		if since > 0 || onlyNew {
 			only = maps.Clone(freshAttest)
 		}
-		if attDel, attIns, err = d.attestUpdate(ctx, reg, since == 0, attestDigests(slices.Concat(ps, byKey), slices.Concat(chain, byKeyChain), only)); err != nil {
+		if attDel, attIns, err = d.attestUpdate(ctx, reg, since == 0 && !onlyNew, attestDigests(slices.Concat(ps, byKey), slices.Concat(chain, byKeyChain), only)); err != nil {
 			return false, false, err
 		}
 	}
@@ -878,7 +961,8 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 			return false, false, fmt.Errorf("recording the chain links: %w", err)
 		}
 	}
-	if since == 0 {
+	// A read of only the new lines found every line taken in before still there: nothing departed.
+	if since == 0 && !onlyNew {
 		if err := d.forgetDeparted(ctx, reg, heldNow, attestsNow, trustedIDs(keys)); err != nil {
 			return false, false, err
 		}
@@ -908,18 +992,37 @@ func (d *Daemon) apply(ctx context.Context, layer, dir string, trusted []ed25519
 	if stat != "" {
 		fmt.Fprintf(&mark, "<%s> <%sstat> %s .\n", reg, kNS, nqLit(stat))
 	}
+	if layer == "nekton" {
+		// The lines this read took in are listed with its mark, never before: a read that dies leaves them to the next.
+		for _, k := range newLines {
+			fmt.Fprintf(&mark, "<%s> <%s> %s .\n", linesIRI(reg), lineP, nqLit(k))
+		}
+		if lined {
+			fmt.Fprintf(&mark, "<%s> <%s> \"1\" .\n", reg, linedP)
+		}
+	}
 	// What the registry's kernel said of its claims is replaced with the mark, in the same update: a
 	// full read says it for every claim, so what it said before goes; a read from the cursor says it
 	// for the claims it returned and for those that were waiting, each moving from one list to the other.
 	var kernel strings.Builder
 	kernel.WriteString(attDel)
+	if len(goneLines) > 0 {
+		fmt.Fprintf(&kernel, "DELETE DATA { GRAPH <%s> {\n", indexGraph)
+		for _, k := range goneLines {
+			fmt.Fprintf(&kernel, "<%s> <%s> %s .\n", linesIRI(reg), lineP, nqLit(k))
+		}
+		kernel.WriteString("} } ;\n")
+	}
 	if since == 0 {
 		// A full read says it for every claim: what it said before and says no more goes, what it says that was not
 		// written yet is added, and the rest stays as it is (most of it, a read from 0 being what every git pull of a
 		// source gets).
-		if said, err = d.saidAnew(ctx, reg, said, &kernel); err != nil {
-			return false, false, err
+		if saidBefore == nil {
+			if saidBefore, err = d.kernelSaidBefore(ctx, reg); err != nil {
+				return false, false, err
+			}
 		}
+		said = d.saidAnew(reg, said, saidBefore, &kernel)
 	}
 	said.write(&kernel, reg, since == 0, epoch)
 	if settled.Len() > 0 {
@@ -934,6 +1037,7 @@ DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sarrivals> ?d } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sheld> ?h } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sstat> ?st } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]sdigested> ?dg } } ;
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[3]slined> ?ld } } ;
 DELETE WHERE { GRAPH <%[1]s> { <%[2]s> <%[7]s> ?ap } } ;
 %[5]s%[6]s`, indexGraph, reg, kNS, mark.String(), kernel.String(), whileEpoch(epoch, indexGraph, mark.String()), appliedP)
 	if applyMarkHook != nil {
@@ -1203,10 +1307,14 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 // off while it was read counts as dropped too (a query's rows stream: the restart can kill the daemon between
 // the first and the last of them). A write that is not sent again fails as errDropped once the restart is
 // done, so the build that is done again from the start does not meet the daemon still away.
+//
+// A free query's timeout (a budget, budget.go) runs only while the request is with the daemon: the wait for
+// busy.lock and for a restart are not counted, and a wait for busy.lock longer than the timeout is ErrBusy.
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	// In flight until its answer is read: an idle flush waits for it, and it waits for an idle flush's restart
 	// (idleflush.go).
-	done, err := d.busy(req.Context())
+	b := budgetOf(req.Context())
+	done, err := d.waitBusy(req.Context())
 	if err != nil {
 		return nil, err
 	}
@@ -1220,19 +1328,19 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	if dropWrite != nil && req.URL.Path != "/query" && dropWrite() {
 		return nil, fmt.Errorf("%w: dropped by a test", errDropped)
 	}
-	body, status, err := send(req)
+	body, status, err := sendCounted(b, req)
 	if err != nil {
 		// Out of flight before waiting for a restart: the restart waits for busy.lock while it holds the daemon
 		// lock, and this would wait for the daemon lock while holding busy.lock (kton-review N1 on #689).
 		done()
 		done = func() {}
 		if again := d.afterRestart(req, err); again != nil {
-			againDone, berr := d.busy(again.Context())
+			againDone, berr := d.waitBusy(again.Context())
 			if berr != nil {
 				return nil, berr // done is the no-op set above: the deferred call must not meet a nil func
 			}
 			done = againDone
-			body, status, err = send(again)
+			body, status, err = sendCounted(b, again)
 		} else if req.URL.Path != "/query" && req.Context().Err() == nil {
 			d.waitForRestart(req.Context())
 			err = fmt.Errorf("%w: %w", errDropped, err)
@@ -1254,6 +1362,16 @@ var requestHook func(req *http.Request, sent time.Time)
 type httpStatus struct {
 	code int
 	text string
+}
+
+// sendCounted is send with the query's budget, if it has one, counting while it is sent and its answer read.
+func sendCounted(b *budget, req *http.Request) ([]byte, httpStatus, error) {
+	if b == nil {
+		return send(req)
+	}
+	b.run()
+	defer b.pause()
+	return send(req)
 }
 
 // send sends req and reads its whole answer: an error is one of either.
