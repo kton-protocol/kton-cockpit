@@ -561,3 +561,21 @@ test("model: a problem is logged when it first appears and when its message chan
   q.report({ key: "k", kind: "tree", where: "p/c", message: "m" });
   assert.equal(q.size, 1);
 });
+
+// kton-review #809 F1: a package refused twice in one read alternates two messages under one key; each is logged once, not on every poll
+test("model: a key reported with two messages in one read logs each once, not on every poll", () => {
+  const lines: string[] = [];
+  const p = new Problems({ log: (l) => lines.push(l) });
+  for (let poll = 1; poll <= 4; poll++) {
+    p.beginPass("package:");
+    p.report({ key: "package:member", kind: "package", where: "member", message: "Package member not loaded: a.json: bad" });
+    p.report({ key: "package:member", kind: "package", where: "member", message: "Package member not loaded: b.json: bad" });
+    p.endPass("package:");
+    p.sync("package:", new Set(["package:member"]));
+  }
+  assert.equal(lines.length, 2);
+  // after the key clears, a new report logs again
+  p.clear("package:member");
+  p.report({ key: "package:member", kind: "package", where: "member", message: "Package member not loaded: a.json: bad" });
+  assert.equal(lines.length, 3);
+});

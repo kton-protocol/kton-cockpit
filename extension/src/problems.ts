@@ -45,6 +45,8 @@ export class Problems {
   constructor(private readonly opts: { readonly log?: (line: string) => void } = {}) {}
 
   private readonly all = new Map<string, Problem>();
+  /** key → the messages logged for it since it last cleared: each is logged once (a key reported with two messages in one read alternates) */
+  private readonly logged = new Map<string, Set<string>>();
   /** key → the message that was hidden: hidden while the entry says it, shown again when it says something else */
   private readonly hiddenAs = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
@@ -72,12 +74,20 @@ export class Problems {
     const lines = r.lines ?? [];
     const inPass = [...this.passes].find(([prefix]) => r.key.startsWith(prefix))?.[1];
     const again = was !== undefined && inPass !== undefined && was.pass === inPass;
-    if (was === undefined || was.message !== r.message) this.opts.log?.(`workbench problem (${r.kind}, ${r.where}): ${r.message}`);
+    const said = this.logged.get(r.key) ?? new Set<string>();
+    if (!said.has(r.message)) {
+      said.add(r.message);
+      this.logged.set(r.key, said);
+      this.opts.log?.(`workbench problem (${r.kind}, ${r.where}): ${r.message}`);
+    }
     const next: Problem = { ...r, lines, firstAt: was?.firstAt ?? now, lastAt: now, count: (was?.count ?? 0) + (again ? 0 : 1), ...(inPass !== undefined ? { pass: inPass } : {}) };
     this.all.set(r.key, next);
     if (this.all.size > PROBLEMS_CAP) {
       const oldest = [...this.all.values()].sort((a, b) => a.lastAt - b.lastAt)[0];
-      if (oldest) this.all.delete(oldest.key);
+      if (oldest) {
+        this.all.delete(oldest.key);
+        this.logged.delete(oldest.key);
+      }
     }
     this.changed();
   }
@@ -85,6 +95,7 @@ export class Problems {
   /** The condition ended: the entry goes, and so does its hiding. */
   clear(key: string): void {
     this.hiddenAs.delete(key);
+    this.logged.delete(key);
     if (this.all.delete(key)) this.changed();
   }
 
