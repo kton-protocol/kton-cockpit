@@ -194,6 +194,15 @@
   withdraws exclusions of `open` are MINUS (the decided proposals found once) instead of a per-row FILTER NOT EXISTS.
   Revision `sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d` of the same package (`sha256:8c860c9a…`), sealed with the package key `f0e3240cff7089ab`, built
   with `scope verticle` onto the existing folder.
+- **decisions@1 revision 4: decided while linked** (SPEC §8.11, decided 16.12.): in `open` and `decided`
+  (`byDecider`) a linked key's `decides` counts when the link stood as the decides was made: both `key` claims created
+  no later than the decides, neither withdrawn or replaced by a claim created no later than it. A later withdrawal
+  (by the person or by the key) no longer reopens a proposal or turns `byDecider` false; a link withdrawn before the
+  decides, or made after it by either key, decides nothing. Claim times are whole seconds: a claim in the decides'
+  second counts as before it. Revision 3's other rules stay (the decider's own key, `TIER` for a proposal naming no
+  decider, no member@1 installed). Revision `sha256:158b13733bbc5eddf266802a0b90f434e66b8a3c9c29b813495091860d15fae9` of the same package
+  (`sha256:8c860c9a…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
+  folder.
 - **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
   `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
   earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
