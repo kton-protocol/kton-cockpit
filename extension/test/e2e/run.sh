@@ -126,8 +126,8 @@ fi
 # load the window's asks were waiting for (the index restarted every ~35 s while the sidecar asked; the seed's warm-up
 # never reached the window's index). The seed gets the docker socket too, so its warm-up asks build that same index.
 docker run --memory "$TEST_MEMORY" --rm --network host -u "$UIDGID" --group-add "$DOCKER_GID" -v /var/run/docker.sock:/var/run/docker.sock $DOCKER_MOUNT -v "$WORK:$WORK" -v "$HERE/seed.sh:/seed.sh:ro" $EXTRA_MOUNT $EXTRA_SEED_ARGS -e INDEX_MEMORY="$INDEX_MEMORY" \
-  -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/vocabulary-package:/vocab-package:ro" -v "$HERE:/e2e:ro" -v "$HERE/../../packages/workbench-architecture:/e2e-arch:ro" -e ARCH_QUERIES=/e2e-arch/queries \
-  "$NODE_IMAGE" sh /seed.sh "$WORK" /vocab /vocab-package
+  -v "$COCKPIT:/usr/local/bin/cockpit:ro" -v "$VOCAB:/vocab:ro" -v "$HERE/../../../packages:/neutral:ro" -v "$HERE:/e2e:ro" -v "$HERE/../../packages/workbench-architecture:/e2e-arch:ro" -e ARCH_QUERIES=/e2e-arch/queries \
+  "$NODE_IMAGE" sh /seed.sh "$WORK" /vocab /neutral
 
 # W step 10, host actions: the window's own config maps two of qa.hostacts' three acts to harmless command lines (argv,
 # never a shell); the third (purge) is left out and must not be offered. It is local to the folder, as the identity file is.
@@ -209,16 +209,20 @@ fi
 if [ "\$1" = ask ]; then printf '%s\\n' "\$*" >> "$WORK/faults/asks.log"; fi
 if [ "\$1" = ask ] && [ "\$MODE" = ask-garbage ]; then echo "this is not json"; exit 0; fi
 # TEST ONLY: while $WORK/faults/session-open exists, \`version --json\` lists session.open after the core's words, as a build with the
-# session module does (kton-cockpit #617; cockpit-session v0.5.31); each such call is logged to faults/session.log
+# session module does (kton-cockpit #617; cockpit-session v0.5.31; a build that lists it already is not changed); each such call is logged to faults/session.log
 if [ "\$1" = version ] && [ -e "$WORK/faults/session-open" ]; then
   printf '%s\\n' "\$*" >> "$WORK/faults/session.log"
-  /usr/local/bin/cockpit "\$@" | sed -e 's/"features": *\\[\\]/"features": ["session.open"]/' -e 't' -e 's/"features": *\\[/"features": ["session.open",/'
+  # a build with the module lists the word itself: its answer is passed on as it is (the word once)
+  V=\$(/usr/local/bin/cockpit "\$@"); RC=\$?
+  case "\$V" in *'"session.open"'*) printf '%s\\n' "\$V"; exit \$RC;; esac
+  printf '%s\\n' "\$V" | sed -e 's/"features": *\\[\\]/"features": ["session.open"]/' -e 't' -e 's/"features": *\\[/"features": ["session.open",/'
   exit 0
 fi
 # TEST ONLY: stand-ins for the session module's open (kton-cockpit #613), which the e2e's cockpit build does not have (flow W step 25):
 # while $WORK/faults/session-open exists, \`session help\` lists open, and take, open, handover and release answer in the module's shapes (handover prints nothing, as the module does)
 # (each logged to faults/session.log); with faults/session-open-refuse, open says no as the module does (exit 1, its error line).
 # The tab's program keeps the conversation id as a word of its command line (sh -c SCRIPT c0ffee stays the process), as the agent resumed with that id does;
+# it then waits in the shell's own read (no child process), so a closed window's conversation it stands for looks idle (an idle agent has no child);
 # open answers an env (kton-cockpit #655) and the program writes the variable it got to faults/tab-env.
 if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
@@ -228,7 +232,7 @@ if [ "\$1" = session ] && [ -e "$WORK/faults/session-open" ]; then
   case "\${2:-}" in
     take) printf '{"take":"t1","node":"%s","by":"%s","since":"now"}\\n' "\$3" "\$5"; exit 0;;
     open) if [ -e "$WORK/faults/session-open-refuse" ]; then echo "cockpit: session.busy: \$3 is in a turn; left running" >&2; exit 1; fi
-      printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; printf %%s \\"\$KTON_TAB_PROBE\\" > %s/faults/tab-env; sleep 600","c0ffee"],"env":{"KTON_TAB_PROBE":"from-session-open"}}\\n' "$WORK/repo-w" "$WORK"; exit 0;;
+      printf '{"dir":"%s","id":"c0ffee","program":"sh","args":["-c","echo session-tab-open; printf %%s \\"\$KTON_TAB_PROBE\\" > %s/faults/tab-env; read _","c0ffee"],"env":{"KTON_TAB_PROBE":"from-session-open"}}\\n' "$WORK/repo-w" "$WORK"; exit 0;;
     handover) exit 0;;
     release) printf '{"released":"%s","free":["%s"],"kept":{"%s":2}}\\n' "\$3" "\$3" "\$3"; exit 0;;
   esac
@@ -261,6 +265,7 @@ cat > "$WORK/cs/data/User/settings.json" <<EOF
   "kton.identity.agentKey": "qa-decider-agent",
   "kton.identity.personTiers": [],
   "kton.poll.seconds": $POLL_SECONDS,
+  "kton.sessions.orphanLookSeconds": 1,
   "kton.sources.dir": "$WORK/mirrors",
   "kton.sideBar.hide": ["qa.hostacts/waiting"],
   "kton.artifacts.dir": "$WORK/artifacts",

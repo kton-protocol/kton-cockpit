@@ -155,6 +155,9 @@ export function chatWindow(o: {
  * one is deleted and ignored. Without an open command it looks once only. Nothing else is done to the session: the window
  * that opened this one owns it. `stop`: the window closes.
  */
+/** A window opened for a chat whose open was refused shows the reason this long, then closes itself (it would stay open, empty). */
+export const REFUSED_CLOSE_MS = 3000;
+
 export function awaitHandedChat(o: {
   folder: string | undefined;
   files: HandoffFiles;
@@ -163,6 +166,8 @@ export function awaitHandedChat(o: {
   log: (line: string) => void;
   /** a fresh hand-off was found (opening or refused): this window was opened for a chat. Called before it is used. */
   onHanded?: () => void;
+  /** a refused hand-off: close this window after REFUSED_CLOSE_MS (VS Code: workbench.action.closeWindow), the reason shown meanwhile */
+  close?: (afterMs: number) => void;
   ticks?: Ticks;
 }): { done: Promise<"none" | "opened" | "refused" | "failed">; stop(): void; waiting(): boolean } {
   const ticks = o.ticks ?? realTicks;
@@ -182,6 +187,10 @@ export function awaitHandedChat(o: {
     if ("refused" in h) {
       o.log(`chat hand-off for session ${h.session}: not opened (${h.why})`);
       o.say(`This session could not be opened here: ${h.why}.`);
+      if (o.close) {
+        o.log(`chat hand-off for session ${h.session}: this window closes in ${REFUSED_CLOSE_MS / 1000} s (it was opened for the chat)`);
+        o.close(REFUSED_CLOSE_MS);
+      }
       return end("refused");
     }
     if (!o.open) {

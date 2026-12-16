@@ -110,6 +110,12 @@ export function cockpitHasSessionOpen(text: string): boolean {
   return f?.includes("session.open") ?? false;
 }
 
+/** The feature words that say the session module has `session attach`: session.attach, or session.open (attach is older than open). */
+export function cockpitHasSessionAttach(text: string): boolean {
+  const f = cockpitFeatures(text);
+  return (f?.includes("session.attach") || f?.includes("session.open")) ?? false;
+}
+
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
 export interface SessionOpened {
   readonly dir: string;
@@ -207,7 +213,11 @@ export interface SayResult {
   readonly claimId: string;
   readonly level?: string;
   readonly confirmation: string;
-  readonly chain?: { readonly scope: string; readonly prev: string; readonly length?: number };
+  /**
+   * Where the claim chained. headSigner: the key id that signed the head it chained onto, when that is another key than the one
+   * signing now (the claim joined a scope another key started); warning: the cockpit's words for that; branch: the branch of a branch scope.
+   */
+  readonly chain?: { readonly scope: string; readonly prev: string; readonly length?: number; readonly headSigner?: string; readonly warning?: string; readonly branch?: string };
   /**
    * cockpit v0.5.2: the claim is signed and stored, but the registry was busy, so it is not committed yet; the next
    * write commits it. Never a reason to sign again.
@@ -404,6 +414,8 @@ export interface TemplateInfo {
   readonly package?: string;
   /** What a claim from it says (`say --json`'s predicate): the dialog shows it, and say must still mean it. */
   readonly predicate?: string;
+  /** The template whose claims a claim from it answers (ktonpkg's template field `answers`, e.g. decides answers proposes), when the listing gives it. */
+  readonly answers?: string;
   /** `say --json`'s hash of the template as say signs with it, and a package template's sealed revision (v0.5.5) */
   readonly hash?: string;
   readonly revision?: string;
@@ -588,6 +600,8 @@ export interface Transport {
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
   sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
+  /** Optional: whether the session module has `session attach` (asked once); none: false. */
+  sessionAttachAvailable?(): Promise<boolean>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

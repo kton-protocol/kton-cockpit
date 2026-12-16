@@ -455,7 +455,8 @@ DELETE { GRAPH <%[4]s> { ?c <%[5]ssettled:%[6]s> ?n } } WHERE { VALUES ?c {%[2]s
 DELETE { GRAPH <%[1]s> { ?n ?p ?o } } WHERE { GRAPH <%[1]s> { ?n <%[5]s> <%[2]s> ; ?p ?o } } ;
 DELETE WHERE { GRAPH <%[1]s> { ?g <%[3]sarrived:%[4]s> ?n } } ;
 DELETE WHERE { GRAPH <%[1]s> { ?c <%[3]ssettled:%[4]s> ?n } } ;
-DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID, aRegP)
+DELETE WHERE { GRAPH <%[1]s> { <%[6]s> ?p ?o } } ;
+DELETE WHERE { GRAPH <%[1]s> { <%[2]s> ?p ?o } }`, indexGraph, reg, kNS, regID, aRegP, linesIRI(reg))
 	if err := d.updateSweep(ctx, fin); err != nil {
 		return ev, false, err
 	}

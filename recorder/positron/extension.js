@@ -25,6 +25,7 @@ const { spawn, execFile } = require('child_process');
 const verbs = require('./recorderverbs');
 
 const cfg = () => vscode.workspace.getConfiguration('kton.recorder');
+const graphView = () => cfg().get('graphView') || 'pmx';
 const home = os.homedir();
 
 function traceDir() {
@@ -1387,7 +1388,8 @@ async function openInKton(project, repo, sum, name, opts) {
   const reg = opts.registry || (p0 && p0.registry);
   const g = '/kton/graph.json?project=' + encodeURIComponent(project);
   const q = (reg ? 'select=' + encodeURIComponent(`/kton/reg/${reg}/data/select`) + '&' : '') +
-    (opts.registry ? '' : 'graph=' + encodeURIComponent(g) + '&') + 'focus=' + encodeURIComponent('sha256:' + sum) + '&mode=anc&view=' + encodeURIComponent(cfg().get('graphView') || 'pmx');
+    (opts.registry ? '' : 'graph=' + encodeURIComponent(g) + '&') + 'focus=' + encodeURIComponent('sha256:' + sum) + '&mode=anc&view=' + encodeURIComponent(graphView()) +
+    '&sketch=pmx'; // the pmx configuration: its marks, relations and questions, for every view (kton-web ADR-001 step 5)
   const src = (await vscode.env.asExternalUri(vscode.Uri.parse(viewerUrl() + 'web/viewers/graph/?' + q))).toString(true);
   const originOf = new URL(src).origin;
   let panel = shown && shown.panel;

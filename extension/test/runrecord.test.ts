@@ -3,7 +3,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 
@@ -52,15 +51,10 @@ test("run record: the last e2e run's out/run.json validates (when there is one)"
   assert.ok(validate(rec), JSON.stringify(validate.errors));
 });
 
-test("e2e vocabulary package: it brings exactly the queries in vocabulary/package-queries, byte for byte", () => {
+test("e2e vocabulary: the inbox's queries and the decision and message templates come from the neutral packages, never from the checkout", () => {
   const e2e = join(process.cwd(), "test", "e2e");
-  const src = readdirSync(join(e2e, "vocabulary", "package-queries")).filter((f) => f.endsWith(".rq")).sort();
-  assert.deepEqual(src, ["answers.rq", "decides.rq"]);
-  const blobs = readdirSync(join(e2e, "vocabulary-package", "blobs")).flatMap((d) => readdirSync(join(e2e, "vocabulary-package", "blobs", d))).sort();
-  const want = src.map((f) => createHash("sha256").update(readFileSync(join(e2e, "vocabulary", "package-queries", f))).digest("hex")).sort();
-  assert.deepEqual(blobs, want, "rebuild the package: test/e2e/build-vocabulary-package.sh");
-  // and the checkout's query folder of the e2e carries no decision query
-  assert.ok(!readdirSync(join(e2e, "vocabulary", "queries")).some((f) => /^(decides|answers)\.rq$/.test(f)));
-  // a package never carries a private key
-  assert.deepEqual(readdirSync(join(e2e, "vocabulary-package", "keys")).filter((f) => !f.endsWith(".pub")), []);
+  // ADR-035: decisions@1 and threads@1 (the repository's packages/, sealed) bring them; the seed installs and admits both
+  assert.deepEqual(readdirSync(join(e2e, "vocabulary", "queries")).filter((f) => /^(proposals|decides|messages|answers)\.rq$/.test(f)), []);
+  assert.deepEqual(readdirSync(join(e2e, "vocabulary", "templates")).filter((f) => /^(proposes|decides|withdraws|opens|posts|closes|reviews)\.json$/.test(f)), []);
+  assert.ok(!existsSync(join(e2e, "vocabulary-package")));
 });

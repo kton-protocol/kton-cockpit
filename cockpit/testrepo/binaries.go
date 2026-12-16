@@ -15,8 +15,9 @@ import (
 // resolveBinaries finds the plankton and nekton binaries the fixture repo will use, in this
 // order:
 //
-//  1. COCKPIT_TEST_PLANKTON / COCKPIT_TEST_NEKTON, if set — an explicit override for testing
-//     against a specific kernel build.
+//  1. COCKPIT_TEST_PLANKTON / COCKPIT_TEST_NEKTON (both), and COCKPIT_TEST_KTON, each if set — an
+//     explicit override for testing against a specific kernel build. A test from another module needs
+//     all three: there this repository's root is the read-only module cache, and nothing is built.
 //  2. bin/plankton and bin/nekton in this repo, if already built from the kernel go.mod requires.
 //  3. built on demand from exactly that module into bin/, which is gitignored.
 //
@@ -35,16 +36,22 @@ func resolveBinaries(t *testing.T) (plankton, nekton, kton string) {
 	plankton = filepath.Join(binDir, "plankton")
 	nekton = filepath.Join(binDir, "nekton")
 	kton = filepath.Join(binDir, "kton")
-	if p, n := os.Getenv("COCKPIT_TEST_PLANKTON"), os.Getenv("COCKPIT_TEST_NEKTON"); p != "" && n != "" {
-		return p, n, kton
-	}
 
-	bins := []struct{ out, mod, pkg string }{
-		{plankton, "kton.dev/plankton", "kton.dev/plankton/cmd/plankton"},
-		{nekton, "kton.dev/nekton", "kton.dev/nekton/cmd/nekton"},
+	type bin struct{ out, mod, pkg string }
+	var bins []bin
+	if p, n := os.Getenv("COCKPIT_TEST_PLANKTON"), os.Getenv("COCKPIT_TEST_NEKTON"); p != "" && n != "" {
+		plankton, nekton = p, n
+	} else {
+		bins = append(bins,
+			bin{plankton, "kton.dev/plankton", "kton.dev/plankton/cmd/plankton"},
+			bin{nekton, "kton.dev/nekton", "kton.dev/nekton/cmd/nekton"})
+	}
+	if k := os.Getenv("COCKPIT_TEST_KTON"); k != "" {
+		kton = k
+	} else {
 		// kton too: anchoring drives `kton anchor`'s sigstore package, and the tests need the CLI
 		// for the same reason the examples do.
-		{kton, "kton.dev/kton", "kton.dev/kton/cmd/kton"},
+		bins = append(bins, bin{kton, "kton.dev/kton", "kton.dev/kton/cmd/kton"})
 	}
 	for _, b := range bins {
 		// A binary built from a workspace (go.work) says (devel), which no go.mod requires, so it is

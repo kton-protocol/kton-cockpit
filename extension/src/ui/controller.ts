@@ -2,15 +2,19 @@
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
 import { OpenTabs } from "../sessions/open-tabs.js";
+import { SessionTerminals } from "../sessions/attach.js";
+import { LaneNotices } from "../sessions/lane-notices.js";
+import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
+import { LaneOfKey } from "../sessions/lane-of-key.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { EventsSource, KeptAnswer, Outcome, TemplateInfo, Transport } from "../transport/port.js";
+import type { EventsSource, KeptAnswer, Outcome, SayResult, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
 import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
 import type { WindowIdentity, ShownSigner } from "../identity.js";
 import { checkKey, hasKey, identityShown, showSigner, signerKeyId, statusText, statusTooltip, unverifiedWhy, type IdentityShown } from "../identity.js";
-import type { ControlInfo, SignPlan } from "../sign.js";
-import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, storeState, templateFor, unknownSigned, FOOTER } from "../sign.js";
+import type { ControlInfo, NoteAsk, SignPlan } from "../sign.js";
+import { DialogConsent, meaningField, plan, planBatch, sign, signBatch, storeState, templateFor, unknownSigned, withNote, FOOTER } from "../sign.js";
 import type { UiEntry, SlotContext } from "../intents.js";
 import { checkIntent } from "../intents.js";
 import { DEFAULT_IDLE, realClock, Scheduler, type IdlePolicy, type PollState } from "../poll.js";
@@ -36,38 +40,35 @@ import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waiti
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import type { CheckState } from "./claim-checks.js";
-import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow } from "./claim.js";
-import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage } from "./pages.js";
+import { WRITERS_QUERY, alsoWrittenHtml, chainedAfter, placeOf, signedIntoNote, type OwnKeys } from "./writers.js";
+import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow, type WithdrawalRow } from "./claim.js";
+import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage, type SignWording } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
-import { SideBar } from "../side-bar.js";
+import { SideBar, isYes, stateOf } from "../side-bar.js";
+import { DECIDE_OPTION_CMD, DECISION_ACTIONS_CMD, actLabel, decisionsBadgeTooltip, decisionsViewNodes, type DecisionAct } from "./decisions-view.js";
 
 export interface WorkbenchConfig {
   /**
-   * Query names feeding the views. decides and answers decide what is a decision and what is closed
-   * (review check 7), so they are asked BY NAME from an admitted package (`ask {query: "sparql", name}`,
-   * claims.allowedPackages): a query file in the checkout is never used for them. The others only
-   * select what is shown and come from the query folder (kton.queries.dir) until `ui list` exists.
+   * The names of the queries feeding the inbox, Home and the decisions (ADR-035: decisions@1's proposals and decides,
+   * threads' messages and answers). Each is asked BY NAME from every admitted package that brings a query of that name
+   * (`ask {query: "sparql", name}`, claims.allowedPackages; `<package>/<name>` when several do, SPEC §8.1), never from a
+   * file in the checkout: decides and answers decide what is a decision and what is closed (review check 7). A window
+   * where no admitted package brings one says so in the view that needs it.
    */
   readonly queries: {
-    /** Folder. Proposals: msg, area, title, text, why, options, recommended, from, fromTier, s (signer IRI), when; optional: decider (a key id, signer IRI or key name: a proposal that names another decider is not listed). */
+    /** Proposals: msg, thread, area, title, text, why, options, recommended, from, fromTier, s (signer IRI), when; optional: decider (a key id, signer IRI or key name: a proposal that names another decider is not listed). */
     readonly proposals: string;
-    /** Package, by name. Claims of the decision template: d, answers, outcome, choice, s (signer IRI), by (label, display only), byTier, when. */
+    /** Decisions: d, answers, outcome, choice, s (signer IRI), by (label, display only), byTier, when. */
     readonly decides: string;
-    /** Folder. Messages: msg, kind, area, title, text, why, from, fromTier, s (signer IRI), when; optional: answers (what the message answers), about, closes, evidence (what it refers to): the Home list "Answers to your requests" needs answers, and ends an answer by a claim that refers to it; kinds ending in withdraws are read as withdrawals. */
+    /** Messages: msg, kind, thread, area, title, text, why, from, fromTier, s (signer IRI), when; optional: answers (what the message answers), about, closes, evidence (what it refers to): the Home list "Answers to your requests" needs answers, and ends an answer by a claim that refers to it. */
     readonly messages: string;
-    /** Package, by name. Closing claims: d, answers, outcome, text, s, by, byTier, when. */
+    /** Closing claims: d, answers (what they close), outcome, text, s, by, byTier, when. */
     readonly answers: string;
   };
-  /** The control a decision is signed with (O1: kind decision → person key, dialog). */
-  readonly decideControl: ControlInfo;
   /** the timers of a decision click (its slow waits and the 30 s notice); absent: the real clock */
   readonly clickClock?: import("../poll.js").Clock;
-  /** The control a message is answered with (S2: a person-key decision through the dialog). */
-  readonly answerControl: ControlInfo;
-  /** Templates that are decisions when signed from the command palette; all others are records. */
-  readonly decisionTemplates: readonly string[];
   /**
    * Trust tiers whose signers are persons (review check 7): a decision counts only when it is signed by
    * this window's person key or by a signer of one of these tiers. Any other signer's claim is a record.
@@ -114,6 +115,14 @@ export interface WorkbenchConfig {
   readonly inboxAreas?: readonly string[];
   /** kton.sideBar.hide: placed compositions (<package>/<composition>) left out of the side bar */
   readonly sideBarHide?: readonly string[];
+  /** this machine's name: a session row of a lane on another host says @host */
+  readonly hostName?: string;
+  /** kton.sessions.bringForward: the lane names whose terminal opens at once when they get a message (instead of a toast) */
+  readonly bringForward?: readonly string[];
+  /** kton.sessions.orphanLookSeconds: how often what a closed window left is looked at again (default 60) */
+  readonly orphanLookSeconds?: number;
+  /** the cockpit as the transport runs it (kton.cockpit.path, the window's folder): a session's terminal runs `<it> session attach <name>` */
+  readonly cockpit?: { readonly executable: string; readonly cwd: string; readonly env?: Readonly<Record<string, string>> };
   /**
    * kton.inbox.relayKeys: the key ids (16 hex) of relays, keys that re-sign other senders' messages with a
    * "[from <sender> · <time>]" prefix. Only a row signed by one of them is shown as relayed; any other signer's text is
@@ -147,9 +156,7 @@ export interface WorkbenchConfig {
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
   queries: { proposals: "proposals", decides: "decides", messages: "messages", answers: "answers" },
-  decideControl: { package: "workbench", name: "decide", template: "decides", kind: "decision" },
-  answerControl: { package: "workbench", name: "answer", template: "done", kind: "decision" },
-  decisionTemplates: ["decides"],
+  // threads@1 declares no controls: its templates, as ADR-035 section 5 names them (a reply is a post of kind answer)
   personTiers: [],
   personName: "",
   pollSeconds: 30,
@@ -166,6 +173,8 @@ const THREAD_ENTRY: UiEntry = { package: "workbench", name: "thread", slot: "thr
 /** one signature at a time: the second dialog is refused with this */
 /** A session handed back is read again this long after the first re-read: the module may still be starting it in tmux. */
 export const SESSIONS_AGAIN_MS = 3000;
+/** the tooltip of a view's line when the admitted packages bring none of the queries it needs (ADR-035) */
+export const NOT_READ_TOOLTIP = "The messages and decisions come from the queries of the packages this cockpit admits (claims.allowedPackages). Install and admit a package that brings them.";
 const ANOTHER_SIGNATURE = "another signature is in progress; sign this one again when it is done.";
 const AGAIN = ". Nothing was signed: open it again and sign again";
 
@@ -191,7 +200,17 @@ export const CMD = {
   openFederation: "ktonWorkbench.openFederation",
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
+  focusDecisions: "ktonWorkbench.decisions.focus",
+  decideOption: DECIDE_OPTION_CMD,
+  decisionActions: DECISION_ACTIONS_CMD,
 } as const;
+
+/** decisions@1's outcomes (its README): an option chosen, the proposal rejected, an answer of one's own */
+const ACCEPT = "https://schema.org/AcceptAction";
+const REJECT = "https://schema.org/RejectAction";
+const MODIFIED = "https://kton.dev/v/decisions/Modified";
+/** the decision template's field a note (or the answer of Answer differently) is signed in: decisions@1's decides text */
+const NOTE_FIELD = "text";
 
 const SHA = /^sha256:[0-9a-f]{64}$/;
 /** While events are live, a timer tick reads the inbox anyway after this many ticks without an event (2 minutes at 30 s). */
@@ -214,7 +233,38 @@ export class Workbench {
   private proposals: Row[] = [];
   private decides: Row[] = [];
   private messages: Row[] = [];
+  /** the open messages per lane (their area's route), as the last render saw them */
+  private openByLane: ReadonlyMap<string, readonly Row[]> = new Map();
+  private openByLaneKey = "[]";
+  /** told when a lane gets a message (a toast, or its terminal for a lane brought forward) */
+  private readonly laneNotices = new LaneNotices({
+    toast: (text, button, run) => void this.host.toast?.(text, button).then((yes) => (yes ? run() : undefined), () => undefined),
+    openLane: (lane) => void this.openLane(lane),
+    openInbox: () => this.host.openInbox?.(),
+    bringForward: () => this.cfg.bringForward ?? [],
+    log: (l) => this.host.log(l),
+  });
+  /** the lane of a key (the lane package's lane query, KEY bound): a proposal signer's session */
+  private readonly laneOfKey = new LaneOfKey({
+    available: () => this.packages.hasQuery("lane", "lane"),
+    lane: (key) => this.packages.askQuery("lane", "lane", { KEY: { type: "literal", value: key } }, 20),
+    changed: () => this.render(),
+    log: (l) => this.host.log(l),
+    now: () => Date.now(),
+  });
+  /** which lane an area routes to (the lane package's routes query) */
+  private readonly laneRoutes = new LaneRoutes({
+    available: () => this.packages.hasQuery("lane", "routes"),
+    routes: (area) => this.packages.askQuery("lane", "routes", { AREA: { type: "literal", value: area } }, 20),
+    changed: () => this.render(),
+    log: (l) => this.host.log(l),
+    now: () => Date.now(),
+  });
   private answers: Row[] = [];
+  /** the admitted package each inbox row came from (its query's provider): what a decision or an answer on it signs with */
+  private provider = new WeakMap<Row, string>();
+  /** the inbox's queries no admitted package brings (ADR-035): the views that need one say so instead of showing nothing */
+  private missing: { decisions: readonly string[]; messages: readonly string[] } = { decisions: [], messages: [] };
   private templates: TemplateInfo[] = [];
   private surface: string;
   private lastError: string | undefined;
@@ -235,6 +285,8 @@ export class Workbench {
   /** sessions opened in a tab here (src/sessions/open-tabs.ts) */
   private tabs?: OpenTabs;
   private tabsAvailable = false;
+  /** sessions shown in a terminal here: a click on a session row (src/sessions/attach.ts) */
+  private terminals?: SessionTerminals;
   constructor(
     t0: Transport,
     private readonly host: UiHost,
@@ -304,6 +356,7 @@ export class Workbench {
         return [this.cfg.personName, k.hintName, `${k.hintName}-claims`, k.person.keyName, `${k.person.keyName}-claims`, k.person.keyId].filter((n) => n !== "" && n !== "-claims");
       },
       identityLine: async () => (hasKey(this.identity.person) && hasKey(this.identity.agent) ? (await this.identityShown()).text : undefined),
+      ownKeys: () => this.ownKeys(),
       ...(this.host.hostActions ? { host: this.host.hostActions } : {}),
     }, cfg.vendoredViewers, cfg.builtinPackage);
     // a session opened in a tab (11.12.): only with a host that opens tabs and a cockpit that lists session.open
@@ -316,10 +369,16 @@ export class Workbench {
           warn: (x) => (host.warning ? host.warning(x) : host.error(x)),
           status: (x) => host.statusMessage?.(x),
           info: (x) => host.info(x),
-          log: (l) => host.log(l),
+          log: (l) => {
+            host.trace?.(l);
+            host.log(l);
+          },
           ...(host.endTabProcess ? { endProcess: host.endTabProcess.bind(host) } : {}),
           ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
           ...(host.tabRecords ? { records: host.tabRecords } : {}),
+          ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
+          ...(host.tabProcessState ? { processState: host.tabProcessState.bind(host) } : {}),
+          ...(host.reconnectedTab ? { reconnected: host.reconnectedTab.bind(host) } : {}),
           ...(host.sessionChat ? { chat: host.sessionChat.bind(host) } : {}),
           // a session's folder: the session tree's (it is there before any take), else the one its last session open answered
           dirs: {
@@ -327,6 +386,12 @@ export class Workbench {
             set: (s: string, d: string) => host.sessionDirs?.set(s, d),
           },
           ...(host.adoptChat ? { adoptChat: host.adoptChat.bind(host) } : {}),
+          web: () => host.isWeb?.() ?? false,
+          folder: () => this.cfg.cockpit?.cwd,
+          ...(host.sessionChatHere ? { chatHere: host.sessionChatHere.bind(host) } : {}),
+          busy: (session: string) => this.sessionBusy(session),
+          lookMs: () => this.orphanLookMs(),
+          ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),
         },
         () => this.identity.hintName,
         () => this.sessionsMoved(),
@@ -340,9 +405,32 @@ export class Workbench {
         if (this.surfacesRead) void this.tabs?.releaseStale(this.held);
       }, () => undefined);
     }
+    // a session shown in a terminal here (16.12.): only with a host that opens one and a session module that has attach
+    const cockpit = cfg.cockpit;
+    if (host.sessionTerminal && this.t.sessionAttachAvailable && cockpit) {
+      const open = host.sessionTerminal.bind(host);
+      this.terminals = new SessionTerminals(() => this.t, (name) => ({ argv: [cockpit.executable, "session", "attach", name], env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd }), {
+        openTerminal: (o) => open(o),
+        status: (x) => host.statusMessage?.(x),
+        log: (l) => {
+          host.trace?.(l);
+          host.log(l);
+        },
+        ...(host.windowMark !== undefined ? { window: host.windowMark } : {}),
+        lookMs: () => this.orphanLookMs(),
+        ...(host.attachRecords ? { records: host.attachRecords } : {}),
+        ...(host.attachTerminalRuns ? { terminalRuns: host.attachTerminalRuns.bind(host) } : {}),
+        ...(host.endOwnAttach ? { endOwn: host.endOwnAttach.bind(host) } : {}),
+        ...(host.reconnectedTerminal ? { reconnected: host.reconnectedTerminal.bind(host) } : {}),
+        ...(host.tabProcessStart ? { startOf: host.tabProcessStart.bind(host) } : {}),
+      }, () => this.sideBar?.rescope());
+      void this.terminals.init().then((ok) => (ok ? this.sideBar?.rescope() : undefined), () => undefined);
+    }
+    const terminals = this.terminals;
+    const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string, title?: string) => terminals.attach(s, lane, title), detach: (s: string) => terminals.detach(s) } : undefined;
     const tabs = this.tabs;
-    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), open: (s: string, lane: string, dir?: string) => tabs.openTab(s, lane, dir), sendBack: (s: string) => tabs.sendBack(s) } : undefined;
-    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
+    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string, surface?: string) => tabs.openTab(s, lane, dir, surface), sendBack: (s: string) => tabs.sendBack(s), orphan: (s: string) => tabs.orphan(s) } : undefined;
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), openFor: (session: string, label: string) => this.openFor(session, label), ...(cfg.hostName ? { here: cfg.hostName } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;
@@ -384,6 +472,13 @@ export class Workbench {
     const beforeScope = JSON.stringify([this.surfaces, [...this.held]]);
     this.surfaces = found;
     this.held = this.cfg.surfaceSource?.held?.() ?? new Map();
+    // what a closed window left (its heartbeat stale): looked at again on this read, at most once a minute each (after the adoption window)
+    try {
+      this.terminals?.sweep();
+    } catch (e) {
+      this.host.log(`session terminals: the look at closed windows' terminals threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    void this.tabs?.sweepClosed(this.held).catch((e: unknown) => this.host.log(`session tabs: the look at closed windows' conversations failed: ${e instanceof Error ? e.message : String(e)}`));
     // a window that closed with tabs open left its takes: the first read releases the ones held by this identity with no tab here
     if (!this.surfacesRead && this.tabs && this.tabsAvailable) void this.tabs.releaseStale(this.held);
     // the first read picks the surface the setting names; a surface that is gone puts the views back on everything
@@ -451,6 +546,14 @@ export class Workbench {
   treeActions(slot: number, node: string): Promise<void> {
     return this.sideBar?.actions(slot, node) ?? Promise.resolve();
   }
+  /** A click (or Enter) on a session row: its terminal, or its tab when open here. */
+  treeClick(slot: number, node: string): Promise<void> {
+    return this.sideBar?.click(slot, node) ?? Promise.resolve();
+  }
+  /** An inline button of a session row. */
+  treeButton(slot: number, node: string, token: import("../side-bar.js").ButtonToken): Promise<void> {
+    return this.sideBar?.button(slot, node, token) ?? Promise.resolve();
+  }
 
   /**
    * openPanels: the keys of panels a replaced workbench left open (a changed setting rebuilds it). They
@@ -479,9 +582,23 @@ export class Workbench {
     if (this.cfg.events) void this.listen(this.cfg.events);
   }
 
-  stop(): void {
-    // a window closing hands every open tab back, silently (ui-design 11.12.)
-    this.tabs?.dispose();
+  /**
+   * `closing`: the window goes (deactivate: a reload or a closed browser tab): the attach terminals this activation started end (a
+   * detach; the lane keeps running), the conversation tabs are left (a reload reconnects them and the next start adopts them).
+   * Otherwise (a rebuild in the same window) every open tab is handed back, silently (ui-design 11.12.), and the terminals close.
+   */
+  stop(closing = false): void {
+    // the attach terminals first, synchronously: nothing before them may throw or wait (a host that goes exits within milliseconds)
+    try {
+      this.terminals?.dispose();
+    } catch (e) {
+      this.host.trace?.(`stop: the attach terminals' end threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    try {
+      if (!closing) this.tabs?.dispose();
+    } catch (e) {
+      this.host.trace?.(`stop: the tabs' hand back threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
     this.stopped = true;
     this.scheduler.stop();
   }
@@ -570,8 +687,9 @@ export class Workbench {
     this.scheduler.setFocused(focused);
     if (focused) {
       this.host.hostActions?.sources?.trigger("focus");
-      // a query tree is read again when the window gains focus
+      // a query tree is read again when the window gains focus; a session tree in view too (at most every 5 s)
       this.sideBar?.reread();
+      this.sideBar?.focused?.();
     }
     // back: the status bar says polling again at once (the refresh the scheduler starts follows)
     if (focused && (this.goodAt !== undefined || this.lastError !== undefined)) this.render();
@@ -651,6 +769,51 @@ export class Workbench {
     }
     this.noteWarnings(warningsOf(out.value));
     return rowsOf(out.value);
+  }
+
+  /**
+   * The inbox's four queries, each from every admitted package that brings it (ADR-035), its rows in the order the
+   * packages are named; which package a row came from is kept (provider). A query no admitted package brings is named in
+   * `missing`, under the view that needs it: never an empty answer that would read as "nothing open".
+   */
+  private async readInbox(): Promise<{ proposals: Row[]; decides: Row[]; messages: Row[]; answers: Row[]; missing: { decisions: string[]; messages: string[] } }> {
+    const q = this.cfg.queries;
+    const read = async (name: string, missing: string[]): Promise<Row[]> => {
+      const pkgs = this.packages.queryProviders(name);
+      // the packages could not be read: their read's own error is the cause (a cockpit that cannot be run names the setting), not this consequence
+      if (pkgs === undefined) throw this.packages.failure ?? new Error(`the admitted packages are not read yet, so ${name} has no package to ask`);
+      if (pkgs.length === 0) {
+        missing.push(name);
+        return [];
+      }
+      const all = await Promise.all(pkgs.map(async (pkg) => {
+        const rows = await this.named(this.packages.queryNameFor(pkg, name));
+        for (const r of rows) this.provider.set(r, pkg);
+        return rows;
+      }));
+      return all.flat();
+    };
+    const decisions: string[] = [];
+    const messages: string[] = [];
+    // withdrawals: optional (no package brings it: nothing is left out); a failed read leaves nothing out either, and is logged
+    const withdrawals = read("withdrawals", []).catch((e: unknown) => {
+      this.host.log(`withdrawals: not read (${describe(e)}); no proposal is left out as withdrawn`);
+      return [] as Row[];
+    });
+    const [proposals, decides, msgs, answers, gone] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, messages), read(q.answers, messages), withdrawals]);
+    return { ...withdrawnLeftOut(proposals, msgs, gone), decides, answers, missing: { decisions, messages } };
+  }
+
+  /**
+   * The line that says why a kind of item cannot be shown (ADR-035: no admitted package brings a query it needs), or
+   * undefined when it can. Said in one place only (the Inbox for messages, the decisions status item for decisions):
+   * elsewhere what is not visible is left out, never counted or marked.
+   */
+  private notReadLine(what: "decisions" | "messages"): string | undefined {
+    const names = this.missing[what];
+    if (!names.length) return undefined;
+    const queries = `the ${names.join(" and ")} ${names.length === 1 ? "query" : "queries"}`;
+    return `${what === "messages" ? "Messages" : "Decisions"} can't be shown in this window: no admitted package brings ${queries}. Once one is admitted, your ${what} appear here.`;
   }
 
   /**
@@ -975,24 +1138,21 @@ export class Workbench {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
       const packages = this.packages.refresh();
-      const [tpl, index] = await Promise.all([
-        this.cfg.startup ? this.keptTemplates() : this.t.templates(),
-        indexRead
-          ? Promise.all([
-              this.rows(this.cfg.queries.proposals),
-              this.named(this.cfg.queries.decides),
-              this.rows(this.cfg.queries.messages),
-              this.named(this.cfg.queries.answers),
-            ])
-          : Promise.resolve(undefined),
-      ]);
+      // the inbox's queries come from the admitted packages: before the first package read there is nothing to ask them of
+      const inbox = () => (this.packages.loaded ? this.readInbox() : packages.then(() => this.readInbox()));
+      const [tpl, index] = await Promise.all([this.cfg.startup ? this.keptTemplates() : this.t.templates(), indexRead ? inbox() : Promise.resolve(undefined)]);
       if (!tpl.ok) throw new Error(`the cockpit refused its template listing: ${tpl.refusal.reason}`);
       // a copy re-signed by a configured relay names its sender in its text: shown as the sender; nobody else's text is
-      const relay = (r: Row) => relayed(r, this.cfg.relayKeys ?? []);
+      const relay = (r: Row) => {
+        const out = relayed(r, this.cfg.relayKeys ?? []);
+        const pkg = this.provider.get(r);
+        if (pkg !== undefined) this.provider.set(out, pkg);
+        return out;
+      };
       Object.assign(this, { templates: tpl.value });
       if (index) {
-        const [proposals, decides, messages, answers] = index;
-        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers });
+        const { proposals, decides, messages, answers, missing } = index;
+        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing });
       }
       await packages;
       if (!this.cfg.startup) this.checkTemplates();
@@ -1140,7 +1300,8 @@ export class Workbench {
   /** Answers to requests this window's keys signed that nothing has ended (src/ui/waiting.ts), in the surface. */
   waitingAnswers(): ReturnType<typeof waitingAnswers> {
     const inSurface = this.areaFilter();
-    return waitingAnswers(this.messages, this.keys()).filter((w) => inSurface(w.answer["area"]));
+    // an answer on a thread that was closed waits no more
+    return waitingAnswers(this.messages, this.keys()).filter((w) => inSurface(w.answer["area"]) && this.closersOf(w.answer).length === 0);
   }
 
   private records(msg: string): Row[] {
@@ -1153,28 +1314,58 @@ export class Workbench {
       const none: TreeNode = { id: "nodata", label: "No data: the cockpit cannot be read", tooltip: this.lastError };
       this.host.setTree("home", [none]);
       this.host.setTree("inbox", [{ ...none, id: "nodata-inbox" }]);
+      this.host.setTree("decisions", [{ ...none, id: "nodata-decisions" }]);
+      this.host.setBadge?.("decisions", 0, "");
       return;
     }
-    const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x));
+    // a closing claim ends the message it is about and, about a thread's root, every message on that thread
+    const answered = new Set(this.answers.map((a) => a["answers"]).filter((x): x is string => !!x).map(idOf));
     const inSurface = this.areaFilter();
-    // a withdrawal is no open message: it ends a request and its answers, and says nothing to answer
-    const open = this.messages.filter((m) => !answered.has(m["msg"] ?? "") && inSurface(m["area"]) && kindOf(m["kind"] ?? "") !== "withdraws" && !isNoted(m));
+    // withdrawn proposals and withdrawal messages are left out where they are read (withdrawnLeftOut)
+    const open = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && inSurface(m["area"]) && !isNoted(m));
     const decisions = this.openDecisions().filter((d) => inSurface(d["area"]));
     this.host.setTree("home", this.homeNodes(open, decisions));
-    // an empty Inbox says so: a blank pane cannot be told from a broken one
+    // the lane of each decision's signer (Open the lane's session): lane@1's lane query by the signer's key id
+    this.laneOfKey.want(decisions.map((d) => signerKeyId(d["s"]) ?? "").filter(Boolean));
+    this.renderDecisionsView(decisions);
+    // the open messages by lane (their area's route: the lane package's routes query; none without it): the Sessions rows count
+    // them; drawn again when that changes
+    const routedTo = (area: string) => this.laneRoutes.routedTo(area);
+    const byLane = laneMessages(open, routedTo);
+    const key = JSON.stringify([...byLane].map(([k, v]) => [k, v.map((m) => m["msg"])]));
+    if (key !== this.openByLaneKey) {
+      this.openByLaneKey = key;
+      this.openByLane = byLane;
+      this.sideBar?.rescope();
+    }
+    // a lane that got a message is told (after the first read; every open message, so a surface switch never makes old ones new; the
+    // window hears its surface's areas only)
+    if (this.goodAt !== undefined) {
+      const openAll = this.messages.filter((m) => !answered.has(idOf(m["msg"] ?? "")) && !answered.has(this.threadOf(m)) && !isNoted(m));
+      const areas = openAll.map((m) => (m["area"] ?? "").trim()).filter(Boolean);
+      this.laneRoutes.want(areas);
+      // told once every area's route is known (a message whose route comes later would otherwise be new then); without the routes
+      // query no message is a lane's, and all are seen
+      if (!this.laneRoutes.available() || this.laneRoutes.knows(areas)) this.laneNotices.update(laneMessages(openAll, routedTo), (m) => inSurface(m["area"]), openAll);
+    } else this.laneRoutes.want(open.map((m) => (m["area"] ?? "").trim()).filter(Boolean));
+    // an empty Inbox says so: a blank pane cannot be told from a broken one, nor from a window without the packages
     const inbox = this.inboxNodes(open);
-    this.host.setTree("inbox", inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
+    const noMessages = this.notReadLine("messages");
+    this.host.setTree("inbox", noMessages ? [{ id: "not-read-inbox", label: noMessages, tooltip: NOT_READ_TOOLTIP }] : inbox.length ? inbox : [{ id: "empty-inbox", label: this.identity.hintName ? `Nothing open for ${this.identity.hintName}` : "Nothing open", tooltip: "No open message in this window's areas." }]);
     const away = this.scheduler.pollState();
     if (away.state !== "active") this.showPollState(away);
     else if (!this.stale) {
       this.host.setStatus(
         "poll",
-        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`} · ${open.length} open${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
+        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`}${noMessages ? "" : ` · ${open.length} open`}${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
         this.live ? "The cockpit tells the window when the index moved: a view asks again only when a graph it reads changed. Code, never an LLM." : "Polled by code, never by an LLM. One scheduler.",
       );
     }
-    // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home
-    this.host.setStatus("decisions", decisionsText(decisions.length), "Proposals waiting for your decision: Home → Decisions waiting", CMD.focusHome);
+    // proposals are not inbox messages: the decisions waiting have their own item, which shows them on Home; none waiting:
+    // the item goes away. Without the decisions queries Home leaves decisions out, so this item is the one place that says
+    // why: muted, no count, no link.
+    if (this.notReadLine("decisions")) this.host.setStatus("decisions", DECISIONS_UNAVAILABLE, DECISIONS_UNAVAILABLE_TOOLTIP);
+    else this.host.setStatus("decisions", decisionsText(decisions.length), decisions.length ? "Proposals waiting for your decision: the Decisions view" : undefined, decisions.length ? CMD.focusDecisions : undefined);
   }
 
   private areaFilter(): (area: string | undefined) => boolean {
@@ -1302,10 +1493,34 @@ export class Workbench {
     return this.surfaceChoices().find((c) => c.surface.name === this.surface)?.shown ?? this.surface;
   }
 
+  /** How often what a closed window left is looked at again (kton.sessions.orphanLookSeconds, at least 1 s; default 60 s). */
+  private orphanLookMs(): number {
+    const s = this.cfg.orphanLookSeconds;
+    return typeof s === "number" && Number.isFinite(s) && s >= 1 ? s * 1000 : 60_000;
+  }
+
+  /** Whether a session's row in a session tree says it is busy (the busy column, or the state busy): the first sign of a turn. */
+  private sessionBusy(session: string): boolean {
+    const row = this.sideBar?.sessionRow(session);
+    return !!row && (isYes(row["busy"]) || stateOf(row) === "busy");
+  }
+
   /** The chosen surface's sessions and what holds each session, for the side-bar trees that name a session column. */
-  surfaceScope(): { sessions: ReadonlySet<string> | undefined; held: ReadonlyMap<string, SessionHold>; isMe: (by: string) => boolean } {
+  /** Open a lane's terminal, as a click on its Sessions row does (a toast's Open, a lane brought forward). */
+  async openLane(lane: string): Promise<void> {
+    if (!(await this.sideBar?.openLane(lane))) this.host.log(`lane ${lane}: no Sessions row names it here: no terminal opened`);
+  }
+
+  /** A lane's open messages: those whose area routes to its session or its row's label. */
+  openFor(session: string, label: string): readonly Row[] {
+    const a = this.openByLane.get(session) ?? [];
+    const b = label !== session ? (this.openByLane.get(label) ?? []) : [];
+    return b.length ? [...a, ...b.filter((m) => !a.includes(m))] : a;
+  }
+
+  surfaceScope(): { sessions: ReadonlySet<string> | undefined; held: ReadonlyMap<string, SessionHold>; isMe: (by: string) => boolean; surfaceOf: ReadonlyMap<string, string>; machineOf: ReadonlyMap<string, string> } {
     const s = this.surfaces.find((x) => x.name === this.surface);
-    return { sessions: s ? new Set(s.sessions) : undefined, held: this.held, isMe: (by) => isThisWindow(by, { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName }) };
+    return { sessions: s ? new Set(s.sessions) : undefined, held: this.held, surfaceOf: this.cfg.surfaceSource?.surfaceOf?.() ?? new Map(), machineOf: this.cfg.surfaceSource?.machines?.() ?? new Map(), isMe: (by) => isThisWindow(by, { person: this.identity.person, agent: this.identity.agent, hintName: this.identity.hintName }) };
   }
 
   /** Recorder handover: it stays its own extension. */
@@ -1325,12 +1540,15 @@ export class Workbench {
     const areas = new Map<string, number>();
     for (const m of open) areas.set(m["area"] ?? "?", (areas.get(m["area"] ?? "?") ?? 0) + 1);
     const cannot = this.cannotSign("decision");
+    const noDecisions = this.notReadLine("decisions");
+    const noMessages = this.notReadLine("messages");
+    // what the window cannot read is left out of Home: never counted or marked (the Inbox and the decisions status item say why)
     const nodes: TreeNode[] = [
-      {
+      ...(noDecisions ? [] : [{
         id: "decisions",
         label: "Decisions waiting",
-        description: String(decisions.length),
-        children: decisions.map((d) => ({
+        description: decisions.length ? `${decisions.length} unread decision${decisions.length === 1 ? "" : "s"}` : "No unread decisions",
+        children: decisions.map((d): TreeNode => ({
           id: `d:${d["msg"]}`,
           label: d["title"] ?? "(no title)",
           description: [d["area"] ?? "", ageText(d["when"], Date.now()), `from ${signerLabel(d["from"], d["fromTier"])}`].filter(Boolean).join(" · "),
@@ -1344,15 +1562,17 @@ export class Workbench {
             ...(cannot ? { disabled: true, tooltip: cannot } : { tooltip: "Opens the sign dialog", command: { id: CMD.chooseOption, args: [d["msg"], o.id] } }),
           })), ...this.packages.slotNodes(claimSubject(d["msg"] ?? "", d["type"]))],
         })),
-      },
-      this.answersNode(),
-      { id: "inbox", label: "Inbox", description: `${open.length} open`, command: { id: CMD.focusInbox, args: [] } },
-      {
-        id: "areas",
-        label: "Open by area",
-        description: String(areas.size),
-        children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
-      },
+      }]),
+      ...(noMessages ? [] : [
+        this.answersNode(),
+        { id: "inbox", label: "Inbox", description: open.length ? `${open.length} unread message${open.length === 1 ? "" : "s"}` : "No unread messages", command: { id: CMD.focusInbox, args: [] } },
+        {
+          id: "areas",
+          label: "Open by area",
+          description: String(areas.size),
+          children: [...areas.entries()].sort().map(([a, n]) => ({ id: `a:${a}`, label: a, description: String(n) })),
+        },
+      ]),
       { id: "recorder", label: "Recorder", tooltip: "Recorded runs: opens the kton recorder extension (it stays its own extension)", command: { id: CMD.openRecorder, args: [] } },
       ...(this.architectureShown() ? [{ id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } }] : []),
       ...this.packages.areaNodes(),
@@ -1368,6 +1588,7 @@ export class Workbench {
     const both = hasKey(this.identity.person) && hasKey(this.identity.agent);
     const waiting = this.waitingAnswers();
     const now = Date.now();
+    const noted = this.notedTemplates().length > 0;
     return {
       id: "answers",
       label: "Answers to your requests",
@@ -1378,19 +1599,28 @@ export class Workbench {
             // with both keys the row says whose request it answers
             label: `${w.answer["title"] ?? "(no title)"}${both ? ` (${w.by === "person" ? this.identity.person.keyName : this.identity.agent.keyName})` : ""}`,
             description: [w.answer["area"] ?? "", ageText(w.answer["when"], now), `from ${signerLabel(w.answer["from"], w.answer["fromTier"])}`].filter(Boolean).join(" · "),
-            tooltip: `An answer to your request "${w.request["title"] ?? ""}". Click opens the thread; Actions… has Noted.`,
+            tooltip: `An answer to your request "${w.request["title"] ?? ""}". Click opens the thread${noted ? "; Actions… has Noted" : ""}.`,
             command: { id: CMD.openThread, args: [w.answer["msg"]] },
-            contextValue: "answer",
+            // no template says a Noted here: the row has no Actions… (not shown is not there)
+            ...(noted ? { contextValue: "answer" } : {}),
           }))
         : [{ id: "answers:none", label: "No answers waiting. Answers to requests you signed show here." }],
     };
+  }
+
+  /**
+   * The templates a Noted can be signed with: an `announces` with `answers` and `text` (an older vocabulary's). ADR-035's
+   * packages bring none (a Noted may become a reader-side "seen"); when there is none the Noted act is not shown at all.
+   */
+  private notedTemplates(): TemplateInfo[] {
+    return this.templates.filter((t) => (t.name === "announces" || t.name.endsWith("/announces")) && t.fields["answers"] && t.fields["text"]);
   }
 
   /** `Actions…` on an answer row: a pick with Noted, which opens the sign dialog prefilled (never a one-click sign). */
   async answerActions(nodeId: string | undefined): Promise<SignResult | undefined> {
     const msg = nodeId?.startsWith("ans:") ? nodeId.slice(4) : undefined;
     const row = msg ? this.messages.find((m) => m["msg"] === msg) : undefined;
-    if (!row || !msg) return undefined;
+    if (!row || !msg || !this.notedTemplates().length) return undefined;
     const choice = await this.host.pick(`Actions: ${row["title"] ?? "answer"}`, ["Noted (opens the sign dialog)"]);
     return choice ? this.noted(msg) : undefined;
   }
@@ -1409,7 +1639,11 @@ export class Workbench {
     // package, as the cockpit lists it; several offers: the first, and the log says which
     // only one that can say what a Noted says (answers=<the answer>, text "noted"): one without `answers` would sign a Noted that
     // refers to nothing. The one in the answer's own vocabulary first (row kind <vocab>/requests or announces -> <vocab>/announces).
-    const offered = this.templates.filter((t) => (t.name === "announces" || t.name.endsWith("/announces")) && t.fields["answers"] && t.fields["text"]);
+    const offered = this.notedTemplates();
+    if (!offered.length) {
+      this.host.error("Noted is not available here: no template this window can sign says a Noted.");
+      return "failed";
+    }
     const own = (row["kind"] ?? "").replace(/[^/#]+$/, "") + "announces";
     const tpl = offered.find((t) => t.predicate === own) ?? offered[0];
     if (offered.length > 1) this.host.log(`noted: ${offered.length} templates offer announces (${offered.map((t) => t.name + (t.package ? ` from ${t.package}` : "")).join(", ")}); signing with ${tpl?.name}`);
@@ -1439,36 +1673,152 @@ export class Workbench {
       }));
   }
 
-  openThread(msg: string, view: { draft?: string; error?: string } = {}): void {
-    const row = this.messages.find((m) => m["msg"] === msg);
-    if (!row) return this.host.error("That message is no longer in the feed.");
-    const ans = this.answers.filter((a) => a["answers"] === msg);
-    const cannot = this.cannotSign(this.cfg.answerControl.kind);
-    this.host.showPanel(
-      `thread:${msg}`,
-      row["title"] ?? "Message",
-      threadPage(row, ans, nonce(), { answerable: ans.length === 0, ...(cannot ? { cannotSign: cannot } : {}), noted: notedOf(this.messages, msg).map((n) => `noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], Date.now()) ? ` · ${ageText(n["when"], Date.now())}` : ""}`), ...view }),
-      ans.length === 0 ? (m) => void this.onThreadIntent(row, m) : undefined,
-      !this.quiet,
-    );
+  /** The thread a message is on (its root: the message itself when it opens one), as a claim id. */
+  private threadOf(row: Row): string {
+    const thread = row["thread"] || this.messages.find((m) => m["msg"] !== undefined && m["msg"] === row["msg"])?.["thread"];
+    return idOf(thread || row["msg"] || "");
   }
 
-  /** S2.3: the answer from the thread page, untrusted: checked, planned, shown in the dialog, then signed. */
+  /** The closing claims of a message: those about it or about its thread (ADR-035: a thread ends with its closes). */
+  private closersOf(row: Row): Row[] {
+    const msg = row["msg"] ?? "";
+    const thread = this.threadOf(row);
+    return this.answers.filter((a) => a["answers"] !== undefined && (a["answers"] === msg || idOf(a["answers"]) === thread));
+  }
+
+  /** The package a message came from (its query's provider), for a row of the feed or one drawn before the last poll. */
+  private messagePackage(row: Row): string | undefined {
+    const fed = this.messages.find((m) => m["msg"] !== undefined && m["msg"] === row["msg"]);
+    return this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
+  }
+
+  /**
+   * The controls a message is answered with (ADR-035 §5): `reply` (the default) and `end` of the package the message came
+   * from (threads@1: decision controls signing posts with kind answer, and closes; they answer no template, so they never decide a proposal). The field the person's text goes into is
+   * the control's first required input field it does not fix; the fields it fixes (`const`) are filled as they are.
+   */
+  private answerControl(row: Row, end: boolean): { control: Control; field: string } | { cannot: string } {
+    const pkg = this.messagePackage(row);
+    if (pkg === undefined) return { cannot: "This message comes from no admitted package here, so there is nothing to answer it with." };
+    const name = end ? "end" : "reply";
+    const c = this.packages.control(pkg, name);
+    if (!c) return { cannot: `${pkg}, which this message comes from, declares no ${name} control, so it cannot be ${end ? "ended" : "answered"} here.` };
+    const open = (f: string) => c.input?.consts[f] === undefined;
+    const field = (c.input?.required ?? []).find(open) ?? (c.input?.fields ?? []).find(open);
+    if (field === undefined) return { cannot: `${pkg}'s ${name} control declares no field for the text.` };
+    return { control: c, field };
+  }
+
+  /** Why this window cannot answer a message, or undefined. */
+  private cannotAnswer(row: Row): string | undefined {
+    const a = this.answerControl(row, false);
+    return "cannot" in a ? a.cannot : this.cannotSign(a.control.kind);
+  }
+
+  openThread(msg: string, view: { draft?: string; error?: string; end?: boolean } = {}): void {
+    const row = this.messages.find((m) => m["msg"] === msg);
+    if (!row) return this.host.error("That message is no longer in the feed.");
+    const ans = this.closersOf(row);
+    const cannot = this.cannotAnswer(row);
+    const key = `thread:${msg}`;
+    const paint = (alsoWritten: string | undefined, reveal: boolean): void =>
+      this.host.showPanel(
+        key,
+        row["title"] ?? "Message",
+        threadPage(row, ans, nonce(), { answerable: ans.length === 0, about: this.threadOf(row), ...(cannot ? { cannotSign: cannot } : {}), noted: notedOf(this.messages, msg).map((n) => `noted by ${signerLabel(n["from"], n["fromTier"])}${ageText(n["when"], Date.now()) ? ` · ${ageText(n["when"], Date.now())}` : ""}`), ...(alsoWritten ? { alsoWritten } : {}), ...view }),
+        ans.length === 0 ? (m) => void this.onThreadIntent(row, m) : undefined,
+        reveal,
+      );
+    const known = this.threadWriters.get(msg);
+    paint(known, !this.quiet);
+    if (known !== undefined) return;
+    // the page shows at once; the meta line gets " · in branch b, also written by …" when the message chained after another key's head
+    void this.alsoWrittenOf(msg).then((html) => {
+      this.threadWriters.set(msg, html);
+      if (html && this.host.openPanels().includes(key)) paint(html, false);
+    });
+  }
+
+  /** A message's chain note, read once per message (it never changes): the markup, or "" when there is none or it could not be read. */
+  private readonly threadWriters = new Map<string, string>();
+  private async alsoWrittenOf(msg: string): Promise<string> {
+    const hex = hexOfId(msg);
+    if (!hex) return "";
+    try {
+      const out = await this.t.ask({ query: "sparql", sparql: WRITERS_QUERY, bindTerms: { C: { type: "iri", value: iriOfHex(hex) } }, format: "sparql-results+json", timeoutSeconds: 90 });
+      const after = out.ok ? chainedAfter(rowsOf(out.value)) : undefined;
+      const place = after?.scopeLabel ?? after?.scope;
+      return after && place ? alsoWrittenHtml(after, this.ownKeys(), `in ${placeOf(place)}, `) : "";
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * The note after a say whose claim chained onto another key's head (chain.headSigner). Another person's key is named from
+   * the trust ring (read only then); a ring that cannot be read leaves its short key id.
+   */
+  private async signedNote(chain: SayResult["chain"], signedWith: string): Promise<{ readonly text: string; readonly tone: "muted" | "warning" } | undefined> {
+    const note = signedIntoNote(chain, this.ownKeys(), {}, signedWith);
+    if (note?.tone !== "warning") return note;
+    try {
+      const g = await this.t.graph();
+      if (!g.ok) return note;
+      const names: Record<string, string> = {};
+      for (const [k, v] of Object.entries(g.value.names)) if (typeof v === "string") names[k] = v;
+      return signedIntoNote(chain, this.ownKeys(), names, signedWith) ?? note;
+    } catch {
+      return note;
+    }
+  }
+
+  /** The result toast: the window's own other key's note in the same words (information), another person's as a warning of its own. */
+  private showSigned(text: string, note: { readonly text: string; readonly tone: "muted" | "warning" } | undefined): void {
+    if (!note || note.tone === "muted") return this.host.info(note ? `${text}. ${note.text}.` : text);
+    this.host.info(text);
+    if (this.host.warn) this.host.warn(`${note.text}.`);
+    else this.host.info(`${note.text}.`);
+  }
+
+  /** The window's two keys by key id, for the notes that name "your person key" and "your agent key". */
+  private ownKeys(): OwnKeys {
+    return { person: this.identity.person.keyId, agent: this.identity.agent.keyId };
+  }
+
+  /**
+   * S2.3: the answer from the thread page, untrusted: checked, planned, then signed about the message's thread root
+   * through the control of the package it came from (ADR-035 §5): `reply` (default) or `end` when the page says `end`.
+   * The control's kind decides the key, as for every act (threads@1's are decisions: the person key, through the dialog).
+   */
   async onThreadIntent(row: Row, raw: unknown): Promise<SignResult> {
-    const id = idOf(row["msg"] ?? "");
-    const ctx: SlotContext = { subject: { id, kind: "claim" }, identityName: this.identity.hintName };
+    const thread = this.threadOf(row);
+    const ctx: SlotContext = { subject: { id: thread, kind: "claim" }, identityName: this.identity.hintName };
     const intent = checkIntent(raw, THREAD_ENTRY, ctx);
     if (!intent.ok || intent.value.kind !== "sign") {
       this.host.log(`refused intent: ${intent.ok ? "not a sign intent" : `${intent.refusal.reason}: ${intent.refusal.detail}`}`);
       return "failed";
     }
-    const outcome = intent.value.fields["outcome"] ?? "";
-    if (!outcome.trim()) {
-      this.openThread(row["msg"] ?? "", { error: "outcome is required" });
+    const end = intent.value.fields["end"] === "yes";
+    const text = intent.value.fields["text"] ?? "";
+    const how = this.answerControl(row, end);
+    if ("cannot" in how) {
+      this.signRefused(`Not signed: ${how.cannot}`);
       return "failed";
     }
-    const r = await this.signThroughDialog(intent.value, this.cfg.answerControl, `Answer: ${row["title"] ?? id}`);
-    if (r === "cancelled") this.openThread(row["msg"] ?? "", { draft: outcome });
+    if (!text.trim()) {
+      this.openThread(row["msg"] ?? "", { error: `${how.field} is required`, end });
+      return "failed";
+    }
+    const c = how.control;
+    const control: ControlInfo = { package: c.package, name: c.name, template: c.template, kind: c.kind, ...(c.meaning !== undefined ? { meaning: c.meaning } : {}), ...(c.title ? { title: c.title } : {}) };
+    const fields = { ...(c.input?.consts ?? {}), [how.field]: text };
+    // ui-design's words for an answer: what it does in the title and on the button, the text as written, and the toast
+    const name = this.messages.find((m) => m["msg"] && idOf(m["msg"]) === thread)?.["title"] ?? row["title"] ?? thread;
+    const wording: SignWording = end
+      ? { signLabel: "Sign and end thread", statement: text, signed: "Thread ended · signed with your key" }
+      : { signLabel: "Sign and reply", statement: text, signed: "Reply signed with your key" };
+    const r = await this.signThroughDialog({ kind: "sign", about: thread, fields }, control, end ? `Sign: end ${name}` : `Sign: reply to ${name}`, undefined, undefined, NO_WAITS, wording);
+    if (r === "cancelled") this.openThread(row["msg"] ?? "", { draft: text, end });
     return r;
   }
 
@@ -1496,15 +1846,18 @@ export class Workbench {
 
   /**
    * Which template a decision on this proposal signs, and why (a guard counts a decision only in the vocabulary it
-   * expects; the window says which one and never offers another):
-   *   - a proposal a package's review view applies to, when that package brings a decision control for a `…decides`
-   *     template: that control, with the fields its template has;
-   *   - a proposal of a vocabulary (its type `<ns>proposes`): that vocabulary's decides (`<ns>decides`) as a package lists it;
-   *     when none is installed, the decision cannot be signed here (another vocabulary's decides would not count);
-   *   - a proposal without a type: the window's own decides.
+   * expects; the window says which one and never offers another): chooseDecideControl, over the proposal's type (its row's
+   * `type` column) and the admitted packages' review views, controls and templates (ADR-035 §5).
    */
   decideControlFor(row: Row, fields: Readonly<Record<string, string>>): DecideChoice {
-    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", row["type"])), this.cfg.decideControl);
+    // the row of a panel drawn before the last poll: the proposal as the feed has it now
+    const fed = this.proposals.find((p) => p["msg"] !== undefined && p["msg"] === row["msg"]);
+    const pkg = this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
+    const type = row["type"] ?? fed?.["type"];
+    const of = this.packages.templateOfType(type, pkg);
+    const tpl = of?.name;
+    // ktonpkg: a template's answers names a template of its own package, so the package is the proposal template's
+    return chooseDecideControl(row, fields, this.templates, this.packages.decisionControlFor(claimSubject(row["msg"] ?? "", type)), { template: tpl, package: of?.package, controls: tpl === undefined ? [] : this.packages.answeringControls(tpl) });
   }
 
   /**
@@ -1741,6 +2094,37 @@ export class Workbench {
     this.host.statusMessage?.(text);
   }
 
+  /** The withdrawals of a claim, from every admitted package that brings the withdrawals query (none: none are known). */
+  private async withdrawalsOf(hex: string): Promise<Row[]> {
+    const pkgs = this.packages.queryProviders("withdrawals") ?? [];
+    const all = await Promise.all(pkgs.map((pkg) => this.named(this.packages.queryNameFor(pkg, "withdrawals")).catch((e: unknown) => {
+      this.host.log(`withdrawals of ${pkg}: not read (${describe(e)})`);
+      return [] as Row[];
+    })));
+    return all.flat().filter((w) => hexOfId(w["answers"]) === hex);
+  }
+
+  /** The template a predicate is the claims of: the listing's, else an admitted package's. */
+  private templateNameOf(pred: string | undefined): string | undefined {
+    if (!pred) return undefined;
+    return this.templates.find((t) => t.predicate === pred)?.name.replace(/^.*\//, "") ?? this.packages.templateOfType(pred)?.name;
+  }
+
+  /** What the template of a predicate declares it answers (ktonpkg's template field `answers`): the listing's, else its package's. */
+  private answersOfPredicate(pred: string | undefined): string | undefined {
+    if (!pred) return undefined;
+    const listed = this.templates.find((t) => t.predicate === pred);
+    if (listed?.answers) return listed.answers;
+    const t = this.packages.templateOfType(pred, listed?.package);
+    return t ? this.packages.templateAnswers(t.package, t.name) : undefined;
+  }
+
+  /** The package of the template a predicate is the claims of: the listing's, else an admitted package's. */
+  private packageOfPredicate(pred: string | undefined): string | undefined {
+    if (!pred) return undefined;
+    return this.templates.find((t) => t.predicate === pred)?.package ?? this.packages.templateOfType(pred)?.package;
+  }
+
   /** The read-only Claim page of a claim this window reads: its fields, what it refers to and what answers it. */
   async openClaim(meta: Row): Promise<string> {
     const hex = hexOfId(meta["c"]);
@@ -1757,7 +2141,8 @@ export class Workbench {
     };
     try {
       const keptAsk = this.askKept(hex); // in parallel with the other asks; never rejects
-      const [fieldRows, relatedRows] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([read(FIELDS_QUERY, (r) => r), read(RELATED_QUERY, (r) => r)]));
+      // the writers read is a note only: one that fails leaves the page without it
+      const [fieldRows, relatedRows, writerRows] = await this.working(`Reading claim ${short8(hex)}…`, () => Promise.all([read(FIELDS_QUERY, (r) => r), read(RELATED_QUERY, (r) => r), read(WRITERS_QUERY, (r) => r).catch(() => [] as Row[])]));
       // one row per triple, and per related claim: a claim with two signers (or two titles) comes back once per binding.
       // The signers' labels are joined ("Requests by alice, bob"), the first title and template kept.
       const fieldAt = new Map<string, { row: Row; from: string[] }>();
@@ -1783,7 +2168,18 @@ export class Workbench {
       const withTitle: Row = { ...meta };
       const signed = await this.signedRowsOf(`sha256:${hex}`, meta["pred"], fields, await keptAsk);
       const key = `claim:${hex}`;
-      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      const after = chainedAfter(writerRows);
+      // what closes it: the admitted packages' answers query (ADR-035), not a template name
+      const closers: RelatedRow[] = this.answers.filter((a) => a["d"] && a["answers"] && hexOfId(a["answers"]) === hex).map((a) => ({ x: a["d"] ?? "", p: "answers", ...(a["s"] ? { s: a["s"] } : {}), ...(a["by"] ? { from: a["by"] } : {}), ...(a["when"] ? { when: a["when"] } : {}) }));
+      // withdrawn: the admitted packages' withdrawals query (decisions@1), which says whether the proposer withdrew it
+      const withdrawals: WithdrawalRow[] = (await this.withdrawalsOf(hex)).map((w) => ({ x: w["d"] ?? "", byProposer: w["byProposer"] === "true", ...(w["by"] ? { from: w["by"] } : {}), ...(w["when"] ? { when: w["when"] } : {}) }));
+      // answered by, where the relation is a decision's: a claim about this one whose template declares it answers this one's (G4)
+      const ownTpl = this.templateNameOf(meta["pred"]);
+      const gone = new Set(withdrawals.map((w) => w.x));
+      // a template's answers names a template of its own package (ktonpkg), so the package has to match too
+      const ownPkg = this.packageOfPredicate(meta["pred"]);
+      const answeredBy = ownTpl === undefined ? [] : related.filter((r) => r.p.split(/[#/]/).pop() === "about" && !gone.has(r.x) && this.answersOfPredicate(r.pred) === ownTpl && this.packageOfPredicate(r.pred) === ownPkg);
+      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, withdrawals, answeredBy, ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
       // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)
@@ -1839,11 +2235,133 @@ export class Workbench {
     return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: "https://schema.org/AcceptAction", choice: option } });
   }
 
+  /**
+   * An option clicked in the Decisions view: the one person sign dialog, titled `Sign: <option> on <decision>`, with an
+   * optional note field in that same dialog. The click only opens the dialog: Sign there signs, Escape or Cancel signs nothing.
+   */
+  async decideOption(msg: string, option: string): Promise<SignResult> {
+    const row = this.openDecisions().find((d) => d["msg"] === msg);
+    const opt = row ? parseOptions(row["options"]).find((x) => x.id === option) : undefined;
+    if (!row || !opt) {
+      this.host.error(row ? "That option is not one of the decision's options." : "That decision is no longer open.");
+      return "failed";
+    }
+    const id = idOf(msg);
+    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: ACCEPT, choice: option } }, { title: `Sign: ${opt.label} on ${row["title"] ?? id}`, note: { label: "Note (optional)", required: false } });
+  }
+
+  /**
+   * Reject or Answer differently on a decision in the Decisions view: the same dialog, titled `Sign: Reject on <decision>`
+   * (an optional note) or `Sign: Answer differently on <decision>` (the answer, required, typed into the dialog).
+   */
+  async answerDecision(msg: string, how: "reject" | "answer"): Promise<SignResult> {
+    const row = this.openDecisions().find((d) => d["msg"] === msg);
+    if (!row) {
+      this.host.error("That decision is no longer open.");
+      return "failed";
+    }
+    const id = idOf(msg);
+    const reject = how === "reject";
+    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: reject ? REJECT : MODIFIED } }, {
+      title: `Sign: ${reject ? "Reject" : "Answer differently"} on ${row["title"] ?? id}`,
+      note: reject ? { label: "Note (optional)", required: false } : { label: "Your answer", required: true },
+    });
+  }
+
+  /**
+   * The acts a decision in the Decisions view has: Reject and Answer differently where its decision template takes that
+   * outcome (and, for an answer, a text) and this window can sign; Open the lane's session for each lane of the proposal's
+   * signer (lane@1's lane query bound KEY to the signer's key id, never an area's route) that has a Sessions row here. An act
+   * that would be refused is not shown (decisionNoSession says why there is none).
+   */
+  decisionActs(row: Row): DecisionAct[] {
+    const out: DecisionAct[] = [];
+    const choice = this.cannotSign("decision") ? undefined : this.decideControlFor(row, {});
+    const tpl = choice?.control ? templateFor(choice.control, this.templates) : undefined;
+    const outcomes = tpl?.fields["outcome"]?.values ?? [];
+    if (outcomes.includes(REJECT)) out.push({ kind: "reject" });
+    if (outcomes.includes(MODIFIED) && tpl?.fields[NOTE_FIELD]) out.push({ kind: "answer" });
+    for (const lane of this.proposerSessions(row) ?? []) if (this.sideBar?.hasLane(lane)) out.push({ kind: "session", lane });
+    return out;
+  }
+
+  /** The sessions of the proposal signer's lane (lane@1 `lane`, KEY = the signer's key id); undefined while not known yet. */
+  private proposerSessions(row: Row): readonly string[] | undefined {
+    const key = signerKeyId(row["s"]);
+    if (key === undefined) return [];
+    if (!this.laneOfKey.available()) return [];
+    return this.laneOfKey.sessionsOf(key);
+  }
+
+  /**
+   * Why a decision has no Open the lane's session: its signer has no lane here (no key id, no lane package, no lane claim for
+   * the key) or that lane has no Sessions row here. A muted row, never a working act; nothing is guessed from the area.
+   * Undefined while the lane is still being asked, or when there is an act.
+   */
+  decisionNoSession(row: Row): { readonly label: string; readonly tooltip: string } | undefined {
+    const sessions = this.proposerSessions(row);
+    if (sessions === undefined) return undefined;
+    if (sessions.some((x) => this.sideBar?.hasLane(x))) return undefined;
+    const who = signerLabel(row["from"], row["fromTier"]);
+    const why =
+      signerKeyId(row["s"]) === undefined
+        ? "The proposal names no signer key, so its lane cannot be found."
+        : !this.laneOfKey.available()
+          ? "No admitted package brings the lane query, so the proposer's lane cannot be found."
+          : sessions.length
+            ? `The proposer's lane runs as ${sessions.join(", ")}, which has no Sessions row in this window.`
+            : "No current lane claim names the proposer's key.";
+    return { label: `${who} has no session here`, tooltip: why };
+  }
+
+  /** `Actions…` on a decision in the Decisions view: a pick of its acts (decisionActs); nothing is signed from the pick itself. */
+  async decisionActions(nodeId: string | undefined): Promise<SignResult | "opened" | undefined> {
+    const msg = nodeId?.startsWith("dv:") ? nodeId.slice(3) : undefined;
+    const row = msg ? this.openDecisions().find((d) => d["msg"] === msg) : undefined;
+    if (!row || !msg) return undefined;
+    const acts = this.decisionActs(row);
+    if (!acts.length) return undefined;
+    const labels = acts.map(actLabel);
+    const chosen = await this.host.pick(`Actions: ${row["title"] ?? "decision"}`, labels);
+    const act = acts[labels.indexOf(chosen ?? "")];
+    if (!act) return undefined;
+    if (act.kind === "session") {
+      await this.openLane(act.lane);
+      return "opened";
+    }
+    return this.answerDecision(msg, act.kind);
+  }
+
+  /** The Decisions view and its badge: the decisions waiting for this person (the same list as Home's). */
+  private renderDecisionsView(decisions: readonly Row[]): void {
+    const notRead = this.notReadLine("decisions");
+    this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), noSession: (r) => this.decisionNoSession(r), slots: (r) => this.packages.slotNodes(claimSubject(r["msg"] ?? "", r["type"])), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
+    const n = notRead ? 0 : decisions.length;
+    this.host.setBadge?.("decisions", n, decisionsBadgeTooltip(n));
+  }
+
+  /**
+   * The plan the dialog's Sign stands for: with a note field, the note typed into the dialog in its field (withNote: the digest
+   * covers it); an answer that must have text and has none, or a note the template cannot take, signs nothing and says so
+   * in the dialog.
+   */
+  private notedPlan(dialogId: string, p: SignPlan, answer: boolean | { readonly note: string }, note: NoteAsk | undefined): SignPlan | undefined {
+    if (!note) return p;
+    const text = typeof answer === "object" ? answer.note : "";
+    const why = note.required && text.trim() === "" ? `${note.label} is empty` : undefined;
+    const out = why === undefined ? withNote(p, note.field, text, this.templates) : undefined;
+    if (out?.ok) return out.value;
+    const reason = `Not signed: ${why ?? (out && !out.ok ? out.refusal.reason : "")}`;
+    this.host.signOutcome(dialogId, false, reason);
+    this.signRefused(reason);
+    return undefined;
+  }
+
   /** the decision clicks being prepared (proposal and option): a second click on one starts no second plan */
   private readonly clicking = new Set<string>();
 
   /** An intent from the decision page or the Home card: untrusted. Checked, planned, shown in the dialog, then signed. */
-  async onDecisionIntent(row: Row, raw: unknown): Promise<SignResult> {
+  async onDecisionIntent(row: Row, raw: unknown, o: { readonly title?: string; readonly note?: Omit<NoteAsk, "field"> } = {}): Promise<SignResult> {
     const id = idOf(row["msg"] ?? "");
     const r = raw as { fields?: Record<string, unknown> } | null;
     const option = typeof r?.fields?.["choice"] === "string" ? r.fields["choice"] : typeof r?.fields?.["outcome"] === "string" ? r.fields["outcome"] : "?";
@@ -1856,7 +2374,7 @@ export class Workbench {
       return "failed";
     }
     this.clicking.add(key);
-    this.host.statusMessage?.("Preparing the sign dialog…");
+    this.host.statusMessage?.(Workbench.PREPARING, { sticky: true });
     const track = this.clickWaits(label);
     try {
       const ctx: SlotContext = { subject: { id, kind: "claim" }, identityName: this.identity.hintName };
@@ -1878,7 +2396,13 @@ export class Workbench {
         this.signRefused(`Not signed: ${choice.cannot}`);
         return "failed";
       }
-      return await this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track);
+      // a note asked in the dialog goes into the decision template's text field; a template without one gets no note field
+      const note = o.note && templateFor(choice.control, this.templates)?.fields[NOTE_FIELD] ? { field: NOTE_FIELD, ...o.note } : undefined;
+      if (o.note?.required && !note) {
+        this.signRefused(`Not signed: ${choice.control.template} has no ${NOTE_FIELD} field for the answer`);
+        return "failed";
+      }
+      return await this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, o.title ?? `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track, undefined, note);
     } finally {
       track.end();
       this.clicking.delete(key);
@@ -1886,6 +2410,7 @@ export class Workbench {
   }
 
   static readonly NOT_ANSWERED = "The cockpit has not answered for 30 s: the sign dialog is not open yet. It opens when the cockpit answers.";
+  static readonly PREPARING = "Preparing the sign dialog…";
   /**
    * A decision click's waits: each one that takes more than 2 s is logged (at 2 s and when it is over); a dialog still not
    * shown 30 s after the click says so once (nothing is cancelled).
@@ -1894,8 +2419,12 @@ export class Workbench {
     const clock = this.cfg.clickClock ?? UNREF_CLOCK;
     let shown = false;
     let over = false;
+    // the notice closes when the dialog shows or the click ends; a host without closable notices says it as an error
+    let notice: { close(): void } | undefined;
     const late = clock.setTimeout(() => {
-      if (!shown && !over) this.host.error(Workbench.NOT_ANSWERED);
+      if (shown || over) return;
+      if (this.host.waitNotice) notice = this.host.waitNotice(Workbench.NOT_ANSWERED);
+      else this.host.error(Workbench.NOT_ANSWERED);
     }, 30_000);
     return {
       wait: async <T>(what: string, p: Promise<T>): Promise<T> => {
@@ -1916,12 +2445,16 @@ export class Workbench {
       shown: () => {
         shown = true;
         clock.clearTimeout(late);
+        notice?.close();
         // the dialog replaces "Preparing the sign dialog…"
-        this.host.statusMessage?.("");
+        this.host.statusMessage?.("", { onlyIf: Workbench.PREPARING });
       },
       end: () => {
         over = true;
         clock.clearTimeout(late);
+        notice?.close();
+        // a click that ends without a dialog leaves no "Preparing…" behind (a refusal shown in its place stays)
+        this.host.statusMessage?.("", { onlyIf: Workbench.PREPARING });
       },
     };
   }
@@ -1931,7 +2464,7 @@ export class Workbench {
    * status bar (S7.4); a timeout or any failure after the say was sent is "unknown whether signed", and the
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
-  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS): Promise<SignResult> {
+  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS, wording?: SignWording, note?: NoteAsk): Promise<SignResult> {
     if (await this.startupStale()) {
       this.signRefused(`Not signed: ${Workbench.REBUILT}`);
       return "failed";
@@ -1952,6 +2485,8 @@ export class Workbench {
       return "failed";
     }
     let consent: DialogConsent | undefined;
+    // what is signed: the plan, with the note typed into the dialog when it has a note field
+    let planned: SignPlan = p.value;
     let dialogId = "";
     const viaDialog = p.value.keyRole === "person" || p.value.needsDialog;
     if (viaDialog) {
@@ -1976,13 +2511,16 @@ export class Workbench {
         this.host.log(`commit: not checked (${describe(e)})`);
       }
       track.shown();
-      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who });
+      const yes = await this.host.signDialog(dialogId, title, signDialogDetail(shownPlan, who), `${this.identity.hintName} (${this.identity.person.keyName})`, { plan: shownPlan, signer: who, ...(wording ? { wording } : {}), ...(note ? { note } : {}) });
       if (!yes) {
         this.host.log(`not signed: the dialog was closed (${p.value.template} about ${p.value.subject})`);
         this.host.info("Not signed.");
         return "cancelled";
       }
-      consent = DialogConsent.fromDialog(p.value);
+      const noted = this.notedPlan(dialogId, p.value, yes, note);
+      if (!noted) return "failed";
+      consent = DialogConsent.fromDialog(noted);
+      planned = noted;
     }
     const fail = (text: string): SignResult => {
       if (viaDialog) this.host.signOutcome(dialogId, false, text);
@@ -1999,7 +2537,7 @@ export class Workbench {
     // request, and say refuses template.changed when the template it would sign with is another (SPEC §8.5)
     for (let attempt = 1; ; attempt++) {
       try {
-        const out = await sign(this.t, p.value, consent);
+        const out = await sign(this.t, planned, consent);
         if (!out.ok) {
           // A refusal store.busy (cockpit v0.5.2) means the registry was busy and NOTHING was signed: retry.
           if (out.refusal.code === "store.busy" && attempt < this.cfg.lockRetry.attempts) {
@@ -2020,22 +2558,25 @@ export class Workbench {
           if (viaDialog) this.host.signOutcome(dialogId, true, text);
           this.host.info(text);
           this.host.log(`signed, stored, refused after (${a.code}): ${out.value.id}`);
-          onSigned?.({ id: out.value.id, fields: p.value.fields });
+          onSigned?.({ id: out.value.id, fields: planned.fields });
           break;
         }
         this.noteKept(out.value.id, out.value.kept);
+        // the claim chained onto another key's head: said with the result (the window's own other key muted, another person's as a warning)
+        const note = await this.signedNote(out.value.chain, planned.keyRole === "person" ? this.identity.person.keyId : this.identity.agent.keyId);
+        if (note) this.host.log(`signed into a scope another key started: ${note.text}`);
         if (out.value.pending) {
           // Signed and stored, not yet committed: the next write commits it. Never sign it again.
           const text = `Signed ${out.value.id}, not yet committed (${out.value.pending.reason || out.value.pending.code}); the next write commits it`;
-          if (viaDialog) this.host.signOutcome(dialogId, true, text);
-          this.host.info(text);
+          if (viaDialog) this.host.signOutcome(dialogId, true, text, note);
+          this.showSigned(text, note);
           this.host.log(`signed, pending ${out.value.pending.code}: ${out.value.id}`);
-          onSigned?.({ id: out.value.id, fields: p.value.fields });
+          onSigned?.({ id: out.value.id, fields: planned.fields });
           break;
         }
-        if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`);
-        this.host.info(`Signed ${out.value.id}`);
-        onSigned?.({ id: out.value.id, fields: p.value.fields });
+        if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`, note);
+        this.showSigned(wording?.signed ?? `Signed ${out.value.id}`, note);
+        onSigned?.({ id: out.value.id, fields: planned.fields });
         break;
       } catch (e) {
         // "Not signed" only when the say never reached the cockpit (kton-review N2 on #196). After it was sent, a
@@ -2626,8 +3167,10 @@ export class Workbench {
     }
   }
 
+  /** A template is a decision when an admitted package's control of kind decision signs it (ADR-035); all others are records. */
   private kindOfTemplate(name: string): "decision" | "record" {
-    return this.cfg.decisionTemplates.includes(name) ? "decision" : "record";
+    const t = this.templates.find((x) => x.name === name);
+    return t && this.packages.decisionTemplates().some((d) => templateFor(d, [t]) === t) ? "decision" : "record";
   }
 
   /** Command palette: kton: say. Decision templates go through the dialog with the person key; others are records. */
@@ -2650,7 +3193,7 @@ export class Workbench {
     }
     // a decides about a proposal this window shows is counted only in the template the proposal's vocabulary (or its
     // package's review view) names: any other is refused here, before a field is asked, with the one that counts
-    const proposal = /decides$/.test(tpl.predicate ?? name) ? this.proposals.find((p) => idOf(p["msg"] ?? "") === about) : undefined;
+    const proposal = this.kindOfTemplate(name) === "decision" ? this.proposals.find((p) => idOf(p["msg"] ?? "") === about) : undefined;
     if (proposal) {
       const choice = this.decideControlFor(proposal, {});
       const counted = choice.control ? (templateFor(choice.control, templates)?.name ?? choice.control.template) : undefined;
@@ -2665,7 +3208,8 @@ export class Workbench {
       if (v === undefined) return "cancelled";
       if (v !== "") fields[k] = v;
     }
-    const control: ControlInfo = { package: "command palette", name: "say", template: name, kind: this.kindOfTemplate(name) };
+    // a package's template is signed as that package's (templateFor matches a template to its own package's controls)
+    const control: ControlInfo = { package: tpl.package ?? "command palette", name: "say", template: name, kind: this.kindOfTemplate(name) };
     return this.signThroughDialog({ kind: "sign", about, fields }, control, `Sign ${name}`);
   }
 
@@ -2677,7 +3221,7 @@ export class Workbench {
   async composeCommand(name?: string): Promise<void> {
     const templates = await this.listedTemplates();
     if (!templates) return;
-    const choices = templates.filter((t) => !this.cfg.decisionTemplates.includes(t.name)).map((t) => t.name);
+    const choices = templates.filter((t) => this.kindOfTemplate(t.name) !== "decision").map((t) => t.name);
     const choice = name ?? (await this.host.pick("Compose which template?", choices));
     const tpl = templates.find((t) => t.name === choice);
     if (!tpl) return;
@@ -2707,15 +3251,16 @@ export class Workbench {
     this.windowOpened.add({ hex, title: name, kind: `${kind} · run ${t.run.slice(0, 8)}`, at: new Date().toISOString(), group: "opened" });
   }
 
-  /** "Claims here": the claims of the thread the text is about when the threads package's `thread` query is admitted, else the claims this window shows. */
+  /** "Claims here": the claims of the thread the text is about when an admitted package brings a `thread` query (threads@1), else the claims this window shows. */
   private async claimsHere(about: string | undefined, ask: boolean): Promise<RefCandidate[]> {
     const hex = about && SHA.test(about) ? about.replace(/^sha256:/, "") : undefined;
-    if (hex && this.packages.hasQuery("threads", "thread")) {
+    const pkgs = this.packages.queryProviders("thread") ?? [];
+    if (hex && pkgs.length) {
       const kept = this.threadRefs.get(hex);
       if (kept && Date.now() - kept.at < 60_000) return [...kept.items];
       if (ask) {
         try {
-          const rows = await this.packages.askQuery("threads", "thread", { THREAD: { type: "iri", value: iriOfHex(hex) } }, 20);
+          const rows = (await Promise.all(pkgs.map((pkg) => this.packages.askQuery(pkg, "thread", { THREAD: { type: "iri", value: iriOfHex(hex) } }, 20)))).flat();
           const replaced = new Set(rows.flatMap((r) => (r["replaces"] ?? "").split(/[\s,]+/)).map((x) => hexOfId(x)).filter(Boolean));
           const items = rows
             .map((r): RefCandidate | undefined => {
@@ -2735,9 +3280,11 @@ export class Workbench {
         }
       }
     }
+    // a row of the proposals query is a proposal; a message says its kind by its type (the predicate), else its kind column
+    const proposals = new Set(this.proposals);
     const feed = [...this.proposals, ...this.messages].flatMap((r): RefCandidate[] => {
       const id = hexOfId(r["msg"]);
-      return id ? [{ hex: id, title: r["title"] || r["text"]?.slice(0, 60) || "claim", kind: kindOf(r["kind"] ?? "") || (r["options"] !== undefined ? "proposal" : "message"), ...(r["when"] ? { at: r["when"] } : {}), group: "claims" as const }] : [];
+      return id ? [{ hex: id, title: r["title"] || r["text"]?.slice(0, 60) || "claim", kind: proposals.has(r) ? "proposal" : kindOf(r["type"] ?? r["kind"] ?? "") || "message", ...(r["when"] ? { at: r["when"] } : {}), group: "claims" as const }] : [];
     });
     return [...feed, ...this.seenClaims.values()];
   }
@@ -2845,7 +3392,8 @@ export class Workbench {
       return "failed";
     }
     const fields = Object.fromEntries(Object.entries(values).filter(([k, v]) => k !== "about" && v !== ""));
-    const control: ControlInfo = { package: "workbench", name: "compose", template: tpl.name, kind: "decision" };
+    // a package's template (threads@1's opens) is signed as that package's, as the noted control does
+    const control: ControlInfo = { package: tpl.package ?? "workbench", name: "compose", template: tpl.name, kind: "decision" };
     const r = await this.signThroughDialog({ kind: "sign", about, fields }, control, `Send ${tpl.name}`);
     if (r === "signed") {
       this.drafts.delete(tpl.name);
@@ -2878,6 +3426,21 @@ function sleep(ms: number): Promise<void> {
 
 function nonce(): string {
   return randomBytes(16).toString("base64url");
+}
+
+/**
+ * Until every package's queries leave them out themselves (transitional revisions of an older vocabulary may not), the
+ * inbox leaves out, by type: a proposal its own proposer withdrew (a withdrawals row about it with byProposer true), and
+ * a withdrawal brought as a message (a row whose type, else kind, is a withdraws predicate). Another key's withdrawal
+ * withdraws nothing.
+ */
+export function withdrawnLeftOut(proposals: Row[], messages: Row[], withdrawals: readonly Row[]): { proposals: Row[]; messages: Row[] } {
+  const withdrawn = new Set(withdrawals.filter((w) => w["byProposer"] === "true" && w["answers"]).map((w) => idOf(w["answers"] as string)));
+  const isWithdrawal = (r: Row) => kindOf(r["type"] ?? r["kind"] ?? "") === "withdraws";
+  return {
+    proposals: proposals.filter((p) => !withdrawn.has(idOf(p["msg"] ?? "")) && !isWithdrawal(p)),
+    messages: messages.filter((m) => !isWithdrawal(m)),
+  };
 }
 
 /** A claim of the feed as a slot subject: its IRI and its claim id (the registration claim, subject.claim). */
@@ -2914,10 +3477,13 @@ export function idPrefix(raw: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
-/** The status bar's decisions item: "1 decision waiting", "2 decisions waiting". */
+/** The status bar's decisions item: "1 unread decision", "2 unread decisions"; none: "" (the item goes away). */
 export function decisionsText(n: number): string {
-  return `${n} decision${n === 1 ? "" : "s"} waiting`;
+  return n ? `${n} unread decision${n === 1 ? "" : "s"}` : "";
 }
+/** The decisions item in a window whose admitted packages bring no decisions queries (ADR-035): muted, no count, no link. */
+export const DECISIONS_UNAVAILABLE = "Decisions: not available here";
+export const DECISIONS_UNAVAILABLE_TOOLTIP = "Decisions can't be shown in this window: no admitted package brings the decisions queries. Once one is admitted, they appear in Home.";
 
 /**
  * A message relayed by a configured relay (relayKeys: key ids): its text starts with "[from <sender> · <original time>]".
@@ -2935,46 +3501,48 @@ export function relayed(row: Row, relayKeys: readonly string[]): Row {
   return { ...row, text: (row["text"] ?? "").slice(m[0].length), from: (m[1] ?? "").trim(), fromTier: `via ${via}`, when: (m[2] ?? "").trim(), relayedWhen: row["when"] ?? "" };
 }
 
-/** The vocabulary of a predicate IRI: everything up to its last name (after the last "/" or "#"). */
-export function vocabularyOf(predicate: string | undefined): string | undefined {
-  if (!predicate) return undefined;
-  const i = Math.max(predicate.lastIndexOf("/"), predicate.lastIndexOf("#"));
-  return i > 0 && i < predicate.length - 1 ? predicate.slice(0, i + 1) : undefined;
-}
-
 /** What a decision signs with: the control and fields, why that template, or why nothing can be signed here. */
 export type DecideChoice =
   | { readonly control: ControlInfo; readonly fields: Readonly<Record<string, string>>; readonly why: string; readonly cannot?: undefined }
   | { readonly control?: undefined; readonly fields: Readonly<Record<string, string>>; readonly why?: undefined; readonly cannot: string };
 
-/** The control a decision on this proposal signs with (Workbench.decideControlFor), from what the window has installed. */
+/**
+ * The control a decision on this proposal signs with (Workbench.decideControlFor), from what the window has admitted
+ * (ADR-035 §5), in this order:
+ *   1. a review view that names its control and whose `when.type` is the proposal's type takes the decision over (review);
+ *   2. else the control of kind `decision` whose template declares that it answers the proposal's template (decisions@1's
+ *      `decide`: decides answers proposes); one from the package the proposal came from first;
+ *   3. else none, and why.
+ * Never another vocabulary's: a decision there would not be counted. The fields kept are those the control's template
+ * has; a `thread` field the template has is the proposal's thread when the click gives none.
+ */
 export function chooseDecideControl(
   row: Readonly<Record<string, string | undefined>>,
   fields: Readonly<Record<string, string>>,
   templates: readonly TemplateInfo[],
-  pkg: ControlInfo | undefined,
-  fallback: ControlInfo,
+  review: ControlInfo | undefined,
+  answering: { readonly template: string | undefined; readonly package: string | undefined; readonly controls: readonly ControlInfo[] },
 ): DecideChoice {
-  if (pkg) {
-    const tpl = templateFor(pkg, templates);
-    const keep = Object.fromEntries(Object.entries(fields).filter(([k]) => tpl?.fields[k] !== undefined));
-    const why = `${pkg.package}'s review view applies to this proposal, and its decisions are counted in ${pkg.template}`;
-    return { control: { package: pkg.package, name: pkg.name, template: pkg.template, kind: pkg.kind, ...(pkg.meaning !== undefined ? { meaning: pkg.meaning } : {}), ...(pkg.title ? { title: pkg.title } : {}), why }, fields: keep, why };
+  const keep = (c: ControlInfo): Record<string, string> => {
+    const tpl = templateFor(c, templates);
+    const out = Object.fromEntries(Object.entries(fields).filter(([k]) => tpl?.fields[k] !== undefined));
+    if (tpl?.fields["thread"] !== undefined && out["thread"] === undefined && row["thread"]) out["thread"] = idOf(row["thread"]);
+    return out;
+  };
+  const control = (c: ControlInfo, why: string): ControlInfo => ({ package: c.package, name: c.name, template: c.template, kind: c.kind, ...(c.meaning !== undefined ? { meaning: c.meaning } : {}), ...(c.title ? { title: c.title } : {}), why });
+  if (review) {
+    const why = `${review.package}'s review view applies to this proposal, and its decisions are counted in ${review.template}`;
+    return { control: control(review, why), fields: keep(review), why };
   }
-  const type = row["type"];
-  const ns = vocabularyOf(type);
-  if (type && ns && /proposes$/.test(type)) {
-    const want = `${ns}decides`;
-    const t = templates.find((x) => x.predicate === want);
-    if (!t) return { fields, cannot: `No decision template of this proposal's vocabulary (${want}) is installed here: a decision in another vocabulary would not be counted, so none is offered.` };
-    const slash = t.name.indexOf("/");
-    const name = slash < 0 ? t.name : t.name.slice(slash + 1);
-    const pkgName = t.package ?? (slash < 0 ? fallback.package : t.name.slice(0, slash));
-    const keep = Object.fromEntries(Object.entries(fields).filter(([k]) => t.fields[k] !== undefined));
-    const why = `${pkgName === fallback.package ? "" : `${pkgName} `}${name}, because this is a proposal in the vocabulary ${ns} (its decisions are ${want})`;
-    if (name === fallback.template && t.package === undefined) return { control: { ...fallback, why }, fields: keep, why };
-    return { control: { package: pkgName, name: "decide", template: name, kind: "decision", title: `Decide (${pkgName} ${name})`, why }, fields: keep, why };
-  }
-  const why = "the window's own decision template (the proposal names no vocabulary)";
-  return { control: { ...fallback, why }, fields, why };
+  const tpl = answering.template;
+  if (tpl === undefined) return { fields, cannot: "No admitted package here declares the template this proposal is a claim of, so no decision control is known for it." };
+  const own = answering.controls.filter((c) => c.package === answering.package);
+  // a template's answers names a template of its own package (ktonpkg): another package's control never answers this one
+  const pool = own;
+  const [only, ...more] = pool;
+  if (!only) return { fields, cannot: `No admitted package declares a control of kind decision whose template answers ${tpl}: a decision in another vocabulary would not be counted, so none is offered.` };
+  if (more.length) return { fields, cannot: `Several controls of kind decision answer ${tpl} (${pool.map((c) => `${c.package}/${c.name}`).join(", ")}): none of them is chosen by order.` };
+  const why = `the ${only.name} control of ${only.package} signs ${only.template}, which answers ${tpl}, and its decisions are counted there`;
+  return { control: control(only, why), fields: keep(only), why };
 }
+

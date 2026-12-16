@@ -7,6 +7,7 @@ import { HASH_STYLE, esc, pageShell, shortenHashes } from "./pages.js";
 import { ageText } from "./waiting.js";
 import { SIGNED_TEXT } from "./signed.js";
 import { placeChecks, withChecks, type ChecksState } from "./claim-checks.js";
+import { alsoWrittenHtml, type OwnKeys } from "./writers.js";
 
 const NS = "PREFIX nk: <https://kton.dev/v/>\nPREFIX dct: <http://purl.org/dc/terms/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n";
 
@@ -119,6 +120,14 @@ export interface RelatedRow {
   readonly title?: string;
 }
 
+/** A withdrawal of the claim, as the admitted packages' withdrawals query gives it (decisions@1): byProposer says whether its proposer signed it. */
+export interface WithdrawalRow {
+  readonly x: string;
+  readonly byProposer: boolean;
+  readonly from?: string;
+  readonly when?: string;
+}
+
 export interface SignedRow {
   /** the file's path when this window knows it (the claim carries only the hash), else a label from the field */
   readonly name: string;
@@ -140,6 +149,12 @@ export interface ClaimView {
   readonly meta: Row;
   readonly fields: readonly FieldRow[];
   readonly related: readonly RelatedRow[];
+  /** the claims that close this one, as the admitted packages' `answers` query says (ADR-035: threads' closes) */
+  readonly closers?: readonly RelatedRow[];
+  /** its withdrawals, as the admitted packages' `withdrawals` query says (ADR-035: decisions@1) */
+  readonly withdrawals?: readonly WithdrawalRow[];
+  /** claims about this one whose template declares that it answers this one's (a decision on a proposal) */
+  readonly answeredBy?: readonly RelatedRow[];
   readonly now: number;
   /** the files the claim signed (its subject and file fields), as the controller found them */
   readonly signed?: readonly SignedRow[];
@@ -147,6 +162,10 @@ export interface ClaimView {
   readonly slots?: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
   /** the package checks that apply to the claim and what came of each (absent or empty: no section) */
   readonly checks?: ChecksState;
+  /** another key's head the claim chained after (src/ui/writers.ts chainedAfter): the scope line says who also wrote */
+  readonly after?: { readonly keyId: string; readonly name?: string };
+  /** the window's own keys: its other key is named as "your … key" */
+  readonly own?: OwnKeys;
 }
 
 // predicates of the claim itself (not its fields)
@@ -223,13 +242,21 @@ export function claimPage(v: ClaimView, nonce: string): string {
     esc(signer ?? "unknown signer"),
     ...(m["fromTier"] ? [esc(m["fromTier"])] : []),
     ...(age ? [`<span title="${esc(when ?? "")}">${esc(age)} ago</span>`] : []),
-    ...(scope ? [`scope ${esc(scope)}`] : []),
+    // the scope and the note are each one unit: a narrow page wraps before them, never inside
+    ...(scope ? [`<span class="nw">scope ${esc(scope)}</span>${v.after ? ` ${alsoWrittenHtml(v.after, v.own)}` : ""}`] : []),
   ].join(" · ");
-  // closed or withdrawn, by what this window reads: a withdraws only from the claim's own signer (as the waiting list counts it), or a done that answers or closes it, by anyone
-  const closer = v.related.find((r) => local(r.pred ?? "") === "withdraws" && r.s !== undefined && r.s === m["s"]) ?? v.related.find((r) => local(r.pred ?? "") === "done" && ["answers", "closes"].includes(local(r.p)));
-  const closedLine = closer
-    ? `<div class="muted" data-testid="closed">${local(closer.pred ?? "") === "withdraws" ? "Withdrawn" : "Closed"} by ${esc(closer.from ?? "an unknown signer")}${dayMonth(closer.when) ? ` · ${dayMonth(closer.when)}` : ""}</div>`
-    : "";
+  // withdrawn, by the packages' withdrawals query: by its proposer, it is withdrawn; by another key, it is not, and who signed it is said.
+  // Else closed, by a claim the packages' answers query says closes it, by anyone.
+  const at = (w: string | undefined) => (dayMonth(w) ? ` · ${dayMonth(w)}` : "");
+  const byProposer = v.withdrawals?.find((w) => w.byProposer);
+  const byOthers = (v.withdrawals ?? []).filter((w) => !w.byProposer);
+  const closer = byProposer ? undefined : v.closers?.[0];
+  const closedLine = byProposer
+    ? `<div class="muted" data-testid="closed">Withdrawn by its proposer, ${esc(byProposer.from ?? "an unknown signer")}${at(byProposer.when)}</div>`
+    : closer
+      ? `<div class="muted" data-testid="closed">Closed by ${esc(closer.from ?? "an unknown signer")}${at(closer.when)}</div>`
+      : "";
+  const otherLines = byOthers.map((w) => `<div class="muted" data-testid="withdrawal-other">A withdrawal by ${esc(w.from ?? "an unknown signer")}, who is not its proposer${at(w.when)}: it stays as it was</div>`).join("");
   const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
   const body = bodyName ? `<div class="box" data-testid="claim-body">${bodyName === "outcome" ? outcomeHtml(first(bodyName) ?? "") : shortenHashes(first(bodyName) ?? "")}</div>` : "";
   // a hash that is one of the claim's signed files is a file, not an unreadable claim: it shows under Signed files only
@@ -237,7 +264,8 @@ export function claimPage(v: ClaimView, nonce: string): string {
   const aboutAll = byLocal("about")[0];
   const about = aboutAll && !fileHexes.has(hexOfId(aboutAll.o) ?? "") ? aboutAll : undefined;
   const refs = REF_FIELDS.flatMap(([n, label]) => byLocal(n).map((f) => ({ label, f, hex: hexOfId(f.o) }))).filter((r): r is { label: string; f: FieldRow; hex: string } => r.hex !== undefined && !fileHexes.has(r.hex));
-  const answeredBy = v.related.filter((r) => local(r.p) === "answers" && !(closer && local(closer.pred ?? "") === "withdraws" && r.x === closer.x));
+  const withdrawn = new Set((v.withdrawals ?? []).map((w) => w.x));
+  const answeredBy = [...v.related.filter((r) => local(r.p) === "answers" && !withdrawn.has(r.x)), ...(v.answeredBy ?? []).filter((r) => !withdrawn.has(r.x))];
   const shownNames = new Set(["title", bodyName ?? "", "about", ...REF_FIELDS.map(([n]) => n)]);
   const others = v.fields.filter((f) => !INFRA.has(local(f.p)) && !shownNames.has(local(f.p)));
   // the fields with a line of their own: a package check's problem about one goes under it
@@ -252,7 +280,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
   const slots = (v.slots ?? []).map((s, i) => `<div><button data-slot="${i}" data-testid="package-view">${esc(s.label)}</button>${s.description ? ` <span class="muted">${esc(s.description)}</span>` : ""}</div>`).join("");
   const page = `<h1 data-testid="claim-title">${esc(title)}</h1>
 <div class="muted" data-testid="claim-meta">${meta}</div>
-${closedLine}
+${closedLine}${otherLines}
 ${checks.answer}
 ${body}
 ${about ? withChecks(aboutLine(about.o, about), "about", checks.byField) : ""}

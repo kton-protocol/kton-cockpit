@@ -23,7 +23,7 @@ import json, sys
 sh, cs, kw, st = sys.argv[1:]
 env = {"KTON_SESSION_HOME": sh}
 def s(*a): return {"argv": [cs, "session", *a], "env": env}
-sources = {"workgroup/sessions": s("list")}
+sources = {"workgroup/sessions": s("list", "--json")}
 actions = {"workgroup/start": s("start", "${name}"), "workgroup/stop": s("stop", "${name}"),
            "workgroup/attach": s("attach", "${name}")}
 if kw:

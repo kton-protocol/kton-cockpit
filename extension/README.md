@@ -17,6 +17,16 @@ workbench later; the workbench itself has no Lanes view, and sessions come from 
   goes through the sign dialog.
 - **Decide**: options, consequences and the recommendation, then the sign dialog. The rules shown
   on the screen are information only ("not enforced"): the cockpit's guard decides.
+- **Decisions view**: the decisions waiting for you, with a count badge. Each expands to its options, the recommended one
+  starred; a proposal without an option list shows none. The package views that apply to a decision (its review and record
+  views) are under it too, as on Home. A click on an option opens the sign dialog titled
+  `Sign: <option> on <decision>`, with an optional note field in that same dialog (signed as the decision's `text`); a click
+  never signs by itself, and Escape or Cancel signs nothing. `Actions…` on a decision has **Reject…** and **Answer
+  differently…** (the same dialog; the answer is typed into it and required) where the decision template takes those
+  outcomes, and **Open the lane's session** for the proposer's lane (lane@1's `lane` query bound to the proposal signer's
+  key id; never guessed from the area) when it has a Sessions row here. Otherwise the decision shows a muted row
+  `<signer> has no session here`. An act that would be refused is not shown. The status item's decision count opens
+  this view.
 - **Sign dialog**: the one way to sign with the person key. It shows the template, the subject, the
   fields and the key. Sign stays disabled until "I know I sign this now" is ticked, and Enter never
   signs.
@@ -106,17 +116,16 @@ never through a shell:
   `cockpit serve --stdio` per window (ADR-011 P5, SPEC §12.5, cockpit v0.5.6 or later). The `Transport`
   interface in `src/transport/port.ts` is the seam.
 
-The queries the views run come from two places:
+The inbox, Home and the decisions read four queries by name from the admitted packages (ADR-035):
+`proposals` and `decides` (the repository's `packages/decisions@1`), `messages` and `answers`
+(`packages/threads@1`). The shell asks `ask {query: "sparql", name}` of every admitted package that
+brings the name, as `<package>/<name>` when several do, and shows their rows together; a package is
+installed with `cockpit install <package> --allow` (`claims.allowedPackages`). No query file in the
+checkout is used for them. A window where no admitted package brings one of them says so in the view
+that needs it. `decides` must return the signer IRI `?s` and its tier `?byTier`.
 
-- **By name from an admitted package**: `decides` and `answers`, which decide what is a decision
-  and what is closed. The shell asks `ask {query: "sparql", name}`; the package is installed with
-  `cockpit install <package> --allow` (`claims.allowedPackages`). A `decides.rq` or `answers.rq`
-  in the checkout is never used. `decides` must return the signer IRI `?s` and its tier `?byTier`.
-- **From a folder** (display only, until `ui list`): `proposals.rq` and `messages.rq`
-  in `kton.queries.dir`, default `<workspace>/.kton/queries`.
-
-`test/e2e/vocabulary/` has a neutral example of both: `queries/` and `package-queries/`. The
-latter is built into `test/e2e/vocabulary-package/` by `test/e2e/build-vocabulary-package.sh`.
+The command palette's "ask" still lists the SPARQL texts in `kton.queries.dir` (default
+`<workspace>/.kton/queries`), for display only.
 
 No network calls, no telemetry. Every webview has a host-owned Content Security Policy:
 

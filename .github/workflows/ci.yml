@@ -375,12 +375,22 @@ jobs:
           # Every go.mod a preset main lives in moves: recorder/go.mod replaces the cockpit with ../, so it
           # takes the root's newer kernel and Go wants it updated too (the buildgen tests build its mains,
           # kton-review on #680).
+          # kton.dev is fetched directly, and its host has timed out (twice on 16.12.): a network error is
+          # tried again up to three times before the job says anything about kton main.
+          get() {
+            for wait in 15 30 60 0; do
+              if out=$(cd "$1" && go get "$2" 2>&1); then return 0; fi
+              echo "$out" | grep -qE "i/o timeout|connection (reset|refused)|TLS handshake timeout|unrecognized import path" || return 1
+              [ "$wait" = 0 ] && return 1
+              echo "$1 $2: network error, again in ${wait}s"; sleep "$wait"
+            done
+          }
           for dir in . recorder; do
             for m in kton.dev/plankton kton.dev/nekton kton.dev/kton; do
-              if ! out=$(cd "$dir" && go get "$m@main" 2>&1); then
+              if ! get "$dir" "$m@main"; then
                 if echo "$out" | grep -q "already canonical"; then
                   echo "$dir $m: main is a release tag; taking @latest"
-                  (cd "$dir" && go get "$m@latest")
+                  get "$dir" "$m@latest" || { echo "$out" >&2; exit 1; }
                 else
                   echo "$out" >&2
                   exit 1

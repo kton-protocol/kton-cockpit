@@ -7,7 +7,7 @@ import type { Row } from "./queries.js";
 import { idOf, kindOf } from "./queries.js";
 import { commitLineText, commitSectionHtml, isCommitField } from "./commits.js";
 import { isProseField, isRefField, refLineText, refLinesHtml, refsSectionHtml, REFS_STYLE, type RefLine } from "./refs.js";
-import type { SignPlan } from "../sign.js";
+import type { NoteAsk, SignPlan } from "../sign.js";
 import type { ShownSigner } from "../identity.js";
 import type { TemplateInfo } from "../transport/port.js";
 
@@ -38,7 +38,8 @@ button:disabled{opacity:.5;cursor:default}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
 label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{font:inherit;width:100%;max-width:640px;box-sizing:border-box}
 .error{color:var(--vscode-errorForeground)} .confirm{display:flex;gap:8px;align-items:center;margin:12px 0} .actions{display:flex;gap:8px}
-img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}`;
+img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}
+.warn{color:var(--vscode-editorWarning-foreground,#bf8803)} .nw{white-space:nowrap}`;
 
 
 /** A 64-hex hash is shown as 8 hex (mono, the full value in the tooltip and for a screen reader; a click or Enter copies it). */
@@ -152,38 +153,60 @@ ${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` :
 
 export interface ThreadView {
   readonly cannotSign?: string;
-  /** The message is still open: it can be answered with the closing template (S2.3). */
+  /** The message is still open: it can be answered on its thread, by a reply or by ending the thread (S2.3, ADR-035). */
   readonly answerable?: boolean;
+  /** what an answer is about: the thread's root (absent: the message itself) */
+  readonly about?: string;
   /** An answer text kept after a cancelled dialog. */
   readonly draft?: string;
+  /** the kept answer ends the thread (else it replies) */
+  readonly end?: boolean;
   readonly error?: string;
   /** "noted by <signer label> · 2 h": who noted the message (muted, under its text) */
   readonly noted?: readonly string[];
+  /** the meta line's " · in branch b, also written by …" (markup from src/ui/writers.ts), only when another key's head came before */
+  readonly alsoWritten?: string;
 }
 
 /** Screen 2: one message, what answered it, and (while open) the answer form. */
+/** the answer form: its label visually hidden in Reply, the secondary action a text button */
+const THREAD_STYLE = " .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap} .answer-actions{display:flex;gap:8px;align-items:center;margin-top:6px} button.ghost{background:none;color:var(--vscode-textLink-foreground);border:none}";
+
 export function threadPage(row: Row, answers: readonly Row[], nonce: string, view: ThreadView = {}): string {
   const id = idOf(row["msg"] ?? "");
+  const about = view.about ?? id;
   const ans = answers
-    .map((a) => `<div class="box" data-testid="answer"><b>${esc(kindOf(a["kind"] ?? "done"))}</b> · ${esc(signerLabel(a["by"], a["byTier"]))} · ${esc(a["when"] ?? "")}<div>${esc(a["outcome"] ?? a["text"] ?? "")}</div></div>`)
+    .map((a) => `<div class="box" data-testid="answer"><b>${esc(a["kind"] ? kindOf(a["kind"]) : "closed")}</b> · ${esc(signerLabel(a["by"], a["byTier"]))} · ${esc(a["when"] ?? "")}<div>${esc(a["outcome"] ?? a["text"] ?? "")}</div></div>`)
     .join("");
+  // ADR-035 and the design guide: one form on the thread. Reply is the default; "End thread…" switches the same form in
+  // place to the outcome (that two-step is the confirm, no extra dialog); Cancel goes back to Reply with the text kept.
+  const end = view.end === true;
+  const disabled = view.cannotSign ? " disabled" : "";
   const form = view.answerable
-    ? `<div class="box" data-testid="answer-form"><b>Answer</b>
-<label class="field"><span>Outcome (required)</span><textarea id="outcome" rows="3" data-testid="answer-outcome">${esc(view.draft ?? "")}</textarea></label>
+    ? `<div class="box" data-testid="answer-form" data-mode="${end ? "end" : "reply"}">
+<label class="field"><span id="answer-label" class="${end ? "" : "sr-only"}">${end ? "Outcome" : "Reply"}</span><textarea id="outcome" rows="3" aria-labelledby="answer-label" placeholder="${end ? "What was decided or done…" : "Write a reply…"}"${end ? " required" : ""} data-testid="answer-outcome">${esc(view.draft ?? "")}</textarea></label>
 ${view.error ? `<div class="error" data-testid="answer-error">${esc(view.error)}</div>` : ""}
-<button id="answer" data-testid="answer-send"${view.cannotSign ? " disabled" : ""}>Answer with done…</button>
-${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.cannotSign)}</div>` : '<div class="muted">Answering opens the sign dialog.</div>'}</div>`
+<div class="answer-actions"><button id="answer" data-testid="answer-send"${view.cannotSign || !(view.draft ?? "").trim() ? " disabled" : ""}>${end ? "End thread" : "Reply"}</button>
+<button id="answer-switch" type="button" class="ghost" data-testid="${end ? "answer-cancel" : "answer-end"}"${disabled}>${end ? "Cancel" : "End thread…"}</button></div>
+${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.cannotSign)}</div>` : ""}</div>`
     : "";
+  // the thread head: ended, with what its end said (the form is gone then)
+  const ended = answers.length ? `<div class="muted" data-testid="ended">Ended · ${esc(answers[0]?.["outcome"] ?? answers[0]?.["text"] ?? "")}</div>` : "";
   const body = `<h1>${esc(row["title"] ?? "Message")}</h1>
-<div class="muted">${esc(kindOf(row["kind"] ?? ""))} · ${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · <code data-testid="claim-id">${esc(id)}</code></div>
+<div class="muted">${esc(kindOf(row["kind"] ?? ""))} · ${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · <code data-testid="claim-id">${esc(id)}</code>${view.alsoWritten ? ` ${view.alsoWritten}` : ""}</div>
+${ended}
 <div class="box" data-testid="message-text">${esc(row["text"] ?? "")}</div>
 ${(view.noted ?? []).map((n) => `<div class="muted" data-testid="noted">${esc(n)}</div>`).join("")}
 ${row["why"] ? `<div class="muted">Why: ${esc(row["why"])}</div>` : ""}
 <h2>Answers</h2>${ans || '<div class="muted">No answer yet.</div>'}${form}`;
+  const can = view.cannotSign ? "false" : "true";
   const script = view.answerable
-    ? `const vscode=acquireVsCodeApi();document.getElementById('answer').addEventListener('click',()=>vscode.postMessage({kind:'sign',about:${JSON.stringify(id)},fields:{answers:${JSON.stringify(id)},outcome:document.getElementById('outcome').value}}));`
+    ? `const vscode=acquireVsCodeApi();const f=document.querySelector('[data-testid=answer-form]');const t=document.getElementById('outcome');const go=document.getElementById('answer');const sw=document.getElementById('answer-switch');const lb=document.getElementById('answer-label');
+const draw=()=>{const e=f.dataset.mode==='end';lb.textContent=e?'Outcome':'Reply';lb.className=e?'':'sr-only';t.placeholder=e?'What was decided or done…':'Write a reply…';t.required=e;go.textContent=e?'End thread':'Reply';sw.textContent=e?'Cancel':'End thread…';sw.dataset.testid=e?'answer-cancel':'answer-end';go.disabled=!${can}||!t.value.trim();};
+t.addEventListener('input',draw);sw.addEventListener('click',()=>{f.dataset.mode=f.dataset.mode==='end'?'reply':'end';draw();t.focus();});
+go.addEventListener('click',()=>{if(!t.value.trim())return;vscode.postMessage({kind:'sign',about:${JSON.stringify(about)},fields:{text:t.value,end:f.dataset.mode==='end'?'yes':''}});});`
     : "";
-  return page(row["title"] ?? "Message", body, nonce, script);
+  return page(row["title"] ?? "Message", body, nonce, script, THREAD_STYLE);
 }
 
 export interface ComposeView {
@@ -240,7 +263,17 @@ export function resultsPage(title: string, rows: readonly Row[], nonce: string):
 }
 
 /** What the structured sign dialog shows: one plan, or several signed behind one confirmation (a batch, in order). */
-export type SignView = { readonly plan: SignPlan; readonly signer: ShownSigner } | { readonly batch: readonly SignPlan[]; readonly signer: ShownSigner };
+/**
+ * Words an act gives its own dialog (ui-design: an answer on a thread): the primary button's label, the statement shown as
+ * written (the reply text or the outcome), and the toast after signing. Without them the dialog says Sign, as every other.
+ */
+export interface SignWording {
+  readonly signLabel?: string;
+  readonly statement?: string;
+  readonly signed?: string;
+}
+/** With a note: a note field in the dialog itself (a decision's note, or the answer of Answer differently), signed in its field when Sign is pressed. */
+export type SignView = { readonly plan: SignPlan; readonly signer: ShownSigner; readonly wording?: SignWording; readonly note?: NoteAsk } | { readonly batch: readonly SignPlan[]; readonly signer: ShownSigner };
 
 /** The text of a batch dialog: every plan as the single dialog's text shows it, numbered, then the one signer. */
 export function signBatchDetail(plans: readonly SignPlan[], signer: ShownSigner): string {
@@ -382,7 +415,7 @@ ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .
 .info{display:flex;gap:8px;margin:8px 0 0;padding:6px 10px;font-size:12px;border-left:3px solid var(--vscode-focusBorder);background:var(--vscode-editorWidget-background)}
 .foot{position:sticky;bottom:0;background:var(--vscode-editor-background);padding:10px 0 4px;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
 #cancel{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)} #sign:not(:disabled){background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
-#sign:disabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);opacity:.5}`;
+.statement{white-space:pre-wrap} #sign:disabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);opacity:.5}`;
 
 /**
  * The sign dialog's structure, from the same plan the text detail is made from: the test-key banner,
@@ -390,7 +423,7 @@ ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .
  * reference in the tooltip), the signer, the record (template, says, hashes) and the rules note. Every line keeps its
  * text ("Template: …", "choice = a", "Into scope: …"): only the look changes, nothing that is signed.
  */
-export function signDialogBody(p: SignPlan, signer: ShownSigner, title: string): string {
+export function signDialogBody(p: SignPlan, signer: ShownSigner, title: string, wording?: SignWording): string {
   // a line keeps its text ("Template: x", "choice = a") for anyone reading it as text; the separator is only hidden
   const ln = (k: string, v: string, attrs = "", sep = ": ") => `<div class="ln"${attrs}><span class="k">${esc(k)}<span class="hide">${esc(sep)}</span></span><span class="v">${v}</span></div>`;
   const looked = (p.fields["lookedAt"] ?? "").split(/\s+/).filter(Boolean);
@@ -423,6 +456,7 @@ ${p.scope !== undefined ? ln("Into scope", `<span class="mono">${esc(p.scope)}</
 ${ln("Signs in", `<b>${esc(p.template)}</b>${vocabularyLine(p) ? ` <span class="muted">· vocabulary <span class="mono">${esc(vocabularyOfPlan(p) ?? "")}</span></span>` : ""}`, ' data-signs-in data-testid="signs-in"')}
 ${p.control.why ? ln("Why this template", esc(p.control.why), ' data-signs-why data-testid="signs-why"') : ""}
 ${conditionsBlock(p.fields["conditions"])}</section>
+${wording?.statement !== undefined ? `<section class="blk" data-testid="sign-statement"><h2>Statement</h2><div class="box statement">${esc(wording.statement)}</div></section>` : ""}
 <section class="blk"><h2>About</h2>${ln("About", about ? `<span class="hide">${esc(p.subject)} </span><span class="chip" title="${esc(p.subject)}" tabindex="0">claim <span class="mono">${esc((about[1] ?? "").slice(0, 12))}</span></span>` : `<span class="mono">${esc(p.subject)}</span>`)}</section>
 ${p.checks ? `<section class="blk" data-checks="${p.checks.differs.length}" data-testid="sign-checks"><h2>Checked against ${esc(p.checks.query)}</h2>${p.checks.differs.length ? `<div class="callout warn" role="status"><b>${p.checks.differs.length} difference${p.checks.differs.length === 1 ? "" : "s"} from the signed claims.</b> You can still sign; the differences are recorded with it.</div><ul class="diffs">${p.checks.differs.map((d) => `<li data-difference>${esc(d)}</li>`).join("")}</ul>` : '<div class="muted" data-no-difference>No difference from the signed claims.</div>'}${p.checks.values.length ? `<div class="muted" data-check-values>${esc(p.checks.values.join(" · "))}</div>` : ""}</section>` : ""}
 <section class="blk"><h2>Fields</h2>${fields || '<div class="muted">(none)</div>'}</section>
@@ -448,21 +482,28 @@ ${p.expect.revision ? ln("Package revision", `<span class="mono" title="${esc(p.
  * Cancel takes the focus when the page opens (a script, not autofocus); Sign is the primary, Cancel secondary.
  */
 export function signDialogPage(title: string, detail: string, person: string, nonce: string, view?: SignView): string {
-  const top = view ? ("batch" in view ? signBatchBody(view.batch, view.signer, title) : signDialogBody(view.plan, view.signer, title)) : `<h1>${esc(title)}</h1>
+  const top = view ? ("batch" in view ? signBatchBody(view.batch, view.signer, title) : signDialogBody(view.plan, view.signer, title, view.wording)) : `<h1>${esc(title)}</h1>
 <pre class="box" data-testid="sign-detail">${esc(detail)}</pre>`;
-  const body = `${top}
+  const note = view && "plan" in view ? view.note : undefined;
+  // the note is part of this one dialog (one step): typed here, signed with the rest when Sign is pressed; Escape or Cancel signs nothing
+  const noteBlock = note
+    ? `<section class="blk dlg" data-testid="sign-note-field"><h2>${note.required ? "Your answer" : "Note"}</h2><label class="field"><span id="note-label">${esc(note.label)}</span><input id="note-text" type="text" data-testid="sign-note-input" aria-labelledby="note-label"${note.required ? " required" : ""}></label>
+<div class="muted">Signed as ${esc(note.field)} with this decision${note.required ? "; Sign stays off until it has text" : "; leave it empty for none"}.</div></section>`
+    : "";
+  const body = `${top}${noteBlock}
 <div class="${view ? "foot dlg" : ""}">
 <label class="confirm"><input type="checkbox" id="iknow" data-testid="sign-confirm"> I know I sign this now as ${esc(person)}</label>
-<div class="actions"><button id="sign" type="button" data-testid="sign-button" disabled>Sign</button><button id="cancel" type="button" data-testid="sign-cancel">Cancel</button></div>
+<div class="actions"><button id="sign" type="button" data-testid="sign-button" disabled>${esc((view && "plan" in view && view.wording?.signLabel) || "Sign")}</button><button id="cancel" type="button" data-testid="sign-cancel">Cancel</button></div>
 <div class="muted">Enter does not sign. Escape or Cancel closes without signing.</div>
-<div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div></div>`;
+<div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div><div id="outcome-note" data-testid="sign-note" hidden></div></div>`;
   const script = `const vscode=acquireVsCodeApi();${COPY_JS}const box=document.getElementById('iknow');const signBtn=document.getElementById('sign');const cancelBtn=document.getElementById('cancel');const out=document.getElementById('outcome');
 box.checked=false;signBtn.disabled=true;cancelBtn.focus();
 box.addEventListener('change',()=>{signBtn.disabled=!box.checked;});
 document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();}if(e.key==='Escape'){e.preventDefault();vscode.postMessage({type:'cancel'});}},true);
-signBtn.addEventListener('click',()=>{if(box.checked&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true});}});
+${note ? `const note=document.getElementById('note-text');const ready=()=>box.checked&&(!${note.required ? "true" : "false"}||note.value.trim()!=='');box.addEventListener('change',()=>{signBtn.disabled=!ready();});note.addEventListener('input',()=>{signBtn.disabled=!ready();});
+signBtn.addEventListener('click',()=>{if(ready()&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;note.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true,note:note.value});}});` : `signBtn.addEventListener('click',()=>{if(box.checked&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true});}});`}
 cancelBtn.addEventListener('click',()=>vscode.postMessage({type:'cancel'}));
-window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome'){out.textContent='';String(m.text).split(/((?:https:\\/\\/kton\\.dev\\/o\\/|sha256:)[0-9a-f]{64})/).forEach((t,i)=>{if(i%2===0){out.append(t);return;}const h=document.createElement('span');h.className='hash';h.tabIndex=0;h.setAttribute('role','button');h.title=t;h.dataset.copy=t;h.append('sha256:'+t.slice(-64,-56)+'…');const f=document.createElement('span');f.className='hide';f.textContent=' '+t;h.append(f);out.append(h);});out.dataset.state=m.ok?'signed':'failed';}});`;
+window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome'){out.textContent='';String(m.text).split(/((?:https:\\/\\/kton\\.dev\\/o\\/|sha256:)[0-9a-f]{64})/).forEach((t,i)=>{if(i%2===0){out.append(t);return;}const h=document.createElement('span');h.className='hash';h.tabIndex=0;h.setAttribute('role','button');h.title=t;h.dataset.copy=t;h.append('sha256:'+t.slice(-64,-56)+'…');const f=document.createElement('span');f.className='hide';f.textContent=' '+t;h.append(f);out.append(h);});out.dataset.state=m.ok?'signed':'failed';const n=document.getElementById('outcome-note');if(m.note&&m.note.text){n.textContent=m.note.text;n.className=m.note.tone==='warning'?'warn':'muted';n.hidden=false;}else{n.hidden=true;}}});`;
   return page(title, body, nonce, script, (view ? DIALOG_STYLE : "") + HASH_STYLE);
 }
 

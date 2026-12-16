@@ -4,6 +4,26 @@
 
 ### Added
 
+- **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
+  `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
+  check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
+  `COCKPIT_TRACE`.
+- **Test fixture: `COCKPIT_TEST_KTON`** overrides the kton binary as `COCKPIT_TEST_PLANKTON`/`_NEKTON` do; nothing
+  overridden is built, so a test from another module (its root the read-only module cache) can use the fixture.
+- **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
+  sources of `packages/steps/` (not sealed until the ADR is accepted): `based-on`, `parent-step`, the marks
+  `final-model`, `base-model`, `key-step`, `reference-model`, `full-model` (`replace: previous`, optional `value`,
+  `cleared`), `describes`, `rationale`, `reproduces` (byte for byte the core skeleton's) and `differs`; queries
+  `marks` and `edges`. The IRIs already signed are kept (`https://kton.dev/v/pmx/…`, the core's), so adopting the
+  package is a change of source, not a translation; the new words (`reference-model`, `full-model`, `differs`) go
+  under `pmx/` beside their siblings, none into kton's own namespace. The ADR's ingest signs with a per-machine key
+  in tier `ingest`, measures reproductions through say's comparison on fetched bytes and never lets ingested
+  claims travel. Changed after MH 16.12.: the ingest is incremental (the steps the backend's audit trails show
+  changed, cut at the backend's own clock at the start of the last round, kept in a round claim; a full rebuild
+  only on demand and at the switch), and a changed step's old `located-at` and marks are retired by the ingest
+  key's own replacement with `cleared: true` (ADR-013 A5); for a tree like mh2 (18 steps) about 25 requests when
+  nothing changed and 56 for one new run, against ≈470 for the full walk (scaled from 2,037 requests / 171 s
+  measured on a 78-record tree; ADR-037 section 7.4). Nothing in the core changes yet.
 - **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
   foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
   expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,
@@ -18,6 +38,17 @@
   The caller may name the heading: `heading` (Go `PublishRequest.Heading`, MCP/serve/JSON `heading`, `publish --heading
   TEXT`), its first line escaped and cut at 72 characters; every claim is then a block of the body. Feature word
   `publish.heading`.
+
+- **Neutral packages, revision 2 of threads@1 and decisions@1** (ADR-035, SPEC §8.11; the workbench shell's gaps
+  G1 and G3): threads@1 revision 2 declares two controls of kind record about the thread in view, `reply` (signs
+  `posts`, `kind` fixed to `answer` as a `const` of its input, `text` required) and `end` (signs `closes`, `outcome`
+  required), so a window needs no template or field name for Reply and End the thread. decisions@1 revision 2
+  brings the query `withdrawals`: every `withdraws` with the proposal it answers, its title and `byProposer` (only
+  the proposer's own withdrawal counts), and declares that `decides` and `withdraws` answer `proposes` (ktonpkg's
+  template field `answers`), so a window can find a proposal's decision control from the package rather than from a
+  review view that applies to every claim (ui-shell F1). Every query of both packages whose rows are claims returns
+  `type`, the row's claim's predicate, which a slot entry's `when.type` matches (ui-shell F2). Both are built into their existing folders with the same package key, so
+  the package ids stay and installing one installs revision 2. lane@1 and member@1 are unchanged.
 
 - **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
   ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
@@ -87,6 +118,47 @@
 
 ### Changed
 
+- **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
+  module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
+  (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),
+  `● running · held` or `— not started` (state `stopped`), `attached` when a terminal has it, `N open` for its
+  pending wakes. Those waiting for you first, then busy, running, held, not started, each by name; every line fits
+  80 columns. Go: `sessionmod.WriteTable(w, states, at)`. **A caller that parses `session list` must add
+  `--json`**; serve's `session/list` and the read-only `list.json` are unchanged.
+- **ADR-037 accepted (MH 16.12.), steps@1 sealed** (SPEC §8.12): open questions 1 (`differs` its own template
+  `pmx/differs`, agreed by kton-review and the backend lane) and 3 (the name `steps@1`, agreed by the ktonpkg lane)
+  are settled. `packages/steps@1/` is `packages/steps/` built and sealed with the package key `f0e3240cff7089ab`:
+  package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`, revision 1
+  `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`. The sealed-build test checks it with the
+  four others; the steps tests install the sealed build instead of one built with a throwaway key.
+- **threads@1 revision 3: reply and end ask the person** (ADR-035 section 5, SPEC §8.11): the controls `reply` and
+  `end` are of kind `decision` (were `record` in revision 2). A window picks the key by a control's kind: a `record`
+  is signed with the window's agent key and no dialog, a `decision` with the person's key through the sign dialog,
+  and a person's reply or ending a thread is the person's statement. `posts` and `closes` declare no `answers`, so
+  the two controls stay the Answer dialog's choices and never decide a proposal (that is still decisions@1's
+  `decide`, whose template answers `proposes`). Revision `sha256:2b38fec0cd93800a44795539d76b3095fe93768608271c2afc39d72adc52d180`
+  of the same package (`sha256:fe5e01c3…`), sealed with the package key `f0e3240cff7089ab`.
+- **A growing shared scope is patched in place, not copied per claim** (SPEC §12.4, ADR-025 amended 16.12.). With
+  two views of the same keys (a workbench window asking every 30 s beside another), every new claim in a scope
+  copied the whole scope graph for the other view to adopt and emptied the old one: about twice the scope graph in
+  the store's write-ahead log per claim (~9 MB at 1,000 claims, 1.3–1.8 GB between flushes) and 0.5–1 s of "patch
+  the view". A reader that derives a scope another reader lists now copies it once into a graph of its own and
+  patches that in place from then on; the other reader patches the old one in place. What a build projects is still
+  shared; readers of equal inputs each hold their own copy of a scope once it grew. Views of different trusted keys
+  never list one graph. Measured with two readers of a 3,000-claim source in 3 scopes: 9.2 MB of log per claim
+  (5.8 MB copy + 3.4 MB adoption) → 0.11 MB once each scope's first claim gave the copy (the reader's read of the
+  source included).
+- **A moved federation source projects only its new lines** (SPEC §12.4). A source read through git has no
+  numbering, so every pull is a read from 0, which projected every record again (and checked every signature
+  under every trusted key) to write the few graphs the pull brought: about 80% of the 3.3 s a workbench window's
+  ask spent in "delta projection" against a source of 25,000 claims gaining one claim every 15–30 s. The index now
+  keeps per nekton registry the kernel's key of every line it took in (`urn:kton:lines:<id>`, `urn:kton:lined`) and
+  projects only the lines it lacks; a key trusted since is attributed over the lines taken in alone (as for a
+  numbered registry); a listed line gone (a reset checkout) projects every line and removes what left, as before.
+  The kernel still opens and admits every claim. The store and the view are what a full build writes. A registry
+  read before is read in full once, which writes its list. Measured on a 25,081-line source without `.seq`, one claim
+  pulled per ask (a loaded test machine, so read the ratio): 42 s → 4.5 s per ask, of which the kernel's open and
+  position are 2.6 s and the cockpit's own share of the read 0.2 s; the log per ask 250 KB → 63 KB.
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
@@ -132,6 +204,23 @@
 
 ### Fixed
 
+- **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
+  through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
+  dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never
+  reached the engine (a window's poll of four asks at load 5.6, its daemon idle). The timeout now runs only while the
+  query is with the engine; a wait for the index longer than the timeout is refused `index.busy` (new code), the
+  query not sent. `query.timeout` stays the engine's overrun.
+- **The index daemon stops a query at the ask's maximum itself** (SPEC §9.9). A query whose request the cockpit cut
+  off kept evaluating in oxigraph to its end (92 % CPU for 170 s after the client was gone; three such 283 %). The
+  daemon is now started with `serve --timeout-s 120` (oxigraph 0.5.11, the pinned image; the Go constant
+  `oxigraph.MaxQueryTimeout`, which is also the ask's maximum). A running daemon keeps its arguments (the lock
+  compares image and schema only, so nothing restarts for it); its next start (a flush's restart, `index stop`)
+  takes the flag. An `index.image`/`query.image` whose oxigraph lacks `--timeout-s` no longer starts.
+- **Parallel asks share `fetch.lock`** (SPEC §9.8). Every read of a federated repository took the source cache's
+  lock exclusively, though the clone was there and nothing was fetched, so a window's parallel asks queued there.
+  A read of a cache that holds every source now takes it shared and fetches for reading only (`source.ReadFetcher`:
+  `git`, `dir`); a first clone, a branch not fetched yet or a missing worktree or numbering takes it exclusively and
+  fetches as before. What is read does not change: a git source still moves only on a pull.
 - **A head's signer is the key that verifies, not the keyid it declares** (SPEC §8.5): `say`'s `chain.headSigner`
   was built from the keyids the head record's signatures declare, which no signature backs, so a head another key
   signed that declared the signing key's own keyid was named as the own key's, and a declared colleague's keyid
@@ -232,6 +321,16 @@
   `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
+
+## v0.5.36 — 2026-12-16
+
+v0.5.35 plus #713 only: the recorder's graph embeds (the editor extension and the watch UI) name the pmx sketch
+(`&sketch=pmx`), so the graph keeps its pmx view once the graph viewer serves sketches from files. kton stays
+pinned at v0.5.6, ktonpkg at v0.12.0. Reviewed by kton-review (#713).
+
+### Changed
+
+- The recorder's graph embeds add `&sketch=pmx` (#713).
 
 ## v0.5.35 — 2026-12-15
 

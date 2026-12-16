@@ -1,6 +1,7 @@
 {
   "name": "withdraws",
   "target": "claim",
+  "answers": "proposes",
   "predicate": "https://kton.dev/v/decisions/withdraws",
   "note": "The proposer takes the proposal (the subject) back; it is no longer open. Only the proposal's own signer withdraws it: the queries ignore a withdraws by another key. thread is the thread's root.",
   "fields": {

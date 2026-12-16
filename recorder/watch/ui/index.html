@@ -388,7 +388,7 @@ function renderKtonWeb() {
     : `/web/viewers/graph/?union=${enc(`/kton/reg/${reg}/data/union.json`)}&graph=${enc(g)}`;
   if (reg && focusHash) src += `&focus=${enc("sha256:" + focusHash)}&mode=anc`;
   else if (focusNode) src += `&focus=${enc(focusNode)}&mode=anc`;
-  src += `&view=pmx`;
+  src += `&view=pmx&sketch=pmx`; // the pmx view's configuration (kton-web ADR-001 step 5: no built-in fallback)
   if (src === kwebSrc && $("kweb")) return;
   kwebSrc = src;
   $("view").innerHTML = `<div class="bar" style="padding-top:0"><span class="h">kton-web graph · ${reg ? "recorded and signed together: signed records are verified here, recorded steps without a record stay unsigned" : "steps are fotons (unverified: none of it is signed), source files are sources"}.</span>

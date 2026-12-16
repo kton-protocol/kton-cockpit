@@ -2,9 +2,12 @@ package indexmod
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
@@ -29,6 +32,23 @@ func TestSparql_ChecksTheQueryAndNeedsAnEngine(t *testing.T) {
 		_, err := c.Ask(context.Background(), cockpit.AskRequest{Query: "sparql", Sparql: q})
 		if got := refusalCode(t, err); got != "query.refused" {
 			t.Errorf("%s: refused as %s, want query.refused", q, got)
+		}
+	}
+}
+
+// A free query the index did not run because it was busy restarting or flushing is refused as index.busy, not as a
+// query that ran too long (query.timeout stays the engine's overrun): a frontend can say "index restarting".
+func TestSparql_AnIndexBusyIsNotAQueryTimeout(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		code string
+	}{
+		{fmt.Errorf("%w: waited 30s", oxigraph.ErrBusy), "index.busy"},
+		{fmt.Errorf("%w (30s)", oxigraph.ErrTimeout), "query.timeout"},
+		{errors.New("something else"), "query.failed"},
+	} {
+		if got := refusalCode(t, freeRefusal(c.err)); got != c.code {
+			t.Errorf("%v: code %s, want %s", c.err, got, c.code)
 		}
 	}
 }

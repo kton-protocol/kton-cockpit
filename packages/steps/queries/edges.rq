@@ -1,0 +1,23 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX pmx:  <https://kton.dev/v/pmx/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Every standing based-on and parent-step claim, as an edge: ?step the claim's subject, ?kind based-on or
+# parent-step, ?on the step or file it names, ?why as signed, ?signer, ?by, ?tier as in marks. $STEP (an IRI,
+# optional) keeps the edges out of one step. A step with edges from several signers has a row for each.
+SELECT ?step ?kind ?on ?why ?signer ?by ?tier ?when ?c WHERE {
+  {
+    ?c nk:predicate pmx:based-on ; lab:based-on ?on .
+    BIND ("based-on" AS ?kind)
+  } UNION {
+    ?c nk:predicate pmx:parent-step ; lab:parent-step ?on .
+    BIND ("parent-step" AS ?kind)
+  }
+  ?c nk:about ?step ; nk:signer ?signer ; dct:created ?when .
+  FILTER (!BOUND(?STEP) || ?step = ?STEP)
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  OPTIONAL { ?c lab:why ?why }
+  OPTIONAL { ?signer rdfs:label ?by }
+  OPTIONAL { ?signer nk:tier ?tier }
+} ORDER BY STR(?step) ?kind ?when ?c

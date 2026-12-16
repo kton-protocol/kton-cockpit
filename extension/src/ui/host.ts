@@ -22,7 +22,7 @@ export interface TreeNode {
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "jobs" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning" | "problems";
-export type ViewId = "home" | "inbox";
+export type ViewId = "home" | "inbox" | "decisions";
 
 import type { LeafViewer, LoadedViewer } from "../packages/model.js";
 
@@ -41,6 +41,8 @@ export interface UiHost {
    */
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void;
   setTree(view: ViewId, nodes: readonly TreeNode[]): void;
+  /** The count badge on a view's title (0: no badge), with what it counts; absent on a host without badges. */
+  setBadge?(view: ViewId, count: number, tooltip: string): void;
   /**
    * Show a panel with HTML. Messages from the page come back through `onMessage`. Pages are untrusted:
    * the controller treats every message as an intent and validates it.
@@ -85,12 +87,13 @@ export interface UiHost {
    * closing the dialog never sign.
    */
   /** `view`: the plan and the shown signer, for the structured dialog; the detail is the same plan as text. */
-  signDialog(dialogId: string, title: string, detail: string, person: string, view?: import("./pages.js").SignView): Promise<boolean>;
+  /** With a note field in `view` (SignView.note): Sign resolves `{ note }`, the text typed into the dialog (maybe empty). */
+  signDialog(dialogId: string, title: string, detail: string, person: string, view?: import("./pages.js").SignView): Promise<boolean | { readonly note: string }>;
   /**
    * What became of the signature the sign dialog `dialogId` asked for, shown in that dialog only (S7.3: a timeout
    * shows as failed there, and the registry decides whether a claim exists).
    */
-  signOutcome(dialogId: string, ok: boolean, text: string): void;
+  signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }): void;
   /** Close a panel shown with showPanel (a sent compose form). */
   closePanel(key: string): void;
   /** `preselect`: the item the quick pick starts on (an item of `items`); Enter takes it */
@@ -121,6 +124,8 @@ export interface UiHost {
   /** Whether a run artifact's bytes hash to the sha256 its claim names: "ok", "no-folder" (no artifacts folder in this window), or why not. */
   verifyArtifact?(t: import("./artifacts.js").ArtifactTarget): Promise<"ok" | "no-folder" | { readonly why: string }>;
   info(text: string): void;
+  /** A warning toast (the warning colour's place); absent on a host without it: the controller says it with info. */
+  warn?(text: string): void;
   error(text: string): void;
   /** The local output channel (O7): ask calls and refused intents, never signed. */
   log(line: string): void;
@@ -137,11 +142,24 @@ export interface UiHost {
   /** Run `work` while a visible, non-blocking "working" notice shows `title` (VS Code: a progress notification). */
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
   /** A short message in the status bar, gone after a few seconds; no toast. A new one replaces it; an empty text clears it. */
-  statusMessage?(text: string): void;
+  /** a status bar message; a new one replaces it, "" clears it. sticky: kept until replaced or cleared (else a few seconds). onlyIf: clears or replaces only while that text is shown */
+  statusMessage?(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void;
+  /** a notice the window can close again (a progress notification): for a wait that ends by itself */
+  waitNotice?(text: string): { close(): void };
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
   sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("../sessions/open-tabs.js").OpenedTab;
+  /** A toast with one button: true when the person chose it. */
+  toast?(text: string, button: string): Promise<boolean>;
+  /** Show the Inbox view. */
+  openInbox?(): void;
+  /** Whether the window runs in a browser (VS Code's uiKind Web, code-server): nothing may open a browser tab or a new window. */
+  isWeb?(): boolean;
+  /** The chat on a conversation in THIS window (the configured chat open command), its process watched; throws when it did not resume. */
+  sessionChatHere?(id: string, session: string): Promise<import("../sessions/open-tabs.js").OpenedTab>;
+  /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */
+  sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("../sessions/attach.js").AttachedTerminal;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */
   endTabProcess?(pid: number, mark: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** A session tab's process start time (recorded beside its pid). */
@@ -153,7 +171,25 @@ export interface UiHost {
   /** A chat that ran on over a reload, watched again while its process (same start time) still resumes the conversation. */
   adoptChat?(id: string, pid: number, start?: string): import("../sessions/open-tabs.js").OpenedTab | undefined;
   /** The session tabs' processes this window remembers (its own state). */
-  readonly tabRecords?: { get(): import("../sessions/open-tabs.js").TabRecords; set(v: import("../sessions/open-tabs.js").TabRecords): void };
+  readonly tabRecords?: NonNullable<import("../sessions/open-tabs.js").TabHost["records"]>;
+  /** The attach terminals' processes, in the window's own state: the next start adopts those a reload reconnected. */
+  readonly attachRecords?: NonNullable<import("../sessions/attach.js").AttachHost["records"]>;
+  /** End an attach terminal this activation started (its client with it) as the window closes. */
+  endOwnAttach?(pid: number, session: string, start?: string): import("../sessions/open-tabs.js").Ended;
+  /** Whether a recorded attach terminal's process still runs that session's attach line (never ends it). */
+  attachTerminalRuns?(pid: number, session: string, start?: string): boolean;
+  /** This window's terminal whose process is `pid` (a reload reconnected it), as an attach terminal; undefined when there is none. */
+  reconnectedTerminal?(pid: number, session: string, name?: string): Promise<import("../sessions/attach.js").AttachedTerminal | undefined>;
+  /** Whether a recorded conversation process still runs it (never ends it). */
+  tabProcessState?(pid: number, mark: string, start?: string): "runs" | "gone" | "other";
+  /** This window's terminal whose process is `pid` (a reload reconnected it), as a session tab; undefined when there is none. */
+  reconnectedTab?(pid: number, mark: string): Promise<import("../sessions/open-tabs.js").OpenedTab | undefined>;
+  /** A sample of a process and its descendants, to tell a turn by what they do (src/sessions/activity.ts). */
+  sampleActivity?(pid: number): import("../sessions/activity.js").ActivitySample | undefined;
+  /** A diagnostic line appended at once to the session records' events log (src/sessions/events-log.ts). */
+  trace?(line: string): void;
+  /** This activation of the window: a recorded terminal of another one is an earlier window's. */
+  readonly windowMark?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }

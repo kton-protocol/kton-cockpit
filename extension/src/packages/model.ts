@@ -37,6 +37,30 @@ export interface Control {
   readonly meaning?: string;
   /** the control's title (shown in the sign dialog: what the act does, e.g. how long it takes) */
   readonly title?: string;
+  /**
+   * The control's input (ktonpkg's verticle profile, JSON Schema): its fields in order, the required ones, and the values
+   * a field fixes (`const`), which the host fills and the person never types. Absent when the control declares none.
+   */
+  readonly input?: ControlInput;
+}
+export interface ControlInput {
+  readonly fields: readonly string[];
+  readonly required: readonly string[];
+  readonly consts: Readonly<Record<string, string>>;
+}
+
+/** A control's `input` (JSON Schema object) as the host reads it; undefined when there is none or it is not an object schema. */
+export function controlInput(d: unknown): ControlInput | undefined {
+  if (!d || typeof d !== "object" || Array.isArray(d)) return undefined;
+  const o = d as Record<string, unknown>;
+  const props = o["properties"] && typeof o["properties"] === "object" && !Array.isArray(o["properties"]) ? (o["properties"] as Record<string, unknown>) : {};
+  const consts: Record<string, string> = {};
+  for (const [k, v] of Object.entries(props)) {
+    const c = v && typeof v === "object" ? (v as Record<string, unknown>)["const"] : undefined;
+    if (typeof c === "string") consts[k] = c;
+  }
+  const required = Array.isArray(o["required"]) ? o["required"].filter((x): x is string => typeof x === "string") : [];
+  return { fields: Object.keys(props), required, consts };
 }
 /** A viewer that runs as a page in its own frame (viewer.json frame: leaf), pinned by a viewers/<name>.json declaration. */
 export interface LeafViewer {
@@ -315,7 +339,7 @@ async function loadOne(p: UiPackage, read: ReadBlob, vendored: ReadonlyMap<strin
     const kind = d["kind"] === undefined || d["kind"] === "" ? "decision" : d["kind"];
     if (kind !== "decision" && kind !== "record") throw new Refuse("control.format", fileOf(m), `${fileOf(m)}: kind ${JSON.stringify(kind)} is neither decision nor record`);
     pkg.controls[m.name] = { decl: d };
-    controls.push({ package: p.name, name: m.name, template: say.template, kind, ...(typeof d["about"] === "string" ? { about: d["about"] } : {}), ...(typeof d["meaning"] === "string" ? { meaning: d["meaning"] } : {}), ...(typeof d["title"] === "string" && d["title"] ? { title: d["title"] } : {}) });
+    controls.push({ package: p.name, name: m.name, template: say.template, kind, ...(typeof d["about"] === "string" ? { about: d["about"] } : {}), ...(typeof d["meaning"] === "string" ? { meaning: d["meaning"] } : {}), ...(typeof d["title"] === "string" && d["title"] ? { title: d["title"] } : {}), ...(controlInput(d["input"]) ? { input: controlInput(d["input"]) as ControlInput } : {}) });
   }
   // viewer declarations (viewers/<name>.json: {viewer, at, tree}) and the trees the package carries
   const declared = new Map(of("viewer").map((m) => [m.name, json(bytes.get(m) as Uint8Array, fileOf(m))]));

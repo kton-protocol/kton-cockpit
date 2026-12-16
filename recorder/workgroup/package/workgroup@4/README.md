@@ -19,7 +19,7 @@ workgroup@3's. Nothing else changed.
 | `host-config.sh <session home> <cockpit-session>` | prints a window's host.json. Host acts run where the window runs, so each path must exist there (in a window container: mounted) |
 
 **A read-only window** (no tmux socket in it) maps `workgroup/sessions` to a file a host job writes, e.g.
-`{"argv": ["cat", "<mounted folder>/list.json"]}`, and maps no acts. The file has the shape of `session list`,
+`{"argv": ["cat", "<mounted folder>/list.json"]}`, and maps no acts. The file has the shape of `session list --json`,
 possibly with fewer fields; a missing tooltip field leaves the tooltip empty. Mount the folder, not the file: a
 job that replaces the file by rename gives it a new inode, which a single-file mount never sees.
 

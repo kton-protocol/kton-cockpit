@@ -19,6 +19,7 @@ import type { ArchRead, Loadable } from "./load.js";
 import { kindOf } from "../ui/queries.js";
 import { oneGraph, packageGraph, wiringDiagram, type Diagram } from "./diagrams.js";
 import { CLAIMS_READ, CLAIMS_STEP, chainNotice, nameOf, type ClaimRow, type ScopeClaims, type ScopeSeal } from "./claims.js";
+import type { OwnKeys } from "../ui/writers.js";
 
 /** The built-in queries the view's blocks name (answered by the window, never sent to the cockpit). */
 /** The federation table's and the head's own-repository wording, in one place. */
@@ -163,13 +164,14 @@ function templateRows(inv: Inventory, r: ArchRead): ArchTableData {
 }
 
 /** The Scopes table (spec §5): the config's scopes and the ones the claims name, most claims first, empty ones last. */
-function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInScope: number } {
+function scopeRows(r: ArchRead, inv: Inventory, own?: OwnKeys): { table: ArchTableData; notInScope: number } {
   const cfg = sec(r.config)?.config as { claims?: { scopes?: Record<string, string> } } | undefined;
   const named = new Map<string, string>();
   for (const [name, id] of Object.entries(cfg?.claims?.scopes ?? {})) if (typeof id === "string") named.set(id.startsWith("sha256:") ? id : `sha256:${id}`, name);
   const counts = new Map((sec(r.scopes) ?? []).map((s) => [s.scope, s]));
   const ids = [...new Set([...named.keys(), ...counts.keys()])];
   const owners = sec(r.owners);
+  const signers = r.scopeSigners ? sec(r.scopeSigners) : undefined;
   const tscopes = sec(r.templateScopes) ?? [];
   const names = new Set(inv.templates.map((t) => t.name));
   const tplLabel = (t: string): string => [...names].find((n) => isTemplate(t, n)) ?? t;
@@ -196,20 +198,36 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
       const byTpl = new Map<string, number>();
       for (const w of tscopes) if (seeds.includes(w.scope)) byTpl.set(w.template, (byTpl.get(w.template) ?? 0) + w.n);
       const here = [...byTpl].map(([template, k]) => ({ template, n: k })).sort((a, b) => b.n - a.n);
-      // the branch's people, newest writer first (each by its seed's last claim, as the row's "last"; ties by name), never in the order the
-      // cockpit listed them: up to three and "+n" from 560 px, "first +n" below (narrowAlt), all of them in the tooltip and the details
-      const newest = new Map<string, number>();
-      for (const id of seeds) {
-        const k = owners?.get(id);
-        if (!k) continue;
-        const name = nameOf(r.names, k);
-        // as an instant, not as text: a claim may carry its time with another zone offset (any RFC 3339); no time sorts last
-        const at = Date.parse(counts.get(id)?.last ?? "");
-        const t = Number.isNaN(at) ? -Infinity : at;
-        if (!newest.has(name) || t > (newest.get(name) as number)) newest.set(name, t);
-      }
-      const keys = [...newest].sort((a, b) => (a[1] === b[1] ? a[0].localeCompare(b[0]) : b[1] - a[1])).map(([name]) => name);
       const group = key.startsWith("label:");
+      // the branch's people, newest writer first (each by its last claim, as the row's "last"; ties by name), never in the order the
+      // cockpit listed them: up to three and "+n" from 560 px, "first +n" below (narrowAlt), all of them in the tooltip and the details.
+      // A branch's people are the keys that signed into its seeds (Q7: a key that only joined is one), else each seed's owner by the
+      // seed's last claim; the window's person key and agent key are one person, its tooltip names which of them wrote.
+      // as an instant, not as text: a claim may carry its time with another zone offset (any RFC 3339); no time sorts last
+      const instant = (x: string | undefined): number => ((t) => (Number.isNaN(t) ? -Infinity : t))(Date.parse(x ?? ""));
+      const lastBy = new Map<string, number>();
+      const bump = (k: string, t: number): void => void (!lastBy.has(k) || t > (lastBy.get(k) as number) ? lastBy.set(k, t) : undefined);
+      for (const id of seeds) {
+        const mine = group && signers ? signers.filter((x) => x.scope === id) : [];
+        for (const x of mine) bump(x.keyId, instant(x.last));
+        const k = owners?.get(id);
+        if (k && !mine.length) bump(k, instant(counts.get(id)?.last));
+      }
+      const roleOf = (k: string): string | undefined => (!group || !own?.person ? undefined : k === own.person ? "person key" : own.agent && k === own.agent ? "agent key" : undefined);
+      const newest = new Map<string, { t: number; roles: string[] }>();
+      for (const [k, t] of lastBy) {
+        const role = roleOf(k);
+        const name = nameOf(r.names, role ? (own?.person as string) : k);
+        const e = newest.get(name) ?? { t, roles: [] };
+        if (t > e.t) e.t = t;
+        if (role && !e.roles.includes(role)) e.roles.push(role);
+        newest.set(name, e);
+      }
+      const people = [...newest].sort((a, b) => (a[1].t === b[1].t ? a[0].localeCompare(b[0]) : b[1].t - a[1].t));
+      const keys = people.map(([name]) => name);
+      // "user-a: person key, agent key" for the window's person; the tooltip then names each person, one by one
+      const tips = people.map(([name, e]) => (e.roles.length ? `${name}: ${["person key", "agent key"].filter((x) => e.roles.includes(x)).join(", ")}` : name));
+      const ownerTip = people.some(([, e]) => e.roles.length) ? tips.join("; ") : keys.length > 1 ? keys.join(", ") : "";
       const writers = !group && label !== undefined ? (shared.get(label) ?? 0) : 0;
       return {
         n,
@@ -217,7 +235,7 @@ function scopeRows(r: ArchRead, inv: Inventory): { table: ArchTableData; notInSc
           scope: label !== undefined ? scopeLabelText(label) : short(seeds[0] as string),
           owner: keys.length <= 3 ? keys.join(", ") : `${keys.slice(0, 3).join(", ")} +${keys.length - 3}`,
           ownerShort: keys.length <= 1 ? "" : `${keys[0] as string} +${keys.length - 1}`,
-          ownerTip: keys.length > 1 ? keys.join(", ") : "",
+          ownerTip,
           claims: String(n),
           last: day(last),
           templates: here.slice(0, 3).map((w) => `${tplLabel(w.template)} ×${w.n}`).join(", "),
@@ -298,6 +316,8 @@ export interface ArchOptions {
   /** the identity verb's line (`as <name> · …`, three states); absent: the verb was not asked, so "not checked" */
   readonly identityLine?: string;
   readonly at: Date;
+  /** the window's own keys: on a branch row its person key and agent key are one person */
+  readonly own?: OwnKeys;
   /** the tab the view opens on (one of its tabs' ids); absent: the first */
   readonly activeTab?: string;
   /** claims that arrived from federation sources as this window saw them (src/incoming.ts), newest first; absent: none read */
@@ -312,7 +332,7 @@ export function archComposition(o: ArchOptions): ArchBuilt {
 
   const hhmm = `${String(o.at.getHours()).padStart(2, "0")}:${String(o.at.getMinutes()).padStart(2, "0")}`;
   const nReg = coveredRegistries(r)?.length;
-  const { table: scopes, notInScope } = scopeRows(r, inv);
+  const { table: scopes, notInScope } = scopeRows(r, inv, o.own);
   const scopeCount = scopes.rows.length - (notInScope ? 1 : 0);
   const total = sec(r.total);
 

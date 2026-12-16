@@ -1203,7 +1203,8 @@ offered: byte-identical outputs are L0 even when one was, because the substrate 
 consulting it (kton §9). Inferring otherwise mislabels a genuine L0 in any repository with a default
 normalizer, which an L0 policy then rejects.
 
-If the outputs do not reproduce, **no claim is written at all.**
+If the outputs do not reproduce, **no claim is written at all.** (ADR-037: a `differs` claim instead,
+in a follow-up; §8.12.)
 
 `reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`
 (normalised ones too); any other value MUST be refused when the configuration is read, naming the key.
@@ -1674,22 +1675,25 @@ kton-cockpit ships four neutral packages as files in `packages/`, as it ships li
 `packages/<name>/` and the build sealed with the package key `f0e3240cff7089ab` in `packages/<name>@1/`, admitted with
 `claims.allowedPackages` (§8.1) and never built in: `threads@1` (the one message model: templates `opens`,
 `takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`; queries `messages`, `answers`, `threads`,
-`thread`, `addressed`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
-proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`), `lane@1` (template
+`thread`, `addressed`; controls `reply` and `end`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
+proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`, `withdrawals`), `lane@1` (template
 `lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
 (template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
 package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
 not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
 workbench ask their queries by name (§9.9).
 
-Each sealed build MUST be its sources byte for byte, sealed by that key, and MUST pass ktonpkg's check without a
+A changed source is a new revision of the same package, built into the same folder, so the package id an operator
+allowed stays (threads@1 is at revision 3, decisions@1 at 2, lane@1 and member@1 at 1). Each sealed build's latest
+revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
 no file of them MAY carry an IRI outside kton.dev and the standard vocabularies, a company's or a workgroup's
 namespace, or a person's name.
 
 decisions@1 MUST declare exactly one control of kind `decision`, `decide`, which signs `decides`; `withdraw`
-signs `withdraws` and is of kind `record`. `proposals` MUST leave out a proposal its own signer withdrew and
+signs `withdraws` and is of kind `record`. `withdrawals` MUST return every `withdraws` with the proposal it
+answers and whether the proposal's own signer signed it (`byProposer`). `proposals` MUST leave out a proposal its own signer withdrew and
 only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
 or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
 signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
@@ -1697,17 +1701,51 @@ signer, unbound). `decided` MUST say of each decision whether it is the named de
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
 `members` and `member` MUST count a member claim only when its subject is its signer.
+threads@1's `reply` signs `posts` with `kind` fixed to `answer` (its input a `const`) and `text` required, and `end`
+signs `closes` with `outcome` required, both about the claim in view and, from revision 3, of kind `decision`: a
+window signs a `record` with its agent key and a `decision` with the person's key through the sign dialog, and a
+person's reply or ending a thread is the person's statement (revision 2 had them as `record`). Their templates MUST
+declare no `answers`, so they are the Answer dialog's two choices and never a proposal's decision, which is the
+decision control whose template answers the claim's template; a reply MUST be the one kind of message `messages`
+sets `answers` on, and an end a row of `answers`.
+From revision 2 every query of threads@1 and decisions@1 whose rows are claims MUST return `type`, the predicate IRI
+of the row's claim, and decisions@1's `decides` and `withdraws` MUST declare that they answer `proposes` (ktonpkg's
+template field `answers`).
 `routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
 out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
 whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
+> `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
+> `TestNeutralPackages_ClaimRowsSayTheirType`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
+
+### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
+
+kton-cockpit ships a fifth neutral package, `steps@1`, for the words a recorder and a repository backend use for
+steps: `based-on`, `parent-step`, the marks `final-model`, `base-model`, `key-step`, `reference-model`,
+`full-model`, and `describes`, `rationale`, `reproduces`, `differs`; queries `marks` and `edges`. Its sources are in
+`packages/steps/` and its README is normative for its fields and columns; its build sealed with the package key
+`f0e3240cff7089ab` is in `packages/steps@1/` (package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`,
+revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`), admitted with
+`claims.allowedPackages` (§8.1) and never built in. Its sealed build MUST be its sources byte for byte, sealed by that
+key alone and carrying only its public key, as §8.11's are. It keeps the predicates
+already signed: `https://kton.dev/v/pmx/`, an existing package-style namespace, for `based-on`, `parent-step` and
+the marks, and the core's for `describes`, `rationale`, `reproduces`; its new words (`reference-model`,
+`full-model`, `differs`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
+It names no IRI outside kton.dev, the standard vocabularies and the ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
+byte, and its `based-on` the recorder's. The sealed build MUST pass ktonpkg's check; each
+mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by no
+verb yet: §8.2 still writes no claim when the outputs do not reproduce (ADR-037 section 4, a follow-up).
+
+> **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestStepsPackage_TheSourcesBuildAndKeepTheIRIsAlreadySigned`,
+> `TestStepsPackage_SharedTemplatesAreTheCoresAndTheRecordersByteForByte`,
+> `TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord`, `TestStepsPackage_MarksAndLineage`.
 
 ### 8.3 Registration
 
@@ -1719,6 +1757,14 @@ success on the strength of having written it.
 ## 9 ask
 
 Queries the graph. Six queries: `producer`, `uses`, `lineage`, `reproductions`, `about`, `by`.
+
+An `ask` that takes longer than 5 s SHOULD say on stderr, in one line, where its time went: `slow ask: <total>s:`
+and its phases that took a hundredth of a second or more, in order, as `COCKPIT_TRACE` names them (the
+configuration, the sources, the view's position check or build, a wait for the index, the engine). It does so at
+the command line, over MCP and under `serve` (whose log is its stderr), without `COCKPIT_TRACE`; with it set the
+trace prints its lines instead.
+
+> **Checked by:** `TestAsk_ASlowAskSaysWhereTheTimeWentInOneLine`, `TestTrace_ASlowLineNamesThePhasesThatTookTime`.
 
 ### 9.1 Verified, not declared
 
@@ -2022,7 +2068,14 @@ listener's own pull (§12.7), or serve's `federation/pull` and `pullMs` (§12.5)
 can be pulled (a `dir` source has nothing to pull) and MUST NOT let one that fails keep the others from being
 pulled; it names every one that failed.
 
-> **Checked by:** `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
+Reads of a source cache that holds every source already (its clone, its branch, its stores numbered) MUST NOT
+wait for one another: they hold the cache's lock (`fetch.lock`) shared, and a kind that can tell (the Go
+interface `source.ReadFetcher`; `git` and `dir`) is fetched for reading only. A read that has to write the cache
+(a first clone, a branch not fetched yet, a worktree or a numbering missing) or a kind that cannot tell takes the
+lock exclusively, as a pull does, and fetches as before; what a read sees is the same either way.
+
+> **Checked by:** `TestInputs_ReadsOfAClonedSourceShareTheLockAndAFetchExcludes`, `TestGit_FetchReadWritesNothing`,
+> `TestGit_FetchReadOfABranchNotFetchedNeedsAWrite`, `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
 > `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
 > `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
 
@@ -2144,6 +2197,20 @@ reaches no record outside that dataset, so it is under the same ceiling as every
 - The answer MUST carry the variables in the query's order, the rows or the ASK's boolean, and where
   it was evaluated (`via`). Rows beyond the limit (default 1000, at most 10000) MUST be cut, and the
   answer MUST say so (`truncated`). Evaluation is bounded by a timeout (default 30 s, at most 120 s).
+  Through the index the timeout MUST count only the time the query is with the engine (sent, evaluated, its
+  answer read), not a wait for the index: for `busy.lock` while a flush or restart of the daemon holds it, or
+  for a restart that dropped the query before it is sent again (§12.4). A query the engine takes longer for
+  MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
+  sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
+  restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  The index daemon MUST be started with the engine's own query timeout at the maximum (`serve --timeout-s 120`),
+  so a query the cockpit cut off does not run on in the engine past it; a running daemon keeps the arguments it
+  was started with, and its next start takes them.
+
+  > **Checked by:** `TestQuery_AWaitForAnothersFlushIsNotTheQuerysTimeout`,
+  > `TestQuery_AnIndexBusyLongerThanTheTimeoutIsSaidSo`, `TestQuery_AQueryTheEngineTakesTooLongForIsATimeout`,
+  > `TestQuery_TheCallersContextEndsTheWait`, `TestQuery_AWaitForARestartIsNotTheQuerysTimeout`,
+  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`.
 - It reads one of two datasets, both chosen for the trust tiers (ADR-013). `claims`, the default:
   the records, and every claim a trusted key signed as one node with its subject, fields, signers,
   scope, position in the scope's chain and whether it is current. `nanopub`: the records, and each
@@ -3148,6 +3215,24 @@ empty store.
 
 > **Checked by:** `TestOxigraph_AnIncrementalRefreshAnswersAsAFullRebuild` (`-tags docker`).
 
+Such a read projects only the lines the index has not taken in. The index keeps, per nekton registry, the kernel's
+key of every line its reads took in (`core.EnvelopeKey`, a hash of the whole envelope, its signatures included), as
+`<urn:kton:lines:<id>> urn:kton:line "<key>"` in `urn:kton:index`, and `<urn:kton:reg:<id>> urn:kton:lined "1"`
+while that list is every line the registry's last read took in; both are written with the read's mark and leave with
+the registry when it is evicted (below). A read from 0 of a lined registry whose list it still finds whole projects only the
+lines the list lacks (a new claim, or a co-signature, which is a line of its own), and, for a key trusted since,
+only that key's attribution of the lines taken in. The kernel still opens and admits every claim (its own
+verification), and is still asked what it says of each; what the cockpit no longer does is project every record
+again, check every signature under every trusted key and parse every envelope for its chain, to keep the few
+graphs it did not list (at 25,000 claims, a read of 42 s became one of 4.5 s on the same machine, nearly all of it
+the kernel's open). A line the list has and the registry no longer returns (a reset checkout, a rewritten
+file) makes the read project every line and remove what left, as before. A registry read before the list existed
+is read in full once, which writes it. Either way the store and the view answer as a full build of the same
+registries in an empty store.
+
+> **Checked by:** `TestOxigraph_AMovedSourceProjectsOnlyItsNewLines`, `TestEvict_ARegistrysLineListLeavesWithIt`
+> (`-tags docker`).
+
 Bounding each transaction does not bound the daemon: its memory grows with the log written since it started (a
 512m daemon held 0.97 GB, part of it swapped, after 0.78 GB of log written in loads of 4 MB). And a view was
 put in place by one update that copied every record into the view's records graph and every scope graph into
@@ -3210,7 +3295,8 @@ flushes; one still in use then is put off. A configuration asking for more memor
 restarts it only while it is unused; in use, the daemon is kept and used, stderr says once that the raise waits
 (`cockpit index stop` makes it now). Asks for one view that come together build it once: a build takes the view's
 build lock (waited for while the ask's context lasts), and an ask that waited finds the view kept and builds
-nothing. A request waits for a restart that holds `busy.lock` only while its context lasts, and one the daemon
+nothing. A request waits for a restart that holds `busy.lock` only while its context lasts (a free query's timeout does not
+count that wait, §9.9), and one the daemon
 dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
 requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
 again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within
@@ -3350,8 +3436,14 @@ when a registry is read). No registry path is in it. Equal identities MUST mean 
 registered under the identity it computed (adopt), else derives it from the graph it lists (patched in place only
 while no other reader's mark lists it, on a copy otherwise), else builds it; every listed graph MUST equal what a
 full build of the reader's own inputs puts there, and every `nk:signer` in it MUST be one of the reader's trusted
-keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy at
-`shareMaxClaims` (2000) claims or more, carries the reader's slot in its identity and is its own; a later claim in
+keys. A graph whose scope receives a replacement from another scope, or that a reader derives on a copy because
+another reader's mark lists the graph it derives from (its scope grew), carries the reader's slot in its identity
+and is its own, patched in place from then on; the other reader, left the only one to list the graph, patches it in
+place too. A growing scope is so copied once per reader, never once per claim: shared, each claim copied the whole
+scope graph for the other readers to adopt and then emptied the old one, twice the graph in the store's
+write-ahead log per claim (about 9 MB for a scope of 1,000 claims, 1.3–1.8 GB between flushes for a workbench window
+asking every 30 s beside another view of the same keys). What a build projects is still shared, as is a copy made
+because a query of a reader that released the graph still reads it; a later claim in
 another scope that replaces a claim of a scope touches that scope. A replaced claim's `nk:replacedBy` follows the
 replacer's signers (a co-signature by the replaced claim's signer retires it), so the identity of a graph whose
 scope is replaced into from other scopes also names, for each of them, its heads and attestation digests. Before adopting, a reader asks whether a graph has
@@ -3370,7 +3462,8 @@ each graph it lists by its metadata; the old generation goes by the same rule. T
 reader's own and is edited in place: a query in flight may read its newer state beside the graphs it listed, as it
 could before the graphs were shared.
 
-> **Checked by:** `TestShared_TwoReadersDeriveOnceAndAdopt`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
+> **Checked by:** `TestShared_TwoReadersAdoptWhatIsBuiltAndOwnWhatGrows`, `TestShared_AGrowingScopeOfReadersOfOtherKeysStaysEachOnesOwn`,
+> `TestShared_AGrowingSharedScopeIsNotCopiedPerClaim`, `TestShared_InPlaceOnlyWhenNoOtherReaderListsIt`,
 > `TestShared_AReaderNeverListsAGraphWithAnUntrustedSigner`, `TestShared_TheSignerCheckRefusesAGraphWithAnUntrustedSigner`,
 > `TestShared_ALaterCrossScopeReplacementTouchesItsTarget`, `TestShared_AnAdoptedGraphIsNotPatchedBeforeTheMarkListsIt`,
 > `TestShared_EveryDaemonShares`, `TestShared_AQueryInFlightKeepsTheGraphsItsViewListed`,
@@ -3411,7 +3504,7 @@ no repository read it within `evictAfter` (seven days; a read is the note above)
 note, one read before notes were kept, is first marked `urn:kton:unreadSince` and kept; it is evicted once
 that mark is older than `evictAfter` and no read note has appeared, so an absent note never means "evict
 now". Eviction removes the record graphs and attribution graphs no other registry holds, the registry's own
-triples in `urn:kton:index` and the chain links of claims no other registry holds, and takes the key mark
+triples in `urn:kton:index` (its line list included) and the chain links of claims no other registry holds, and takes the key mark
 off every view that listed it, so such a view is built whole (or seeded from its root's current view when
 that view never listed the registry, ADR-025 D3) and the registry read from 0 at its next query. It MUST NOT touch `urn:kton:observed:*`, loaded graphs (§12.6), the views, or a graph another
 registry still holds. A build sweeps after it finishes, at most once an hour per index directory and never

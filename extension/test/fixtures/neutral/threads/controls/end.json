@@ -1,0 +1,16 @@
+{
+ "title": "End the thread",
+ "kind": "decision",
+ "say": {
+  "template": "closes"
+ },
+ "about": "subject.claim",
+ "input": {
+  "type": "object",
+  "required": ["outcome"],
+  "properties": {
+   "outcome": {"type": "string"},
+   "text": {"type": "string"}
+  }
+ }
+}

@@ -41,8 +41,14 @@ export const Q6 = String.raw`# Claim predicates present in this window, with the
 PREFIX nk: <https://kton.dev/v/>
 SELECT ?p (COUNT(?c) AS ?n) WHERE { ?c a nk:Claim ; nk:predicate ?p . FILTER NOT EXISTS { ?c nk:genesis true } } GROUP BY ?p`;
 
+/** Q7: arch_scope_signers.rq */
+export const Q7 = String.raw`# Keys that signed into each scope, its seed included: the scope, the signer (s) and its newest creation time (last).
+PREFIX nk: <https://kton.dev/v/>
+PREFIX dct: <http://purl.org/dc/terms/>
+SELECT ?scope ?s (MAX(?t) AS ?last) WHERE { ?c a nk:Claim ; nk:scope ?scope ; nk:signer ?s . OPTIONAL { ?c dct:created ?t } } GROUP BY ?scope ?s`;
+
 /** The queries by the name of the package file they equal (for the equality test and the MCP tool names). */
-export const ARCH_QUERIES: Readonly<Record<string, string>> = { arch_claims: Q0, arch_scopes: Q1, arch_templates: Q2, arch_template_signers: Q3, arch_template_scopes: Q4, arch_scope_owners: Q5, arch_predicates: Q6 };
+export const ARCH_QUERIES: Readonly<Record<string, string>> = { arch_claims: Q0, arch_scopes: Q1, arch_templates: Q2, arch_template_signers: Q3, arch_template_scopes: Q4, arch_scope_owners: Q5, arch_predicates: Q6, arch_scope_signers: Q7 };
 
 /** Every arch question takes the cockpit's own SPARQL timeout; the window's queue serialises them. */
 export const ARCH_SUPERSEDE = (q: string): string => `arch:${q}`;
@@ -149,6 +155,17 @@ export function scopeOwners(a: AskResult): Map<string, string> {
     if (scope && r["signer"] && !out.has(scope)) out.set(scope, keyIdOf(r["signer"]));
   }
   return out;
+}
+
+export interface ScopeSigner {
+  readonly scope: string;
+  readonly keyId: string;
+  /** the newest dct:created of the key's claims in the scope, as written; absent when none carries one */
+  readonly last?: string;
+}
+/** Q7: who signed into each scope (a key that only joined a scope another key seeded too), with its last time. */
+export function scopeSigners(a: AskResult): ScopeSigner[] {
+  return rowsOf(a).filter((r) => r["scope"] && r["s"]).map((r) => ({ scope: idOf(r["scope"] as string), keyId: keyIdOf(r["s"] as string), ...(r["last"] ? { last: r["last"] } : {}) }));
 }
 
 /** Q6: predicates present, as the last segment of the IRI with the IRI kept. */

@@ -1,6 +1,7 @@
 {
   "name": "decides",
   "target": "claim",
+  "answers": "proposes",
   "predicate": "https://kton.dev/v/decisions/decides",
   "note": "The answer to a proposal: the subject is the proposal, which the queries return as answers. choice is the option's id; via names the surface that signed; thread is the thread's root.",
   "fields": {

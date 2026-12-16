@@ -3,7 +3,7 @@
 // its start time was recorded, it is still the process that started then (kton-review 649: another window's tab on the same
 // conversation could get the pid).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Ended } from "./open-tabs.js";
 
 export interface ProcAccess {
@@ -12,6 +12,12 @@ export interface ProcAccess {
   /** whether command lines can be read here at all (Linux /proc); without it nothing is ended */
   readable(): boolean;
   kill(pid: number): void;
+  /** the process' group (field 5 of /proc/<pid>/stat); undefined when it is gone or cannot be read */
+  group?(pid: number): number | undefined;
+  /** SIGTERM to every process of the group `pgid` (throws when there is no such group) */
+  killGroup?(pgid: number): void;
+  /** a process' children */
+  children?(pid: number): number[];
   /** the process' start time (field 22 of /proc/<pid>/stat, clock ticks since boot); undefined when it is gone */
   start(pid: number): string | undefined;
 }
@@ -33,6 +39,15 @@ const linux: ProcAccess = {
   },
   readable: () => existsSync("/proc/self/cmdline"),
   kill: (pid) => process.kill(pid, "SIGTERM"),
+  group: (pid) => {
+    try {
+      return groupOfStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    } catch {
+      return undefined;
+    }
+  },
+  killGroup: (pgid) => process.kill(-pgid, "SIGTERM"),
+  children: (pid) => childrenOf(pid),
   start: (pid) => {
     try {
       return startOfStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
@@ -60,5 +75,114 @@ export function endIfMarked(pid: number, mark: string, p: ProcAccess = linux, st
     return "ended";
   } catch {
     return "gone";
+  }
+}
+
+/**
+ * Whether a recorded process still runs (never ends it): "runs" while its command line has `mark` as one of its words and, when
+ * recorded, the same start time; "gone" when there is no such process; "other" when the pid runs something else (or cannot be told).
+ */
+export function processState(pid: number, mark: string, p: ProcAccess = linux, start?: string): "runs" | "gone" | "other" {
+  if (!Number.isInteger(pid) || pid <= 1 || mark === "" || !p.readable()) return "other";
+  const line = p.cmdline(pid);
+  if (line === undefined) return "gone";
+  if (!line.split("\0").includes(mark)) return "other";
+  return start !== undefined && p.start(pid) !== start ? "other" : "runs";
+}
+
+/** Whether a recorded attach terminal's process (the wrapper running `<cockpit> session attach <session>`) still runs it: never ends it. */
+export function attachRuns(pid: number, session: string, p: ProcAccess = linux, start?: string): boolean {
+  if (!Number.isInteger(pid) || pid <= 1 || session === "" || !p.readable()) return false;
+  const line = p.cmdline(pid);
+  if (line === undefined) return false;
+  const words = line.split("\0");
+  if (!words.some((w, i) => w === "attach" && words[i - 1] === "session" && words[i + 1] === session)) return false;
+  return start === undefined || p.start(pid) === start;
+}
+
+/** Field 5 of a /proc/<pid>/stat line: the process group. */
+export function groupOfStat(stat: string): number | undefined {
+  const v = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[5 - 3];
+  return v && /^\d+$/.test(v) ? Number(v) : undefined;
+}
+
+/**
+ * End this window's own attach terminal as the window closes: `pid` came from the terminal's process id in this activation (the
+ * wrapper running `<cockpit> session attach <session>`, whose child is the attach client), so its command line is not checked;
+ * only a recorded start time that differs (the pid reused) leaves it alone. All synchronous: SIGTERM to its process group (the
+ * terminal starts the wrapper as a session leader, so it leads its group: the client goes with it); when that fails, the wrapper
+ * and each of its children. The list of what was signalled is returned for the log.
+ */
+export function endOwnAttach(pid: number, p: ProcAccess = linux, start?: string): { ended: Ended; signalled: string[]; error?: string } {
+  const signalled: string[] = [];
+  const errors: string[] = [];
+  const why = (what: string, e: unknown): void => void errors.push(`${what}: ${e instanceof Error ? e.message : String(e)}`);
+  if (!Number.isInteger(pid) || pid <= 1) return { ended: "other", signalled };
+  if (start !== undefined && p.readable()) {
+    const now = p.start(pid);
+    if (now === undefined) return { ended: "gone", signalled };
+    if (now !== start) return { ended: "other", signalled };
+  }
+  try {
+    if (!p.killGroup) throw new Error("no group kill");
+    p.killGroup(pid);
+    signalled.push(`group ${pid}`);
+    return { ended: "ended", signalled };
+  } catch (e) {
+    // not a group leader (or no group kill here): the wrapper and its children one by one
+    why(`group ${pid}`, e);
+  }
+  let any = false;
+  try {
+    p.kill(pid);
+    signalled.push(`${pid}`);
+    any = true;
+  } catch (e) {
+    why(`${pid}`, e);
+  }
+  for (const c of p.children?.(pid) ?? []) {
+    try {
+      p.kill(c);
+      signalled.push(`${c}`);
+      any = true;
+    } catch (e) {
+      why(`${c}`, e);
+    }
+  }
+  return { ended: any ? "ended" : "gone", signalled, ...(errors.length ? { error: errors.join("; ") } : {}) };
+}
+
+/** The children of a process: every /proc/<n>/stat whose parent (field 4) is `pid`. */
+export function childrenOf(pid: number): number[] {
+  let names: string[];
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return [];
+  }
+  const out: number[] = [];
+  for (const n of names) {
+    if (!/^\d+$/.test(n)) continue;
+    try {
+      if (parentOfStat(readFileSync(`/proc/${n}/stat`, "utf8")) === pid) out.push(Number(n));
+    } catch {
+      // gone in between
+    }
+  }
+  return out;
+}
+
+/** Field 4 of a /proc/<pid>/stat line: the parent process. */
+export function parentOfStat(stat: string): number | undefined {
+  const v = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[4 - 3];
+  return v && /^\d+$/.test(v) ? Number(v) : undefined;
+}
+
+/** A process' parent; undefined when it is gone or cannot be read. */
+export function parentOf(pid: number): number | undefined {
+  try {
+    return parentOfStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch {
+    return undefined;
   }
 }

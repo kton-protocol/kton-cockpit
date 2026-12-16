@@ -29,7 +29,7 @@ page.on("request", (r) => {
 });
 // The surfaces the flows open (their shots): nothing on them scrolls sideways, at the full width and at 400 px
 // (DESIGN principle 8). SHOTS_DIR=<dir> (run.sh mounts it): a PNG of each of them at both widths, named after the shot.
-const SURFACES = new Set(["s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims", "a-branch-scopes", "a-branch-claim-page"]);
+const SURFACES = new Set(["a-branch-joined", "a-branch-joined-claim", "s5-review-view", "c2-grid", "c2-tabs", "c2-split", "s5-graph-leaf", "s3-decision", "s6-areas", "s6-record", "s6-history", "s6-findings", "s6-record-bound", "s6-approvals", "s6-area-two", "s6-governing-draft", "w-first-screen", "w-view", "w-evidence", "w-evidence-runs", "w-units-rerun", "w-decides", "w-decides-dialog", "w-compose-refs", "x-history", "a-compositions", "a-templates", "a-installed", "a-data", "a-scope-claims", "a-branch-scopes", "a-branch-claim-page"]);
 // Gaps that are not the shell's: each names what may be wide and why. The run prints them as GAP lines.
 const KNOWN_GAPS = {
 };
@@ -250,6 +250,8 @@ async function warm(repo, argv = ["ask", "sparql", "-", "--results-json"], stdin
 }
 const PREFIXES = `PREFIX nk: <https://kton.dev/v/>
 PREFIX t: <https://example.org/workbench-e2e/>
+PREFIX dc: <https://kton.dev/v/decisions/>
+PREFIX th: <https://kton.dev/v/threads/>
 PREFIX lab: <https://kton.dev/v/lab/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 `;
@@ -264,8 +266,10 @@ async function sparql(q, repo) {
 const PERSON = `https://kton.dev/agent/${seed.personKeyId}`;
 const LOOKALIKE = `https://kton.dev/agent/${seed.lookalikeKeyId}`;
 const AGENT = `https://kton.dev/agent/${seed.agentKeyId}`;
-const decidesAbout = (pid) => sparql(`SELECT ?d ?s ?by ?choice WHERE { ?d nk:predicate t:decides ; lab:answers <${iriOf(pid)}> ; nk:signer ?s . ?s rdfs:label ?by . OPTIONAL { ?d lab:choice ?choice } }`);
-const claimsWithTitle = (template, title) => sparql(`SELECT ?c ?s ?by ?area WHERE { ?c nk:predicate t:${template} ; lab:title ${JSON.stringify(title)} ; nk:signer ?s . ?s rdfs:label ?by . OPTIONAL { ?c lab:area ?area } }`);
+// decisions@1's decides: its subject is the proposal it answers; thread names the proposal's thread (ADR-035)
+const decidesAbout = (pid) => sparql(`SELECT ?d ?s ?by ?choice ?thread WHERE { ?d nk:predicate dc:decides ; nk:about <${iriOf(pid)}> ; nk:signer ?s . ?s rdfs:label ?by . OPTIONAL { ?d lab:choice ?choice } OPTIONAL { ?d lab:thread ?thread } }`);
+/** The claims of a predicate (prefixed, e.g. th:opens) with this title, with their signer and area. */
+const claimsWithTitle = (predicate, title) => sparql(`SELECT ?c ?s ?by ?area WHERE { ?c nk:predicate ${predicate} ; lab:title ${JSON.stringify(title)} ; nk:signer ?s . ?s rdfs:label ?by . OPTIONAL { ?c lab:area ?area } }`);
 
 // ---- the window
 /** The frame (webview) that contains `text`. VS Code nests webviews two iframes deep. */
@@ -341,8 +345,14 @@ async function views() {
     await page.waitForTimeout(200);
   }
 }
-const row = (text) => page.locator(".monaco-list-row", { hasText: text }).first();
-const rowCount = (text) => page.locator(".monaco-list-row", { hasText: text }).count();
+/**
+ * The rows of every tree but the Decisions view: a decision's title is a row in Home and in the Decisions view, and the
+ * Decisions view's row opens nothing (its options and package views do), so a lookup by text means Home's. The Decisions
+ * view's rows are looked up in its own pane (openReview).
+ */
+const NOT_DECISIONS = "xpath=//div[contains(concat(' ', normalize-space(@class), ' '), ' monaco-list-row ')][not(ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' pane ')][.//div[contains(concat(' ', normalize-space(@class), ' '), ' pane-header ')]//h3[normalize-space()='Decisions']])]";
+const row = (text) => page.locator(NOT_DECISIONS, { hasText: text }).first();
+const rowCount = (text) => page.locator(NOT_DECISIONS, { hasText: text }).count();
 /** Wait until the trees' rows stop changing (bounded): a poll re-renders a tree in place, and VS Code reuses the row
  *  elements, so a row found before the re-render can show another node when the click lands. */
 async function settledRows(ms = PT(5000)) {
@@ -402,11 +412,27 @@ async function signInDialog(d) {
   await d.locator("#iknow").check();
   await d.locator("#sign").click();
 }
+/**
+ * Click a tree row whose command opens a webview, and return the frame that shows `text`. A redraw of the tree
+ * between mouse-down and mouse-up (a poll that changed the rows: a signature just before, an age that turned a
+ * minute) loses the click: the row stays selected, so clickRow's check passes, but its command never runs. The row
+ * is clicked again then; a second open of the same panel only reveals it.
+ */
+async function openFromRow(title, text, attempts = 3) {
+  for (let i = 1; ; i++) {
+    await clickRow(title);
+    try {
+      return await frameWith(text, i < attempts ? 8000 : 20000);
+    } catch (e) {
+      if (i >= attempts) throw e;
+      current?.checks?.push({ ok: true, message: `no view showed "${text}" after the click on ${title} (the tree lost the click under a redraw); clicked again` });
+    }
+  }
+}
 /** Open a decision by its title on Home and press Choose <id> in its panel; returns the dialog frame. */
 async function chooseOnPanel(title, choice) {
   await closeEditors();
-  await clickRow(title);
-  const f = await frameWith(title);
+  const f = await openFromRow(title, title);
   await f.locator(`[data-testid="choose-${choice}"]`).click();
   return dialog();
 }
@@ -417,12 +443,13 @@ await page.goto(URL);
 await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
 await views();
 
-await step("S1", 1, "status bar: who the window is and whether the cockpit checked it, no name from a claim; test mode; one poller; decisions waiting apart from the inbox", async () => {
+await step("S1", 1, "status bar: who the window is and whether the cockpit checked it, no name from a claim; test mode; one poller; unread decisions apart from the inbox", async () => {
   // the identity item: who the window is, and whether the cockpit checked it (the verb is off in this harness's configuration)
   await status().getByText(/^as qa-decider · (not checked|not verified|\w+)$/).waitFor({ timeout: PT(60000) });
   await status().getByText("TEST MODE").waitFor();
-  await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) · 2 open · cockpit-faults$`)).waitFor({ timeout: PT(60000) });
-  await status().getByText("4 decisions waiting", { exact: true }).waitFor({ timeout: PT(60000) });
+  // three open threads: the two seeded ones and the thread the proposals are asked on
+  await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) · 3 open · cockpit-faults$`)).waitFor({ timeout: PT(60000) });
+  await status().getByText("4 unread decisions", { exact: true }).waitFor({ timeout: PT(60000) });
   const id = await status().getByText(/^as qa-decider · /).first().textContent();
   check(!/qa-requestor/.test(id), "the identity shows no name from a claim's signer", false, /qa-requestor/.test(id));
   await shot("s1-status-bar");
@@ -465,49 +492,75 @@ await step("S10", 1, "recorder handover: not installed here, says so, opens noth
   await clearToasts();
 });
 
-await step("S2", 1, "Home and Inbox: the seeded open requests, without the answered one", async () => {
+await step("S2", 1, "Home and Inbox: the seeded open threads, without the ended one", async () => {
   await views();
   await row("Decisions waiting").waitFor({ timeout: PT(15000) });
-  await row("Inbox").getByText("2 open").waitFor();
+  await row("Inbox").getByText("3 unread messages").waitFor();
   await row("Check the release notes").waitFor();
+  await row("Release decisions").waitFor();
   await row("Rotate the test certificate").waitFor();
-  check((await rowCount("Already answered")) === 0, "the answered announce is not in the inbox");
+  check((await rowCount("Already answered")) === 0, "the ended thread (a closes about its root) is not in the inbox");
   await shot("s2-home-inbox");
 });
 
-await step("S2", 2, "a request opens its thread with its text and claim id", async () => {
+await step("S2", 2, "a thread opens with its text and claim id", async () => {
   await clickRow("Check the release notes");
   const f = await frameWith("Please check the notes of the next release.");
   check((await f.locator('[data-testid="claim-id"]').textContent()) === seed.requests[0], "the thread shows the claim id", seed.requests[0], await f.locator('[data-testid="claim-id"]').textContent());
   await shot("s2-thread");
 });
 
-await step("S2", 3, "answer with done through the sign dialog; the registry has the done, by the person key", async () => {
+await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer) about the thread's root; End thread… then End thread signs its end control (a closes with the outcome); both decisions: through the sign dialog, by the person key", async () => {
+  const R1 = seed.requests[0];
   const f = await frameWith("Please check the notes of the next release.");
-  await f.locator('[data-testid="answer-outcome"]').fill("Checked, the notes are fine.");
+  // the form's default is a reply: the button reads Reply and is enabled once there is text
+  check(((await f.locator('[data-testid="answer-send"]').textContent()) ?? "").trim() === "Reply", "the form's button reads Reply", "Reply", await f.locator('[data-testid="answer-send"]').textContent());
+  await f.locator('[data-testid="answer-outcome"]').fill("I am on it.");
   await f.locator('[data-testid="answer-send"]').click();
   const d = await dialog();
-  for (const t of ["Template: done", "answers = sha256:" + seed.requests[0].slice(7, 15) + "…", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor();
-  // the field shows the short chip; the full id is in the chip's copy value
-  await d.locator(`[data-field="answers"] [data-copy="${seed.requests[0]}"]`).first().waitFor({ state: "attached" });
+  for (const t of ["Sign: reply to Check the release notes", "Template: posts", `About: ${R1}`, "kind = answer", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor();
+  check(((await d.locator('[data-testid="sign-statement"] .statement').textContent()) ?? "") === "I am on it.", "the statement is the reply as written", "I am on it.", await d.locator('[data-testid="sign-statement"] .statement').textContent());
+  check(((await d.locator("#sign").textContent()) ?? "").trim() === "Sign and reply", "the button reads Sign and reply", "Sign and reply", await d.locator("#sign").textContent());
+  check(await d.locator("#cancel").evaluate((b) => b === document.activeElement), "Cancel has the focus when the dialog opens");
   await signInDialog(d);
   await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await toast(/^Reply signed with your key/).waitFor({ timeout: PT(10000) });
+  await shot("s2-replied");
+  const posts = await sparql(`SELECT ?p ?s ?text ?kind WHERE { ?p nk:predicate th:posts ; nk:about <${iriOf(R1)}> ; lab:text ?text ; nk:signer ?s . OPTIONAL { ?p lab:kind ?kind } }`);
+  check(posts.length === 1 && posts[0].s === PERSON && posts[0].text === "I am on it." && posts[0].kind === "answer", "one posts about the thread's root, kind answer (the reply control fixes it), by qa-decider's person key (by key id)", [{ s: PERSON, text: "I am on it.", kind: "answer" }], posts.map(({ s, text, kind }) => ({ s, text, kind })));
+  await clearToasts();
+  // End thread…: the same form switches to the outcome; End thread signs the closes
+  await closeEditors();
+  await clickRow("Check the release notes");
+  const g = await frameWith("Please check the notes of the next release.");
+  await g.locator('[data-testid="answer-end"]').click();
+  await g.locator('[data-testid="answer-form"][data-mode="end"]').waitFor({ timeout: PT(5000) });
+  await g.locator('[data-testid="answer-outcome"]').fill("Checked, the notes are fine.");
+  check(((await g.locator('[data-testid="answer-send"]').textContent()) ?? "").trim() === "End thread", "the button reads End thread", "End thread", await g.locator('[data-testid="answer-send"]').textContent());
+  await g.locator('[data-testid="answer-send"]').click();
+  const e = await dialog();
+  for (const t of ["Sign: end Check the release notes", "Template: closes", `About: ${R1}`, "outcome = Checked, the notes are fine.", 'person key "qa-decider"']) await e.getByText(t, { exact: false }).first().waitFor();
+  check(((await e.locator('[data-testid="sign-statement"] .statement').textContent()) ?? "") === "Checked, the notes are fine.", "the statement is the outcome as written", "Checked, the notes are fine.", await e.locator('[data-testid="sign-statement"] .statement').textContent());
+  check(((await e.locator("#sign").textContent()) ?? "").trim() === "Sign and end thread", "the button reads Sign and end thread", "Sign and end thread", await e.locator("#sign").textContent());
+  await signInDialog(e);
+  await e.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await toast(/^Thread ended · signed with your key/).waitFor({ timeout: PT(10000) });
   await shot("s2-answered");
-  const done = await sparql(`SELECT ?d ?s ?outcome WHERE { ?d nk:predicate t:done ; lab:answers <${iriOf(seed.requests[0])}> ; lab:outcome ?outcome ; nk:signer ?s }`);
-  check(done.length === 1 && done[0].s === PERSON && done[0].outcome === "Checked, the notes are fine.", "one done about the request, signed by qa-decider's person key (by key id)", [{ s: PERSON, outcome: "Checked, the notes are fine." }], done.map(({ s, outcome }) => ({ s, outcome })));
+  const closes = await sparql(`SELECT ?d ?s ?outcome WHERE { ?d nk:predicate th:closes ; nk:about <${iriOf(R1)}> ; lab:outcome ?outcome ; nk:signer ?s }`);
+  check(closes.length === 1 && closes[0].s === PERSON && closes[0].outcome === "Checked, the notes are fine.", "one closes about the thread's root, signed by qa-decider's person key (by key id)", [{ s: PERSON, outcome: "Checked, the notes are fine." }], closes.map(({ s, outcome }) => ({ s, outcome })));
   await clearToasts();
 });
 
-await step("S2", 4, "after the next poll the request is closed: Inbox 1 open", async () => {
-  await row("Inbox").getByText("1 open").waitFor({ timeout: PT(15000) });
-  check((await rowCount("Check the release notes")) === 0, "the answered request left the inbox");
+await step("S2", 4, "after the next poll the thread is ended: Inbox 2 unread messages", async () => {
+  await row("Inbox").getByText("2 unread messages").waitFor({ timeout: PT(15000) });
+  check((await rowCount("Check the release notes")) === 0, "the ended thread left the inbox");
   await shot("s2-counts");
 });
 
 await step("S2", 5, "compose: a required field left empty blocks Send and is named; no dialog", async () => {
   await runCommand("kton workbench: compose");
-  await pickQuick("requests");
-  const f = await frameWith("Compose requests");
+  await pickQuick("opens");
+  const f = await frameWith("Compose opens");
   await f.locator('[data-testid="field-about"]').fill(seed.scope);
   await f.locator('[data-testid="field-area"]').fill("qa");
   await f.locator('[data-testid="field-text"]').fill("Composed in the e2e.");
@@ -519,7 +572,7 @@ await step("S2", 5, "compose: a required field left empty blocks Send and is nam
 });
 
 await step("S2", 6, "compose: Cancel in the dialog keeps the draft and makes no claim; then Sign sends it", async () => {
-  const f = await frameWith("Compose requests");
+  const f = await frameWith("Compose opens");
   await f.locator('[data-testid="field-title"]').fill("Composed request");
   await f.locator('[data-testid="compose-send"]').click();
   const d = await dialog();
@@ -527,14 +580,14 @@ await step("S2", 6, "compose: Cancel in the dialog keeps the draft and makes no 
   await toast(/^Not signed\.$/).waitFor({ timeout: PT(10000) });
   const g = await frameWith("The draft is kept");
   check((await g.locator('[data-testid="field-title"]').inputValue()) === "Composed request", "the draft is kept", "Composed request", await g.locator('[data-testid="field-title"]').inputValue());
-  check((await claimsWithTitle("requests", "Composed request")).length === 0, "Cancel made no claim", 0, (await claimsWithTitle("requests", "Composed request")).length);
+  check((await claimsWithTitle("th:opens", "Composed request")).length === 0, "Cancel made no claim", 0, (await claimsWithTitle("th:opens", "Composed request")).length);
   await shot("s2-compose-cancelled");
   await clearToasts();
   await g.locator('[data-testid="compose-send"]').click();
   await signInDialog(await dialog());
   await toast(/Signed sha256:[0-9a-f]{64}/).waitFor({ timeout: PT(30000) });
-  const c = await claimsWithTitle("requests", "Composed request");
-  check(c.length === 1 && c[0].area === "qa" && c[0].s === PERSON, "the composed request exists with its area and title, by the person key", [{ area: "qa", s: PERSON }], c.map(({ area, s }) => ({ area, s })));
+  const c = await claimsWithTitle("th:opens", "Composed request");
+  check(c.length === 1 && c[0].area === "qa" && c[0].s === PERSON, "the composed thread exists with its area and title, by the person key", [{ area: "qa", s: PERSON }], c.map(({ area, s }) => ({ area, s })));
   await clearToasts();
 });
 
@@ -556,10 +609,18 @@ async function frameWithSel(sel, timeout = 30000) {
   }
   throw new Error(`no webview shows ${sel}`);
 }
-/** Click the slot entry row `label` (with `pkg` in its description) under the proposal titled `title`. */
+/** The side-bar pane titled exactly `title` (its header's title, without the badge). */
+const pane = (title) => page.locator(".pane", { has: page.locator(".pane-header .title", { hasText: new RegExp(`^${title}$`) }) }).first();
+/**
+ * Click the slot entry row `label` (with `pkg` in its description) under the proposal titled `title`, in the Decisions view:
+ * a decision's title is a row in Home and in the Decisions view, and Home, the taller tree, may have scrolled its entry out of
+ * the rendered rows. The Decisions view lists the same decisions with the same package views under them.
+ */
 async function openReview(title, label, pkg) {
   await views();
-  const rows = page.locator(".monaco-list-row");
+  const head = pane("Decisions").locator(".pane-header").first();
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  const rows = pane("Decisions").locator(".monaco-list-row");
   await clickRow(async () => {
     const texts = await rows.allTextContents();
     const at = texts.findIndex((t) => t.includes(title));
@@ -855,7 +916,7 @@ await step("S5", 5, "record view: kton-web's graph as a leaf; graph@1 answered w
   const kidOf = (pubHex) => createHash("sha256").update(Buffer.from(pubHex.trim(), "hex")).digest("hex").slice(0, 16);
   const who = new Map(Object.entries(m.names));
   for (const p of readdirSync(`${WORK}/pkgs`)) for (const f of readdirSync(`${WORK}/pkgs/${p}/keys`)) who.set(f.replace(/\.pub$/, ""), `package ${p}`);
-  for (const f of readdirSync(`${WORK}/vocab-package/keys`)) who.set(f.replace(/\.pub$/, ""), "package workbench-e2e-queries");
+  for (const p of readdirSync(`${WORK}/neutral`)) for (const f of readdirSync(`${WORK}/neutral/${p}/keys`)) who.set(f.replace(/\.pub$/, ""), `package ${p}`);
   for (const f of (existsSync(`${WORK}/outside`) ? readdirSync(`${WORK}/outside`) : []).filter((x) => x.endsWith("-claims.pub"))) who.set(kidOf(readFileSync(`${WORK}/outside/${f}`, "utf8")), `${f.replace(/\.pub$/, "")} (moved out of the trust config, S1.3)`);
   const count = { ring: 0, pkg: new Map(), outside: new Map() };
   for (const r of m.union) {
@@ -960,19 +1021,21 @@ await step("S4", 9, "Sign stays disabled until the confirmation; with Sign focus
   await shot("s4-enter-did-not-sign");
 });
 
-await step("S3", 5, "choose b and sign: the dialog showed the plan; the registry has one decides, choice b, by the person key", async () => {
+await step("S3", 5, "choose b and sign: the dialog showed the plan; the registry has one decisions@1 decides, choice b, its thread the proposal's, by the person key", async () => {
   const d = await dialog();
   for (const t of ["Template: decides", `About: ${P.P1}`, "choice = b", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor();
+  check((await d.getByText("answers =", { exact: false }).count()) === 0, "the decides has no answers field (its subject is the proposal)", 0, await d.getByText("answers =", { exact: false }).count());
   await d.locator("#sign").click();
   await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
   const dec = await decidesAbout(P.P1);
   check(dec.length === 1 && dec[0].s === PERSON && dec[0].choice === "b", "one decides about P1, by the person key id", [{ s: PERSON, choice: "b" }], dec.map(({ s, choice }) => ({ s, choice })));
+  check(dec[0]?.thread === iriOf(seed.thread), "its thread is the proposal's thread, filled from the proposal", iriOf(seed.thread), dec[0]?.thread);
   await shot("s3-signed");
   await clearToasts();
 });
 
 await step("S3", 6, "the decided proposal leaves Home", async () => {
-  await row("Decisions waiting").getByText("3").waitFor({ timeout: PT(15000) });
+  await row("Decisions waiting").getByText("3 unread decisions").waitFor({ timeout: PT(15000) });
   check((await rowCount("Which build goes to qualification?")) === 0, "P1 is no longer listed");
 });
 
@@ -997,8 +1060,27 @@ await step("S4", 1, "every decision path (Decision panel, Home card, palette say
   await runCommand("kton workbench: say");
   await pickQuick("decides");
   await inputQuick(P.P3); // about
-  // the listing's fields in its order: answers, choice, outcome, text
-  for (const v of [P.P3, "a", "https://schema.org/AcceptAction", ""]) await inputQuick(v);
+  // decisions@1's decides fields, each answered by the field its prompt names (the listing's order is the cockpit's):
+  // choice, outcome, thread (the proposal's thread), and nothing for text and via
+  const answer = { choice: "a", outcome: "https://schema.org/AcceptAction", thread: seed.thread, text: "", via: "" };
+  const left = new Set(Object.keys(answer));
+  while (left.size) {
+    let k;
+    await until("the palette asks for one of the decides fields", async () => {
+      const box = page.locator(".quick-input-box input").first();
+      if (!(await box.isVisible())) return false;
+      // the prompt is the input box's message: "<field>", "<field> (required)" or "<field> — one of …", then VS Code's
+      // "(Press 'Enter' …)". It is read on its own: the widget's whole text runs the OK button's label into it ("OKchoice")
+      const message = page.locator(".quick-input-widget .quick-input-message").first();
+      const prompt = (await message.count()) ? ((await message.textContent()) ?? "").replace(/\s+/g, " ").trim() : "";
+      const whole = ((await page.locator(".quick-input-widget").first().textContent()) ?? "").replace(/\s+/g, " ");
+      // no message element in this VS Code: the field's name followed by " (" or " —" anywhere in the widget's text
+      k = [...left].find((f) => (prompt ? new RegExp(`^${f}(\\s|$)`).test(prompt) : new RegExp(`${f}(?= \\(| —)`).test(whole)));
+      return k !== undefined;
+    }, PT(10000));
+    left.delete(k);
+    await inputQuick(answer[k]);
+  }
   const d = await dialog();
   await d.getByText(`About: ${P.P3}`).first().waitFor();
   await signInDialog(d);
@@ -1016,8 +1098,7 @@ await step("S4", 5, "decides by agent keys do not count, nor does one by a key w
   check(dec.length === 2 && dec.every((d) => d.s !== PERSON) && dec.some((d) => d.s === LOOKALIKE && d.by === "qa-decider-claims"),
     "the seed: an agent key's decides, and the look-alike's (label qa-decider-claims, another key id)", "2, neither by the person key id", seen);
   await row("Decided by an agent key only").waitFor({ timeout: PT(15000) });
-  await clickRow("Decided by an agent key only");
-  const f = await frameWith("An agent signed a decides here.");
+  const f = await openFromRow("Decided by an agent key only", "An agent signed a decides here.");
   const recs = (await f.locator('[data-testid="agent-record"]').allTextContents()).sort();
   check(recs.length === 2 && recs.every((r) => /\(agent\)/.test(r) && /Not a decision/.test(r)) && recs.some((r) => /Recorded by qa-decider-claims \(agent\)/.test(r)),
     "both shown as records, the look-alike too (Q2)", "2 records, one 'Recorded by qa-decider-claims (agent)'", recs);
@@ -1036,8 +1117,8 @@ await step("S4", 5, "decides by agent keys do not count, nor does one by a key w
 await step("S1", 3, "a claim by a key outside the trust config is never shown by name", async () => {
   const kg = await cockpit(["keygen", "qa-outsider"]);
   check(kg.code === 0, "an outsider key was made", 0, kg.code);
-  const said = await cockpit(["say", "requests", seed.scope, "area=qa", "title=From an outsider", "text=t", "why=w", "--as", "qa-outsider", "--scope", "lanes", "--json"]);
-  check(said.code === 0, "the outsider said a request", 0, said.code);
+  const said = await cockpit(["say", "opens", seed.scope, "area=qa", "title=From an outsider", "text=t", "why=w", "--as", "qa-outsider", "--scope", "team", "--json"]);
+  check(said.code === 0, "the outsider opened a thread", 0, said.code);
   mkdirSync(`${WORK}/outside`, { recursive: true });
   for (const f of readdirSync(`${WORK}/repo/.kton/keys/self`).filter((x) => x.startsWith("qa-outsider"))) renameSync(`${WORK}/repo/.kton/keys/self/${f}`, `${WORK}/outside/${f}`);
   await page.waitForTimeout(Math.max(8000, PT(500))); // several polls
@@ -1057,7 +1138,7 @@ await step("S1", 4, "there is no way to switch identity inside the window", asyn
 
 await step("S1", 6, "a claim seeded meanwhile appears within 2 poll intervals", async () => {
   const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
-  const said = await cockpit(["say", "requests", seed.scope, "area=qa", "title=Seeded during the run", "text=t", "why=w", "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const said = await cockpit(["say", "opens", seed.scope, "area=qa", "title=Seeded during the run", "text=t", "why=w", "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(said.code === 0, "seeded", 0, said.code);
   const t0 = Date.now();
   await row("Seeded during the run").waitFor({ timeout: PT(30000) });
@@ -1308,7 +1389,7 @@ await step("S7", 4, "the registry is locked: the retry is shown in the status ba
 await step("S7", 8, "say answers pending store.busy: shown as signed, not yet committed; never signed twice", async () => {
   // A proposal of its own, made now (the seeded ones are decided by this point).
   const opts = JSON.stringify([{ id: "a", label: "Yes" }, { id: "b", label: "No" }]);
-  const made = await cockpit(["say", "proposes", seed.scope, "area=qa", "title=Signed while the registry was busy", "text=t", "why=e2e S7.8", `options=${opts}`, "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the registry was busy", "text=t", "why=e2e S7.8", `options=${opts}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(made.code === 0, "the proposal is made", 0, made.code);
   const P5 = JSON.parse(made.stdout).claimId;
   await row("Signed while the registry was busy").waitFor({ timeout: PT(30000) });
@@ -1327,7 +1408,7 @@ await step("S7", 8, "say answers pending store.busy: shown as signed, not yet co
 
 await step("S7", 9, "the cockpit process is gone during a say: unknown whether signed (check the registry); no claim; the next poll recovers", async () => {
   const opts = JSON.stringify([{ id: "a", label: "Yes" }, { id: "b", label: "No" }]);
-  const made = await cockpit(["say", "proposes", seed.scope, "area=qa", "title=Signed while the cockpit died", "text=t", "why=e2e S7.9", `options=${opts}`, "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the cockpit died", "text=t", "why=e2e S7.9", `options=${opts}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(made.code === 0, "the proposal is made", 0, made.code);
   const P6 = JSON.parse(made.stdout).claimId;
   await row("Signed while the cockpit died").waitFor({ timeout: PT(30000) });
@@ -1349,7 +1430,7 @@ await step("S7", 10, "the cockpit closes its stdin during a say: unknown whether
   // kton-cockpit #196 S1: over stdio the window's next write is EPIPE, which fails the waiting say and drops the
   // process (before the fix: an uncaught exception in the extension host, the say waiting for its timeout)
   const opts = JSON.stringify([{ id: "a", label: "Yes" }, { id: "b", label: "No" }]);
-  const made = await cockpit(["say", "proposes", seed.scope, "area=qa", "title=Signed while the cockpit closed its input", "text=t", "why=e2e S7.10", `options=${opts}`, "--as", "qa-requestor", "--scope", "lanes", "--json"]);
+  const made = await cockpit(["say", "proposes", seed.thread, "title=Signed while the cockpit closed its input", "text=t", "why=e2e S7.10", `options=${opts}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
   check(made.code === 0, "the proposal is made", 0, made.code);
   const P7 = JSON.parse(made.stdout).claimId;
   await row("Signed while the cockpit closed its input").waitFor({ timeout: PT(30000) });
@@ -1650,9 +1731,9 @@ if (seed.w?.proposal && selected("W")) {
   await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
   await views();
 
-  await step("W", 1, "first screen: the one waiting decision's review view opens on start; 1 decision waiting; the guard rules show their state", async () => {
+  await step("W", 1, "first screen: the one waiting decision's review view opens on start; 1 unread decision; the guard rules show their state", async () => {
     await row(W_TITLE).waitFor({ timeout: 60000 });
-    await status().getByText("1 decision waiting", { exact: true }).waitFor({ timeout: 60000 });
+    await status().getByText("1 unread decision", { exact: true }).waitFor({ timeout: 60000 });
     await (await wFrame(90000)).locator('[data-use$="top/summary#counts"] [data-figure], [data-use$="top/summary#counts"] [data-area-empty]').first().waitFor({ timeout: 90000 });
     await closeEditors();
     await views();
@@ -2067,7 +2148,7 @@ if (seed.w?.proposal && selected("W")) {
       check(first !== undefined, "the shell logged the tree's badge once it was shown and read", "side bar: Tree waiting: badge N", String(first));
       const before = first === "none" || first === undefined ? 0 : Number(first);
       // about a subject of its own: a request about W.proposal would change what X.2 finds when it opens the proposal by id
-      const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+      const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "team", "--json"], undefined, { repo: "repo-w" });
       check(said.code === 0, "a request was said from outside the window", 0, said.code);
       // without a Refresh: within the event latency, or two poll intervals without events
       const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
@@ -2126,7 +2207,7 @@ if (seed.w?.proposal && selected("W")) {
     try {
       execFileSync("git", ["-C", `${WORK}/repo-w`, "add", "e2e-kept.json"], { stdio: "ignore" });
     } catch {}
-    const say = (subject, extra = []) => cockpit(["say", "responsible", subject, "lane=e2e-kept", "areas=e2e-kept", ...extra, "--as", "qa-relay", "--scope", "lanes", "--json"], undefined, { repo: "repo-w" });
+    const say = (subject, extra = []) => cockpit(["say", "responsible", subject, "lane=e2e-kept", "areas=e2e-kept", ...extra, "--as", "qa-relay", "--scope", "team", "--json"], undefined, { repo: "repo-w" });
     const first = await say("e2e-kept.json");
     check(first.code === 0, "a claim about the file was said", 0, `${first.code} ${first.stderr.slice(0, 200)}`);
     const id1 = JSON.parse(first.stdout).claimId;
@@ -2372,6 +2453,8 @@ if (seed.w?.proposal && selected("W")) {
       if ((await rowCount("core-1")) === 0) await head.click();
       await waitFor("the three sessions", () => shows(["core-1", "core-2", "ops-1"], []), 60000);
       check(true, "under all, every session shows (core-1, core-2, ops-1)");
+      // the workgroup's row text: a running lane says ● running (busy keeps the module's word), 
+      check((await rowCount("● running · busy")) >= 1 && (await rowCount("● running")) >= 3, "the rows say ● running (core-2: ● running · busy)", "● running", await page.locator(".monaco-list-row").allTextContents());
       await shot("w-surface-all");
       await choose("Core", /surface: Core/);
       await waitFor("only Core's sessions", () => shows(["core-1", "core-2"], ["ops-1"]));
@@ -2875,7 +2958,7 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
-  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, Actions… offers Open in a tab; a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited; the rows are read again after the hand back, every act and the tab's end are logged, and a reload with a tab open ends the tab's process, hands it back and releases the take (four faults from a real window)", async () => {
+  await step("W", 25, "a session opened in a tab (session open, kton-cockpit #613): on a row of a tree that names its session column, the inline Open conversation opens it in a tab in this window (code-server: never a browser tab); a refused open says why in the refusal words and leaves nothing taken; an open takes the session as this window, opens a terminal tab titled with it, and the row says open in a tab here; closing the tab hands it back (handover --wait-pid with the tab's process, then release) and the status bar says how many posts waited; the rows are read again after the hand back, every act and the tab's end are logged, and after a reload with a tab open the tab is adopted when it reconnects, else ended as a closed window's after two idle looks and handed back (four faults from a real window)", async () => {
     const pkg = await nbsListed();
     const tree = pkg?.compositions?.find((c) => c.name === "surface-tree");
     if (!pkg?.allowed || tree?.options?.tree?.bySurface !== "name") return void console.log("skipped W.25: this cockpit's ui list doesn't carry tree.bySurface");
@@ -2912,19 +2995,26 @@ if (seed.w?.proposal && selected("W")) {
     const rowCount = (t) => page.locator(".monaco-list-row", { hasText: t }).count();
     const row = () => page.locator(".monaco-list-row", { hasText: "core-1" }).first();
     const pickOpen = async () => {
+      // a session row's acts are the workgroup's inline buttons (16.12.): Open conversation is its own button, titled so (its aria-label);
       // an inline action shows only while its row is hovered, and a re-read redraws the row: hover again until it shows
-      const actions = row().locator('.actions .action-label[aria-label="Actions…"], .actions a[aria-label="Actions…"]').first();
-      await waitFor("the row's Actions… button", async () => {
+      const button = row().locator('.actions .action-label[aria-label="Open conversation"], .actions a[aria-label="Open conversation"]').first();
+      await waitFor("the row's Open conversation button", async () => {
         await row().hover();
-        return actions.isVisible();
+        return button.isVisible();
       }, PT(60000));
-      await actions.click();
-      const item = page.locator(".quick-input-list .monaco-list-row", { hasText: "Open in a tab" }).first();
-      await item.waitFor({ timeout: PT(30000) });
-      const text = ((await item.textContent()) ?? "").replace(/\s+/g, " ");
-      await item.click();
-      return text;
+      // no Actions… on a session row: its acts are the buttons
+      const menus = await row().locator('.actions a[aria-label="Actions…"]').count();
+      await button.click();
+      return menus;
     };
+    const winLog = () => {
+      try { return execFileSync("sh", ["-c", `cat "${WORK}"/cs/data/logs/*/exthost*/output_logging_*/*kton*workbench.log 2>/dev/null`], { encoding: "utf8" }); } catch { return ""; }
+    };
+    // the side bar's trees keep the old workbench's rows until the rebuilt one has read them: a click on a row's Actions… before
+    // that reaches the rebuilt workbench, which has no rows yet, and opens no pick. A cockpit that lists session.open from the start
+    // shows Actions… on those rows at once; the rebuilt side bar logs its first read of the rows, which is waited for
+    const rowsReads = () => (winLog().match(/side bar: Surface sessions: \d+ rows/g) ?? []).length;
+    const rowsReadBefore = rowsReads();
     try {
       writeFileSync(wsFile, JSON.stringify({ ...(wsBefore ? JSON.parse(wsBefore) : {}), "kton.cockpit.timeoutSeconds": 47 }, null, 2));
       await status().getByText(/surface: all/).first().waitFor({ timeout: PT(60000) });
@@ -2935,25 +3025,27 @@ if (seed.w?.proposal && selected("W")) {
       if ((await rowCount("core-1")) === 0) await head.click();
       await waitFor("the rebuilt window to read the version", async () => askedVersion(), PT(60000));
       check(true, "the rebuilt window read the version (where it finds session.open)");
+      await waitFor("the rebuilt window's side bar to read the session rows", async () => rowsReads() > rowsReadBefore, PT(60000));
       await waitFor("the session rows", async () => (await rowCount("core-1")) >= 1, 60000);
       // 1. refused: the module's no (exit 1, "cockpit: session.busy: …") in the refusal words, and the take is ended
       const offered = await pickOpen();
       // the feature word decides: a cockpit that lists session.open is never asked session help (the fallback for builds without the word)
       check(!askedHelp(), "the window found session.open among the feature words and did not ask session help", "no session help", existsSync(slog) ? readFileSync(slog, "utf8").split("\n").filter(Boolean) : []);
-      check(/Open in a tab/.test(offered) && /CLI: cockpit session take core-1 --as /.test(offered), "Actions… offers 'Open in a tab' with its CLI line (take, then open)", "Open in a tab … CLI: cockpit session take core-1 --as …", offered);
+      check(offered === 0, "the session row offers Open conversation as its own inline button, with no Actions… (the CLI lines are in the row's tooltip: unit tests)", 0, offered);
       await toast(/Can't open core-1 now: it is working, try again when it's idle/).waitFor({ timeout: PT(30000) });
       check(true, "a refused open says why in the refusal words: Can't open core-1 now: it is working, try again when it's idle");
       await waitFor("the take ended after the refusal", async () => logLines().some((l) => l === "session release core-1"), PT(15000));
       const refused = logLines();
       check(/^session take core-1 --as \S+$/.test(refused[0] ?? "") && refused[1] === "session open core-1" && refused[2] === "session release core-1" && refused.length === 3, "the refused open took, asked to open, and released: nothing is left taken", ["session take core-1 --as <identity>", "session open core-1", "session release core-1"], refused);
-      check((await page.locator(".tabs-container .tab", { hasText: "core-1" }).count()) === 0, "no tab was opened for the refused open");
+      check((await page.locator(".tabs-container .tab", { hasText: "Core conversation" }).count()) === 0, "no tab was opened for the refused open");
       await clearToasts();
-      // 2. open: a terminal tab in the editor area titled with the session, running the program the module named, in its folder
+      // 2. open: in code-server nothing opens a browser tab or a window; no chat is set here, so a terminal tab in the editor area titled
+      // '<surface> conversation', running the program the module named, in its folder
       rmSync(refuse, { force: true });
       rmSync(slog, { force: true });
       await pickOpen();
-      await page.locator(".tabs-container .tab", { hasText: "core-1" }).first().waitFor({ timeout: PT(30000) });
-      check(true, "the open shows a tab titled core-1 in the editor area");
+      await page.locator(".tabs-container .tab", { hasText: "Core conversation" }).first().waitFor({ timeout: PT(30000) });
+      check(true, "the open shows a tab titled Core conversation in the editor area");
       await page.locator(".xterm-rows", { hasText: "session-tab-open" }).first().waitFor({ timeout: PT(30000) }).then(
         () => check(true, "the tab runs the program the module named (it printed session-tab-open)"),
         () => check(true, "skipped: the terminal's text is not readable by these locators in this code-server build (the tab is open)"),
@@ -2984,9 +3076,6 @@ if (seed.w?.proposal && selected("W")) {
       const back = logLines().slice(2);
       check(/^session handover core-1 --wait-pid \d+$/.test(back[0] ?? "") && back[1] === "session release core-1" && back.length === 2, "closing the tab handed it back with the tab's process, then released the take", ["session handover core-1 --wait-pid <pid>", "session release core-1"], back);
       // the module's handover prints nothing on success: the window must not call that a refusal
-      const winLog = () => {
-        try { return execFileSync("sh", ["-c", `cat "${WORK}"/cs/data/logs/*/exthost*/output_logging_*/*kton*workbench.log 2>/dev/null`], { encoding: "utf8" }); } catch { return ""; }
-      };
       // a positive control first (kton-review #628): the log read is this window's, so the no-refusal check cannot pass on an empty read
       const log = winLog();
       check(/session open: offered/.test(log), "the window log was read: it says session open: offered");
@@ -2999,12 +3088,15 @@ if (seed.w?.proposal && selected("W")) {
       // fault 2: every act and the tab's end are in the window log
       const acts = winLog();
       for (const re of [/session core-1: taken as \S+/, /session core-1: the tab runs as process \d+/, /session core-1: the tab was closed \(exit [^,]+, \d+ s open\)/, /session core-1: handed back to tmux \(after process \d+\)/, /session core-1: released \(2 kept wakes follow\)/]) check(re.test(acts), `the window log has ${re.source.replace(/\\/g, "")}`);
-      // fault 3: a reload with the tab open (a tab is not restored; its program keeps running in the pty host): the next start ends
-      // the process it left (its command line still names the conversation), hands the session back after it and releases the take
+      // fault 3: a reload with the tab open. The shell never ends a process of an earlier activation at once: a reload that reconnects
+      // the tab's terminal adopts it (the take kept, the row still open in a tab here; closing it then hands it back as usual); one
+      // that does not leaves a closed window's conversation, which the next start ends after the adoption window and two idle looks
+      // (kton.sessions.orphanLookSeconds is 1 here, so the looks come with the polls), then hands back and releases. A closing
+      // window that finished its own hand back (its tab closed before it went) is the third outcome.
       writeFileSync(rowsFile, rowsBefore);
       rmSync(slog, { force: true });
       await pickOpen();
-      await page.locator(".tabs-container .tab", { hasText: "core-1" }).first().waitFor({ timeout: PT(30000) });
+      await page.locator(".tabs-container .tab", { hasText: "Core conversation" }).first().waitFor({ timeout: PT(30000) });
       const as = /^session take core-1 --as (\S+)$/.exec(logLines()[0] ?? "")?.[1] ?? "";
       // the second tab's process: the log's second "runs as process" line for core-1 (the first was the tab closed above)
       const pids = () => [...winLog().matchAll(/session core-1: the tab runs as process (\d+)/g)].map((m) => m[1]);
@@ -3015,19 +3107,28 @@ if (seed.w?.proposal && selected("W")) {
       rmSync(slog, { force: true });
       await page.reload();
       await status().getByText(/surface: all/).first().waitFor({ timeout: PT(120000) });
-      await waitFor("the hand back of what the reload left", async () => logLines().includes("session release core-1"), PT(60000));
-      // the closing window may hand it back itself (its tab closes) and the next start does it again while the take still shows
-      // held (this stand-in tree keeps showing it held, the module's would not): the session is handed back after the tab's process,
-      // the take is released, and nothing else is asked
-      const left = logLines();
       const handedBack = `session handover core-1 --wait-pid ${pid}`;
-      check(left.includes(handedBack) && left.includes("session release core-1") && left.every((l) => l === handedBack || l === "session release core-1"), "after the reload the session was handed back after the tab's process, and the take released", [handedBack, "session release core-1"], left);
-      // the process does not outlive the reload: the next start says it ended it or found it gone, or the closing window says it
-      // ended it; or the closing window handed back itself, which it does only once its terminal closed (a closing window's last
-      // log lines may be lost, its calls to the module are not)
-      const endedSaid = new RegExp(`session core-1: (the tab process ${pid} a reload left was (ended|gone already)|the window closes: its tab process ${pid} was ended)`).test(winLog());
-      const closedFirst = !new RegExp(`session core-1: the tab process ${pid} a reload left`).test(winLog()) && left.includes(handedBack);
-      check(endedSaid || closedFirst, `the tab process ${pid} did not outlive the reload (the window log says so, or the closing window handed back after its terminal closed)`, "ended, gone, or handed back by the closing window", { endedSaid, closedFirst });
+      const adopted = `session core-1: conversation, process ${pid}: alive, reconnected in this window: adopted`;
+      const ending = `session core-1: idle 2 of 2: ending (process ${pid})`;
+      // the 30 s adoption window, two samples 5 s apart per look, and two looks a poll apart
+      await waitFor("the reload's outcome: adopted, ended as a closed window's, or handed back by the closing window", async () => winLog().includes(adopted) || (winLog().includes(ending) && logLines().includes("session release core-1")) || (logLines().includes(handedBack) && logLines().includes("session release core-1")), PT(180000));
+      const after = winLog();
+      if (after.includes(adopted)) {
+        check(!logLines().includes("session release core-1"), "adopted after the reload: the take is kept (nothing released)", "no release", logLines());
+        await waitFor("the row still open in a tab here", async () => (await rowCount("open in a tab here")) >= 1, PT(30000));
+        check(true, "the adopted tab's row says open in a tab here");
+        await closeEditors();
+        await waitFor("the hand back of the adopted tab", async () => logLines().includes("session release core-1"), PT(30000));
+        check(logLines().includes(handedBack), "closing the adopted tab hands it back after its process, then releases", [handedBack, "session release core-1"], logLines());
+      } else if (after.includes(ending)) {
+        check(after.includes(`session core-1: idle 1 of 2 (process ${pid}): looked at again later`), "a closed window's conversation: idle 1 of 2 first");
+        check(after.includes(`session core-1: ended a conversation left by a closed window (process ${pid}), handed back`), "then ended and handed back");
+        const left = logLines();
+        check(left.includes(handedBack) && left.includes("session release core-1"), "handed back after its process, and the take released", [handedBack, "session release core-1"], left);
+      } else {
+        const left = logLines();
+        check(left.includes(handedBack) && left.includes("session release core-1"), "the closing window handed it back itself (its tab closed before it went)", [handedBack, "session release core-1"], left);
+      }
       writeTree();
     } finally {
       writeFileSync(rowsFile, rowsBefore);
@@ -3283,7 +3384,7 @@ if (selected("A")) {
     const replies = r.stdout.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
     const tools = (replies.find((m) => m.id === 2)?.result?.tools ?? []).map((t) => t.name);
     const mine = tools.filter((n) => /^ask_arch_/.test(n));
-    check(mine.length === 7, "the seven questions are tools (ask_<query name>)", 7, { code: r.code, mine, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 300) });
+    check(mine.length === 8, "the eight questions are tools (ask_<query name>)", 8, { code: r.code, mine, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 300) });
     const call = replies.find((m) => m.id === 3)?.result;
     check(!!call && !call.isError, "one of them answers", "no error", JSON.stringify(call).slice(0, 200));
   });
@@ -3326,7 +3427,8 @@ if (selected("A")) {
     const claims = ((await row.locator('td[data-col="claims"]').textContent()) ?? "").trim();
     check(claims === "2", "its claims are both keys' claims", "2", claims);
     const owner = ((await row.locator('td[data-col="owner"]').textContent()) ?? "").trim();
-    check(/^\S+, \S+$/.test(owner) && owner.includes("qa-requestor") && owner.includes("qa-decider-agent"), "from 560 px the owner names both of the branch's people (newest writer first)", "<name>, <name>", owner);
+    // the window's agent key signed here: it counts as the window's person (named by the person key), its tooltip says which key wrote
+    check(/^\S+, \S+$/.test(owner) && owner.includes("qa-requestor") && /(^|, )qa-decider(-claims)?(,|$)/.test(owner), "from 560 px the owner names both of the branch's people (newest writer first), the window's agent key as the window's person", "<name>, <name>", owner);
     const shared = rowsNamed(/^\s*e2e-shared/);
     check((await shared.count()) === 2, "a name two keys seeded stays two rows", 2, await shared.count());
     // the mark is the row's muted line 2: the tr under it (the rows block's second line), its span of the column "shared"
@@ -3361,7 +3463,8 @@ if (selected("A")) {
           const cell = row?.querySelector('td[data-col="owner"]');
           return { text: (cell?.textContent ?? "").replace(/\s+/g, " ").trim(), tip: cell?.querySelector("[data-tip]")?.getAttribute("data-tip") ?? cell?.getAttribute("data-tip") ?? "" };
         });
-        check(/^\S+ \+1$/.test(owner400.text) && owner400.text.startsWith(owner.split(", ")[0] ?? "-") && owner400.tip === owner, "at 400 px the branch's owner reads <newest writer> +1, with both names in the tooltip", `${owner.split(", ")[0]} +1 (tip ${owner})`, owner400);
+        const tip400 = owner.split(", ").map((n) => (n.startsWith("qa-decider") ? `${n}: agent key` : n)).join("; ");
+        check(/^\S+ \+1$/.test(owner400.text) && owner400.text.startsWith(owner.split(", ")[0] ?? "-") && owner400.tip === tip400, "at 400 px the branch's owner reads <newest writer> +1, the tooltip names each person, the window's with the key that wrote", `${owner.split(", ")[0]} +1 (tip ${tip400})`, owner400);
         check(marks400.length === 2 && marks400.every((x) => x.s <= x.w + 0.01), "at 400 px the shared-name mark is whole on both rows (the date gives way)", "the box at least the width the mark needs (fractional)", marks400);
       });
     } finally {
@@ -3385,9 +3488,60 @@ if (selected("A")) {
     await shot("a-branch-claim-page");
     await closeEditors();
   });
+
+  await step("A", 7, "ADR-031 item 2: a second key of the window's person in one checkout signs without naming a scope and joins the checkout's branch scope; its answer carries the other-writer warning and the head's signer; the branch row names the window's person once (both keys in the tooltip); the claim page says the person key also wrote (muted)", async () => {
+    // the window's person key and its agent key, each saying with no scope: claims.defaultScope is branch here, so both go to branch/<checked-out branch>
+    // the checkout key (no --as) first, so the branch scope is its; a keyring key that signs after it joins that scope (the cockpit looks up the
+    // signing key's own seed, then the checkout key's), never the other way round
+    // the joining claim is no request or proposal, so open by id shows it as a Claim page with its scope line (a request opens as the message page)
+    const sayNoScope = async (as, fields = ["requests", "https://example.org/workbench-e2e/a7-joined", "area=qa", "title=Joined by the checkout key", "text=t", "why=e2e A.7"]) => {
+      const r = await cockpit(["say", ...fields, ...(as ? ["--as", as] : []), "--json"], undefined, { repo: "repo" });
+      if (r.code !== 0) throw new Error(`say --as ${as}: exit ${r.code}: ${(r.stderr || r.stdout).slice(0, 300)}`);
+      const j = JSON.parse(r.stdout.slice(r.stdout.indexOf("{")));
+      return { id: String(j.claimId ?? ""), chain: j.chain ?? j.claims?.[0]?.chain ?? {}, stderr: r.stderr };
+    };
+    const first = await sayNoScope(undefined);
+    const second = await sayNoScope("qa-decider-agent", ["responsible", "https://example.org/workbench-e2e/a7-joined", "lane=e2e-joined", "areas=e2e"]);
+    console.log(`A.7 chains: ${JSON.stringify({ first: first.chain, second: second.chain })}`);
+    check(!!first.chain.scope && first.chain.scope === second.chain.scope, "both keys' claims went into one scope (the checkout's branch scope)", "one scope", [first.chain.scope, second.chain.scope]);
+    check(!first.chain.warning, "the checkout key's own claim carries no warning", "none", first.chain.warning);
+    const warned = [second].filter((x) => /was signed by (keyid [0-9a-f]+|another key), not by the key signing now/.test(x.chain.warning ?? ""));
+    check(warned.length === 1, "the agent key, chaining onto the checkout key's head, gets the other-writer warning in its answer", "scope …: its head … was signed by keyid …", second.chain.warning);
+    // the shell's sign result reads chain.headSigner (unit-tested: this say goes through the command line, not the window)
+    // the first claim opened the branch scope (no head signer) or, when earlier flows already wrote there, chained onto the checkout key's own head:
+    // either way its head signer, if any, is the checkout key, the same key the joining claim chained after
+    check(/^[0-9a-f]{16}$/.test(second.chain.headSigner ?? "") && (!first.chain.headSigner || first.chain.headSigner === second.chain.headSigner), "the joining answer names the head's signer (16 hex): the checkout key's, the first claim's own", "chain.headSigner", [first.chain.headSigner, second.chain.headSigner]);
+    await warm("repo");
+    await closeEditors();
+    await runCommand("kton workbench: open the architecture view");
+    const f = await archFrame();
+    const panel = await tab(f, "data");
+    const scopesTable = panel.locator("table[data-area-table]").first();
+    const row = scopesTable.locator("tbody tr[data-row]").filter({ has: f.locator('td[data-col="scope"]', { hasText: /^\s*branch master\s*$/ }) }).first();
+    await until("the branch master row", async () => (await row.count()) === 1, 120000);
+    const owner = ((await row.locator('td[data-col="owner"]').textContent()) ?? "").trim();
+    console.log(`A.7 branch master owner: ${owner}`);
+    // the window's person key and its agent key both signed into it: one person, its tooltip names both keys
+    const ownerTip = (await row.locator('td[data-col="owner"] [data-tip]').first().getAttribute("data-tip", { timeout: 5000 }).catch(() => "")) ?? "";
+    check(/^qa-decider(-claims)?$/.test(owner), "the branch row names the window's person once, not each of its keys", "qa-decider", owner);
+    check(ownerTip === `${owner}: person key, agent key`, "its tooltip names both of the person's keys", `${owner}: person key, agent key`, ownerTip);
+    await shot("a-branch-joined", { sel: "table[data-area-table]", text: "branch master" });
+    // the joining claim's page: after the scope, that the window's person key also wrote (its own other key: muted, no warning colour)
+    await closeEditors();
+    await runCommand("kton workbench: open by id");
+    await inputQuick((warned[0] ?? second).id.replace(/^sha256:/, "").slice(0, 12));
+    const c = await frameWithSel('[data-testid="claim-meta"]', 60000);
+    const meta = ((await c.locator('[data-testid="claim-meta"]').textContent()) ?? "").replace(/\s+/g, " ");
+    console.log(`A.7 claim meta: ${meta.trim()}`);
+    check(/ · scope branch master · also written by your person key$/.test(meta.trim()), "the joining claim's page says scope branch master, also written by your person key", "… · scope branch master · also written by your person key", meta);
+    const noteClass = (await c.locator('[data-testid="claim-meta"] [data-testid="also-written"]').getAttribute("class", { timeout: 5000 }).catch(() => "")) ?? "";
+    check(/\bmuted\b/.test(noteClass) && !/\bwarn\b/.test(noteClass) && /\bnw\b/.test(noteClass), "the note is muted (the window's own key), one unit that does not wrap inside", "nw muted", noteClass);
+    await shot("a-branch-joined-claim");
+    await closeEditors();
+  });
 }
 
-// ---- G: the lanes claims through git federation sources only (ADR-027; seed-gitfed.sh). Opt-in: ONLY=G (it waits for pulls and polls, minutes)
+// ---- G: the team scope's claims through git federation sources only (ADR-027; seed-gitfed.sh). Opt-in: ONLY=G (it waits for pulls and polls, minutes)
 if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.json`)) {
   const GF = JSON.parse(readFileSync(`${WORK}/gitfed.json`, "utf8"));
   const timings = { transport: process.env.TRANSPORT ?? "cli", pollSeconds: POLL_S };
@@ -3407,9 +3561,9 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     }
     return null;
   }
-  /** A user says something into the lanes scope of their own checkout and pushes it to their bare repository, from outside the window. */
+  /** A user says something into the team scope of their own checkout and pushes it to their bare repository, from outside the window. */
   async function userSays(user, argv) {
-    const said = await cockpit(["say", ...argv, "--scope", "lanes", "--json"], undefined, { repo: `repo-g-${user}` });
+    const said = await cockpit(["say", ...argv, "--scope", "team", "--json"], undefined, { repo: `repo-g-${user}` });
     if (said.code !== 0) throw new Error(`${user} could not say ${argv[0]}: ${said.stderr.split("\n")[0]}`);
     const claim = JSON.parse(said.stdout).claimId;
     const pushed = await cockpit(["sync"], undefined, { repo: `repo-g-${user}` });
@@ -3427,7 +3581,7 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
   await page.locator(".monaco-workbench").waitFor({ timeout: 90000 });
   await views();
 
-  await step("G", 1, "the window holds the lanes claims only through two git federation sources: no hub, no other source, no lanes claims of its own", async () => {
+  await step("G", 1, "the window holds the team scope's claims only through two git federation sources: no hub, no other source, no team claims of its own", async () => {
     const cfg = JSON.parse(readFileSync(`${WORK}/repo-g/.kton/cockpit.config.json`, "utf8"));
     const sources = cfg.federation?.sources ?? [];
     check(sources.length === 2 && sources.every((x) => (x.kind ?? "git") === "git" && /^file:\/\//.test(x.remote ?? x.url ?? "") && x.branch === "master"), "two sources, kind git, file:// remotes, branch master", "2 git sources", sources);
@@ -3440,14 +3594,14 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
 
   await step("G", 2, "(a) the Inbox lists the seeded messages with the right count and signers; (c) Home's counts match", async () => {
     const want = ["Check the release notes", "Rotate the test certificate", "Confirm the test plan"];
-    await until("Home and the inbox are drawn: three open messages", async () => { const t = await rowsText(); return want.every((w) => t.some((r) => r.includes(w))) && t.some((r) => /^Inbox\s*3 open$/.test(r)); }, PT(90000));
+    await until("Home and the inbox are drawn: three open messages", async () => { const t = await rowsText(); return want.every((w) => t.some((r) => r.includes(w))) && t.some((r) => /^Inbox\s*3 unread messages$/.test(r)); }, PT(90000));
     timings.firstViewSeconds = Number(((Date.now() - openedAt) / 1000).toFixed(1));
     const texts = await rowsText();
-    check(!texts.some((r) => r.includes("Already answered")), "an answered announcement is not open", "not listed", texts.filter((r) => r.includes("Already")));
-    check(texts.some((r) => /^Inbox\s*3 open$/.test(r)), "Home's Inbox counts the three open messages", "Inbox 3 open", texts.filter((r) => /^Inbox/.test(r)));
+    check(!texts.some((r) => r.includes("Already answered")), "an ended thread is not open", "not listed", texts.filter((r) => r.includes("Already")));
+    check(texts.some((r) => /^Inbox\s*3 unread messages$/.test(r)), "Home's Inbox counts the three open messages", "Inbox 3 unread messages", texts.filter((r) => /^Inbox/.test(r)));
     const bySigner = [["Check the release notes", "user-a"], ["Rotate the test certificate", "user-a"], ["Confirm the test plan", "user-b"]];
     for (const [t, who] of bySigner) check(texts.some((r) => r.includes(t) && r.includes(who)), `"${t}" is signed by ${who}`, who, texts.filter((r) => r.includes(t)));
-    check(texts.some((r) => r.includes("Check the release notes") && /requests · qa/.test(r)) && texts.some((r) => r.includes("Rotate the test certificate") && /requests · ops/.test(r)), "kind and area are the ones signed", "requests · qa / requests · ops", texts.filter((r) => /release notes|certificate/.test(r)));
+    check(texts.some((r) => r.includes("Check the release notes") && /opens · qa/.test(r)) && texts.some((r) => r.includes("Rotate the test certificate") && /opens · ops/.test(r)), "kind and area are the ones signed", "opens · qa / opens · ops", texts.filter((r) => /release notes|certificate/.test(r)));
     // Open by area (Home): qa twice (user-a's and user-b's), ops once
     const area = (name) => texts.find((r) => new RegExp(`^${name}\\s*\\d+$`).test(r));
     check(area("qa") === "qa2" && area("ops") === "ops1", "Home's Open by area counts qa 2 and ops 1", "qa 2, ops 1", [area("qa"), area("ops"), texts.filter((r) => /^(qa|ops)\b/.test(r))]);
@@ -3457,10 +3611,10 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
   await step("G", 3, "(b) Decisions shows the seeded proposal with its options, its age as signed and no answer yet", async () => {
     await until("the proposal is listed", async () => (await rowCount("Which build goes to qualification?")) > 0, PT(60000));
     const texts = await rowsText();
-    check(texts.some((r) => /^Decisions waiting\s*1$/.test(r)), "Decisions waiting counts the one proposal", "Decisions waiting 1", texts.filter((r) => /Decisions/.test(r)));
+    check(texts.some((r) => /^Decisions waiting\s*1 unread decision$/.test(r)), "Decisions waiting counts the one proposal", "Decisions waiting 1 unread decision", texts.filter((r) => /Decisions/.test(r)));
     check(texts.some((r) => /^a · Build 39/.test(r)) && texts.some((r) => /^b · Build 41/.test(r)), "its options are listed", "a · Build 39, b · Build 41", texts.filter((r) => /Build 4?\d/.test(r)));
     // the age in the row is the one signed (dct:created), in the shell's words, within two minutes
-    const created = await sparql(`PREFIX dct: <http://purl.org/dc/terms/> SELECT ?when WHERE { ?m nk:predicate t:proposes ; dct:created ?when }`, "repo-g");
+    const created = await sparql(`PREFIX dct: <http://purl.org/dc/terms/> SELECT ?when WHERE { ?m nk:predicate dc:proposes ; dct:created ?when }`, "repo-g");
     const min = Math.max(0, Math.floor((Date.now() - Date.parse(created[0]?.when)) / 60_000));
     const rowOf = texts.find((r) => r.includes("Which build goes to qualification?"));
     const shown = /(\d+) (min|h|d)\b/.exec(rowOf ?? "");
@@ -3473,7 +3627,7 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
 
   await step("G", 4, "(d) a new message and an answer pushed to user-b's bare repository: without the window pulling they do not arrive; a pull from outside brings them; with the window's own pull they arrive on their own (timings logged)", async () => {
     // d1: nothing pulls. user-b pushes a message from outside; the window polls (and listens) and sees nothing
-    const m1 = await userSays("user-b", ["requests", GF.scopeB, "area=qa", "title=New message pushed by user-b", "text=pushed after the window started", "why=gitfed"]);
+    const m1 = await userSays("user-b", ["opens", GF.scopeB, "area=qa", "title=New message pushed by user-b", "text=pushed after the window started", "why=gitfed"]);
     const pushedAt = Date.now();
     const baseline = await arrivesIn("New message pushed by user-b", Math.max(2.5 * POLL_S, 60) * 1000);
     timings.noPull = { waitedSeconds: Math.round((Date.now() - pushedAt) / 1000), arrived: baseline !== null };
@@ -3494,8 +3648,8 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     // d3: the window pulls its git sources itself (kton.federation.pullSeconds): a message and an answer pushed from outside arrive on their own
     setPull(15);
     await page.waitForTimeout(3000);
-    const m2 = await userSays("user-b", ["requests", GF.scopeB, "area=ops", "title=Second message pushed by user-b", "text=after the window pulls by itself", "why=gitfed"]);
-    await userSays("user-b", ["done", GF.requestsA[0], `answers=${GF.requestsA[0]}`, "outcome=Read, thanks."]);
+    const m2 = await userSays("user-b", ["opens", GF.scopeB, "area=ops", "title=Second message pushed by user-b", "text=after the window pulls by itself", "why=gitfed"]);
+    await userSays("user-b", ["closes", GF.requestsA[0], "outcome=Read, thanks."]);
     const t0 = Date.now();
     const msgIn = await arrivesIn("Second message pushed by user-b", PT(150000));
     const answered = await (async () => {
@@ -3511,7 +3665,7 @@ if (process.env.ONLY?.split(",").includes("G") && existsSync(`${WORK}/gitfed.jso
     current.checks.push({ ok: true, message: `window pulls every 15 s: the message arrived after ${msgIn?.toFixed(1)} s, the answer after ${answered?.toFixed(1)} s (${timings.transport}, poll ${POLL_S} s)` });
     void m1; void m2;
     const texts = await rowsText();
-    check(texts.some((r) => r === "Inbox4 open"), "Home's Inbox now counts four open messages (the release notes request answered, two new ones)", "Inbox 4 open", texts.filter((r) => /^Inbox/.test(r)));
+    check(texts.some((r) => r === "Inbox4 unread messages"), "Home's Inbox now counts four open messages (the release notes thread ended, two new ones)", "Inbox 4 unread messages", texts.filter((r) => /^Inbox/.test(r)));
     await shot("g-after-push");
   });
 

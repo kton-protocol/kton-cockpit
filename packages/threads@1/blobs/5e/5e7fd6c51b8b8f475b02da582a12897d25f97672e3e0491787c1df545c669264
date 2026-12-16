@@ -1,0 +1,16 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The closing claims (closes), oldest first: ?answers is the thread root a closes ends, ?outcome and ?text what it
+# says, with the signer's IRI (?s), label (?by) and trust tier (?byTier).
+# ?type is the row's claim's predicate (th:closes), what a slot entry's when.type matches.
+SELECT ?d ?answers ?outcome ?text ?ref ?s ?by ?byTier ?when ?type WHERE {
+  ?d nk:predicate th:closes ; nk:about ?answers ; lab:outcome ?outcome ; nk:signer ?s ; dct:created ?when .
+  BIND (th:closes AS ?type)
+  OPTIONAL { ?d lab:text ?text }
+  OPTIONAL { ?d lab:ref ?ref }
+  OPTIONAL { ?s rdfs:label ?by }
+  OPTIONAL { ?s nk:tier ?byTier }
+} ORDER BY ?when ?d

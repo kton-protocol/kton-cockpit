@@ -1,0 +1,11 @@
+{
+  "name": "key-step",
+  "target": "foton",
+  "predicate": "https://kton.dev/v/pmx/key-step",
+  "replace": "previous",
+  "fields": {
+    "value": {"type": "string", "required": false},
+    "why": {"type": "string", "required": false},
+    "cleared": {"type": "enum", "required": false, "values": ["true", "false"]}
+  }
+}

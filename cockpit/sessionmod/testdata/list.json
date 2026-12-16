@@ -1,0 +1,102 @@
+[
+  {
+    "name": "zeta",
+    "dir": "/w/zeta",
+    "id": "c-zeta",
+    "running": false,
+    "busy": false,
+    "attached": 0,
+    "pending": 2,
+    "state": "stopped",
+    "waiting": true,
+    "wakes": "2 waiting"
+  },
+  {
+    "name": "beta",
+    "dir": "/w/beta",
+    "id": "c-beta",
+    "running": true,
+    "owner": "terminal",
+    "pid": 41,
+    "busy": false,
+    "attached": 0,
+    "pending": 0,
+    "state": "idle",
+    "waiting": false,
+    "wakes": ""
+  },
+  {
+    "name": "alpha",
+    "dir": "/w/alpha",
+    "id": "c-alpha",
+    "running": true,
+    "owner": "terminal",
+    "pid": 42,
+    "busy": true,
+    "attached": 0,
+    "pending": 1,
+    "state": "busy",
+    "waiting": true,
+    "wakes": "1 waiting"
+  },
+  {
+    "name": "gamma",
+    "dir": "/w/gamma",
+    "id": "c-gamma",
+    "running": true,
+    "owner": "panel",
+    "pid": 43,
+    "busy": false,
+    "attached": 0,
+    "pending": 0,
+    "protected": true,
+    "state": "held",
+    "waiting": false,
+    "wakes": ""
+  },
+  {
+    "name": "delta",
+    "dir": "/w/delta",
+    "id": "c-delta",
+    "running": true,
+    "busy": false,
+    "attached": 1,
+    "pending": 3,
+    "state": "prompt",
+    "waiting": true,
+    "wakes": "3 waiting"
+  },
+  {
+    "name": "epsilon",
+    "dir": "/w/epsilon",
+    "id": "c-epsilon",
+    "running": true,
+    "busy": true,
+    "attached": 2,
+    "pending": 0,
+    "state": "attached",
+    "waiting": false,
+    "wakes": ""
+  },
+  {
+    "name": "a-very-long-session-name-that-does-not-fit-the-column",
+    "running": true,
+    "busy": false,
+    "attached": 0,
+    "pending": 0,
+    "state": "idle",
+    "waiting": false,
+    "wakes": "",
+    "seen": "2026-12-16T09:30:00"
+  },
+  {
+    "name": "eta",
+    "running": false,
+    "busy": false,
+    "attached": 0,
+    "pending": 0,
+    "state": "stopped",
+    "waiting": false,
+    "wakes": ""
+  }
+]

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, awaitHandedChat, chatWindow, handoffFiles, handoffName, openChatWhenReady, releasedName, releasedSince, takeHandoff, writeHandoff, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, chatWindow, handoffFiles, handoffName, openChatWhenReady, releasedName, releasedSince, takeHandoff, writeHandoff, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import type { Ticks } from "../src/sessions/chat-tab.js";
 
 function mem() {
@@ -314,4 +314,28 @@ test("the reopen race: the restored tab's process appears, ends, the opening win
     assert.equal(runs.length, when === "settle" ? 0 : 1, when);
     assert.equal(logs.at(-1), "chat hand-off for session s-a: the session was handed back meanwhile; no chat opened");
   }
+});
+
+test("the new window: a refused hand-off closes the window it was opened for, after the reason was shown for 3 s; an opened chat does not", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  const said: string[] = [];
+  const logs: string[] = [];
+  const closes: number[] = [];
+  const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => assert.fail(), say: (x) => void said.push(x), log: (l) => void logs.push(l), close: (ms) => void closes.push(ms), ticks: tk.t });
+  writeHandoff(f, { session: "s-a", dir: "/work/lane-a", refused: "it is working" }, tk.now());
+  tk.step();
+  assert.equal(await w.done, "refused");
+  assert.deepEqual(said, ["This session could not be opened here: it is working."]);
+  assert.deepEqual(closes, [REFUSED_CLOSE_MS]);
+  assert.equal(REFUSED_CLOSE_MS, 3000);
+  assert.ok(logs.some((l) => /this window closes in 3 s/.test(l)));
+  const { f: f2 } = mem();
+  const tk2 = ticks();
+  const closes2: number[] = [];
+  const w2 = awaitHandedChat({ folder: "/work/lane-a", files: f2, open: async () => undefined, say: () => undefined, log: () => undefined, close: (ms) => void closes2.push(ms), ticks: tk2.t });
+  writeHandoff(f2, { session: "s-a", dir: "/work/lane-a", id: "c-1" }, tk2.now());
+  tk2.step();
+  assert.equal(await w2.done, "opened");
+  assert.deepEqual(closes2, []);
 });
