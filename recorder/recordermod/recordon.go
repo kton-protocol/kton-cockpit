@@ -34,6 +34,7 @@ type recordOnAnswer struct {
 	// Template is the based-on template's file when this call wrote it; BasedOn says this call allowed it.
 	Template string `json:"template,omitempty"`
 	BasedOn  bool   `json:"basedOn,omitempty"`
+	Resumed  bool   `json:"resumed,omitempty"` // the folder's recording was off and is on again
 	Says     string `json:"says"`
 }
 
@@ -42,7 +43,7 @@ func cmdRecord(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || pos[0] != "on" {
+	if len(pos) != 1 || (pos[0] != "on" && pos[0] != "off") {
 		return usage("record")
 	}
 	c, err := open(ctx)
@@ -54,6 +55,10 @@ func cmdRecord(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if pos[0] == "off" {
+		return recordOff(cfg.RepoRoot, o.json)
+	}
+	resumed := recordResume(cfg.RepoRoot)
 	a := recordOnAnswer{Config: ".kton/cockpit.config.json"}
 	set := func(key string, v []string) error {
 		b, _ := json.Marshal(v)
@@ -112,9 +117,44 @@ func cmdRecord(ctx context.Context, args []string) error {
 	if a.Admitted || a.Template != "" || a.BasedOn {
 		a.Says += " (commit it to keep it)"
 	}
+	if resumed {
+		a.Resumed = true
+		a.Says += "; recording here again (it was off)"
+	}
 	if o.json {
 		return printJSON(a)
 	}
 	fmt.Println(a.Says)
 	return nil
+}
+
+// `cockpit recorder record off` stops recording this folder (FLOWS.md part 2, F2): PAUSED beside the folder's trace,
+// which the shim reads before it logs anything, so a run from now on leaves no step. It changes nothing in the
+// folder that is shared: the configuration and every file stay as they are; record on records again.
+func recordOff(root string, asJSON bool) error {
+	dir := traceDir(root)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	_, err := os.Stat(filepath.Join(dir, "PAUSED"))
+	already := err == nil
+	if !already {
+		if err := os.WriteFile(filepath.Join(dir, "PAUSED"), []byte("cockpit recorder record off: nothing run here is recorded until record on\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	says := "recording off in this folder: new runs are not recorded until `cockpit recorder record on`; nothing else changed"
+	if already {
+		says = "recording was off in this folder already; nothing changed"
+	}
+	if asJSON {
+		return printJSON(map[string]any{"recording": "off", "already": already, "says": says})
+	}
+	fmt.Println(says)
+	return nil
+}
+
+// recordResume takes record off back: true when it was off.
+func recordResume(root string) bool {
+	return os.Remove(filepath.Join(traceDir(root), "PAUSED")) == nil
 }
