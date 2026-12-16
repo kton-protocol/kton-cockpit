@@ -1,5 +1,8 @@
 # decisions@1
 
+Revision 2 adds the query `withdrawals`, a column `type` to every query, and declares that `decides` and `withdraws`
+answer `proposes` (the template field `answers`); the controls are those of revision 1.
+
 A decision asked on a thread and answered on it (ADR-035 section 3). Predicates `https://kton.dev/v/decisions/<template>`.
 A proposal is a message on a thread; a decision and a withdrawal answer the proposal that is their subject, and
 the queries return that subject in the column `answers`. A reply that is not a decision is a threads `posts`; the
@@ -20,7 +23,9 @@ end of the discussion is a threads `closes`.
 | `decide` | `decision` | `decides`: the one control of kind decision, so a window finds it by its kind |
 | `withdraw` | `record` | `withdraws`: not a decision (ktonpkg knows the kinds decision and record only) |
 
-Both act on the claim in view (`about: subject.claim`), the proposal.
+Both act on the claim in view (`about: subject.claim`), the proposal. From revision 2 the templates they sign say
+`"answers": "proposes"` (ktonpkg's template field `answers`), so a window can tell from the package that `decide` is
+the decision control for a proposal: the control of kind `decision` whose template answers the claim's template.
 
 ## Queries
 
@@ -30,5 +35,10 @@ Both act on the claim in view (`about: subject.claim`), the proposal.
 | `decides` | none | d, answers (the proposal), outcome (an IRI), choice, text, s, by, byTier, when, thread, via |
 | `open` | `TIER` (optional) | as `proposals` without fullText: proposals not withdrawn and not decided, oldest first. A proposal naming a `decider` is decided only by that key's `decides`, whatever `TIER` says; one naming none, by any signer of `TIER` (unbound: of any tier) |
 | `decided` | none | d, answers, title (the proposal's), outcome, choice, text, by, byTier, byDecider, s, when, thread, area, proposedBy, proposed: every decision with its proposal, newest first. `byDecider` is true when the proposal names a decider and this is that key's decision, false when it names another key, empty when it names none |
+| `withdrawals` | none | d, answers (the proposal), title (the proposal's), text, s, by, byTier, when, thread, byProposer: every `withdraws`, oldest first. `byProposer` is true when the proposal's own signer withdrew it (only such a withdrawal counts in `proposals` and `open`), false when another key did, empty when its subject is no proposal |
+
+Revision 2: every query also returns `type`, the predicate IRI of the row's claim (`proposals`, `open`:
+`https://kton.dev/v/decisions/proposes`; `decides`, `decided`: `…/decides`; `withdrawals`: `…/withdraws`), which a
+slot entry's `when.type` matches.
 
 Which decision counts (a person's, a tier's) is the reader's call: the package decides nothing.

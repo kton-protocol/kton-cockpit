@@ -9,6 +9,7 @@
 #   IMPROVE_USER_B_TOKEN_FILE
 #   IMPROVE_CLI               the improve CLI (imp.sh)
 #   IMPROVE_TOOLS             repo.improve.tools as JSON: Rscript and nmfe75 mapped to run-server tools
+#                             (T11 runs real NONMEM on the nmfe75 tool: bind its dataset variable to $DATA if it has one)
 #   COCKPIT_IMPROVE           the cockpit-improve binary (with the recorder module linked)
 # The run's root stays in improve afterwards (deleting it is the server owner's).
 
@@ -248,7 +249,71 @@ if wanted T10; then begin T10 "in-place edit of a checked-out model"
   end_
 fi
 
-if wanted T11; then skip T11 "the cockpit-improve nmfe75 shim runs NONMEM; not in this fixture yet (C3, C4)"; fi
+# shim_run <user> <dir> <control stream>: NONMEM through the cockpit-improve nmfe75 shim (it runs on the run server's
+# nmfe75 tool and plays the outputs back here); prints "<foton> <step>" of the run, from the shim's executed.json
+shim_run() {
+  local u=$1 d=$2 ctl=$3
+  ( cd "$d" && ci "$u" nmfe75 "$ctl" "${ctl%.ctl}.lst" ) >"$WORK/shim.out" 2>&1 || { cat "$WORK/shim.out" >&2; return 1; }
+  python3 -I - "$d/.kton/local/improve/executed.json" "$ctl" <<'PY'
+import json, sys
+runs = [r for r in json.load(open(sys.argv[1])) if sys.argv[2] in r.get("command", "")]
+r = runs[-1] if runs else {}
+print(r.get("fotonId", ""), (r.get("entity") or r.get("step") or "").split(":")[-1])
+PY
+}
+
+if wanted T11; then begin T11 "the shim after a check-out"
+  # a real NONMEM run (the shim runs on the run server's nmfe75 tool): a small dataset published by a data step,
+  # then run1 through the shim by user-a
+  ( cd "$A" && mkdir -p R models/t11 && cat > R/t11_data.R <<'R' && cat > models/t11/run1.ctl <<'NM'
+dir.create("data/derived", recursive = TRUE, showWarnings = FALSE)
+d <- expand.grid(TIME = c(0.5, 1, 2, 4, 8), ID = 1:4)
+d$DV <- round(10 * exp(-(0.2 + 0.05 * d$ID) * d$TIME) * (1 + 0.03 * sin(7 * d$ID + d$TIME)), 4)
+write.csv(d[, c("ID", "TIME", "DV")], "data/derived/t11.csv", row.names = FALSE, quote = FALSE)
+R
+$PROBLEM t11 base
+$INPUT ID TIME DV
+$DATA data/derived/t11.csv IGNORE=@
+$PRED
+ CL = THETA(1) * EXP(ETA(1))
+ IPRED = 10 * EXP(-CL * TIME)
+ Y = IPRED + EPS(1)
+$THETA (0.01, 0.3, 5)
+$OMEGA 0.1
+$SIGMA 0.05
+$ESTIMATION METHOD=1 MAXEVAL=999 PRINT=0 NOABORT
+NM
+  )
+  T11DATA=$(ipub user-a "$A" "Rscript R/t11_data.R" R/t11_data.R data/derived/t11.csv)
+  read -r T11RUN1 T11STEP1 <<<"$(shim_run user-a "$A" models/t11/run1.ctl)"
+  then_ core "the data step and user-a's run1 (through the shim) are fotons" test -n "$T11DATA" -a -n "$T11RUN1" -a -n "$T11STEP1"
+  fresh_bi
+  then_ recorder "user-b checks out run1 with its dataset" runs "$B" $RI checkout "$T11RUN1"
+  sed -i 's/^\$THETA (0.01, 0.3, 5)/$THETA (0.01, 0.5, 5)/' "$B/models/t11/run1.ctl"
+  read -r T11V2 T11STEP2 <<<"$(shim_run user-b "$B" models/t11/run1.ctl)"
+  then_ "$IMP (C4)" "the shim runs the changed run1: the checked-out dataset is not refused" test -n "$T11V2" -a -n "$T11STEP2"
+  # the check-out brought user-a's listing: the changed run's own must replace it (kton-review #709 F1)
+  then_ recorder "the changed run's listing came back (not user-a's)" sh -c "test -s '$B/models/t11/run1.lst' && ! cmp -s '$A/models/t11/run1.lst' '$B/models/t11/run1.lst'"
+  then_ "$IMP (C3)" "the new run's step is a version of user-a's run1 (not a root)" descends "$B" user-b "$T11STEP2" "$T11STEP1"
+  then_ "$IMP" "tree --check: every link and parent as recorded" sh -c "cd '$B' && as-user-b tree --check > '$WORK/check.out' 2>&1; grep -q ' 0 mismatch' '$WORK/check.out' || { cat '$WORK/check.out'; exit 1; }"
+  end_
+fi
+
+if wanted T37; then begin T37 "a reproduction that differs (improve: the reproduce child step is the record)"
+  # MH 15.12.: a reproduction is kept whatever its result. On improve it is a child step of the step, run on the
+  # run server; the backend says no claim of its own about it (the child step is the record).
+  ( cd "$A" && mkdir -p R && cat > R/stamp.R <<'R'
+dir.create("figures/t", recursive = TRUE, showWarnings = FALSE)
+writeLines(format(Sys.time(), "%Y-%m-%d %H:%M:%OS6"), "figures/t/stamp.txt")
+R
+  )
+  ST=$(ipub user-a "$A" "Rscript R/stamp.R" R/stamp.R figures/t/stamp.txt)
+  then_ core "a step whose rerun gives other bytes is a foton" test -n "$ST"
+  then_ "$IMP" "reproduce --json runs it in a child step and says differs, naming the file" sh -c "cd '$A' && { as-user-a reproduce '$ST' --json > '$WORK/r37.json' || true; } && python3 -I -c \"import json,sys; s=[x for x in json.load(open('$WORK/r37.json'))['steps'] if x['foton']=='$ST']; sys.exit(0 if s and s[0]['state']=='differs' and s[0].get('reproduce') and any(o['path']=='figures/t/stamp.txt' and not o['same'] for o in s[0].get('outputs') or []) else 1)\" || { cat '$WORK/r37.json'; exit 1; }"
+  then_ "$IMP" "no reproduces claim about it was said here (the child step is the record)" sh -c "cd '$A' && ! grep -rls '$ST' .kton/nekton 2>/dev/null | xargs -r grep -l 'reproduces' | grep -q ."
+  then_ "recorder ($IMP: StoryReader, reproductions)" "the story of stamp.txt shows the reproduction and that it differs" sh -c "cd '$A' && as-user-a recorder story figures/t/stamp.txt > '$WORK/s37' && grep -qi 'reproduc' '$WORK/s37' && grep -qi 'differs' '$WORK/s37' || { cat '$WORK/s37'; exit 1; }"
+  end_
+fi
 
 if wanted T12; then begin T12 "a newer version of what is checked out"
   fresh_bi

@@ -4,6 +4,15 @@
 
 ### Added
 
+- **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
+  sources of `packages/steps/` (not sealed until the ADR is accepted): `based-on`, `parent-step`, the marks
+  `final-model`, `base-model`, `key-step`, `reference-model`, `full-model` (`replace: previous`, optional `value`,
+  `cleared`), `describes`, `rationale`, `reproduces` (byte for byte the core skeleton's) and `differs`; queries
+  `marks` and `edges`. The IRIs already signed are kept (`https://kton.dev/v/pmx/…`, the core's), so adopting the
+  package is a change of source, not a translation; the new words (`reference-model`, `full-model`, `differs`) go
+  under `pmx/` beside their siblings, none into kton's own namespace. The ADR's ingest signs with a per-machine key
+  in tier `ingest`, measures reproductions through say's comparison on fetched bytes, rebuilds its cache from
+  scratch and never lets ingested claims travel. Nothing in the core changes yet.
 - **A step's words in its foton's commit** (SPEC §7.9, SPEC §7.4, MH 15.12.): `publish` takes `claims` about the
   foton it records (Go `PublishRequest.Claims` of `PublishClaim{template, fields, scope, as, expectTemplate,
   expectPredicate, expectRevision, unlessSaid}`, MCP `cockpit_publish`'s `claims`, serve's `publish`,
@@ -18,6 +27,17 @@
   The caller may name the heading: `heading` (Go `PublishRequest.Heading`, MCP/serve/JSON `heading`, `publish --heading
   TEXT`), its first line escaped and cut at 72 characters; every claim is then a block of the body. Feature word
   `publish.heading`.
+
+- **Neutral packages, revision 2 of threads@1 and decisions@1** (ADR-035, SPEC §8.11; the workbench shell's gaps
+  G1 and G3): threads@1 revision 2 declares two controls of kind record about the thread in view, `reply` (signs
+  `posts`, `kind` fixed to `answer` as a `const` of its input, `text` required) and `end` (signs `closes`, `outcome`
+  required), so a window needs no template or field name for Reply and End the thread. decisions@1 revision 2
+  brings the query `withdrawals`: every `withdraws` with the proposal it answers, its title and `byProposer` (only
+  the proposer's own withdrawal counts), and declares that `decides` and `withdraws` answer `proposes` (ktonpkg's
+  template field `answers`), so a window can find a proposal's decision control from the package rather than from a
+  review view that applies to every claim (ui-shell F1). Every query of both packages whose rows are claims returns
+  `type`, the row's claim's predicate, which a slot entry's `when.type` matches (ui-shell F2). Both are built into their existing folders with the same package key, so
+  the package ids stay and installing one installs revision 2. lane@1 and member@1 are unchanged.
 
 - **Neutral conversation packages: threads@1, decisions@1, lane@1, member@1**
   ([ADR-035](docs/decisions/adr-035-lanes-and-decisions-are-neutral-packages-over-threads.md), SPEC §8.11): sources in
@@ -232,6 +252,16 @@
   `nk:row`, the graph descriptions (`nk:ClaimGraph`, `nk:claims`, `nk:unscoped`, `nk:source`, `nk:LoadedGraph`,
   `nk:loadedAt`, `nk:path`, `nk:loadedAs`) and which terms are the kernel's; SPEC §12.7's rule template needs
   `on` and `value`, plus `workflow` and `hole` or `action`.
+
+## v0.5.36 — 2026-12-16
+
+v0.5.35 plus #713 only: the recorder's graph embeds (the editor extension and the watch UI) name the pmx sketch
+(`&sketch=pmx`), so the graph keeps its pmx view once the graph viewer serves sketches from files. kton stays
+pinned at v0.5.6, ktonpkg at v0.12.0. Reviewed by kton-review (#713).
+
+### Changed
+
+- The recorder's graph embeds add `&sketch=pmx` (#713).
 
 ## v0.5.35 — 2026-12-15
 

@@ -1203,7 +1203,8 @@ offered: byte-identical outputs are L0 even when one was, because the substrate 
 consulting it (kton §9). Inferring otherwise mislabels a genuine L0 in any repository with a default
 normalizer, which an L0 policy then rejects.
 
-If the outputs do not reproduce, **no claim is written at all.**
+If the outputs do not reproduce, **no claim is written at all.** (ADR-037, proposed: a `differs` claim instead,
+in a follow-up; §8.12.)
 
 `reproduction.requiredLevel` MUST be `L0` (a claim is written only for byte-identical outputs) or `L1`
 (normalised ones too); any other value MUST be refused when the configuration is read, naming the key.
@@ -1674,22 +1675,25 @@ kton-cockpit ships four neutral packages as files in `packages/`, as it ships li
 `packages/<name>/` and the build sealed with the package key `f0e3240cff7089ab` in `packages/<name>@1/`, admitted with
 `claims.allowedPackages` (§8.1) and never built in: `threads@1` (the one message model: templates `opens`,
 `takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`; queries `messages`, `answers`, `threads`,
-`thread`, `addressed`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
-proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`), `lane@1` (template
+`thread`, `addressed`; controls `reply` and `end`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
+proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`, `withdrawals`), `lane@1` (template
 `lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
 (template `member`: a member's branch, the read list for recorder users; queries `members`, `member`). Each
 package's README is normative for its columns. The earlier threads package's `lists` (one team's product lists,
 not a thread) is in none of them and stays in that team's own package. No module names their predicates: the session module and the
 workbench ask their queries by name (§9.9).
 
-Each sealed build MUST be its sources byte for byte, sealed by that key, and MUST pass ktonpkg's check without a
+A changed source is a new revision of the same package, built into the same folder, so the package id an operator
+allowed stays (threads@1 and decisions@1 are at revision 2, lane@1 and member@1 at 1). Each sealed build's latest
+revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
 no file of them MAY carry an IRI outside kton.dev and the standard vocabularies, a company's or a workgroup's
 namespace, or a person's name.
 
 decisions@1 MUST declare exactly one control of kind `decision`, `decide`, which signs `decides`; `withdraw`
-signs `withdraws` and is of kind `record`. `proposals` MUST leave out a proposal its own signer withdrew and
+signs `withdraws` and is of kind `record`. `withdrawals` MUST return every `withdraws` with the proposal it
+answers and whether the proposal's own signer signed it (`byProposer`). `proposals` MUST leave out a proposal its own signer withdrew and
 only that. A proposal that names a `decider` MUST stay in `open` until that key decides it, whatever other keys
 or tiers decide; one that names none, `open` MUST leave out once a signer of the bound `TIER` decided it (any
 signer, unbound). `decided` MUST say of each decision whether it is the named decider's (`byDecider`).
@@ -1697,17 +1701,44 @@ signer, unbound). `decided` MUST say of each decision whether it is the named de
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
 `members` and `member` MUST count a member claim only when its subject is its signer.
+threads@1 MUST declare no control of kind `decision`: `reply` signs `posts` with `kind` fixed to `answer` (its input
+a `const`) and `text` required, and `end` signs `closes` with `outcome` required, both of kind `record`, about the
+claim in view; a reply MUST be the one kind of message `messages` sets `answers` on, and an end a row of `answers`.
+From revision 2 every query of threads@1 and decisions@1 whose rows are claims MUST return `type`, the predicate IRI
+of the row's claim, and decisions@1's `decides` and `withdraws` MUST declare that they answer `proposes` (ktonpkg's
+template field `answers`).
 `routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
 out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
 whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
+> `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
+> `TestNeutralPackages_ClaimRowsSayTheirType`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_LaneNewFor`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
+
+### 8.12 Step words *(proposed, [ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
+
+kton-cockpit proposes a fifth neutral package, `steps`, for the words a recorder and a repository backend use for
+steps: `based-on`, `parent-step`, the marks `final-model`, `base-model`, `key-step`, `reference-model`,
+`full-model`, and `describes`, `rationale`, `reproduces`, `differs`; queries `marks` and `edges`. Its sources are in
+`packages/steps/` and its README is normative for its fields and columns; it is not sealed and not shipped until
+ADR-037 is accepted, and until then nothing in this specification depends on it. It keeps the predicates
+already signed: `https://kton.dev/v/pmx/`, an existing package-style namespace, for `based-on`, `parent-step` and
+the marks, and the core's for `describes`, `rationale`, `reproduces`; its new words (`reference-model`,
+`full-model`, `differs`) sit beside their siblings under `pmx/`, none in kton's own `https://kton.dev/v/` (`nk:`).
+It names no IRI outside kton.dev, the standard vocabularies and the ep-plan term the skeleton signs. Its `describes`, `rationale` and `reproduces` MUST be the core skeleton's byte for
+byte, and its `based-on` the recorder's. The sources MUST build into a package that passes ktonpkg's check; each
+mark is `replace: previous` and ends with `cleared` `true`, which `marks` leaves out. `differs` is signed by no
+verb yet: §8.2 still writes no claim when the outputs do not reproduce (ADR-037 section 4, a follow-up).
+
+> **Checked by:** `TestStepsPackage_TheSourcesBuildAndKeepTheIRIsAlreadySigned`,
+> `TestStepsPackage_SharedTemplatesAreTheCoresAndTheRecordersByteForByte`,
+> `TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord`, `TestStepsPackage_MarksAndLineage`.
 
 ### 8.3 Registration
 
