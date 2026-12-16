@@ -282,8 +282,10 @@ test("the session tree says each session's surface (its nearest group but the ro
     { node: "core", label: "Core", parent: "local", kind: "group" as const },
     { node: "core-1", label: "core-1", parent: "core", kind: "session" as const, session: "core-1", machine: "box" },
     { node: "loose", label: "loose", parent: "local", kind: "session" as const, session: "loose" },
+    { node: "named", label: "named", parent: "core", kind: "session" as const, session: "named", attrs: { surface: " Ops " } },
+    { node: "bare", label: "bare", parent: "local", kind: "session" as const, session: "bare", attrs: { surface: "Web" } },
   ] };
   const r = surfacesOfTree(t);
-  assert.deepEqual([...r.surfaceOf], [["core-1", "Core"]], "a session right under the root has no surface");
+  assert.deepEqual([...r.surfaceOf], [["core-1", "Core"], ["named", "Ops"], ["bare", "Web"]], "a session right under the root has no surface; a node's attrs.surface wins over its group");
   assert.deepEqual([...r.machines], [["core-1", "box"]]);
 });

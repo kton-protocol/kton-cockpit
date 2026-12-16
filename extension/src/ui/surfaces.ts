@@ -79,6 +79,12 @@ export function surfacesOfTree(tree: SessionTree): { surfaces: Surface[]; held: 
   for (const n of tree.nodes) {
     if (n.kind !== "session" || !n.session) continue;
     if (n.machine) machines.set(n.session, n.machine);
+    // a session node may name its surface itself (attrs.surface): that wins over the group above it
+    const own = n.attrs?.["surface"];
+    if (typeof own === "string" && own.trim()) {
+      surfaceOf.set(n.session, own.trim());
+      continue;
+    }
     for (let p = n.parent, i = 0; p !== undefined && i < tree.nodes.length; i++) {
       const g = byNode.get(p);
       if (!g || p === tree.root) break;

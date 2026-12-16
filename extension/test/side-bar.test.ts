@@ -832,6 +832,10 @@ test("a session tree is read again when its view is shown or the window gets the
   await tick();
   await tick();
   assert.ok(reads > shown, "the window's focus after 5 s: read again");
+  const rereads = b.logs.filter((l) => l.includes(": reread "));
+  assert.equal(rereads.length, 2, "each reread is logged once");
+  assert.match(rereads[0]!, /^side bar: .+: reread on view shown$/);
+  assert.match(rereads[1]!, /^side bar: .+: reread on focus$/);
   const other = bar({ rows: () => (reads++, SESSION_ROWS), acts: SESSION_ACTS, mapped: MAPPED });
   await other.sb.sync();
   await tick();
@@ -866,7 +870,13 @@ test("a lane's terminal by its name (a toast's Open): the session row whose sess
   await b.sb.sync();
   await tick();
   assert.equal(await b.sb.openLane("a"), true);
-  assert.deepEqual(at.calls, ["attach a a a"], "no surface known: the terminal is named after the lane");
+  assert.deepEqual(at.calls, ["attach a a s1 · a"], "the session tree names no surface: the row's surface column does");
+  const bare = attachOf();
+  const nb = bar({ rows: () => SESSION_ROWS.map(({ surface: _s, ...r }) => r), bySurface: "name", attach: bare.a, acts: SESSION_ACTS, mapped: MAPPED });
+  await nb.sb.sync();
+  await tick();
+  await nb.sb.openLane("a");
+  assert.deepEqual(bare.calls, ["attach a a a"], "no surface known: the terminal is named after the lane");
   assert.equal(await b.sb.openLane("nobody"), false);
   assert.equal(b.last()?.sessions, true);
   const other = bar({ rows: () => SESSION_ROWS, acts: SESSION_ACTS, mapped: MAPPED });

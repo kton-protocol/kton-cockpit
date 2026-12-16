@@ -614,25 +614,26 @@ export class SideBar {
     // a query tree is read again when its view is shown (focus); a host source follows its own policy
     if (v && s.placed.query) void this.load(i);
     // a session tree is read again when its view is shown (at most every FOCUS_REREAD_MS)
-    else if (v && s.placed.tree.bySurface) this.freshen(i);
+    else if (v && s.placed.tree.bySurface) this.freshen(i, "on view shown");
   }
 
   /** The window got the focus back: the session trees in view are read again (at most every FOCUS_REREAD_MS each). */
   focused(): number {
     let n = 0;
     this.slots.forEach((s, i) => {
-      if (s?.visible && s.placed.tree.bySurface && this.freshen(i)) n++;
+      if (s?.visible && s.placed.tree.bySurface && this.freshen(i, "on focus")) n++;
     });
     return n;
   }
 
   /** Read a session tree again unless it was read so on focus less than FOCUS_REREAD_MS ago. */
-  private freshen(i: number): boolean {
+  private freshen(i: number, why: "on focus" | "on view shown"): boolean {
     const s = this.slots[i];
     if (!s) return false;
     const t = this.now();
     if (s.freshAt !== undefined && t - s.freshAt < FOCUS_REREAD_MS) return false;
     s.freshAt = t;
+    this.d.log(`side bar: ${s.placed.title}: reread ${why}`);
     void this.refresh(i);
     return true;
   }
@@ -755,9 +756,17 @@ export class SideBar {
     await this.run(slot, nodeId, chosen.index, row);
   }
 
-  /** The terminal's name of a session: `<surface> · <lane>` (the lane alone when the session tree puts it under no surface). */
-  private terminalTitle(session: string, label: string): string {
-    const surface = this.d.surface?.().surfaceOf?.get(session);
+  /**
+   * A session's surface: the session tree's (the session node's attrs.surface, else its nearest group), else the row's `surface`
+   * column; undefined when neither names one.
+   */
+  private surfaceFor(session: string, row: Row): string | undefined {
+    return this.d.surface?.().surfaceOf?.get(session) || (row["surface"] ?? "").trim() || undefined;
+  }
+
+  /** The terminal's name of a session: `<surface> · <lane>` (the lane alone when nothing names its surface). */
+  private terminalTitle(session: string, label: string, row: Row): string {
+    const surface = this.surfaceFor(session, row);
     return surface ? `${surface} · ${label}` : label;
   }
 
@@ -797,8 +806,7 @@ export class SideBar {
         return;
       }
     }
-    const surface = this.d.surface?.().surfaceOf?.get(session);
-    await tabs.open(session, label, sessionDir(row), surface);
+    await tabs.open(session, label, sessionDir(row), this.surfaceFor(session, row));
     this.render();
   }
 
@@ -848,7 +856,7 @@ export class SideBar {
       this.d.status?.(`${label} is not started: nothing to open`);
       return;
     }
-    await attach.attach(session, label, this.terminalTitle(session, label));
+    await attach.attach(session, label, this.terminalTitle(session, label, row));
     this.render();
   }
 
