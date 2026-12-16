@@ -1,6 +1,6 @@
 {
  "title": "Reply",
- "kind": "record",
+ "kind": "decision",
  "say": {
   "template": "posts"
  },

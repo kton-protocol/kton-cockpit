@@ -1,6 +1,6 @@
 {
  "title": "End the thread",
- "kind": "record",
+ "kind": "decision",
  "say": {
   "template": "closes"
  },

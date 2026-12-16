@@ -1684,7 +1684,7 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 and decisions@1 are at revision 2, lane@1 and member@1 at 1). Each sealed build's latest
+allowed stays (threads@1 is at revision 3, decisions@1 at 2, lane@1 and member@1 at 1). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
@@ -1701,9 +1701,13 @@ signer, unbound). `decided` MUST say of each decision whether it is the named de
 A lane or member claim MUST replace its signer's previous claim about the same subject, and `lanes`, `lane`,
 `members` and `member` MUST return only the current ones, narrowed to the signers of `TIER` when it is bound;
 `members` and `member` MUST count a member claim only when its subject is its signer.
-threads@1 MUST declare no control of kind `decision`: `reply` signs `posts` with `kind` fixed to `answer` (its input
-a `const`) and `text` required, and `end` signs `closes` with `outcome` required, both of kind `record`, about the
-claim in view; a reply MUST be the one kind of message `messages` sets `answers` on, and an end a row of `answers`.
+threads@1's `reply` signs `posts` with `kind` fixed to `answer` (its input a `const`) and `text` required, and `end`
+signs `closes` with `outcome` required, both about the claim in view and, from revision 3, of kind `decision`: a
+window signs a `record` with its agent key and a `decision` with the person's key through the sign dialog, and a
+person's reply or ending a thread is the person's statement (revision 2 had them as `record`). Their templates MUST
+declare no `answers`, so they are the Answer dialog's two choices and never a proposal's decision, which is the
+decision control whose template answers the claim's template; a reply MUST be the one kind of message `messages`
+sets `answers` on, and an end a row of `answers`.
 From revision 2 every query of threads@1 and decisions@1 whose rows are claims MUST return `type`, the predicate IRI
 of the row's claim, and decisions@1's `decides` and `withdraws` MUST declare that they answer `proposes` (ktonpkg's
 template field `answers`).
