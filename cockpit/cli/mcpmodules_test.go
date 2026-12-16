@@ -2,12 +2,12 @@ package cli
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -34,19 +34,12 @@ func probeModule(name string) module.Module {
 	}}
 }
 
-// linkModules makes the MCP door see mods as the linked modules, and the configuration name the signing words
-// in verbs (as a module's configuration fragment will, ADR-033 section 1.2) for this test.
-func linkModules(t *testing.T, verbs map[string]bool, mods ...module.Module) {
+// linkModules makes the MCP door see mods as the linked modules for this test.
+func linkModules(t *testing.T, mods ...module.Module) {
 	t.Helper()
-	prevMods, prevOff := mcpModules, moduleToolOff
+	prev := mcpModules
 	mcpModules = func() []module.Module { return mods }
-	moduleToolOff = func(cfg *config.Config, m module.Module, tool module.Tool) error {
-		if tool.Signs && verbs[module.VerbName(m, tool)] && cockpit.ModuleOn(cfg, m.Name) {
-			return nil
-		}
-		return cockpit.ModuleToolOff(cfg, m, tool)
-	}
-	t.Cleanup(func() { mcpModules, moduleToolOff = prevMods, prevOff })
+	t.Cleanup(func() { mcpModules = prev })
 }
 
 func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
@@ -64,9 +57,17 @@ func toolNames(t *testing.T, cs *mcp.ClientSession) []string {
 
 func moduleRepo(t *testing.T, allowed ...string) *testrepo.Repo {
 	t.Helper()
+	return moduleRepoVerbs(t, nil, allowed...)
+}
+
+// moduleRepoVerbs is moduleRepo whose configuration's verbs also names verbs, a module's signing words
+// (config.Verbs.Modules, ADR-036 section 2).
+func moduleRepoVerbs(t *testing.T, verbs map[string]bool, allowed ...string) *testrepo.Repo {
+	t.Helper()
 	r := testrepo.New(t)
 	raw := testrepo.DefaultConfig()
 	raw.Claims.AllowedModules = allowed
+	raw.Verbs.Modules = verbs
 	r.WriteConfig(t, raw)
 	r.Use(t)
 	return r
@@ -77,7 +78,7 @@ func moduleRepo(t *testing.T, allowed ...string) *testrepo.Repo {
 // asked again on every call, so a module turned off since the server started is refused module.off (ADR-033
 // sections 7 and 8, SPEC §6.4).
 func TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn(t *testing.T) {
-	linkModules(t, nil, probeModule("probe"))
+	linkModules(t, probeModule("probe"))
 	moduleRepo(t)
 	if got := toolNames(t, connect(t, mcpOptions{})); !slices.Equal(got, []string{"cockpit_ask", "cockpit_publish", "cockpit_say"}) {
 		t.Fatalf("with the module off: %v", got)
@@ -118,13 +119,17 @@ func TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn(t *testing.T) {
 // verbs names it as <module>.<name>, and refused verb.disabled on a call once it no longer does; without its
 // module on it is not served even where verbs names it (SPEC §6.4).
 func TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling(t *testing.T) {
+	linkModules(t, probeModule("probe"))
 	verbs := map[string]bool{"probe.sign": true}
-	linkModules(t, verbs, probeModule("probe"))
-	moduleRepo(t)
+	moduleRepoVerbs(t, verbs)
 	if got := toolNames(t, connect(t, mcpOptions{})); slices.Contains(got, "probe_sign") {
 		t.Fatalf("named in verbs but the module off: %v", got)
 	}
 	moduleRepo(t, "probe")
+	if got := toolNames(t, connect(t, mcpOptions{})); slices.Contains(got, "probe_sign") {
+		t.Fatalf("module on, verbs does not name it: %v", got)
+	}
+	r := moduleRepoVerbs(t, verbs, "probe")
 	cs := connect(t, mcpOptions{})
 	if got := toolNames(t, cs); !slices.Contains(got, "probe_sign") {
 		t.Fatalf("named in verbs, module on: %v", got)
@@ -132,7 +137,10 @@ func TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling(t *testing.T) {
 	if _, msg := callTool(t, cs, "probe_sign", map[string]any{"ref": "x"}); msg != "" {
 		t.Fatalf("probe_sign: %s", msg)
 	}
-	delete(verbs, "probe.sign")
+	raw := testrepo.DefaultConfig()
+	raw.Claims.AllowedModules = []string{"probe"}
+	raw.Verbs.Modules = map[string]bool{"probe.sign": false}
+	r.WriteConfig(t, raw)
 	if _, msg := callTool(t, cs, "probe_sign", map[string]any{"ref": "x"}); !strings.Contains(msg, `verbs names "probe.sign"`) {
 		t.Errorf("after verbs stopped naming it: %q, want verb.disabled", msg)
 	}
@@ -143,7 +151,7 @@ func TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling(t *testing.T) {
 
 // A module cannot take a name of the core's tools: the server refuses to start (SPEC §6.4).
 func TestMCP_AModuleToolCannotTakeACoreToolsName(t *testing.T) {
-	linkModules(t, nil, module.Module{Name: "cockpit", Tools: []module.Tool{{Name: "publish",
+	linkModules(t, module.Module{Name: "cockpit", Tools: []module.Tool{{Name: "publish",
 		Call: func(context.Context, string, any) (any, error) { return nil, nil }}}})
 	moduleRepo(t, "cockpit")
 	if _, err := mcpServer(context.Background(), mcpOptions{}); err == nil || !strings.Contains(err.Error(), "cockpit_publish") {
@@ -156,9 +164,10 @@ func TestMCP_AModuleToolCannotTakeACoreToolsName(t *testing.T) {
 // refuse) stops the server at start rather than replacing the query's tool (SPEC §6.4).
 func TestMCP_NoTwoToolsOfOneNameAcrossVocabularyAndModules(t *testing.T) {
 	vocabRepo(t)
-	linkModules(t, nil, module.Module{Name: "ask", Tools: []module.Tool{{Name: "open",
-		Call: func(context.Context, string, any) (any, error) { return nil, nil }}}})
-	moduleToolOff = func(*config.Config, module.Module, module.Tool) error { return nil }
+	// The module is on by its own section (ADR-033 section 7), written into the repository's configuration.
+	linkModules(t, module.Module{Name: "ask", Config: module.Config{Sections: []module.Section{{Name: "askProbe", Schema: []byte(`{}`)}}},
+		Tools: []module.Tool{{Name: "open", Call: func(context.Context, string, any) (any, error) { return nil, nil }}}})
+	must(t, config.EditFile(config.ConfigPath(os.Getenv("COCKPIT_REPO_DIR")), config.Set([]string{"askProbe"}, map[string]any{})))
 	if _, err := mcpServer(context.Background(), mcpOptions{}); err != nil {
 		t.Fatalf("without --vocabulary there is no ask_open to clash with: %v", err)
 	}
@@ -177,5 +186,21 @@ func TestOneToolPerName_RefusesTheCoresNamesAndAnyNameTwice(t *testing.T) {
 		if err := oneToolPerName(tools); err == nil {
 			t.Errorf("%s: want refused", tools[len(tools)-1].tool.Name)
 		}
+	}
+}
+
+// A module's own section in the configuration file turns it on, as its name in claims.allowedModules does
+// (ADR-033 section 7, SPEC §6.4).
+func TestMCP_AModulesOwnSectionTurnsItOn(t *testing.T) {
+	m := probeModule("probe")
+	m.Config = module.Config{Sections: []module.Section{{Name: "probe", Schema: []byte(`{"type": "object"}`)}}}
+	linkModules(t, m)
+	r := moduleRepo(t)
+	if got := toolNames(t, connect(t, mcpOptions{})); slices.Contains(got, "probe_read") {
+		t.Fatalf("no section, not allowed: %v", got)
+	}
+	must(t, config.EditFile(config.ConfigPath(r.Root), config.Set([]string{"probe"}, map[string]any{})))
+	if got := toolNames(t, connect(t, mcpOptions{})); !slices.Contains(got, "probe_read") || slices.Contains(got, "probe_sign") {
+		t.Errorf("its section configured: %v, want probe_read and not the signing tool", got)
 	}
 }

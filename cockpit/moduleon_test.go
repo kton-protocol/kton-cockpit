@@ -49,6 +49,32 @@ func TestModuleToolOff_OffUntilConfiguredAndASigningToolIsAVerb(t *testing.T) {
 	}
 }
 
+// A module's own section turns it on (ADR-033 section 7), as its name in claims.allowedModules does; a signing
+// tool is on where verbs names <module>.<name> true (ADR-036 section 2, config.Verbs).
+func TestModuleToolOff_ItsOwnSectionTurnsAModuleOnAndVerbsTurnsItsSigningToolOn(t *testing.T) {
+	noop := func(context.Context, string, any) (any, error) { return nil, nil }
+	m := module.Module{Name: "probe", Config: module.Config{Sections: []module.Section{{Name: "probeSection", Schema: []byte(`{}`)}}}}
+	read, sign := module.Tool{Name: "read", Call: noop}, module.Tool{Name: "sign", Call: noop, Signs: true}
+	withSection := &config.Config{Sections: []string{"repo", "probeSection"}}
+	if err := ModuleToolOff(withSection, m, read); err != nil {
+		t.Errorf("the module's own section is configured: %v, want on", err)
+	}
+	if err := ModuleToolOff(&config.Config{Sections: []string{"repo", "otherSection"}}, m, read); err == nil {
+		t.Error("another section configured: want module.off")
+	}
+	if err := ModuleToolOff(withSection, m, sign); err == nil {
+		t.Error("a signing tool verbs does not name: want verb.disabled")
+	}
+	withSection.Raw.Verbs.Modules = map[string]bool{"probe.sign": true}
+	if err := ModuleToolOff(withSection, m, sign); err != nil {
+		t.Errorf("verbs names probe.sign true: %v, want on", err)
+	}
+	withSection.Raw.Verbs.Modules["probe.sign"] = false
+	if err := ModuleToolOff(withSection, m, sign); err == nil || !ModuleVerbOn(&config.Config{Raw: config.Raw{Verbs: config.Verbs{Modules: map[string]bool{"x.y": true}}}}, "x.y") {
+		t.Error("verbs names probe.sign false: want verb.disabled; ModuleVerbOn must follow verbs")
+	}
+}
+
 // The public view of a record is what the kernel read, field for field, nothing added (ADR-036 section 3).
 func TestRecordOf_IsTheRecordAsRead(t *testing.T) {
 	d := &binaries.FotonDetail{ID: "sha256:r", Cmd: "cd w && Rscript s.R", Kind: "script", EnvRef: "oci://img@sha256:00",

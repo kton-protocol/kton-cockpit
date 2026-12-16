@@ -750,7 +750,14 @@ type Config struct {
 	Identity    Identity
 	PlanktonKey string
 	NektonKey   string
+
+	// Sections are the top-level keys the configuration file names, as written: a module's own section
+	// among them turns the module on (ADR-033 section 7).
+	Sections []string
 }
+
+// HasSection reports whether the configuration file names the top-level key section.
+func (c *Config) HasSection(section string) bool { return slices.Contains(c.Sections, section) }
 
 // Load resolves the git repository root containing startDir, loads cockpit.config.json from that
 // root only (never an ancestor), validates it, and hard-fails if the repo's own git remote does
@@ -820,6 +827,7 @@ func Load(ctx context.Context, startDir string) (*Config, error) {
 	cfg.Identity = id
 	cfg.PlanktonKey, cfg.NektonKey = ExpandHome(id.PlanktonKey), ExpandHome(id.NektonKey)
 	cfg.Backend, cfg.Repo = be, repo
+	cfg.Sections, _, _ = orderedObject(b)
 	return cfg, nil
 }
 

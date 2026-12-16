@@ -712,8 +712,8 @@ modules with the checkout's folders), builds, and runs the binary. It MUST refus
 
 ### 6.4 Module tools, and a module that is off
 
-A linked module is off in a repository until its configuration turns it on (ADR-033 section 7): by its name in
-`claims.allowedModules`. A module's word that needs it on MUST then be refused `module.off`, its reason naming the
+A linked module is off in a repository until its configuration turns it on (ADR-033 section 7): by its own section
+where it has one (§5.8; the section named in the file), otherwise by its name in `claims.allowedModules`. A module's word that needs it on MUST then be refused `module.off`, its reason naming the
 configuration line that turns the module on.
 
 A module MAY bring MCP tools (`module.Module`'s `Tools`, ADR-033 section 8). `cockpit mcp` MUST serve each as
@@ -729,14 +729,14 @@ A module tool signs nothing, unless it declares that it signs (`Signs`). Such a 
 (ADR-036 section 2): it signs through the core with the repository's identity, and it MUST be served only where the
 module is on and the configuration's `verbs` names it as `<module>.<name>`; a call once `verbs` no longer names it
 MUST be refused `verb.disabled`. A session cannot turn it on: `verbs` is the configuration's. A module's words enter
-`verbs` through its own configuration section (ADR-033 section 1.2); until a module has one, none is named, so every
-signing tool is off.
+`verbs` through its own configuration (ADR-033 section 1.2, §5.8): `"<module>.<name>": true`, off otherwise.
 
 A module that turns a verified record into something of its own reads it as `cockpit.Record` (ADR-036 section 3):
 the record's id, command, environment and files by path and hash, as the core read them, nothing added.
 
 > **Checked by:** `TestModuleToolOff_OffUntilConfiguredAndASigningToolIsAVerb`,
-> `TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn`, `TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling`,
+> `TestModuleToolOff_ItsOwnSectionTurnsAModuleOnAndVerbsTurnsItsSigningToolOn`,
+> `TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn`, `TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling`, `TestMCP_AModulesOwnSectionTurnsItOn`,
 > `TestMCP_AModuleToolCannotTakeACoreToolsName`, `TestMCP_NoTwoToolsOfOneNameAcrossVocabularyAndModules`,
 > `TestOneToolPerName_RefusesTheCoresNamesAndAnyNameTwice`,
 > `TestRegister_ToolsAreNamedAndChecked`,
