@@ -63,7 +63,7 @@ by hand-written `main` packages:
 | `cmd/cockpit` | `cockpit/defaults` (git, github, local, container, host, anchor, material, packages, workflow, index, listen, push) + `cockpit/tool` | `cockpit-<os>-<arch>` for 5 platforms, release.yml |
 | `recorder/cmd/cockpit` ("the session build") | the same + `recorder/recordermod` + `recorder/sessionmod` | built by `recorder/install.sh`; `cockpit-session` on ai1 |
 | `recorder/cmd/ktonwatch` | `cockpit/defaults`, its own HTTP server (`/api/*`, `/web/`, `/v1/watch`, `/mcp` with a token) | built by `recorder/build.sh` |
-| `recorder/cmd/kton-repro`, `recorder/cmd/kton-call` | their own programs | `recorder/install.sh` |
+| `recorder/cmd/kton-call` | its own program (kton-repro, listed here at first, is retired: #807) | `recorder/install.sh` |
 
 release.yml attaches the five `cockpit` binaries, two VSIX (workbench, recorder) and `SHA256SUMS`. A frontend
 already checks `version --json`'s `features` (core words first, then the modules', SPEC §6). A repository already
@@ -345,7 +345,8 @@ configuration that turns a module on, not which file that is.
 Today `cockpit mcp` (stdio) serves the verbs, the vocabulary tools (SPEC §6.2), a verticle's declared tools and
 the workflow tools of a module with `ShowWorkflow`/`RunWorkflow`; a module's `Commands` are CLI only and never on
 MCP. The recorder's tools run on a second server (`ktonwatch serve`'s `/mcp`, streamable HTTP, its own bearer
-token in `~/.config/kton/mcp-token`).
+token in `<UserConfigDir>/kton-cockpit/mcp-token`, #803; the old `~/.config/kton/mcp-token` is still read when the
+new one is missing).
 
 `module.Module` gains `Tools []module.Tool` (name, one-line description, input type, a handler that calls the
 module's Go API and returns its answer). `cockpit mcp` serves them as `<module>_<name>`, only where section 7 has
