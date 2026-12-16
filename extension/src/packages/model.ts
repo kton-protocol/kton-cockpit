@@ -47,6 +47,13 @@ export interface ControlInput {
   readonly fields: readonly string[];
   readonly required: readonly string[];
   readonly consts: Readonly<Record<string, string>>;
+  /**
+   * Per field, the words for its values: JSON Schema's labelled values, a `oneOf` (or `anyOf`) of `{const, title}`,
+   * value -> title. Absent for a field that labels none.
+   */
+  readonly labels?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** Per field, its JSON Schema `default` (a string). */
+  readonly defaults?: Readonly<Record<string, string>>;
 }
 
 /** A control's `input` (JSON Schema object) as the host reads it; undefined when there is none or it is not an object schema. */
@@ -55,12 +62,20 @@ export function controlInput(d: unknown): ControlInput | undefined {
   const o = d as Record<string, unknown>;
   const props = o["properties"] && typeof o["properties"] === "object" && !Array.isArray(o["properties"]) ? (o["properties"] as Record<string, unknown>) : {};
   const consts: Record<string, string> = {};
+  const labels: Record<string, Record<string, string>> = {};
+  const defaults: Record<string, string> = {};
   for (const [k, v] of Object.entries(props)) {
-    const c = v && typeof v === "object" ? (v as Record<string, unknown>)["const"] : undefined;
-    if (typeof c === "string") consts[k] = c;
+    const f = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+    if (typeof f["const"] === "string") consts[k] = f["const"];
+    if (typeof f["default"] === "string") defaults[k] = f["default"];
+    const alts = [f["oneOf"], f["anyOf"]].flatMap((a) => (Array.isArray(a) ? a : []));
+    for (const a of alts) {
+      const e = a && typeof a === "object" ? (a as Record<string, unknown>) : {};
+      if (typeof e["const"] === "string" && typeof e["title"] === "string" && e["title"].trim() !== "") (labels[k] ??= {})[e["const"]] = e["title"];
+    }
   }
   const required = Array.isArray(o["required"]) ? o["required"].filter((x): x is string => typeof x === "string") : [];
-  return { fields: Object.keys(props), required, consts };
+  return { fields: Object.keys(props), required, consts, ...(Object.keys(labels).length ? { labels } : {}), ...(Object.keys(defaults).length ? { defaults } : {}) };
 }
 /** A viewer that runs as a page in its own frame (viewer.json frame: leaf), pinned by a viewers/<name>.json declaration. */
 export interface LeafViewer {

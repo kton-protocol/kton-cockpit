@@ -166,6 +166,9 @@ test("F4: an outcome IRI is shown in words; any other IRI as its last segment wi
   assert.match(body("done and dusted"), /data-testid="claim-body">done and dusted</);
   const other = page(view({ fields: [{ p: `${F}text`, o: "t" }, { p: `${F}outcome`, o: "https://schema.org/AcceptAction" }] }));
   assert.match(other, /<span class="k">Outcome<\/span><span class="v">accepted<\/span>/);
+  // the package's words for a value (its controls' input titles) come first, the value in the tooltip
+  const labelled = page(view({ fields: [{ p: `${F}outcome`, o: "https://example.org/v/Ok" }], labels: { outcome: { "https://example.org/v/Ok": "fine by us" } } }));
+  assert.match(labelled, /data-testid="claim-body"><span title="https:\/\/example\.org\/v\/Ok">fine by us<\/span>/);
 });
 
 test("hash chips' screen-reader text stays hidden: the page carries the .hide rule wherever it shows a chip (else the full IRI shows and forces the page wide)", () => {

@@ -128,6 +128,8 @@ export interface DecisionView {
    * {text, owner, when} with `when` one of these values (sent as a JSON list in the field; the dialog shows them).
    */
   readonly conditions?: { readonly when: readonly string[] };
+  /** The outcome an option signs, from the decision template (Workbench optionOutcome); absent: the intent carries none. */
+  readonly optionOutcome?: string;
 }
 
 /** Screen 3: a decision with its options. A button posts a sign intent; the shell opens the sign dialog. */
@@ -160,7 +162,7 @@ ${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` :
   const conds = view.conditions && !cannot
     ? `const conds=[];const ol=document.getElementById('conds');const draw=()=>{ol.textContent='';conds.forEach((c,i)=>{const li=document.createElement('li');li.dataset.condition=String(i);li.textContent=c.text+(c.owner?' · owner '+c.owner:'')+(c.when?' · '+c.when:'');const x=document.createElement('button');x.textContent='Remove';x.dataset.testid='condition-remove';x.addEventListener('click',()=>{conds.splice(i,1);draw();});li.append(' ',x);ol.append(li);});};document.getElementById('cond-add').addEventListener('click',()=>{const t=document.getElementById('cond-text');const text=t.value.trim();if(!text)return;const owner=document.getElementById('cond-owner').value.trim();const when=document.getElementById('cond-when').value;conds.push(Object.assign({id:'c'+(conds.length+1),text},owner?{owner}:{},when?{when}:{}));t.value='';draw();});const extra=()=>conds.length?{conditions:JSON.stringify(conds)}:{};`
     : "const extra=()=>({});";
-  const script = `const vscode=acquireVsCodeApi();${COPY_JS}${conds}for(const b of document.querySelectorAll('button[data-choice]')){b.addEventListener('click',()=>vscode.postMessage({kind:'sign',about:${JSON.stringify(id)},fields:Object.assign({answers:${JSON.stringify(id)},outcome:'https://schema.org/AcceptAction',choice:b.dataset.choice},extra())}));}`;
+  const script = `const vscode=acquireVsCodeApi();${COPY_JS}${conds}for(const b of document.querySelectorAll('button[data-choice]')){b.addEventListener('click',()=>vscode.postMessage({kind:'sign',about:${JSON.stringify(id)},fields:Object.assign({answers:${JSON.stringify(id)}${view.optionOutcome !== undefined ? `,outcome:${JSON.stringify(view.optionOutcome).replace(/</g, "\\u003c")}` : ""},choice:b.dataset.choice},extra())}));}`;
   return page(row["title"] ?? "Decision", body, nonce, script, HASH_STYLE);
 }
 

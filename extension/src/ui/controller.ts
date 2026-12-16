@@ -214,12 +214,43 @@ export const CMD = {
   decisionActions: DECISION_ACTIONS_CMD,
 } as const;
 
-/** decisions@1's outcomes (its README): an option chosen, the proposal rejected, an answer of one's own */
-const ACCEPT = "https://schema.org/AcceptAction";
+/**
+ * Fallback only: the outcomes Reject and Answer differently sign. A template cannot say which of its outcome values means
+ * "rejected" or "an answer of one's own" (a template field has a type and values, no role per value), so these two stay
+ * the shell's, and each act is offered only where the decision template lists its value. An option click needs no such
+ * constant: it signs optionOutcome's value, which comes from the template and its control.
+ */
 const REJECT = "https://schema.org/RejectAction";
 const MODIFIED = "https://kton.dev/v/decisions/Modified";
-/** the decision template's field a note (or the answer of Answer differently) is signed in: decisions@1's decides text */
-const NOTE_FIELD = "text";
+/** the decision template's field that holds the outcome (ADR-035 §3: the decide control signs the template with this field) */
+const OUTCOME = "outcome";
+
+/** The words a template's field values have, as the controls that sign it label them (the first control in name order wins); undefined when none. */
+export function valueLabels(controls: readonly Pick<Control, "input">[]): Record<string, Record<string, string>> | undefined {
+  const out: Record<string, Record<string, string>> = {};
+  for (const c of controls) for (const [f, m] of Object.entries(c.input?.labels ?? {})) for (const [v, l] of Object.entries(m)) (out[f] ??= {})[v] ??= l;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * The outcome an option click signs, from the decision template and the control that signs it: the control input's
+ * `default` for the field when it is one of the template's values; else the template's first allowed value. Undefined when
+ * the template lists none.
+ */
+export function optionOutcome(tpl: TemplateInfo | undefined, control: Pick<Control, "input"> | undefined): string | undefined {
+  const values = tpl?.fields[OUTCOME]?.values ?? [];
+  const d = control?.input?.defaults?.[OUTCOME];
+  return d !== undefined && values.includes(d) ? d : values[0];
+}
+
+/**
+ * The field a note (or the answer of Answer differently) is signed in: the template's one prose field (refs.ts isProseField:
+ * a free string field) that the act does not fill already. None, or more than one: undefined, and the dialog asks for no note.
+ */
+export function noteFieldOf(tpl: TemplateInfo | undefined, filled: readonly string[]): string | undefined {
+  const free = Object.entries(tpl?.fields ?? {}).filter(([k, f]) => !filled.includes(k) && isProseField(k, f)).map(([k]) => k);
+  return free.length === 1 ? free[0] : undefined;
+}
 
 const SHA = /^sha256:[0-9a-f]{64}$/;
 /** While events are live, a timer tick reads the inbox anyway after this many ticks without an event (2 minutes at 30 s). */
@@ -1910,6 +1941,8 @@ export class Workbench {
         records: this.records(msg),
         ...(cannot ? { cannotSign: cannot } : {}),
         decidesWith: choice.cannot !== undefined ? { cannot: choice.cannot } : { template: tpl?.name ?? choice.control.template, why: choice.why },
+        // the outcome its option buttons sign: the decision template's (optionOutcome), read with the control shown above
+        ...(choice.cannot === undefined ? ((v) => (v === undefined ? {} : { optionOutcome: v }))(optionOutcome(tpl, this.packages.control(choice.control.package, choice.control.name))) : {}),
         // structured conditions only where the decision's template has the field (else they would not be signed)
         ...(cf ? { conditions: { when: CONDITION_WHEN } } : {}),
       }),
@@ -2253,7 +2286,9 @@ export class Workbench {
       // a template's answers names a template of its own package (ktonpkg), so the package has to match too
       const ownPkg = this.packageOfPredicate(meta["pred"]);
       const answeredBy = ownTpl === undefined ? [] : related.filter((r) => r.p.split(/[#/]/).pop() === "about" && !gone.has(r.x) && this.answersOfPredicate(r.pred) === ownTpl && this.packageOfPredicate(r.pred) === ownPkg);
-      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, withdrawals, answeredBy, ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      // the words for its fields' values: what the controls of its package that say its template label them (JSON Schema titles)
+      const labels = ownTpl !== undefined && ownPkg !== undefined ? valueLabels(this.packages.controlsSaying(ownPkg, ownTpl)) : undefined;
+      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, withdrawals, answeredBy, ...(labels ? { labels } : {}), ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
       // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)
@@ -2306,7 +2341,7 @@ export class Workbench {
       return "failed";
     }
     const id = idOf(msg);
-    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: "https://schema.org/AcceptAction", choice: option } });
+    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, choice: option } }, { optionClick: true });
   }
 
   /**
@@ -2321,7 +2356,7 @@ export class Workbench {
       return "failed";
     }
     const id = idOf(msg);
-    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: ACCEPT, choice: option } }, { title: `Sign: ${opt.label} on ${row["title"] ?? id}`, note: { label: "Note (optional)", required: false } });
+    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, choice: option } }, { title: `Sign: ${opt.label} on ${row["title"] ?? id}`, note: { label: "Note (optional)", required: false }, optionClick: true });
   }
 
   /**
@@ -2336,7 +2371,7 @@ export class Workbench {
     }
     const id = idOf(msg);
     const reject = how === "reject";
-    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, outcome: reject ? REJECT : MODIFIED } }, {
+    return this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, [OUTCOME]: reject ? REJECT : MODIFIED } }, {
       title: `Sign: ${reject ? "Reject" : "Answer differently"} on ${row["title"] ?? id}`,
       note: reject ? { label: "Note (optional)", required: false } : { label: "Your answer", required: true },
     });
@@ -2352,9 +2387,9 @@ export class Workbench {
     const out: DecisionAct[] = [];
     const choice = this.cannotSign("decision") ? undefined : this.decideControlFor(row, {});
     const tpl = choice?.control ? templateFor(choice.control, this.templates) : undefined;
-    const outcomes = tpl?.fields["outcome"]?.values ?? [];
+    const outcomes = tpl?.fields[OUTCOME]?.values ?? [];
     if (outcomes.includes(REJECT)) out.push({ kind: "reject" });
-    if (outcomes.includes(MODIFIED) && tpl?.fields[NOTE_FIELD]) out.push({ kind: "answer" });
+    if (outcomes.includes(MODIFIED) && noteFieldOf(tpl, [OUTCOME, "thread"]) !== undefined) out.push({ kind: "answer" });
     for (const lane of this.proposerSessions(row) ?? []) if (this.sideBar?.hasLane(lane)) out.push({ kind: "session", lane });
     return out;
   }
@@ -2436,7 +2471,7 @@ export class Workbench {
   private readonly clicking = new Set<string>();
 
   /** An intent from the decision page or the Home card: untrusted. Checked, planned, shown in the dialog, then signed. */
-  async onDecisionIntent(row: Row, raw: unknown, o: { readonly title?: string; readonly note?: Omit<NoteAsk, "field"> } = {}): Promise<SignResult> {
+  async onDecisionIntent(row: Row, raw: unknown, o: { readonly title?: string; readonly note?: Omit<NoteAsk, "field">; readonly optionClick?: true } = {}): Promise<SignResult> {
     const id = idOf(row["msg"] ?? "");
     const r = raw as { fields?: Record<string, unknown> } | null;
     const option = typeof r?.fields?.["choice"] === "string" ? r.fields["choice"] : typeof r?.fields?.["outcome"] === "string" ? r.fields["outcome"] : "?";
@@ -2466,15 +2501,21 @@ export class Workbench {
         this.signRefused(`Not signed: ${Workbench.REBUILT}`);
         return "failed";
       }
-      const choice = this.decideControlFor(row, intent.value.fields);
-      if (choice.cannot !== undefined) {
-        this.signRefused(`Not signed: ${choice.cannot}`);
+      const picked = this.decideControlFor(row, intent.value.fields);
+      if (picked.cannot !== undefined) {
+        this.signRefused(`Not signed: ${picked.cannot}`);
         return "failed";
       }
-      // a note asked in the dialog goes into the decision template's text field; a template without one gets no note field
-      const note = o.note && templateFor(choice.control, this.templates)?.fields[NOTE_FIELD] ? { field: NOTE_FIELD, ...o.note } : undefined;
+      // an option click from Home or the Decisions view signs the outcome its decision template gives an option (optionOutcome),
+      // chosen here, against the start's own read of the templates, never before it (a page intent carries its own)
+      const tplNow = templateFor(picked.control, this.templates);
+      const optionValue = o.optionClick && intent.value.fields[OUTCOME] === undefined ? optionOutcome(tplNow, this.packages.control(picked.control.package, picked.control.name)) : undefined;
+      const choice = optionValue === undefined ? picked : { ...picked, fields: { ...picked.fields, [OUTCOME]: optionValue } };
+      // a note asked in the dialog goes into the decision template's one prose field the act leaves open; without one, no note field
+      const noteField = o.note ? noteFieldOf(templateFor(choice.control, this.templates), Object.keys(choice.fields)) : undefined;
+      const note = o.note && noteField !== undefined ? { field: noteField, ...o.note } : undefined;
       if (o.note?.required && !note) {
-        this.signRefused(`Not signed: ${choice.control.template} has no ${NOTE_FIELD} field for the answer`);
+        this.signRefused(`Not signed: ${choice.control.template} has no free text field for the answer`);
         return "failed";
       }
       return await this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, o.title ?? `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track, undefined, note);
