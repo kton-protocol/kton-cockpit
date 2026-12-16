@@ -1039,8 +1039,13 @@ await step("S4", 1, "every decision path (Decision panel, Home card, palette say
     await until("the palette asks for one of the decides fields", async () => {
       const box = page.locator(".quick-input-box input").first();
       if (!(await box.isVisible())) return false;
-      const prompt = `${(await box.getAttribute("placeholder")) ?? ""} ${(await page.locator(".quick-input-widget").first().textContent()) ?? ""}`;
-      k = [...left].find((f) => new RegExp(`(^|\\s)${f}(\\s|$| \\(|—)`).test(prompt));
+      // the prompt is the input box's message: "<field>", "<field> (required)" or "<field> — one of …", then VS Code's
+      // "(Press 'Enter' …)". It is read on its own: the widget's whole text runs the OK button's label into it ("OKchoice")
+      const message = page.locator(".quick-input-widget .quick-input-message").first();
+      const prompt = (await message.count()) ? ((await message.textContent()) ?? "").replace(/\s+/g, " ").trim() : "";
+      const whole = ((await page.locator(".quick-input-widget").first().textContent()) ?? "").replace(/\s+/g, " ");
+      // no message element in this VS Code: the field's name followed by " (" or " —" anywhere in the widget's text
+      k = [...left].find((f) => (prompt ? new RegExp(`^${f}(\\s|$)`).test(prompt) : new RegExp(`${f}(?= \\(| —)`).test(whole)));
       return k !== undefined;
     }, PT(10000));
     left.delete(k);
