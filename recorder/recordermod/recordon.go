@@ -86,7 +86,10 @@ type recordOnAnswer struct {
 	Templates []string `json:"templates,omitempty"`
 	Allowed   []string `json:"allowed,omitempty"`
 	Resumed   bool     `json:"resumed,omitempty"` // the folder's recording was off and is on again
-	Says      string   `json:"says"`
+	// Watched says how the folder came among the recorded folders the shim hashes under (recordwatch.go); empty
+	// when it was there already.
+	Watched string `json:"watched,omitempty"`
+	Says    string `json:"says"`
 }
 
 func cmdRecord(ctx context.Context, args []string) error {
@@ -184,6 +187,14 @@ func cmdRecord(ctx context.Context, args []string) error {
 		} else {
 			a.Says += ". Nothing to commit: it is kept in this project's .kton folder"
 		}
+	}
+	w, err := watchFolder(cfg.RepoRoot)
+	if err != nil {
+		return fmt.Errorf("recorder record on: %v; the project's settings are written, the folder is not recorded yet", err)
+	}
+	if w != "" {
+		a.Watched = w
+		a.Says += "; " + w
 	}
 	if resumed {
 		a.Resumed = true

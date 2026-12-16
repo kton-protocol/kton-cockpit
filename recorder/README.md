@@ -47,6 +47,18 @@ cockpit carries), the R and Python hooks, the NONMEM story heuristic (registered
 `share/kton/positron-settings.json` (the variables below, with this machine's paths), and `bin/ktonwatch` as two
 lines that run `cockpit ktonwatch` (the watcher is a module of the cockpit, package `ktonwatch/`). It then runs
 the doctor's L1 probe on the placed shim. `cockpit recorder doctor` proves L1 the same way on every run.
+A person's recorded flow in a terminal, nothing set by hand:
+
+```sh
+cockpit recorder install && . ~/.local/share/kton/recorder.sh   # the shell records the programs it starts
+cockpit ktonwatch serve &                                      # optional for the CLI; the editor's live view needs it
+cd <project> && cockpit init && cockpit keygen <me> && cockpit recorder record on
+Rscript qc.R; nmfe75 run1.mod run1.lst; Rscript gof.R          # work as usual
+cockpit recorder check-in gof.txt --json                       # the steps that made it, nothing written
+cockpit recorder check-in gof.txt --describe 'qc.R=…' --rationale 'qc.R=…'   # one commit per step, with the words
+cockpit recorder story gof.txt
+```
+
 
 **R in a terminal:** `~/.local/share/kton/r/kton-R` in the project directory.
 
@@ -76,7 +88,10 @@ Put the same three variables into `terminal.integrated.env.linux` for terminals.
 the file ktonwatch writes for the recorded folders. Choose them with the status bar item (kton → Record
 this folder / Stop recording), or the explorer's folder menu; a change counts from the next R session or
 terminal on, without a reload. A session that ran outside every recorded folder is not stored. Without
-a list, everything is recorded, as before. Under "Sessions" in each project, a session can be kept or
+a list, sessions of every folder are stored, but the shim hashes no file, and `cockpit recorder check-in`
+finds no step that made a result as it is now. In a terminal, `cockpit recorder record on` puts the project
+among the recorded folders (through the running ktonwatch, else in its files; with `KTON_TRACE_HASH=@<file>`
+into that file), so a person who sourced `recorder.sh` needs nothing else. Under "Sessions" in each project, a session can be kept or
 deleted. The Positron extension starts ktonwatch with `-prune-every 24h`, so it prunes daily what is older
 than 14 days, except kept sessions, those with notes, and those published from (they are kept on publish).
 `ktonwatch serve` started otherwise prunes only with `-prune-every`; `ktonwatch prune` runs it once.

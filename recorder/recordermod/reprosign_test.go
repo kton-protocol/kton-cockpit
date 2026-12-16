@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 	}
 	traceCache = func() (string, error) { return cache, nil }
 	os.Unsetenv("KTON_TRACE_LOG")
+	// record on puts the folder among the recorded folders: in this cache, never through the machine's ktonwatch
+	os.Unsetenv("KTON_TRACE_HASH")
+	os.Setenv("KTON_WATCH", "http://127.0.0.1:1")
 	code := m.Run()
 	os.RemoveAll(cache)
 	if builtDir != "" {

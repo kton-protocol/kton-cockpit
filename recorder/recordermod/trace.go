@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ func readTrace(root string) ([]*traceStep, error) {
 		if err != nil {
 			return nil, err
 		}
-		steps := parseTrace(f, root)
+		steps := parseTrace(f, root, logOwner(l))
 		f.Close()
 		for _, s := range steps {
 			seen[s.ID] = true
@@ -156,7 +157,7 @@ func readSharedTrace(root string) []*traceStep {
 		}
 		if mentions(f, needles, buf) {
 			if _, err := f.Seek(0, io.SeekStart); err == nil {
-				out = append(out, parseTrace(f, root)...)
+				out = append(out, parseTrace(f, root, logOwner(l.path))...)
 			}
 		}
 		f.Close()
@@ -188,9 +189,38 @@ func mentions(r io.Reader, needles [][]byte, buf []byte) bool {
 	}
 }
 
+// logOwner is the pids a log's name can carry when KTON_TRACE_LOG with %p made it (<prefix><pid>.tsv or
+// <prefix><pid>-<n>.tsv, the shim's names): the last number, and the one before a last "-<n>". The shim puts the
+// expanded name into the environment, so every process that logs into such a file descends from the process that
+// made it, which is the log's first. nil for another name.
+func logOwner(path string) []int {
+	name := strings.TrimSuffix(filepath.Base(path), ".tsv")
+	var out []int
+	num := func(s string) {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	end := len(name)
+	for end > 0 && name[end-1] >= '0' && name[end-1] <= '9' {
+		end--
+	}
+	num(name[end:])
+	if end > 0 && name[end-1] == '-' {
+		start := end - 1
+		for start > 0 && name[start-1] >= '0' && name[start-1] <= '9' {
+			start--
+		}
+		num(name[start : end-1])
+	}
+	return out
+}
+
 // parseTrace cuts one log into steps. root is the checkout: files outside it, and its .git and .kton, are no
-// step's files.
-func parseTrace(r io.Reader, root string) []*traceStep {
+// step's files. owner is logOwner of the log's name: when the log's first process is that pid, the log is that
+// process's own, and a process whose parent the log never names (a subshell forked without exec: `$(…)`, a
+// pipeline in a shell script) belongs to its step, not to a step of its own.
+func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 	roots := []string{root}
 	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
 		roots = append(roots, real)
@@ -217,6 +247,8 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	escaped := true
+	var own *state // the log owner's step, when the log is one process's own
+	first, owned := true, false
 	for sc.Scan() {
 		line := sc.Text()
 		if h, ok := watch.ParseHeader(line); ok {
@@ -233,11 +265,18 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		if !ok {
 			continue
 		}
+		if first {
+			first = false
+			owned = slices.Contains(owner, e.PID)
+		}
 		st, parent := stepOf[e.PID], stepOf[e.PPID]
+		if st == nil && parent == nil && own != nil {
+			st = own // forked without exec under the log's owner: the log is inherited only by its descendants
+		}
 		switch {
 		case parent != nil && parent != st:
 			st = parent // a child of a known process (also a pid used again under another step)
-		case st != nil && parent == nil && e.Op == "exec" && (st.s.rootPID != e.PID || st.s.rootPPID != e.PPID):
+		case st != nil && st != own && parent == nil && e.Op == "exec" && (st.s.rootPID != e.PID || st.s.rootPPID != e.PPID):
 			st = nil // a pid used again by a new command
 		}
 		if st == nil {
@@ -245,6 +284,9 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 				writes: map[string]string{}, writtenHere: map[string]bool{}}
 			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
 			steps = append(steps, st)
+			if owned && own == nil {
+				own = st
+			}
 		}
 		stepOf[e.PID] = st
 		s := st.s
