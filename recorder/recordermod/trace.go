@@ -37,6 +37,9 @@ type traceStep struct {
 	Agent   string      `json:"-"` // KTON_AGENT of a process of the step (an assistant's session)
 	Reads   []traceFile `json:"-"`
 	Writes  []traceFile `json:"-"`
+	// Remote is what a tool that ran the step elsewhere logged about it (the improve module's nmfe75 logs
+	// "improve=<step>;run=<run>" on a remote line): that tool published the step itself.
+	Remote string `json:"-"`
 
 	rootPID, rootPPID int
 }
@@ -211,9 +214,11 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		reads, writes map[string]string
 		readN, writeN []string
 		writtenHere   map[string]bool
+		toolWork      map[string]bool // written by a compiler or linker under the step: the tool's own work files
 	}
 	var steps []*state
 	stepOf := map[int]*state{}
+	prog := map[int]string{} // the program each process runs, by its last exec; a fork runs its parent's
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	escaped := true
@@ -242,11 +247,14 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		}
 		if st == nil {
 			st = &state{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID}, reads: map[string]string{},
-				writes: map[string]string{}, writtenHere: map[string]bool{}}
+				writes: map[string]string{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}}
 			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
 			steps = append(steps, st)
 		}
 		stepOf[e.PID] = st
+		if _, ok := prog[e.PID]; !ok {
+			prog[e.PID] = prog[e.PPID]
+		}
 		s := st.s
 		hash := func() string {
 			if h := e.KV("sha256"); h != "" {
@@ -256,11 +264,16 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		}
 		switch e.Op {
 		case "exec":
+			prog[e.PID] = program(e.Extra)
 			if e.PID == s.rootPID && s.Command == "" {
 				s.Command, s.Agent = command(e.Extra, s.Agent)
 				if c, ok := rel(e.Path); ok {
 					s.Cwd = c
 				}
+			}
+		case "remote":
+			if s.Remote == "" {
+				s.Remote = e.Extra
 			}
 		case "agent":
 			if s.Agent == "" {
@@ -288,6 +301,9 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 				st.writeN = append(st.writeN, p)
 			}
 			st.writes[p] = hash()
+			if buildTools[prog[e.PID]] {
+				st.toolWork[p] = true
+			}
 		case "rename":
 			to, ok1 := rel(e.Path)
 			from, ok2 := rel(e.Extra)
@@ -308,12 +324,18 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 	}
 	out := make([]*traceStep, 0, len(steps))
 	for _, st := range steps {
+		// what a compiler or linker under the step wrote is the tool's work (NONMEM compiles the control stream
+		// into FSUBS.o and links nonmem), unless the person ran the build itself (gcc -o prog, make)
+		build := buildTools[program(st.s.Command)]
 		for _, p := range st.writeN {
-			if h, ok := st.writes[p]; ok {
+			if h, ok := st.writes[p]; ok && !watch.Scratch(p) && (build || !st.toolWork[p]) {
 				st.s.Writes = append(st.s.Writes, traceFile{p, h})
 			}
 		}
 		for _, p := range st.readN {
+			if watch.Scratch(p) {
+				continue // a tool's work file, left by an earlier run
+			}
 			if _, written := st.writes[p]; !written {
 				st.s.Reads = append(st.s.Reads, traceFile{p, st.reads[p]})
 			}
@@ -324,6 +346,23 @@ func parseTrace(r io.Reader, root string) []*traceStep {
 		out = append(out, st.s)
 	}
 	return out
+}
+
+// buildTools are the compilers and linkers a tool runs to build its own program (nmfe75 compiles the control
+// stream): what they write under a step that is not itself a build is the tool's work, never the step's result.
+var buildTools = map[string]bool{
+	"gfortran": true, "f95": true, "f77": true, "ifort": true, "ifx": true, "gcc": true, "cc": true, "g++": true,
+	"c++": true, "clang": true, "cc1": true, "cc1plus": true, "f951": true, "as": true, "ld": true, "ld.bfd": true,
+	"ld.gold": true, "collect2": true, "make": true, "gmake": true, "ninja": true, "cmake": true,
+}
+
+// program is the base name of the program a command line runs.
+func program(cmdline string) string {
+	f := toolcall.SplitCmdline(cmdline)
+	if len(f) == 0 {
+		return ""
+	}
+	return filepath.Base(f[0])
 }
 
 // command is the command the person ran, from the root process's command line: the shell's -c string
