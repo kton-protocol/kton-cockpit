@@ -3,8 +3,11 @@ package sessionmod
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/listenmod"
 )
@@ -43,7 +46,7 @@ func TestAfterPassSweepReleasesAnExpiredTake(t *testing.T) {
 	h.TakeNode("h", "")
 	h.RefreshTake("h", "", 30)
 	expire(t, h, "h", 31)
-	if err := sweepAfterPass(context.Background()); err != nil {
+	if _, err := hostSweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := takeOf(t, h, "h"); ok {
@@ -100,7 +103,10 @@ func TestAfterPassSweepReportsATakeLeftHeld(t *testing.T) {
 	h.TakeNode("h", "")
 	h.RefreshTake("h", "", 30)
 	expire(t, h, "h", 31)
-	err := sweepAfterPass(context.Background())
+	res, err := hostSweep(context.Background())
+	if res != "released 0, left held 1" {
+		t.Errorf("result %q", res)
+	}
 	if err == nil || !strings.HasPrefix(err.Error(), "released 0, left held 1: h (take ") ||
 		!strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {
 		t.Fatalf("error %v", err)
@@ -113,7 +119,7 @@ func TestAfterPassSweepReportsATakeLeftHeld(t *testing.T) {
 func TestAfterPassSweepNeverPanics(t *testing.T) {
 	afterPassHost(t)
 	openSweepHost = func(string) (*Host, error) { panic("boom") }
-	if err := sweepAfterPass(context.Background()); err == nil || !strings.Contains(err.Error(), "panicked: boom") {
+	if _, err := hostSweep(context.Background()); err == nil || !strings.Contains(err.Error(), "panicked: boom") {
 		t.Fatalf("error %v", err)
 	}
 }
@@ -125,10 +131,73 @@ func TestAfterPassSweepDoesNothingInAWindow(t *testing.T) {
 	h.RefreshTake("h", "", 30)
 	expire(t, h, "h", 300)
 	t.Setenv(noStartEnv, "1")
-	if err := sweepAfterPass(context.Background()); err != nil {
+	if _, err := hostSweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := takeOf(t, h, "h"); !ok || len(d.calls) != 0 {
 		t.Fatalf("a window's listener swept: docker %v", d.calls)
+	}
+}
+
+// The sweep is registered with a result (AfterPassResult), so the pass line says "released N, left held M", every
+// 30 s: as often as a window refreshes its take. The registered function is the host's sweep.
+func TestSweepIsRegisteredWithItsResultEvery30s(t *testing.T) {
+	h, d := afterPassHost(t)
+	d.procs["c0ffee"] = map[int]bool{4242: true}
+	writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "c0ffee"})
+	h.TakeNode("h", "")
+	h.RefreshTake("h", "", 30)
+	expire(t, h, "h", 31)
+	calls := 0
+	registerSweep(func(name string, every time.Duration, f func(context.Context) (string, error)) {
+		calls++
+		if name != "session.sweep" || every != 30*time.Second {
+			t.Errorf("registered %q every %s, want session.sweep every 30s", name, every)
+		}
+		if res, err := f(context.Background()); err != nil || res != "released 1, left held 0" {
+			t.Errorf("the registered work: %q, %v", res, err)
+		}
+	})
+	if calls != 1 {
+		t.Fatalf("registered %d times", calls)
+	}
+}
+
+// A sweep that fails is reported: its error, with the counts so far, and the counts as the result.
+func TestAfterPassSweepReportsTheSweepsError(t *testing.T) {
+	h, d := afterPassHost(t)
+	d.procs["c0ffee"] = map[int]bool{4242: true}
+	writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "c0ffee"})
+	h.TakeNode("h", "")
+	h.RefreshTake("h", "", 30)
+	expire(t, h, "h", 31)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Sweep stops at its next take with the context's error
+	res, err := hostSweep(ctx)
+	if err == nil || !strings.HasPrefix(err.Error(), "session.sweep: ") || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Fatalf("error %v", err)
+	}
+	if res != "released 0, left held 0" || !strings.Contains(err.Error(), "("+res+")") {
+		t.Errorf("result %q beside error %v", res, err)
+	}
+	if _, ok := takeOf(t, h, "h"); !ok {
+		t.Fatal("a sweep that stopped released the take")
+	}
+}
+
+// kton-review #773: a host with no session home is swept as nothing: no error, and the home is not created.
+func TestHostSweepWithoutASessionHomeCreatesNothing(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "no-such-home")
+	t.Setenv("KTON_SESSION_HOME", home)
+	t.Setenv(noStartEnv, "")
+	res, err := hostSweep(context.Background())
+	if err != nil {
+		t.Fatalf("sweep without a home: %v", err)
+	}
+	if res != "released 0, left held 0" {
+		t.Errorf("sweep without a home says %q", res)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("the sweep created %s (%v)", home, err)
 	}
 }
