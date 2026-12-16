@@ -385,7 +385,8 @@ MAY give it (§6.2). The frontend protocol (§12.5) serves a
 person's editor, and reaches the listings an operator reads (`doctor`, `ui list`, `show`), never one
 that changes the repository.
 
-A linked module (ADR-015) adds operator subcommands only, as `cockpit <module> <command>`. Its name
+A linked module (ADR-015) adds operator subcommands, as `cockpit <module> <command>`, and MCP tools only as
+§6.4 says. Its name
 MUST NOT shadow a core command, and no two modules may claim one name or one package profile. A
 package whose profile a linked module claims MUST be installed through that module: plain `install`
 MUST refuse it and name the module's command.
@@ -676,6 +677,35 @@ modules with the checkout's folders), builds, and runs the binary. It MUST refus
 > `TestBuild_RefusesABinaryThatDoesNotHoldWhatWasAskedAndKeepsWhatWasThere`, `TestBuild_RefusesWithoutAGoToolchain`,
 > `TestRevision_AModifiedCheckoutIsDirty`,
 > `TestModule_AOneCommandModuleTakesItsArgumentsWhole`.
+
+### 6.4 Module tools, and a module that is off
+
+A linked module is off in a repository until its configuration turns it on (ADR-033 section 7): by its name in
+`claims.allowedModules`. A module's word that needs it on MUST then be refused `module.off`, its reason naming the
+configuration line that turns the module on.
+
+A module MAY bring MCP tools (`module.Module`'s `Tools`, ADR-033 section 8). `cockpit mcp` MUST serve each as
+`<module>_<name>` only where the module is on, and MUST ask that again on every call, so a module turned off since
+the server started is refused `module.off`. A tool is the module's Go API with a schema: a call's arguments MUST be
+decoded strictly into the tool's input, and an argument it does not name, or any argument to a tool that takes
+none, MUST be refused. A module tool MUST NOT take a name of the core's tools (`cockpit_…`): the server refuses to
+start. Registering a module MUST be refused (a panic from `module.Register`) for a tool without a plain name
+(lowercase letters, digits, `_`) or a handler, a tool named twice, or an input that is not a struct.
+
+A module tool signs nothing, unless it declares that it signs (`Signs`). Such a tool is a verb in ADR-009's sense
+(ADR-036 section 2): it signs through the core with the repository's identity, and it MUST be served only where the
+module is on and the configuration's `verbs` names it as `<module>.<name>`; a call once `verbs` no longer names it
+MUST be refused `verb.disabled`. A session cannot turn it on: `verbs` is the configuration's. A module's words enter
+`verbs` through its own configuration section (ADR-033 section 1.2); until a module has one, none is named, so every
+signing tool is off.
+
+A module that turns a verified record into something of its own reads it as `cockpit.Record` (ADR-036 section 3):
+the record's id, command, environment and files by path and hash, as the core read them, nothing added.
+
+> **Checked by:** `TestModuleToolOff_OffUntilConfiguredAndASigningToolIsAVerb`,
+> `TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn`, `TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling`,
+> `TestMCP_AModuleToolCannotTakeACoreToolsName`, `TestRegister_ToolsAreNamedAndChecked`,
+> `TestRecordOf_IsTheRecordAsRead`.
 
 ## 7 publish
 

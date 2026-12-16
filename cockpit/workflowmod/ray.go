@@ -92,7 +92,7 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r binaries.Reader, r
 	var execs []ktonpkg.Execution
 	for _, id := range ids {
 		rec := recs[id]
-		e, err := executionOf(rec, cfg.Raw.Execution.Entrypoint)
+		e, err := executionOf(cockpit.RecordOf(rec), cfg.Raw.Execution.Entrypoint)
 		if err != nil {
 			return nil, nil, nil, cockpit.Refuse("ray.adapter", "SPEC §9.7", "%v", err)
 		}
@@ -121,7 +121,7 @@ func rayExecutions(ctx context.Context, cfg *config.Config, r binaries.Reader, r
 //     names no image. It runs again under an executor that needs none.
 //
 // A limit: the command line is split at spaces, so quoting is not understood.
-func executionOf(rec *binaries.FotonDetail, entrypoint string) (ktonpkg.Execution, error) {
+func executionOf(rec *cockpit.Record, entrypoint string) (ktonpkg.Execution, error) {
 	dir, rest := "", rec.Cmd
 	if strings.HasPrefix(rest, "cd ") {
 		if d, after, ok := strings.Cut(strings.TrimPrefix(rest, "cd "), " && "); ok {
