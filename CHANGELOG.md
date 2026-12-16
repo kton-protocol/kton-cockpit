@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Several steps' files in one act** (SPEC §12.3, K1a of the recorder's check-out, T24): Go
+  `Cockpit.FetchFotons(ctx, FetchFotonsRequest{Fotons: []FetchFotonRequest{…}, Dir, Base})` fetches the files of
+  several fotons, checks each against its record's hash and places them all or nothing, as `FetchFoton` does for
+  one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
+  paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
+  naming the file and its foton). `FetchFoton` is the same code with one foton.
 - **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
   the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
   `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a

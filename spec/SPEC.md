@@ -2996,7 +2996,7 @@ through the Go API:
   key of the trust tiers signed beside it, kton-locator/v1), and the corpus the publish named
   (`PublishRequest.Corpus`), read from the manifest it recorded as an input and only from bytes that hash to
   the record. An id the union does not hold is `foton.unknown`.
-- `Foton` and `FetchFoton` read the union as `ask` does (§9.8): a federation source that cannot be read MUST NOT
+- `Foton`, `FetchFoton` and `FetchFotons` read the union as `ask` does (§9.8): a federation source that cannot be read MUST NOT
   fail them. A foton found in the own registry or a source that was read is answered, and the answer MUST name
   each source not read in `unreadSources`, the same field and shape as `ask`'s (`[{name, code:
   "source.unreadable", reason}]`, absent when every source was read). A foton found in none of what was read is
@@ -3027,6 +3027,19 @@ target one at a time, so one file's bytes are held at once; all are renamed into
 is checked, and a refusal removes the temporary files, leaving every target as it was. It
   persists nothing: that is the caller's (`Persist`, §12.1). There is no content store of published outputs
   to try besides the locators: publish keeps none, so an output's bytes are its commit-pinned locators.
+- `Cockpit.FetchFotons` fetches the files of several fotons in one act (a check-out of several steps): per
+  foton the files `FetchFoton` takes (roles, record paths, `Replace`), and one `Dir` or `Base` for all. It MUST
+  read every foton and refuse an untrusted one (`trust.untrusted`), and make every refusal `FetchFoton` makes
+  before fetching, for every foton, before anything is fetched. A path two fotons name with different bytes
+  MUST be refused as `fetch.clash`, naming the path and both fotons: which step's bytes go there is the caller's
+  choice, made by leaving the path out of the other's record paths; one they name with the same bytes is
+  fetched once and listed under each, with that foton's own role. Every file is checked against its record's
+  hash by the kernel's hash of the bytes fetched; one no locator yields with them (tampered or missing)
+  MUST refuse the whole act with `fetch.unverified`, naming the file and its foton, and nothing of any foton
+  is placed. No foton, the same foton twice, or a foton's own `Dir` or `Base` is `argument`. The answer is per
+  foton, in the request's order. It persists nothing: one commit per step or one for all is the caller's.
+  The bytes come from the locators by the backend that made them (`backend.FetcherFor`, a `Fetcher` per
+  backend mode), so a backend whose records carry locators its `Fetcher` handles needs nothing more.
 
 These are Go only: they are what a program that embeds the cockpit composes, and the command line already
 reaches them through `run new --from` and `doctor`; `ask record` stays the record query of the command line
@@ -3039,6 +3052,9 @@ and MCP (PRINCIPLES.md, principle 3: Go first, and no logic only in a transport)
 > `TestFetchFoton_NothingIsWrittenThroughALinkedFolder`, `TestFetchFoton_ADirectoryWhereAFileGoesIsRefused`,
 > `TestFetchFoton_AnUntrustedRecordIsRefusedWithWhoSignedItAndTheTrustCommand`,
 > `TestFetchFoton_ARefusedReadLeavesACheckoutWithoutRegistriesAsItWas`, `TestReads_AnAbsentOwnRegistryIsNotCreated`,
+> `TestFetchFotons_SeveralStepsInOneActAtTheirPathsTheBytesAreTheRecords`, `TestFetchFotons_ATamperedOrMissingBlobRefusesTheWholeAct`,
+> `TestFetchFotons_AClashBetweenStepsIsRefusedAndPathsChoose`, `TestFetchFotons_RefusesWhatIsNotOneAct`,
+> `TestFetchFotons_AnUntrustedStepRefusesTheWholeActFirst`,
 > `TestReads_AnOwnRegistryNotThereIsEmptyAndNotMade`,
 > `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`,
 > `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`, `TestFoton_NotFoundPastAnUnreadSourceNamesIt`,
