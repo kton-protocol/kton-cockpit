@@ -199,6 +199,7 @@ func refusal(t *testing.T, err error) string {
 // Without listen.rules the listener is off: every entry point refuses listen.off and nothing runs. A
 // listen.rules entry that names no scope is refused when the configuration loads (ADR-026 section 1).
 func TestListen_OffUntilConfigured(t *testing.T) {
+	freshAfterPass(t) // no module registered work after a pass: that would keep listen run on (afterpass_test.go)
 	f := newFixture(t)
 	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
 	raw := f.r.Config(t).Raw

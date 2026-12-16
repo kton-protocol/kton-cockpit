@@ -10,6 +10,18 @@
   one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
   paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
   naming the file and its foton). `FetchFoton` is the same code with one foton.
+- **A reproduction that differs is signed** (SPEC §8.2, ADR-037 section 4, the recorder's T37): where the
+  repository admits a `differs` template (steps@1 installed and allowed), `say reproduces` whose outputs do not
+  match signs a `differs` claim (`https://kton.dev/v/pmx/differs`) instead of nothing: `reproducedBy` the
+  reproducing record, `differs` the subject's outputs whose bytes the reproduction did not give (a JSON array),
+  `normalizer` when one was offered, no level. The answer carries `differs` (Go `SayResult.Differs`), the
+  command line prints `says differs` and a `differs` line, and the commit's subject names the reproduction and
+  the files. `ReproducesFromRun` fills such a claim for a run folder whose output has the record's name and other
+  bytes (`ReproducesFromRunResult.Differs`), so `say reproduces <folder>` and a module's `reproduce --sign` sign
+  it. A difference is grounded in the records: the compared hash is an output of the subject, and the
+  reproducing record is verified by a trust tier and names the reproduced file's bytes, else `reproduction.not-met`.
+  `say differs`, `SayIn` and a batch refuse the template: it is say's measurement. Without the template,
+  nothing changes (`reproduction.not-met`, `reproduces.nomatch`).
 - **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
   the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
   `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
@@ -29,6 +41,15 @@
 - **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
   file whose signature verified the record, never a keyid the record declares (that is not covered by the
   signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
+- **Modules run work after a listener's pass** (SPEC §12.7): `listenmod.AfterPass(name string, every time.Duration,
+  f func(ctx context.Context) error)`, called from a module's `init`. `listen run` calls each `f` after a pass, at
+  most once per `every` (the first time after its first pass), one after the other, never two calls of one name at
+  once, under the listener's context bounded by `min(every, AfterPassCap)` (20 s). An error or panic shows in the
+  pass's line (`afterPass: [{name, error}]`, and a stderr line) and never stops the listener; a duplicate name or
+  a registration after a listener started panics. Without `listen.rules`, `listen run` starts anyway when work is
+  registered, and its passes only do that work (no rules read, no pull, nothing run; `rules: 0` and a note); with
+  neither it refuses `listen.off` as before. Every pass line now carries `rules`, the number of rules it followed.
+  No module registers any work yet.
 - **A slow ask says where its time went** (SPEC §9). An `ask` taking longer than 5 s prints one line on stderr,
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
