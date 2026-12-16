@@ -47,10 +47,13 @@ require "and the returned permalink pins it" grep -q "$DATA_SHA/work/sum.csv" <<
 
 # The locator signed beside the foton (kton-locator/v1; a foton/v1 record carries none itself) is a
 # different sha, and this is the assertion that shows it rather than the comment above claiming it.
-# ask returns it only once a key of this repo's trust tiers verified it.
-EMBEDDED=$(cockpit ask '{"query":"producer","ref":"'"$HASH"'"}' | python3 -c 'import json,sys
+# ask returns it only once a key of this repo's trust tiers verified it. It names the file twice: once
+# relative to the repository, so a copy of the repository still finds it, and once pinned to the commit.
+URIS=$(cockpit ask '{"query":"producer","ref":"'"$HASH"'"}' | python3 -c 'import json,sys
 d=json.load(sys.stdin)
-print(next(u for r in d["records"] for l in r.get("locators", []) if l["path"] == "work/sum.csv" for u in l["uri"]))')
+print("\n".join(u for r in d["records"] for l in r.get("locators", []) if l["path"] == "work/sum.csv" for u in l["uri"]))')
+require "the locator names the file relative to the repository" grep -qx './work/sum.csv' <<<"$URIS"
+EMBEDDED=$(grep -m1 -E '[0-9a-f]{40}' <<<"$URIS" || true)
 EMBEDDED_SHA=$(sed -E 's#.*/([0-9a-f]{40})/.*#\1#' <<<"$EMBEDDED")
 require "the foton's locator carries a real commit sha" test "${#EMBEDDED_SHA}" = "40"
 require "which is NOT the one publish returned"         test "$EMBEDDED_SHA" != "$DATA_SHA"

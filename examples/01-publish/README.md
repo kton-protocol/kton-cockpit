@@ -35,6 +35,9 @@ locator back out of the foton with `plankton show --json` and asserts that its s
 one's **parent** — not merely that the two differ, which a comparison against an undefined variable
 would also have "proved".
 
+The locator also names the file relative to the repository, `./work/sum.csv`, so a copy of the
+repository put somewhere else still finds it; the example checks that too.
+
 ## What else it asserts
 
 That the output is committed, that everything was pushed, and — the one that carries weight — that a
