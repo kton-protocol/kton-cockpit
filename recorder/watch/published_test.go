@@ -87,3 +87,37 @@ func TestAddPublished_NamesTheRecordsOfCheckedInSteps(t *testing.T) {
 		}
 	}
 }
+
+// kton-review #784 (1): only what a recorded step wrote names a record. A step that read a record's output (a copy
+// of published data) is not checked in by that record; the step that wrote those bytes is.
+// (2): one record holding two files a step wrote names that step once.
+func TestAddPublished_OnlyAStepsWritesNameARecordAndEachOnce(t *testing.T) {
+	recs := map[string]map[string]any{
+		"sha256:qc": {"id": "sha256:qc", "cmd": "Rscript qc.R",
+			"inputs":  []map[string]string{{"path": "data/raw.csv", "hash": "sha256:raw"}},
+			"outputs": []map[string]string{{"path": "nm_data.csv", "hash": "sha256:nm"}, {"path": "qc.html", "hash": "sha256:html"}}},
+	}
+	pl := NewPlacer(func(_ context.Context, _ string, q map[string]string) ([]byte, error) {
+		switch q["query"] {
+		case "lineage":
+			return json.Marshal(map[string]any{"records": []map[string]string{{"id": "sha256:qc", "tier": "self"}}})
+		case "record":
+			return json.Marshal(map[string]any{"record": recs[q["ref"]]})
+		}
+		return nil, context.Canceled
+	})
+	st := &Story{Repo: "/r", Target: FileVersion{SHA256: "cp"}, Steps: []StoryStep{
+		{Session: "shell-1", Task: "qc", Writes: []string{"nm_data.csv", "qc.html"}, Hashes: []string{"nm", "html"}},
+		{Session: "shell-2", Task: "copy", Reads: []string{"nm_data.csv"}, InHashes: []string{"nm"},
+			Writes: []string{"copy.csv"}, Hashes: []string{"cp"}},
+	}}
+	pl.addPublished(context.Background(), st)
+	if len(st.Steps) != 2 {
+		t.Fatalf("the record of a step recorded here was told again: %+v", st.Steps)
+	}
+	for i, want := range []string{"sha256:qc", ""} {
+		if got := strings.Join(st.Steps[i].CheckedIn, ","); got != want {
+			t.Errorf("step %s/%s: checked in %q, want %q", st.Steps[i].Session, st.Steps[i].Task, got, want)
+		}
+	}
+}

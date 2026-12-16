@@ -479,7 +479,8 @@ var shebangRunners = map[string]bool{"sh": true, "bash": true, "dash": true, "zs
 // absolute path, as a #! line names it, followed by a script's path: the script's name when it is the program
 // PATH finds by that name (nmfe75, as improve's nmfe75 shim names it too), a path from cwd when it lies in the
 // checkout (./fit.sh), else its name; never an absolute path of the machine. A script named without a path
-// (sh fit.sh: the interpreter was typed) and any other command line stay as they are.
+// (sh fit.sh: the interpreter was typed), one that does not begin with "#!" (/usr/bin/python3 /p/x.py: the
+// person typed the interpreter's path) and any other command line stay as they are.
 func typed(f []string, cmdline, cwd string, roots []string) string {
 	if len(f) < 2 || !filepath.IsAbs(f[0]) || !shebangRunners[filepath.Base(f[0])] {
 		return cmdline
@@ -494,10 +495,32 @@ func typed(f []string, cmdline, cwd string, roots []string) string {
 	for i < len(f) && strings.HasPrefix(f[i], "-") { // the #! line's option (#!/bin/bash -e)
 		i++
 	}
-	if i >= len(f) || !strings.Contains(f[i], "/") {
+	if i >= len(f) || !strings.Contains(f[i], "/") || !viaShebang(f[i], cwd) {
 		return cmdline
 	}
 	return toolcall.ShellJoin(append([]string{scriptAsTyped(f[i], cwd, roots)}, f[i+1:]...))
+}
+
+// viaShebang says whether the script at p (from cwd when relative) can have been started through its #! line:
+// it begins with "#!". A script without one ran because the person typed its interpreter (/usr/bin/python3
+// /p/x.py), and that command line stays. A script that cannot be read now counts as started through its #! line.
+func viaShebang(p, cwd string) bool {
+	if !filepath.IsAbs(p) {
+		if cwd == "" {
+			return true
+		}
+		p = filepath.Join(cwd, p)
+	}
+	fh, err := os.Open(p)
+	if err != nil {
+		return true
+	}
+	defer fh.Close()
+	head := make([]byte, 2)
+	if _, err := io.ReadFull(fh, head); err != nil {
+		return err != io.EOF && err != io.ErrUnexpectedEOF // shorter than "#!": read, and none
+	}
+	return string(head) == "#!"
 }
 
 // scriptAsTyped is how a person names the script at path p: as it is when relative, by its name when PATH finds
