@@ -488,19 +488,24 @@ await step("S2", 2, "a thread opens with its text and claim id", async () => {
   await shot("s2-thread");
 });
 
-await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer) about the thread's root; End thread… then End thread signs its end control (a closes with the outcome); both records: the agent key, no dialog", async () => {
+await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer) about the thread's root; End thread… then End thread signs its end control (a closes with the outcome); both decisions: through the sign dialog, by the person key", async () => {
   const R1 = seed.requests[0];
-  const noDialog = () => page.frames().filter((x) => x.url().includes("ktonWorkbench.sign")).length === 0;
   const f = await frameWith("Please check the notes of the next release.");
   // the form's default is a reply: the button reads Reply and is enabled once there is text
   check(((await f.locator('[data-testid="answer-send"]').textContent()) ?? "").trim() === "Reply", "the form's button reads Reply", "Reply", await f.locator('[data-testid="answer-send"]').textContent());
   await f.locator('[data-testid="answer-outcome"]').fill("I am on it.");
   await f.locator('[data-testid="answer-send"]').click();
-  await toast(/^Signed sha256:/).waitFor({ timeout: PT(30000) });
-  check(noDialog(), "a record: no sign dialog opened");
+  const d = await dialog();
+  for (const t of ["Sign: reply to Check the release notes", "Template: posts", `About: ${R1}`, "kind = answer", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor();
+  check(((await d.locator('[data-testid="sign-statement"] .statement').textContent()) ?? "") === "I am on it.", "the statement is the reply as written", "I am on it.", await d.locator('[data-testid="sign-statement"] .statement').textContent());
+  check(((await d.locator("#sign").textContent()) ?? "").trim() === "Sign and reply", "the button reads Sign and reply", "Sign and reply", await d.locator("#sign").textContent());
+  check(await d.locator("#cancel").evaluate((b) => b === document.activeElement), "Cancel has the focus when the dialog opens");
+  await signInDialog(d);
+  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await toast(/^Reply signed with your key/).waitFor({ timeout: PT(10000) });
   await shot("s2-replied");
   const posts = await sparql(`SELECT ?p ?s ?text ?kind WHERE { ?p nk:predicate th:posts ; nk:about <${iriOf(R1)}> ; lab:text ?text ; nk:signer ?s . OPTIONAL { ?p lab:kind ?kind } }`);
-  check(posts.length === 1 && posts[0].s === AGENT && posts[0].text === "I am on it." && posts[0].kind === "answer", "one posts about the thread's root, kind answer (the reply control fixes it), by the window's agent key (by key id)", [{ s: AGENT, text: "I am on it.", kind: "answer" }], posts.map(({ s, text, kind }) => ({ s, text, kind })));
+  check(posts.length === 1 && posts[0].s === PERSON && posts[0].text === "I am on it." && posts[0].kind === "answer", "one posts about the thread's root, kind answer (the reply control fixes it), by qa-decider's person key (by key id)", [{ s: PERSON, text: "I am on it.", kind: "answer" }], posts.map(({ s, text, kind }) => ({ s, text, kind })));
   await clearToasts();
   // End thread…: the same form switches to the outcome; End thread signs the closes
   await closeEditors();
@@ -511,11 +516,16 @@ await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer
   await g.locator('[data-testid="answer-outcome"]').fill("Checked, the notes are fine.");
   check(((await g.locator('[data-testid="answer-send"]').textContent()) ?? "").trim() === "End thread", "the button reads End thread", "End thread", await g.locator('[data-testid="answer-send"]').textContent());
   await g.locator('[data-testid="answer-send"]').click();
-  await toast(/^Signed sha256:/).waitFor({ timeout: PT(30000) });
-  check(noDialog(), "a record: no sign dialog opened");
+  const e = await dialog();
+  for (const t of ["Sign: end Check the release notes", "Template: closes", `About: ${R1}`, "outcome = Checked, the notes are fine.", 'person key "qa-decider"']) await e.getByText(t, { exact: false }).first().waitFor();
+  check(((await e.locator('[data-testid="sign-statement"] .statement').textContent()) ?? "") === "Checked, the notes are fine.", "the statement is the outcome as written", "Checked, the notes are fine.", await e.locator('[data-testid="sign-statement"] .statement').textContent());
+  check(((await e.locator("#sign").textContent()) ?? "").trim() === "Sign and end thread", "the button reads Sign and end thread", "Sign and end thread", await e.locator("#sign").textContent());
+  await signInDialog(e);
+  await e.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await toast(/^Thread ended · signed with your key/).waitFor({ timeout: PT(10000) });
   await shot("s2-answered");
   const closes = await sparql(`SELECT ?d ?s ?outcome WHERE { ?d nk:predicate th:closes ; nk:about <${iriOf(R1)}> ; lab:outcome ?outcome ; nk:signer ?s }`);
-  check(closes.length === 1 && closes[0].s === AGENT && closes[0].outcome === "Checked, the notes are fine.", "one closes about the thread's root, by the window's agent key (by key id)", [{ s: AGENT, outcome: "Checked, the notes are fine." }], closes.map(({ s, outcome }) => ({ s, outcome })));
+  check(closes.length === 1 && closes[0].s === PERSON && closes[0].outcome === "Checked, the notes are fine.", "one closes about the thread's root, signed by qa-decider's person key (by key id)", [{ s: PERSON, outcome: "Checked, the notes are fine." }], closes.map(({ s, outcome }) => ({ s, outcome })));
   await clearToasts();
 });
 
