@@ -1,4 +1,4 @@
-package main
+package ktonwatch
 
 // ktonwatch prune (MH 17.11.): the watcher's store grows without end (1.5 GB measured); -max-age only
 // hides old logs. prune deletes by age and by size, and only what nothing published needs: a published

@@ -36,7 +36,7 @@ var sealedPackages = append(append([]string(nil), neutralPackages...), "steps")
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "3", "decisions": "2", "lane": "1", "member": "2", "steps": "2"}
+var neutralLatest = map[string]string{"threads": "3", "decisions": "3", "lane": "1", "member": "2", "steps": "2"}
 
 // packageKey is the key id of the kton-cockpit package key, which seals listen@1 and these packages.
 const packageKey = "f0e3240cff7089ab"
@@ -67,6 +67,12 @@ type neutralRepo struct {
 
 func newNeutralRepo(t *testing.T, image string) *neutralRepo {
 	t.Helper()
+	return newNeutralRepoOf(t, image, neutralPackages)
+}
+
+// newNeutralRepoOf is newNeutralRepo with only the packages names installed and allowed.
+func newNeutralRepoOf(t *testing.T, image string, names []string) *neutralRepo {
+	t.Helper()
 	ctx := context.Background()
 	r := testrepo.New(t)
 	ring := t.TempDir()
@@ -91,7 +97,7 @@ func newNeutralRepo(t *testing.T, image string) *neutralRepo {
 	need(t, err)
 	n := &neutralRepo{r: r, c: cockpit.New(cockpit.Start{}), own: core.KeyIDHex(pk), lead: ids["lead"], peer: ids["peer"]}
 	n.ownAgent, n.peerAg = "https://kton.dev/agent/"+n.own, "https://kton.dev/agent/"+n.peer
-	for _, name := range neutralPackages {
+	for _, name := range names {
 		inst, err := workflowmod.Install(ctx, n.c, workflowmod.InstallRequest{Path: sealedNeutral(t, name), Allow: true})
 		if err != nil || !inst.Allowed {
 			t.Fatalf("install %s@1 --allow: %+v %v", name, inst, err)

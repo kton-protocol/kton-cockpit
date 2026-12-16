@@ -215,7 +215,7 @@ func TestResolve_APresetPlusChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.Names(), []string{"asif", "container", "git", "github", "host", "local", "mainline", "recorder", "vocab"}) || slices.Contains(r.Names(), "session") {
+	if !slices.Equal(r.Names(), []string{"asif", "container", "git", "github", "host", "ktonwatch", "local", "mainline", "recorder", "vocab"}) || slices.Contains(r.Names(), "session") {
 		t.Errorf("recorder: %v", r.Names())
 	}
 	r, err = c.Resolve(Spec{Preset: "lanes"})

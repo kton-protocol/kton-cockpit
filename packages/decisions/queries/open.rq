@@ -1,22 +1,39 @@
 PREFIX nk:   <https://kton.dev/v/>
 PREFIX dc:   <https://kton.dev/v/decisions/>
+PREFIX mb:   <https://kton.dev/v/member/>
 PREFIX lab:  <https://kton.dev/v/lab/>
 PREFIX dct:  <http://purl.org/dc/terms/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # The proposals still open, oldest first: not withdrawn by their signer, and not decided. A proposal that names
-# its decider (a key id) is decided only by that key's decides; one that names none, by a decides of any signer of
-# the tier $TIER (plain --bind, optional: unbound, of any signer). Which tier's decision counts is the reader's call.
+# its decider (a key id) is decided only by a decides of that key or of a key linked to it (member@1's key, signed by
+# both keys, neither withdrawn; without member@1 no key is linked); one that names none, by a decides of any signer
+# of the tier $TIER (plain --bind, optional: unbound, of any signer). Which tier's decision counts is the reader's call.
 # ?type is the row's claim's predicate (dc:proposes), what a slot entry's when.type matches.
 SELECT ?msg ?thread ?area ?title ?text ?why ?options ?recommended ?decider ?from ?fromTier ?s ?when ?type WHERE {
   ?msg nk:predicate dc:proposes ; nk:about ?thread ; lab:title ?title ; lab:text ?text ; lab:why ?why ;
        lab:options ?options ; nk:signer ?s ; dct:created ?when .
   BIND (dc:proposes AS ?type)
-  FILTER NOT EXISTS { ?w nk:predicate dc:withdraws ; nk:about ?msg ; nk:signer ?s }
+  MINUS { ?w nk:predicate dc:withdraws ; nk:about ?msg ; nk:signer ?s }  # withdrawn by its own signer
+  MINUS { SELECT ?msg WHERE {  # the decided proposals, found once
+      ?d nk:predicate dc:decides ; nk:about ?msg ; nk:signer ?ds .
+      ?msg nk:predicate dc:proposes .
+      OPTIONAL { ?msg lab:decider ?named }
+      # the decider's agent IRI; a proposal naming none gets one no key has, so no link matches it
+      BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(COALESCE(?named, "-"))))) AS ?da)
+      OPTIONAL { ?ds nk:tier ?dt }
+      OPTIONAL { SELECT DISTINCT ?da ?ds (true AS ?linked) WHERE {  # (person, key): linked by both keys
+          ?link nk:predicate mb:key ; nk:signer ?da ; nk:about ?ds ; lab:person ?pid .
+          FILTER (LCASE(STR(?da)) = CONCAT("https://kton.dev/agent/", LCASE(STR(?pid))))
+          ?back nk:predicate mb:key ; nk:signer ?ds ; nk:about ?ds ; lab:person ?bid .
+          FILTER (LCASE(STR(?bid)) = LCASE(STR(?pid)) && ?ds != ?da)
+          MINUS { ?link nk:replacedBy ?laterLink }
+          MINUS { ?back nk:replacedBy ?laterBack }
+          MINUS { ?link lab:state ?ls FILTER (STR(?ls) = "withdrawn") }
+          MINUS { ?back lab:state ?bs FILTER (STR(?bs) = "withdrawn") }
+      } }
+      FILTER (IF(BOUND(?named), LCASE(STR(?ds)) = STR(?da) || BOUND(?linked), !BOUND(?TIER) || ?dt = ?TIER))
+  } }
   OPTIONAL { ?msg lab:decider ?decider }
-  FILTER NOT EXISTS { ?d nk:predicate dc:decides ; nk:about ?msg ; nk:signer ?ds .
-                      OPTIONAL { ?ds nk:tier ?dt }
-                      FILTER (IF(BOUND(?decider), LCASE(STR(?ds)) = CONCAT("https://kton.dev/agent/", LCASE(STR(?decider))),
-                                 !BOUND(?TIER) || ?dt = ?TIER)) }
   OPTIONAL { ?thread lab:area ?area }
   OPTIONAL { ?msg lab:recommended ?recommended }
   OPTIONAL { ?s rdfs:label ?from }

@@ -26,6 +26,11 @@
   the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
   `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
   second folder, and the six things the tester is given.
+- **After-pass work says what it did** (SPEC §12.7): `listenmod.AfterPassResult(name string, every time.Duration,
+  f func(ctx context.Context) (string, error))` registers work whose result ("released 2, left held 1") shows in
+  the pass's line (`afterPass: [{name, error, result}]`, `result` left out when empty, trimmed and cut at
+  `AfterPassResultRunes`, 200 characters) and on stderr (`listen: after the pass, NAME: RESULT`, escaped); a
+  result returned with an error is kept beside it. `AfterPass` is unchanged and is this form with no result.
 - **`cockpit index ls` and `cockpit index prune`** (SPEC §12.4, MH 16.12.). `ls [--json]` lists every
   `kton-cockpit-index-*` container on the engine's host with its index directory (from its `/data` mount), whether
   that directory, its `store.id` and its `daemon.json` still claim it, its last use (`busy.lock`), whether it is a
@@ -54,6 +59,12 @@
   `slow ask: <total>s: <phase> <s>; …`, with the phases `COCKPIT_TRACE` measures (configuration, sources, view
   check or build, a wait for the index, the engine), at the command line, over MCP and under `serve`, without
   `COCKPIT_TRACE`.
+- **Inputs known by hash only** (SPEC §7.1): `publish` takes inputs the record names by hash that are never committed
+  and get no locator (Go `PublishRequest.HashOnly`, MCP `cockpit_publish`'s `hashOnly`, serve's `publish`,
+  `publish --hash-only FILE`, repeatable, which is also an input; `--in FILE --hash-only FILE` names it once): a file git ignores, data not to be shared. The
+  record is the one a committed input gives, less the locator; unlike `Regenerable` (ADR-030, Go only) nothing claims
+  anyone holding the repository writes the bytes again, so whoever checks the record gets them some other way. A path
+  that is no input is refused `argument`, and so is `hashOnly` on a ray.
 - **Test fixture: `COCKPIT_TEST_KTON`** overrides the kton binary as `COCKPIT_TEST_PLANKTON`/`_NEKTON` do; nothing
   overridden is built, so a test from another module (its root the read-only module cache) can use the fixture.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
@@ -164,6 +175,13 @@
 
 ### Changed
 
+- **decisions@1 revision 3: a decider's linked keys decide** (SPEC §8.11, decided 16.12.): in `open` and `decided`
+  (`byDecider`) a proposal naming its `decider` is decided by a `decides` of that key or of any key linked to it by
+  member@1 revision 2 (both keys signed the link, neither withdrew it); a one-sided, withdrawn or reversed link and an
+  unrelated key decide nothing, and without member@1 installed the queries answer as before. The decides and
+  withdraws exclusions of `open` are MINUS (the decided proposals found once) instead of a per-row FILTER NOT EXISTS.
+  Revision `sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d` of the same package (`sha256:8c860c9a…`), sealed with the package key `f0e3240cff7089ab`, built
+  with `scope verticle` onto the existing folder.
 - **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
   `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
   earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
