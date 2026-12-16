@@ -422,6 +422,31 @@ jobs:
           path: cockpit/acceptance/recorded-flow/results/
           if-no-files-found: ignore
 
+  # The release's shim job without the upload, so a shim that does not record on one architecture shows in
+  # a pull request and not first when a release is cut (v0.5.38's arm64 asset).
+  shim:
+    name: the recorder's shim for linux/${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest, image: quay.io/pypa/manylinux_2_28_x86_64 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: quay.io/pypa/manylinux_2_28_aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: build it as the release does and probe it
+        env:
+          ARCH: ${{ matrix.arch }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -eu
+          out=$RUNNER_TEMP/libktontrace-linux-$ARCH.so
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/recorder/shim:/src:ro" -v "$RUNNER_TEMP:/out" "$IMAGE" \
+            gcc -shared -fPIC -O2 -Wall -Wno-format-truncation -o "/out/libktontrace-linux-$ARCH.so" /src/ktontrace.c -ldl
+          recorder/shim/probe.sh "$out"
+
   kernel-main:
     name: against kton main (advisory)
     runs-on: ubuntu-latest

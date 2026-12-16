@@ -69,11 +69,9 @@ jobs:
           [ "$(printf '%s\n2.28\n' "$newest" | sort -V | tail -1)" = 2.28 ] || { echo "::error::the shim needs glibc $newest"; exit 1; }
           case "$ARCH" in amd64) m=x86-64 ;; arm64) m=aarch64 ;; esac
           file "$out" | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, $m"
-          # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256
-          t=$(mktemp -d); printf 'kton doctor probe\n' > "$t/probe.txt"
-          (cd "$t" && LD_PRELOAD="$out" KTON_TRACE_LOG="$t/trace.tsv" KTON_TRACE_HASH="$t" /bin/cat probe.txt > /dev/null)
-          sum=$(sha256sum "$t/probe.txt" | cut -d' ' -f1)
-          head -1 "$t/trace.tsv" | grep -q "^#ktontrace v3" && grep -P "\topen\tr\t$t/probe.txt\t.*\tsha256=$sum\$" "$t/trace.tsv"
+          # the doctor's L1 probe, by hand: cat of a file under the shim is recorded with the file's sha256;
+          # on a failure it prints the trace and the loader's view
+          recorder/shim/probe.sh "$out"
           gh release upload "$TAG" "$out" --clobber
 
   assets:
