@@ -22,7 +22,7 @@
     "build":     {"path": "github.com/kton-protocol/kton-cockpit/cockpit/buildmod", "port": "module"},
     "asif":      {"path": "github.com/kton-protocol/kton-cockpit/cockpit/asif", "port": "library",
                   "note": "cockpit/cli still imports it (cockpit/cli/asifcmd.go) until the command moves into the module (ADR-033 section 11), so every build carries it today"},
-    "session":   {"path": "github.com/kton-protocol/kton-cockpit/cockpit/sessionmod", "port": "module"},
+    "session":   {"path": "github.com/kton-protocol/kton-cockpit/cockpit/sessionmod", "port": "module", "needs": ["listen"]},
     "recorder":  {"path": "github.com/kton-protocol/kton-cockpit/recorder/recordermod", "module": "github.com/kton-protocol/kton-cockpit/recorder", "port": "module", "needs": ["ktonwatch"]},
     "ktonwatch": {"path": "github.com/kton-protocol/kton-cockpit/recorder/ktonwatch", "module": "github.com/kton-protocol/kton-cockpit/recorder", "port": "module"},
     "ray":       {"absent": "ADR-036 accepted, module not built yet"}
