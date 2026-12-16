@@ -2203,6 +2203,12 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
   sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
   restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  One index daemon MUST be sent at most 4 queries (`/query`) at once by every cockpit on the machine together: a
+  query holds one of 4 lock slots in the index directory (`query-slot-<i>`) while it is with the daemon, and one that
+  finds every slot held waits for one. That wait is a wait for the index too: not counted in the timeout, bounded
+  together with the wait for `busy.lock` by the timeout's length, and refused `index.busy` past it. Writes and the
+  requests a start or restart makes under the daemon lock take no slot. The number is the daemon's, not a
+  repository's (repositories sharing a daemon would disagree about it), so it is no configuration key.
   The index daemon MUST be started with the engine's own query timeout at the maximum (`serve --timeout-s 120`),
   so a query the cockpit cut off does not run on in the engine past it; a running daemon keeps the arguments it
   was started with, and its next start takes them.
@@ -2210,7 +2216,9 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   > **Checked by:** `TestQuery_AWaitForAnothersFlushIsNotTheQuerysTimeout`,
   > `TestQuery_AnIndexBusyLongerThanTheTimeoutIsSaidSo`, `TestQuery_AQueryTheEngineTakesTooLongForIsATimeout`,
   > `TestQuery_TheCallersContextEndsTheWait`, `TestQuery_AWaitForARestartIsNotTheQuerysTimeout`,
-  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`.
+  > `TestSparql_AnIndexBusyIsNotAQueryTimeout`, `TestServe_TheDaemonCarriesTheQueryTimeout`,
+  > `TestQuerySlots_TheNPlusOnethWaitsUntilOneIsLetGo`, `TestQuerySlots_NeverMoreQueriesAtTheEngineThanSlots`,
+  > `TestQuery_AWaitForASlotIsNotTheQuerysTimeout`, `TestQuery_EverySlotHeldLongerThanTheTimeoutIsBusy`.
 - It reads one of two datasets, both chosen for the trust tiers (ADR-013). `claims`, the default:
   the records, and every claim a trusted key signed as one node with its subject, fields, signers,
   scope, position in the scope's chain and whether it is current. `nanopub`: the records, and each
@@ -3179,6 +3187,36 @@ never touched.
 > `TestRun_RefusesWhenADaemonOnTheStoreCannotBeRemoved`, `TestMigrateRestart_RemovesTheLeftoversOfAnOldDaemonOnce`,
 > `TestContainerArgs_EveryContainerRunsWithRestartNo`, `TestContainerName_IsOneStoresOwn`,
 > `TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts`, `TestStoreID_ACopyOfADirectoryWhosePathHasASpaceGetsItsOwn`.
+
+Nothing stops a daemon nobody uses: a scratch index directory (`COCKPIT_INDEX_DIR`), a deleted home or a killed test
+keeps its container (16.12.: 26 containers on one host, at least three whose directories were gone). `cockpit index
+ls [--json]` lists every container of the cockpit's on the engine's host, by the whole name prefix
+`kton-cockpit-index-` (the engine's name filter matches anywhere in a name; a name that only contains the prefix is
+not listed): its name, state, when it was started, its store label, whether it is a test's (`kton.test`), its index
+directory (its `/data` mount's source less `/store`), whether that directory is there, whether its `store.id` names
+the label's store, whether its `daemon.json` names this container, its last use (the later of `busy.lock`'s time, which
+every request touches when it ends, and its start), whether the directory is this cockpit's own, and a verdict:
+`leftover: dir gone` (the directory is not there, or it mounts no store), `leftover: store.id differs`, `leftover:
+daemon.json names another` (or none, unless it is the container a start names for its store and was started within the
+start's wait: `starting`), `optimize` (a start's one-off flush of the stopped store, running), `stopped` (the
+container `daemon.json` names, not running), `idle <N>h` (running, unused for an hour or more) or `current`. A
+directory that cannot be read gives `unknown`, never a leftover. `ls` MUST only read: it asks the engine `ps` and
+`inspect` and nothing else, and writes nothing. `--json` gives the same as data. The containers are read from
+the engine `execution.engine` names (the default without a configuration), and the directories on this machine: an
+engine whose containers mount another machine's paths makes every directory look gone, and is not one to prune from.
+
+`cockpit index prune [--idle <duration>] [--dry-run]` MUST remove only the containers `ls` calls leftovers and, with
+`--idle`, the running daemons (`daemon.json` names them) unused for at least that long, and never an idle one whose
+index directory is this cockpit's own (a leftover there goes like any other). Each is printed before it is acted on.
+It removes them with the engine's `rm -f` by their full name, never with the engine's `prune`; it MUST NOT remove an
+index directory or anything in it, except the `daemon.json` of an idle daemon it removed, as `cockpit index stop`
+does. A container whose directory is there is removed only while that directory's daemon lock is free (no start or
+flush on it), after its verdict is read again under the lock, and an idle one only while no request to it is in
+flight (`busy.lock`); one left is said so with why. `--dry-run` MUST act on nothing: it lists what would go.
+
+> **Checked by:** `TestIndexLs_TheVerdictOfEachContainer`, `TestIndexPrune_RemovesOnlyTheLeftovers`,
+> `TestIndexPrune_IdleRemovesUnusedDaemonsButNeverTheOwn`, `TestIndexPrune_ADryRunActsOnNothing`,
+> `TestIndexPrune_LeavesAContainerWhoseDaemonLockIsHeld`, `TestIndexLs_TheTable`, `TestIndexPrune_RefusesWrongArguments`.
 
 A registry is written into the store in bounded steps: at most 2000 records (a record with its attribution, or the
 attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger

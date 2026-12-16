@@ -1314,7 +1314,7 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 	// In flight until its answer is read: an idle flush waits for it, and it waits for an idle flush's restart
 	// (idleflush.go).
 	b := budgetOf(req.Context())
-	done, err := d.waitBusy(req.Context())
+	done, err := d.waitBusy(req.Context(), req.URL.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -1335,7 +1335,7 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 		done()
 		done = func() {}
 		if again := d.afterRestart(req, err); again != nil {
-			againDone, berr := d.waitBusy(again.Context())
+			againDone, berr := d.waitBusy(again.Context(), again.URL.Path)
 			if berr != nil {
 				return nil, berr // done is the no-op set above: the deferred call must not meet a nil func
 			}
