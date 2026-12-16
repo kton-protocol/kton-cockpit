@@ -112,6 +112,13 @@
 
 ### Changed
 
+- **threads@1 revision 3: reply and end ask the person** (ADR-035 section 5, SPEC §8.11): the controls `reply` and
+  `end` are of kind `decision` (were `record` in revision 2). A window picks the key by a control's kind: a `record`
+  is signed with the window's agent key and no dialog, a `decision` with the person's key through the sign dialog,
+  and a person's reply or ending a thread is the person's statement. `posts` and `closes` declare no `answers`, so
+  the two controls stay the Answer dialog's choices and never decide a proposal (that is still decisions@1's
+  `decide`, whose template answers `proposes`). Revision `sha256:2b38fec0cd93800a44795539d76b3095fe93768608271c2afc39d72adc52d180`
+  of the same package (`sha256:fe5e01c3…`), sealed with the package key `f0e3240cff7089ab`.
 - **kton v0.5.7** (plankton, nekton, kton; root and `recorder/`): `vocab.Reproduces`, `vocab.QualifiesAs` and
   `vocab.ConventionTerms()` (the IRIs the cockpit wrote already), and kton SPEC §9's reproduction claim (subject,
   reproducedBy, level, and at L1 normalizer). No validity, store-format or API change the cockpit meets.
