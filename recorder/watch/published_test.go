@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,51 @@ func TestAddPublished_UpstreamFotonsBeforeRecordedSteps(t *testing.T) {
 	}
 	if st.Steps[2].Session != "terminal-1" || st.Steps[1].Session != "kton" || st.Steps[1].Hashes[0] != "ext" || !(st.Steps[0].When < st.Steps[1].When && st.Steps[1].When < 1000) {
 		t.Fatalf("the recorded step stays, the gof foton recorded here is not repeated: %+v", st.Steps)
+	}
+}
+
+// B.11 (gate recorded-flow): the steps recorded here that were checked in (or published by the tool that ran them)
+// name their records, so the extension does not offer them again; the target's lineage finds them even when every
+// step of the chain was recorded here. A recorded step whose bytes no record holds names none, and no record is
+// told a second time as a step of its own.
+func TestAddPublished_NamesTheRecordsOfCheckedInSteps(t *testing.T) {
+	recs := map[string]map[string]any{
+		"sha256:qc": {"id": "sha256:qc", "cmd": "Rscript qc.R",
+			"inputs":  []map[string]string{{"path": "data/raw.csv", "hash": "sha256:raw"}},
+			"outputs": []map[string]string{{"path": "nm_data.csv", "hash": "sha256:nm"}}},
+		"sha256:run1": {"id": "sha256:run1", "cmd": "nmfe75 run1.mod run1.lst",
+			"inputs":  []map[string]string{{"path": "nm_data.csv", "hash": "sha256:nm"}, {"path": "run1.mod", "hash": "sha256:mod"}},
+			"outputs": []map[string]string{{"path": "run1.ext", "hash": "sha256:ext"}, {"path": "run1.lst", "hash": "sha256:lst"}}},
+		"sha256:gof": {"id": "sha256:gof", "cmd": "Rscript gof.R run1",
+			"inputs":  []map[string]string{{"path": "run1.lst", "hash": "sha256:lst"}, {"path": "nm_data.csv", "hash": "sha256:nm"}},
+			"outputs": []map[string]string{{"path": "gof.png", "hash": "sha256:png"}}},
+	}
+	pl := NewPlacer(func(_ context.Context, _ string, q map[string]string) ([]byte, error) {
+		switch q["query"] {
+		case "lineage": // the chain behind gof.png's bytes; the delivered data has none
+			if q["ref"] != "sha256:png" {
+				return json.Marshal(map[string]any{"records": []map[string]string{}})
+			}
+			return json.Marshal(map[string]any{"records": []map[string]string{{"id": "sha256:gof", "tier": "self"}, {"id": "sha256:run1", "tier": "self"}, {"id": "sha256:qc", "tier": "self"}}})
+		case "record":
+			return json.Marshal(map[string]any{"record": recs[q["ref"]]})
+		}
+		return nil, context.Canceled
+	})
+	st := &Story{Repo: "/r", Target: FileVersion{SHA256: "png"}, Steps: []StoryStep{
+		{Session: "shell-1", Task: "3", Writes: []string{"nm_data.csv"}, Hashes: []string{"nm"}},
+		{Session: "shell-2", Task: "tail", Writes: []string{"run1.ext", "run1.lst"}, Hashes: []string{"ext", "lst"}},
+		{Session: "shell-3", Task: "1", Writes: []string{"tmp.csv"}, Hashes: []string{"tmp"}},
+		{Session: "shell-3", Task: "4", Writes: []string{"gof.png"}, Hashes: []string{"png"}},
+	}, sources: []*Input{{Path: "/r/data/raw.csv", SHA256: "raw", Class: ClassProject}}}
+	pl.addPublished(context.Background(), st)
+	if len(st.Steps) != 4 {
+		t.Fatalf("a record of a step recorded here was told again: %+v", st.Steps)
+	}
+	for i, want := range []string{"sha256:qc", "sha256:run1", "", "sha256:gof"} {
+		got := strings.Join(st.Steps[i].CheckedIn, ",")
+		if got != want {
+			t.Errorf("step %s/%s: checked in %q, want %q", st.Steps[i].Session, st.Steps[i].Task, got, want)
+		}
 	}
 }
