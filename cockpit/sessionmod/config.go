@@ -13,7 +13,8 @@
 // State of one instance lives in its home folder:
 //
 //	config.json        the sessions (name → folder, program session id) and the protected ones; with "lanes",
-//	                   the repository whose signed lane claims say each session's lane (lane.go)
+//	                   the repository whose signed lane claims say each session's lane (lane.go), and with
+//	                   "lanesTier" the lead's tier, the only one whose claims count
 //	state/<name>.json  the owner marker: which process runs the session, its tmux pane, busy or idle
 //	state/<name>.pending  wakes kept for the session's next turn, one JSON line each
 //
@@ -46,6 +47,11 @@ type Config struct {
 	// Lanes is the repository (a folder; relative: the home's) whose lane@1 claims say what each session's lane
 	// is (lane.go, ADR-035 section 2). Empty: every session runs from this file alone, as before.
 	Lanes string `json:"lanes,omitempty"`
+	// LanesTier is the lead's tier in that repository's trust configuration (a folder name under .kton/keys, e.g.
+	// "leads"): only lane claims its keys signed count; one another trusted tier signed is ignored and reported
+	// (MH 16.12.). ADR-035 fixes no lead tier, so with "lanes" and without it start and wake refuse (session.lane)
+	// rather than guess one.
+	LanesTier string `json:"lanesTier,omitempty"`
 }
 
 // Session is one named session.

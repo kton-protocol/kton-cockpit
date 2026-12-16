@@ -19,7 +19,7 @@ func TestLane_WithoutTheIndexModuleRefuses(t *testing.T) {
 	if err := h.Adopt("a", gitDir(t, "lane/a"), ""); err != nil {
 		t.Fatal(err)
 	}
-	h.Config.Lanes = r.Root
+	h.Config.Lanes, h.Config.LanesTier = r.Root, "leads"
 	err := h.Start("a", false)
 	if err == nil || !strings.HasPrefix(err.Error(), "session.lane:") || !strings.Contains(err.Error(), "module.absent") {
 		t.Fatalf("start: %v", err)
