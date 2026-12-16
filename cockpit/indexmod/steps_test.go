@@ -3,6 +3,7 @@ package indexmod
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"github.com/gitmick/ktonpkg/scope"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/cockpit/workflowmod"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
@@ -33,6 +35,7 @@ var stepsPredicates = map[string]string{
 	"rationale":       "https://w3id.org/ep-plan#hasRationale",
 	"reproduces":      "https://kton.dev/v/reproduces",
 	"differs":         "https://kton.dev/v/pmx/differs",
+	"reviews":         "https://kton.dev/v/pmx/reviews",
 }
 
 // sealedSteps is the shipped, sealed build packages/steps@1/ and its latest revision.
@@ -157,8 +160,16 @@ func TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord(t *testing.
 		{"key-step", map[string]string{"why": "covariate search"}},
 		{"reference-model", map[string]string{"value": "run 3"}},
 		{"full-model", map[string]string{"value": "run 5"}},
+		// threads@1, installed here, also has a template named reviews: each is offered qualified.
+		{"steps/reviews", map[string]string{"value": "checked"}},
+		{"steps/reviews", map[string]string{"value": "checked", "why": "OFV and residuals as expected"}},
 	} {
 		n.say(t, "", c.template, step, c.fields)
+	}
+	var ref *cockpit.Refusal
+	if _, err := n.c.Say(ctx, cockpit.SayRequest{Subject: step, Template: "reviews", Fields: map[string]string{"value": "checked"}}); !errors.As(err, &ref) ||
+		ref.Code != "template.collision" || !strings.Contains(ref.Reason, "steps@") || !strings.Contains(ref.Reason, "threads@") {
+		t.Errorf("say reviews with steps@1 and threads@1 allowed: want template.collision naming both, got %v", err)
 	}
 	for _, c := range []struct {
 		template string
@@ -166,9 +177,37 @@ func TestStepsPackage_InstallsBesideTheSkeletonAndSignsEveryStepWord(t *testing.
 	}{
 		{"based-on", map[string]string{"why": "no target"}},
 		{"differs", map[string]string{"reproducedBy": step}},
+		{"steps/reviews", map[string]string{"why": "no value"}},
 	} {
 		if _, err := n.c.Say(ctx, cockpit.SayRequest{Subject: step, Template: c.template, Fields: c.fields}); err == nil {
 			t.Errorf("say %s without its required field: want it refused", c.template)
 		}
+	}
+}
+
+// Where steps@1 is the only package that brings reviews, the plain name is its: say reviews signs a review of the
+// step under https://kton.dev/v/pmx/reviews, as a checkout that installs only steps@1 does (revision 2).
+func TestStepsPackage_AloneItsReviewsIsThePlainName(t *testing.T) {
+	ctx := context.Background()
+	dir, _ := sealedSteps(t)
+	r := testrepo.New(t)
+	r.Use(t)
+	c := cockpit.New(cockpit.Start{})
+	if inst, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: dir, Allow: true}); err != nil || !inst.Allowed {
+		t.Fatalf("install steps --allow: %+v %v", inst, err)
+	}
+	step := publishOne(t, r).FotonID
+	res, err := c.Say(ctx, cockpit.SayRequest{Subject: step, Template: "reviews", Fields: map[string]string{"value": "checked"}})
+	if err != nil {
+		t.Fatalf("say reviews: %v", err)
+	}
+	about, err := binaries.New(r.Config(t)).About(ctx, step)
+	need(t, err)
+	found := false
+	for _, a := range about {
+		found = found || (a.ID == res.ClaimID && a.Predicate == "https://kton.dev/v/pmx/reviews")
+	}
+	if !found {
+		t.Errorf("the review %s is not about the step under https://kton.dev/v/pmx/reviews: %+v", res.ClaimID, about)
 	}
 }

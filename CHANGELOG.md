@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Several steps' files in one act** (SPEC §12.3, K1a of the recorder's check-out, T24): Go
+  `Cockpit.FetchFotons(ctx, FetchFotonsRequest{Fotons: []FetchFotonRequest{…}, Dir, Base})` fetches the files of
+  several fotons, checks each against its record's hash and places them all or nothing, as `FetchFoton` does for
+  one; a path two fotons name with different bytes is refused as `fetch.clash` (the caller chooses by the record
+  paths it asks per foton), a tampered or missing blob of any foton refuses the whole act (`fetch.unverified`,
+  naming the file and its foton). `FetchFoton` is the same code with one foton.
 - **A reproduction that differs is signed** (SPEC §8.2, ADR-037 section 4, the recorder's T37): where the
   repository admits a `differs` template (steps@1 installed and allowed), `say reproduces` whose outputs do not
   match signs a `differs` claim (`https://kton.dev/v/pmx/differs`) instead of nothing: `reproducedBy` the
@@ -16,6 +22,10 @@
   reproducing record is verified by a trust tier and names the reproduced file's bytes, else `reproduction.not-met`.
   `say differs`, `SayIn` and a batch refuse the template: it is say's measurement. Without the template,
   nothing changes (`reproduction.not-met`, `reproduces.nomatch`).
+- **`docs/BETA.md`**: one page for a beta tester of the cockpit with the improve backend (the recorder preset plus
+  the improve module, built with `buildgen --with improve=…`): install with the checksum, `cockpit improve login`,
+  `cockpit improve setup`, `cockpit recorder doctor` and its fix lines, a published step and its check-out in a
+  second folder, and the six things the tester is given.
 - **`ask`: a verified record names the key that verified it** (`RecordVerification.Key`, JSON `key`): the trust
   file whose signature verified the record, never a keyid the record declares (that is not covered by the
   signature). Set for record, producer, lineage and claim answers; empty in a scope's answer.
@@ -133,6 +143,12 @@
 
 ### Changed
 
+- **steps@1 revision 2: reviews** (SPEC §8.12, ADR-037): the template `reviews` (target foton, predicate
+  `https://kton.dev/v/pmx/reviews`, fields `value` required and `why`), a review of a step, which stands beside the
+  earlier ones (not a mark). Revision `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` of the same package
+  (`sha256:3da81c9e…`), sealed with the package key `f0e3240cff7089ab`, built with `scope verticle` onto the existing
+  folder. threads@1 also has a `reviews` (another predicate): where both packages are allowed, `say reviews` refuses
+  `template.collision` naming both (SPEC §9.11), and each is said as `steps/reviews` or `threads/reviews`.
 - **`session list` prints a short table by default; `--json` is the listing as before, byte for byte** (session
   module). A first line `<local date time> · N sessions · K waiting for you`, then one line per session: its name
   (cut with `…` past 28 columns), `● running`, `● running · busy`, `● running · waiting for you` (state `prompt`),
@@ -219,6 +235,13 @@
 
 ### Fixed
 
+- **`cockpit recorder doctor` gives hints a released binary can follow.** The ktonwatch and shim rows no longer
+  send a person to `recorder/install.sh` as if every user had a source checkout: the released builds do not carry
+  them yet, so the fix says none is needed for publish and check-out and names install.sh for a source checkout.
+  The cockpit row names the program that runs (`os.Executable`, so `cockpit-improve` or a download's own name
+  counts) instead of requiring one called `cockpit` on the path, and says whether it is the cockpit the
+  kton-recorder extension runs: `<prefix>/bin/cockpit` (`~/.local/bin/cockpit` by default), unless `kton.recorder.cockpitPath`
+  is set; the extension never looks at PATH, so neither does the row.
 - **An ask's query timeout counts the query, not a wait for another's flush** (SPEC §9.9, SPEC §12.4). A free query
   through the index waited for `busy.lock` (another process's flush or restart of the daemon) and for a restart that
   dropped it inside its own timeout, and was then refused as "the query ran longer than its timeout" though it never

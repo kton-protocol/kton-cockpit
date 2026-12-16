@@ -268,3 +268,48 @@ func TestDoctorSaysWhetherANewVersionIsLinked(t *testing.T) {
 		}
 	}
 }
+
+// A released binary, downloaded and run under its own name, with nothing else installed: the ktonwatch and
+// shim rows say what works without them instead of a step only a source checkout can follow, and the cockpit
+// row names the program that runs rather than asking for one called cockpit. With a cockpit on the path the
+// row says whether it is this program, since the kton-recorder extension calls that one.
+func TestDoctorFromAReleasedBinary(t *testing.T) {
+	e := fakeMachine(t, "linux", nil, map[string]string{})
+	e.self = "/opt/beta/cockpit-improve"
+	r := doctor(e)
+	if c := check(t, r, "install", "ktonwatch"); c.Verdict != "missing" || !strings.HasPrefix(c.Fix, "none needed for publish and check-out") {
+		t.Fatalf("ktonwatch %+v", c)
+	}
+	if c := check(t, r, "L1", "process recording"); !strings.HasPrefix(c.Fix, "none needed for publish and check-out") {
+		t.Fatalf("L1 %+v", c)
+	}
+	c := check(t, r, "install", "cockpit")
+	if c.Verdict != "works" || !strings.Contains(c.Reason, "/opt/beta/cockpit-improve runs") ||
+		!strings.Contains(c.Fix, "kton.recorder.cockpitPath to /opt/beta/cockpit-improve") || !strings.Contains(c.Fix, filepath.Join(e.home, ".local", "bin", "cockpit")) {
+		t.Fatalf("cockpit, none on the path %+v", c)
+	}
+
+	// the extension runs <home>/.local/bin/cockpit (or kton.recorder.cockpitPath), never the cockpit first on PATH
+	e = fakeMachine(t, "linux", nil, map[string]string{}, "cockpit")
+	ext := filepath.Join(e.home, ".local", "bin", "cockpit")
+	e.exists = func(p string) bool { return p == ext }
+	e.self = "/opt/beta/cockpit-improve"
+	e.sameFile = func(a, b string) bool { return false }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "falls back" || !strings.Contains(c.Reason, ext) || !strings.Contains(c.Fix, "cockpitPath") {
+		t.Fatalf("cockpit, another at the extension's path %+v", c)
+	}
+	e.sameFile = func(a, b string) bool { return a == ext && b == "/opt/beta/cockpit-improve" }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "works" || c.Fix != "" || !strings.Contains(c.Reason, "unless kton.recorder.cockpitPath is set") {
+		t.Fatalf("cockpit, this one at the extension's path %+v", c)
+	}
+	// another cockpit on PATH (/usr/bin/cockpit) does not matter to the extension: this one at its path works
+	e.self, e.sameFile = ext, func(a, b string) bool { return a == b }
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "works" || strings.Contains(c.Reason, "/usr/bin/cockpit") {
+		t.Fatalf("cockpit, this one at the extension's path with another on PATH %+v", c)
+	}
+	// this program first on PATH does not hide a stale cockpit at the extension's path
+	e.self = "/usr/bin/cockpit"
+	if c := check(t, doctor(e), "install", "cockpit"); c.Verdict != "falls back" || !strings.Contains(c.Reason, ext) {
+		t.Fatalf("cockpit, this one on PATH and another at the extension's path %+v", c)
+	}
+}

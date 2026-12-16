@@ -1,8 +1,8 @@
 # steps@1
 
 The words a recorder and a repository backend use for steps, in one package both adopt (ADR-037, accepted): how a
-step came about (`based-on`, `parent-step`), what it is (`describes`, `rationale`), how it reproduced
-(`reproduces`, `differs`) and the marks a person puts on it (`final-model`, `base-model`, `key-step`,
+step came about (`based-on`, `parent-step`), what it is (`describes`, `rationale`), how it reproduced (`reproduces`,
+`differs`), who checked it (`reviews`) and the marks a person puts on it (`final-model`, `base-model`, `key-step`,
 `reference-model`, `full-model`). The list is proposed pending the backend lane's own list.
 
 These are the sources; the sealed build is `packages/steps@1/`, sealed with the kton-cockpit package key
@@ -14,7 +14,7 @@ steps does not put its predicates under `https://kton.dev/v/steps/`. Claims unde
 signed: the recorder's and the backend's under `https://kton.dev/v/pmx/`, an existing package-style namespace, the
 core skeleton's under `dct:description`, `ep-plan:hasRationale` and kton's own `https://kton.dev/v/reproduces`.
 Keeping each IRI exactly keeps old and new claims one set, so adopting the package is a change of where the
-template comes from, not a translation. The new words (`reference-model`, `full-model`, `differs`) sit beside
+template comes from, not a translation. The new words (`reference-model`, `full-model`, `differs`, `reviews`) sit beside
 their siblings under `pmx/`: `https://kton.dev/v/` itself is kton's own namespace, which takes no application
 terms. An IRI is a name: `pmx/` claims no domain.
 
@@ -38,6 +38,12 @@ repository that holds the skeleton's own copy, the package's template with the s
 | `rationale` | either | `https://w3id.org/ep-plan#hasRationale` | `value` | why this way (SPEC §8.6) |
 | `reproduces` | foton | `https://kton.dev/v/reproduces` | `level` (L0, L1, L2), `reproducedBy` (ref); `normalizer` (ref) | the subject's output reproduced (SPEC §8.2) |
 | `differs` | foton | `https://kton.dev/v/pmx/differs` | `reproducedBy` (ref), `differs` (a JSON array of the paths whose bytes differ); `firstDiffering` (ref: the first step of a chain whose outputs differ), `normalizer` (ref) | the subject did not reproduce in the run `reproducedBy`, compared under `normalizer` when one was offered (new) |
+| `reviews` | foton | `https://kton.dev/v/pmx/reviews` | `value`; `why` | the signer reviewed the step and says what they found in `value` (revision 2) |
+
+`reviews` is not a mark: each review stands beside the earlier ones, as a description does. threads@1 also has a
+template named `reviews` (`https://kton.dev/v/threads/reviews`, a review on a thread): where both packages are
+allowed, neither is offered under the plain name (`say reviews` refuses `template.collision`, SPEC §9.11) and each
+is offered as `steps/reviews` and `threads/reviews`.
 
 The marks are `replace: previous`: a newer mark by the same signer on the same step replaces the earlier one, and
 one with `cleared` `true` ends it. `not-followed` is in no package (ADR-037).

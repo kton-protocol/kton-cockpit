@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +97,47 @@ func (h *Host) signal(ctx context.Context, container string, pid int, sig string
 		out = err.Error()
 	}
 	return fmt.Errorf("docker exec %s kill -%s %d: %s", container, sig, pid, out)
+}
+
+func (h *Host) mountsPath() string {
+	if h.mounts != "" {
+		return h.mounts
+	}
+	return "/proc/self/mountinfo"
+}
+
+// dockerMount is a mount docker makes in every container: /var/lib/docker/containers/<id>/{resolv.conf,hostname,hosts}.
+var dockerMount = regexp.MustCompile(`/containers/([0-9a-f]{64})/(?:resolv\.conf|hostname|hosts)(?:\s|$)`)
+
+// ownContainerID is the id of the docker container this process runs in, read from its mount table; "" when
+// none is found.
+func ownContainerID(mountinfo string) string {
+	b, err := os.ReadFile(mountinfo)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if m := dockerMount.FindStringSubmatch(line); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// sameContainer says whether container is still the one with id: false when it was recreated under its name
+// (another id) or is gone; an error when docker could not tell.
+func (h *Host) sameContainer(ctx context.Context, container, id string) (bool, error) {
+	out, err := h.runDocker(ctx, "inspect", "-f", "{{.Id}}", container)
+	if err != nil {
+		if strings.Contains(out, "No such object") || strings.Contains(out, "No such container") {
+			return false, nil
+		}
+		if out == "" {
+			out = err.Error()
+		}
+		return false, fmt.Errorf("docker inspect %s: %s", container, out)
+	}
+	return strings.TrimSpace(out) == id, nil
 }
 
 // endInContainer ends pid in container: TERM, up to 10 s for it to go, then KILL. how is "gone" (it was not
@@ -237,7 +279,14 @@ func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
 		if m == nil || m.Owner != "panel" {
 			continue
 		}
-		how, err := h.endInContainer(ctx, m.Container, m.PID)
+		how, err := "gone", error(nil)
+		same := true
+		if m.ContainerID != "" { // a container recreated under its name runs other processes: never signal them
+			same, err = h.sameContainer(ctx, m.Container, m.ContainerID)
+		}
+		if same && err == nil {
+			how, err = h.endInContainer(ctx, m.Container, m.PID)
+		}
 		if err != nil {
 			return s, fmt.Sprintf("session %s: %v", name, err)
 		}
