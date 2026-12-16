@@ -489,7 +489,7 @@ if wanted T22; then begin T22 "select a version"
   fresh_b
   then_ "recorder (core K1a)" "checkout EDA v2" runs "$B" $R checkout "$EDA2" --take R/03_eda.R
   then_ recorder "select EDA@v1 exits 0" runs "$B" $R select "$EDA1"
-  then_ recorder "EDA's outputs and script are at v1's bytes" sh -c "cd '$B' && grep -q 'sort -u\$' R/03_eda.R && cmp -s figures/eda/ids.txt '$AT2/figures/eda/ids.txt' && cmp -s data/derived/pk_obs.csv '$AT2/data/derived/pk_obs.csv'"
+  then_ recorder "EDA's outputs and script are at v1's bytes" sh -c "cd '$B' && grep -q 'sort -u >' R/03_eda.R && cmp -s figures/eda/ids.txt '$AT2/figures/eda/ids.txt' && cmp -s data/derived/pk_obs.csv '$AT2/data/derived/pk_obs.csv'"
   then_ recorder "checkout --list says EDA v1" sh -c "cd '$B' && $R checkout --list --json | grep -q '$EDA1'"
   then_ recorder "select EDA v2 gives back v2's bytes" sh -c "cd '$B' && $R select '$EDA2' >/dev/null && grep -q 'sort -un' R/03_eda.R"
   end_
