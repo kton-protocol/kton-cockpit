@@ -385,7 +385,8 @@ function watch(tree, onNews, ctx) {
   const connect = () => {
     if (stopped) return;
     let token = '';
-    try { token = fs.readFileSync(home(cfg().get('tokenFile')), 'utf8').trim(); } catch (e) { /* none */ }
+    const tf = cfg().get('tokenFile') || m.ktonTokenFile(process.env, os.homedir(), process.platform, fs.existsSync, m.ktonHoldsToken);
+    try { token = fs.readFileSync(home(tf), 'utf8').trim(); } catch (e) { /* none */ }
     const u = new URL(`${cfg().get('ktonwatch')}/v1/watch`);
     u.searchParams.set('repo', path.join(coord(), 'lanes'));
     u.searchParams.set('since', cursor);

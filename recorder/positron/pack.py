@@ -42,7 +42,7 @@ def read(path):
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     add(z, "[Content_Types].xml", types)
     add(z, "extension.vsixmanifest", manifest)
-    for f in ("package.json", "extension.js", "newrun.js", "reprolocal.js", "recorderverbs.js", "words.js", "storystate.js", "improvesignin.js", "externalurl.js"):
+    for f in ("package.json", "extension.js", "newrun.js", "reprolocal.js", "recorderverbs.js", "words.js", "storystate.js", "improvesignin.js", "externalurl.js", "tokenfile.js"):
         add(z, "extension/" + f, read(os.path.join(here, f)))
     for f in sorted(os.listdir(os.path.join(here, "media"))):
         add(z, "extension/media/" + f, read(os.path.join(here, "media", f)))

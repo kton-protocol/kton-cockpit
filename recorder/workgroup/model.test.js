@@ -85,4 +85,29 @@ for (const u of ['http://example.org:8378/', 'http://127.0.0.1.evil.example/', '
 assert.deepStrictEqual(m.watchHeaders('http://127.0.0.1:8378/v1/watch', 't0k'), { Accept: 'text/event-stream', Authorization: 'Bearer t0k' });
 assert.deepStrictEqual(m.watchHeaders('http://example.org:8378/v1/watch', 't0k'), { Accept: 'text/event-stream' }, 'no token off the loopback');
 assert.deepStrictEqual(m.watchHeaders('http://127.0.0.1:8378/v1/watch', ''), { Accept: 'text/event-stream' }, 'no empty bearer');
+// ktonwatch's token: the file ktonwatch writes, the old one while only it is there
+{
+  const h = '/home/someone', now = h + '/.config/kton-cockpit/mcp-token', old = h + '/.config/kton/mcp-token';
+  const only = (...fs) => (f) => fs.includes(f);
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only()), now);
+  assert.strictEqual(m.ktonTokenFile({ XDG_CONFIG_HOME: '/cfg' }, h, 'linux', only()), '/cfg/kton-cockpit/mcp-token');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old)), old, 'the old token still works');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old, now)), now, 'the new file wins');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'linux', only(old), only()), now, 'a short old file is not read');
+  assert.strictEqual(m.ktonTokenFile({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }, h, 'win32', only()), require('path').join('C:\\Users\\x\\AppData\\Roaming', 'kton-cockpit', 'mcp-token'), 'win32: %AppData%');
+  assert.strictEqual(m.ktonTokenFile({}, h, 'darwin', only()), require('path').join(h, 'Library', 'Application Support', 'kton-cockpit', 'mcp-token'));
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'wg-token-'));
+    const f = path.join(d, 'mcp-token');
+    fs.writeFileSync(f, '\n');
+    assert.strictEqual(m.ktonHoldsToken(f), false, 'an empty file holds no token');
+    fs.writeFileSync(f, 'a'.repeat(31) + '\n');
+    assert.strictEqual(m.ktonHoldsToken(f), false, '31 characters are no token');
+    fs.writeFileSync(f, 'a'.repeat(32) + '\n');
+    assert.strictEqual(m.ktonHoldsToken(f), true);
+    assert.strictEqual(m.ktonHoldsToken(path.join(d, 'missing')), false);
+    fs.rmSync(d, { recursive: true });
+  }
+}
 console.log('model ok');

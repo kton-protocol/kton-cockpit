@@ -40,7 +40,7 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// a loopback port is open to every process and every web page on the machine
 		if s.Token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
-			http.Error(w, "kton /v1: a bearer token is needed (~/.config/kton/mcp-token)", http.StatusUnauthorized)
+			http.Error(w, "kton /v1: a bearer token is needed (ktonwatch's, in ~/.config/kton-cockpit/mcp-token)", http.StatusUnauthorized)
 			return
 		}
 		mux.ServeHTTP(w, r)

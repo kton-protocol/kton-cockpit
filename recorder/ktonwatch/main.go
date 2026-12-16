@@ -154,7 +154,7 @@ func serve(args []string) {
 	hashFile := fs.String("hash-file", cacheDir("watched"), "where the watched folders are written for the shim (KTON_TRACE_HASH=@<this file>)")
 	pruneEvery := fs.Duration("prune-every", 0, "run prune this often in the service (0: never; see ktonwatch prune -h)")
 	po := pruneFlags(fs)
-	mcpOn := fs.Bool("mcp", true, "serve the MCP tools at /mcp for an assistant (bearer token in ~/.config/kton/mcp-token)")
+	mcpOn := fs.Bool("mcp", true, "serve the MCP tools at /mcp for an assistant (bearer token in ~/.config/kton-cockpit/mcp-token)")
 	place := fs.Bool("place", true, "find where a story's sources reside by asking the cockpit (cockpit ask producer/about/scope)")
 	web := fs.String("web", defaultWeb(), "the kton-web checkout whose graph viewer draws the flow (default: $KTON_WEB, else what install.sh recorded)")
 	fs.Parse(args)
@@ -199,10 +199,12 @@ func serve(args []string) {
 	}()
 	mux := http.NewServeMux()
 	mux.Handle("/kton/reg/", registries(sv))
-	home, _ := os.UserHomeDir()
-	tok, err := ktonmcp.Token(filepath.Join(home, ".config", "kton", "mcp-token"))
+	tok, from, err := ktonmcp.TokenFrom(ktonmcp.TokenFile(), ktonmcp.OldTokenFile())
 	if err != nil {
 		log.Fatalf("token: %v", err)
+	}
+	if from != ktonmcp.TokenFile() {
+		log.Printf("ktonwatch: the bearer token is read from %s, where it was kept before; its place is now %s (move it there once no older extension reads the old one)", from, ktonmcp.TokenFile())
 	}
 	if *mcpOn {
 		mux.Handle("/mcp", ktonmcp.Handler(ktonmcp.Server(sv, "recorder"), tok))
