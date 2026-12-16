@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,5 +102,32 @@ func TestUITargets_TheWindowWithTheProjectAndPositronFirst(t *testing.T) {
 	old := map[chan UIEvent]uiWindow{code: {}, posi: {}}
 	if len(targets(old, map[string]any{"project": "/g/x"})) != 2 {
 		t.Fatalf("windows that name nothing: all, as before")
+	}
+}
+
+// The page addresses ktonwatch relative to itself: behind a proxy that puts ktonwatch under a path
+// of its own (code-server's /proxy/<port>/) an address from the host root reaches the proxy, not
+// ktonwatch. The kton-web graph is three levels under the page, so its data is ../../../kton/.
+func TestUIPage_AddressesKtonwatchRelativeToItself(t *testing.T) {
+	sv := &Service{Store: t.TempDir()}
+	sv.Load()
+	srv := httptest.NewServer(sv.Handler())
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	page := string(b)
+	for _, root := range []string{"`/web/", "`/kton/", "`/api/", "\"/web/", "\"/kton/", "\"/api/", "'/web/", "'/kton/", "'/api/"} {
+		if strings.Contains(page, root) {
+			t.Errorf("the page addresses %s… from the host root", root[1:])
+		}
+	}
+	for _, rel := range []string{"`web/viewers/graph/?graph=", `"../../../kton/"`} {
+		if !strings.Contains(page, rel) {
+			t.Errorf("the page lacks %s", rel)
+		}
 	}
 }
