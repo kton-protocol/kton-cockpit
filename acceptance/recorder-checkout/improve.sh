@@ -397,23 +397,23 @@ improve_raw() {
   python3 -I - "$IMPROVE_URL" "$IMPROVE_USER_A_TOKEN_FILE" "$1" <<'PY'
 import json, sys, urllib.parse, urllib.request
 base, tokfile, root = sys.argv[1].rstrip("/"), sys.argv[2], sys.argv[3]
-tok = json.load(open(tokfile))["access_token"]
+t = json.load(open(tokfile)); tok = t.get("accessToken") or t.get("access_token")
 def get(path, q=None):
     url = base + path + ("?" + urllib.parse.urlencode(q) if q else "")
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + tok, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 out = []
-def walk(r):
+def walk(r, here):
     kind = (r.get("nodeType") or "").lower()
     if "step" in kind:
-        out.append("step " + r.get("path", r.get("name", "")))
+        out.append("step " + here)
     elif "file" in kind:
-        out.append("file %s %s" % (r.get("path", r.get("name", "")), (r.get("sha256Hash") or "").lower()))
+        out.append("file %s %s" % (here, (r.get("sha256Hash") or "").lower()))
     if r.get("hasChildrenIncludingFiles") or r.get("hasChildren") or "folder" in kind or "tree" in kind:
         for c in get("/resources/" + urllib.parse.quote(r["resourceId"], safe="") + "/resources"):
-            walk(c)
-walk(get("/resources/path", {"path": root}))
+            walk(c, c.get("path") or (here.rstrip("/") + "/" + c.get("name", "")))
+walk(get("/resources/path", {"path": root}), root)
 print("\n".join(sorted(out)))
 PY
 }
@@ -534,8 +534,8 @@ if wanted T28; then begin T28 "add a note later"
   then_ recorder "user-a edits it before any review" runs "$AA" $RA note "$RUN2" --edit "first look: fine, OFV ok"
   fresh_bi
   then_ "recorder ($IMP: F5 shared statements)" "user-b sees user-a's note in a fresh folder (on improve, not by federating a folder)" sh -c "cd '$B' && $RI checkout '$RUN2' >/dev/null && $RI story models/run2.lst | grep -q 'first look: fine, OFV ok'"
-  then_ core "user-b reviews run2 (a review statement, user-b's key)" sh -c "cd '$B' && ci user-b say reviews '$RUN2' value='checked' >/dev/null"
-  then_ "recorder ($IMP: F5 shared statements)" "user-a's folder sees user-b's review" sh -c "cd '$AA' && $RA story models/run2.lst | grep -q 'checked'"
+  then_ core "user-b reviews run2 (a review statement, user-b's key)" sh -c "cd '$B' && ci user-b say reviews '$RUN2' value='T28 review by user-b' >/dev/null"
+  then_ "recorder ($IMP: F5 shared statements)" "user-a's folder sees user-b's review" sh -c "cd '$AA' && $RA story models/run2.lst | grep -q 'T28 review by user-b'"
   then_ recorder "after user-b's review, user-a's edit is refused" refuses "$AA" $RA note "$RUN2" --edit "changed"
   then_ recorder "a new note is added instead, the earlier stays" sh -c "cd '$AA' && $RA note '$RUN2' 'second look' >/dev/null && $RA story models/run2.lst > '$WORK/s28' && grep -q 'second look' '$WORK/s28' && grep -q 'first look: fine, OFV ok' '$WORK/s28'"
   end_
