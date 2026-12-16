@@ -1456,7 +1456,7 @@ export class Workbench {
   }
 
   /** The window's problems (D15): things that failed without showing it. The packages area and the side bar report into it. */
-  readonly problems = new Problems();
+  readonly problems = new Problems({ log: (l) => this.host.log(l) });
   private showProblemsItem(): void {
     const n = this.problems.size;
     this.host.setStatus("problems", problemsText(n), n ? PROBLEMS_TOOLTIP : undefined, n ? CMD.showProblems : undefined);

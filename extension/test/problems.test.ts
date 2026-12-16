@@ -544,3 +544,20 @@ test("filters: \"column = $me\" with spaces resolves $me too, as the block parse
   const out = (await (w.area as unknown as { withReviewState(p: unknown): Promise<{ uses: Array<{ options?: Record<string, unknown> }> }> }).withReviewState(plan)).uses;
   assert.deepEqual(out[0]?.options?.["filterMe"], ["river"]);
 });
+
+test("model: a problem is logged when it first appears and when its message changes; a repeat is not logged again; its end is silent", () => {
+  const lines: string[] = [];
+  const p = new Problems({ log: (l) => lines.push(l) });
+  p.report({ key: "package:member", kind: "package", where: "member", message: "Package member: 2 versions installed" });
+  p.report({ key: "package:member", kind: "package", where: "member", message: "Package member: 2 versions installed" });
+  assert.deepEqual(lines, ["workbench problem (package, member): Package member: 2 versions installed"]);
+  p.report({ key: "package:member", kind: "package", where: "member", message: "Package member: 3 versions installed" });
+  assert.equal(lines.length, 2);
+  assert.equal(lines[1], "workbench problem (package, member): Package member: 3 versions installed");
+  p.clear("package:member");
+  assert.equal(lines.length, 2, "cleared silently");
+  // without a logger nothing changes
+  const q = new Problems();
+  q.report({ key: "k", kind: "tree", where: "p/c", message: "m" });
+  assert.equal(q.size, 1);
+});
