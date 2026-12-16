@@ -398,6 +398,15 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 		}))
 	}
 
+	// The linked modules' tools, where the configuration has them on (SPEC §6.4). Outside a repository there
+	// is no configuration to turn one on, so there are none.
+	var modTools []vocabTool
+	if cfg, err := config.Load(ctx, "."); err == nil {
+		if modTools, err = moduleTools(cfg); err != nil {
+			return nil, err
+		}
+	}
+
 	if o.vocabulary || o.runs {
 		cfg, err := config.Load(ctx, ".")
 		if err != nil {
@@ -430,7 +439,7 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 			fmt.Fprintln(os.Stderr, "cockpit mcp:", n)
 		}
 		names := map[string]bool{}
-		for _, t := range tools {
+		for _, t := range append(slices.Clone(tools), modTools...) {
 			names[t.tool.Name] = true
 		}
 		for _, t := range declared {
@@ -441,6 +450,7 @@ func mcpServer(ctx context.Context, o mcpOptions) (*mcp.Server, error) {
 		}
 		addVocabulary(server, tools)
 	}
+	addVocabulary(server, modTools)
 	return server, nil
 }
 

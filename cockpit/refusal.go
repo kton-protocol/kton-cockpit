@@ -44,6 +44,7 @@ import (
 //	scope.unknown             the claim scope is not configured or not ingested
 //	filter.invalid            an ask filter names something that does not exist (SPEC §9.2)
 //	scope                     a scope could not be read or judged (SPEC §9.6)
+//	module.off                a linked module is off in this repository; the reason names the configuration line that turns it on (SPEC §6.4)
 //	module.absent             the configuration admits packages or modules and this binary links no module that brings their templates (SPEC §8.1), or a word needs the index module and this binary does not link it (ADR-012)
 //	identity.as               the request names an identity this checkout has no key for, or not a key name (SPEC §8.7, SPEC §12.8)
 //	identity.locked           the signing key is encrypted and no passphrase was given, or it was wrong (ADR-021)

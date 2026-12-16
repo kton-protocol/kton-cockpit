@@ -195,14 +195,14 @@ func TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint(t *testing.T) {
 	rec := &binaries.FotonDetail{ID: "sha256:x", Cmd: "cd work/s && Rscript s.R 3",
 		EnvRef: "oci://docker.io/scinteco/jam-r@sha256:00",
 		Inputs: []binaries.FotonFile{{Path: "work/s/s.R", Hash: "sha256:1"}}}
-	e, err := executionOf(rec, "Rscript")
+	e, err := executionOf(cockpit.RecordOf(rec), "Rscript")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(e.Command, "|"); got != "scinteco/jam-r@sha256:00|s.R|3" || e.CommandFile != "s.R" {
 		t.Fatalf("the package form expected, got %q (command file %q)", got, e.CommandFile)
 	}
-	if _, err := executionOf(rec, "python"); err == nil {
+	if _, err := executionOf(cockpit.RecordOf(rec), "python"); err == nil {
 		t.Fatal("a command line that does not start with the named entrypoint must be refused")
 	}
 }
@@ -214,7 +214,7 @@ func TestRay_AHostRecordGivesAStepWithNoImage(t *testing.T) {
 	rec := &binaries.FotonDetail{ID: "sha256:x", Cmd: "cd work/s && Rscript s.R 3", EnvRef: "host:ci-box",
 		Inputs: []binaries.FotonFile{{Path: "work/s/s.R", Hash: "sha256:1"}}}
 	for _, entrypoint := range []string{"", "Rscript", "python"} {
-		e, err := executionOf(rec, entrypoint)
+		e, err := executionOf(cockpit.RecordOf(rec), entrypoint)
 		if err != nil {
 			t.Fatalf("entrypoint %q: %v", entrypoint, err)
 		}

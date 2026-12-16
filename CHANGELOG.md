@@ -67,6 +67,15 @@
   record is the one a committed input gives, less the locator; unlike `Regenerable` (ADR-030, Go only) nothing claims
   anyone holding the repository writes the bytes again, so whoever checks the record gets them some other way. A path
   that is no input is refused `argument`, and so is `hashOnly` on a ray.
+- **Module tools on the MCP door, and `module.off`** (ADR-033 sections 7 and 8, ADR-036 section 2, SPEC §6.4):
+  `module.Module.Tools` (`module.Tool`: name, description, input type, a handler that calls the module's Go API),
+  served by `cockpit mcp` as `<module>_<name>` only where the module is on (`claims.allowedModules`), asked again on
+  every call; arguments decoded strictly. A tool that declares `Signs` is a verb (ADR-009): served only where
+  `verbs` names `<module>.<name>`, else `verb.disabled`; no configuration can name one until modules own their
+  configuration sections, so every signing tool is off for now. `cockpit.ModuleOff` is the shared `module.off`
+  refusal, naming the line that turns a module on; `cockpit.ModuleToolOff` the ceiling. `cockpit.Record` is the
+  public view of a verified record a module reads (ADR-036's `RecordForm`); the packages module's ray adapter reads it.
+  No module brings tools yet.
 - **Test fixture: `COCKPIT_TEST_KTON`** overrides the kton binary as `COCKPIT_TEST_PLANKTON`/`_NEKTON` do; nothing
   overridden is built, so a test from another module (its root the read-only module cache) can use the fixture.
 - **ADR-037 (proposed): one neutral package for step words; ingest signed by a per-machine key** (SPEC §8.12). The
