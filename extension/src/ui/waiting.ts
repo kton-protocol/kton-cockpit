@@ -153,3 +153,44 @@ export function notedOf(messages: readonly Row[], msg: string | undefined): Row[
 }
 
 const kindEnds = (kind: string | undefined): string => (kind ?? "").replace(/[#/]$/, "").split(/[#/]/).pop() ?? "";
+
+/**
+ * The answers to a key's requests from threads@1 revision 5's answers-since (ME bound to that key): its rows are answer posts on
+ * threads the key opened (`answers` the request) and closes about messages it signed (`closes` set), with the claim as `d`.
+ * An answer waits unless:
+ *  - this window's own keys signed it;
+ *  - a closes row is about it, its request or its thread;
+ *  - a later row on its thread was signed by the requesting key or by the window's person key (as waitingAnswers).
+ * The answer row is the open message of the same claim where there is one (its title, its provider), else the row itself with
+ * `msg` its claim; the request likewise, else just its id. Oldest first.
+ */
+export function waitingSince(rows: readonly Row[], by: "person" | "agent", k: WindowKeys, open: readonly Row[]): WaitingAnswer[] {
+  const me = by === "person" ? k.person.keyId : k.agent.keyId;
+  if (!me) return [];
+  const mine = new Set([k.person.keyId, k.agent.keyId].filter(Boolean));
+  const enders = new Set([me, k.person.keyId].filter(Boolean));
+  const openById = new Map(open.filter((m) => m["msg"]).map((m) => [idOf(m["msg"] as string), m]));
+  const at = (r: Row) => (r["when"] ? Date.parse(r["when"]) : NaN);
+  const threadOf = (r: Row) => idOf(r["thread"] || r["answers"] || "");
+  const closed = new Set(rows.filter((r) => r["closes"]).flatMap((r) => [r["answers"], r["closes"]]).filter((x): x is string => !!x).map(idOf));
+  const out: WaitingAnswer[] = [];
+  for (const r of rows) {
+    if (r["closes"] || !r["answers"] || !r["d"]) continue;
+    const key = signerKeyId(r["s"]);
+    if (key && mine.has(key)) continue; // this window signed it itself
+    const aid = idOf(r["d"]);
+    const thread = threadOf(r);
+    if (closed.has(aid) || closed.has(thread) || closed.has(idOf(r["answers"]))) continue;
+    const ended = rows.some((c) => {
+      if (c === r) return false;
+      const ck = signerKeyId(c["s"]);
+      return ck !== undefined && enders.has(ck) && threadOf(c) === thread && at(c) > at(r);
+    });
+    if (ended) continue;
+    const { d: _d, closes: _c, ...cols } = r;
+    const answer: Row = openById.get(aid) ?? { ...cols, msg: r["d"] };
+    const request: Row = openById.get(idOf(r["answers"])) ?? { msg: r["answers"] };
+    out.push({ answer, request, by });
+  }
+  return oldestFirst(out.map((w) => w.answer)).map((a) => out.find((w) => w.answer === a) as WaitingAnswer);
+}
