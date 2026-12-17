@@ -37,7 +37,7 @@ var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", 
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "3", "decisions": "4", "lane": "1", "member": "2", "steps": "2", "listen": "2"}
+var neutralLatest = map[string]string{"threads": "4", "decisions": "5", "lane": "1", "member": "2", "steps": "2", "listen": "2"}
 
 // packageKey is the key id of the kton-cockpit package key, which seals every package in packages/.
 const packageKey = "f0e3240cff7089ab"
@@ -74,6 +74,29 @@ func newNeutralRepo(t *testing.T, image string) *neutralRepo {
 // newNeutralRepoOf is newNeutralRepo with only the packages names installed and allowed.
 func newNeutralRepoOf(t *testing.T, image string, names []string) *neutralRepo {
 	t.Helper()
+	var dirs []string
+	for _, name := range names {
+		dirs = append(dirs, sealedNeutral(t, name))
+	}
+	return newNeutralRepoWith(t, image, dirs)
+}
+
+// builtNeutral builds the package name from its sources in packages/<name>/, with a key of the test's own, into a
+// new folder: what the next sealed revision will hold, before the package key seals it.
+func builtNeutral(t *testing.T, name string) string {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	need(t, err)
+	dir := filepath.Join(t.TempDir(), name+"@1")
+	if _, _, err := scope.BuildVerticle(dir, name, "1", neutralSource(t, name), key, scope.Options{}); err != nil {
+		t.Fatalf("build %s from its sources: %v", name, err)
+	}
+	return dir
+}
+
+// newNeutralRepoWith is newNeutralRepo with the packages in the folders dirs installed and allowed.
+func newNeutralRepoWith(t *testing.T, image string, dirs []string) *neutralRepo {
+	t.Helper()
 	ctx := context.Background()
 	r := testrepo.New(t)
 	ring := t.TempDir()
@@ -98,10 +121,10 @@ func newNeutralRepoOf(t *testing.T, image string, names []string) *neutralRepo {
 	need(t, err)
 	n := &neutralRepo{r: r, c: cockpit.New(cockpit.Start{}), own: core.KeyIDHex(pk), lead: ids["lead"], peer: ids["peer"]}
 	n.ownAgent, n.peerAg = "https://kton.dev/agent/"+n.own, "https://kton.dev/agent/"+n.peer
-	for _, name := range names {
-		inst, err := workflowmod.Install(ctx, n.c, workflowmod.InstallRequest{Path: sealedNeutral(t, name), Allow: true})
+	for _, dir := range dirs {
+		inst, err := workflowmod.Install(ctx, n.c, workflowmod.InstallRequest{Path: dir, Allow: true})
 		if err != nil || !inst.Allowed {
-			t.Fatalf("install %s@1 --allow: %+v %v", name, inst, err)
+			t.Fatalf("install %s --allow: %+v %v", filepath.Base(dir), inst, err)
 		}
 	}
 	return n

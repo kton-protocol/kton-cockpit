@@ -2,7 +2,9 @@
 
 Revision 2 adds the controls `reply` and `end`, and a column `type` to every query whose rows are claims (below);
 templates are those of revision 1. Revision 3 makes `reply` and `end` of kind `decision` (they were `record`):
-templates and queries are those of revision 2.
+templates and queries are those of revision 2. Revision 4 orders `messages`, `answers` and `threads` newest first
+(they were oldest first), so a reader that cuts the rows at a limit keeps the newest; `thread` stays oldest first, a
+thread read in order. Templates and controls are those of revision 3.
 
 The one message model (ADR-035 section 1): a thread is opened in an area (`opens`), owned (`takes`, `hands`), talked on
 (`posts`), parked (`waits`, `resumes`) and ended (`closes`). Other packages' messages join a thread through a
@@ -52,9 +54,9 @@ choices.
 
 | query | binds | columns |
 |---|---|---|
-| `messages` | none | msg, kind (the predicate), thread, area, title, text, why, to, postKind, from, fromTier, s, when, about, answers (the thread, for a post of kind answer), closes (the claim that closed the thread), evidence (a post's `cites`): every `opens`, `posts` and `waits`, oldest first |
-| `answers` | none | d, answers (the thread root), outcome, text, ref, s, by, byTier, when: every `closes`, oldest first |
-| `threads` | none | thread, title, area, window, ref, opener, opened, owner, ownerAs, taken, handedTo, handedAs, waitingOn, last, closed |
+| `messages` | none | msg, kind (the predicate), thread, area, title, text, why, to, postKind, from, fromTier, s, when, about, answers (the thread, for a post of kind answer), closes (the claim that closed the thread), evidence (a post's `cites`): every `opens`, `posts` and `waits`, newest first |
+| `answers` | none | d, answers (the thread root), outcome, text, ref, s, by, byTier, when: every `closes`, newest first |
+| `threads` | none | thread, title, area, window, ref, opener, opened, owner, ownerAs, taken, handedTo, handedAs, waitingOn, last, closed: every thread, newest opened first |
 | `thread` | `THREAD` as an IRI (`--bind-iri THREAD=sha256:<64 hex>`) | c, kind, from, when, as, to, title, text, outcome, on, verdict, ref, replaces, cites, template; one `no-such-thread` row when the root opens no thread |
 | `addressed` | `TO` (a key label) | c, kind, thread, from, when, handled, closed, text |
 

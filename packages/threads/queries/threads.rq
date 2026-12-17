@@ -3,7 +3,7 @@ PREFIX th:   <https://kton.dev/v/threads/>
 PREFIX lab:  <https://kton.dev/v/lab/>
 PREFIX dct:  <http://purl.org/dc/terms/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-# Every thread, oldest first: its root, who owns it now and in which role, whether it is handed on, waiting or
+# Every thread, newest first: its root, who owns it now and in which role, whether it is handed on, waiting or
 # closed, and its last activity. The owner is the signer of the latest takes; a hands after it names who it goes
 # to. Stale = now > the owner's last claim + window, unless the thread waits; the reader decides.
 # ?type is the row's claim's predicate (th:opens), what a slot entry's when.type matches.
@@ -41,4 +41,4 @@ SELECT ?thread ?title ?area ?window ?ref ?opener ?opened ?owner ?ownerAs ?taken 
     { SELECT ?thread (MAX(?aw) AS ?last) WHERE { { ?a nk:about ?thread } UNION { ?a lab:thread ?thread } ?a dct:created ?aw } GROUP BY ?thread }
   }
   BIND (EXISTS { ?c nk:predicate th:closes ; nk:about ?thread } AS ?closed)
-} ORDER BY ?opened
+} ORDER BY DESC(?opened)

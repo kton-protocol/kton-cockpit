@@ -89,3 +89,11 @@ Revision 4 of decisions (a link counts as it stood when the `decides` was made) 
 ```sh
 bin/scope verticle packages/decisions@1 decisions 4 --src packages/decisions --key <package key>
 ```
+
+Revision 4 of threads and revision 5 of decisions (the queries that list claims by time newest first, so a cut keeps
+the newest) are built onto `packages/threads@1` and `packages/decisions@1` the same way:
+
+```sh
+bin/scope verticle packages/threads@1   threads 4   --src packages/threads   --key <package key>
+bin/scope verticle packages/decisions@1 decisions 5 --src packages/decisions --key <package key>
+```
