@@ -33,7 +33,7 @@
   dispatches itself, and `help`; `index` stays out, as `anchor`, `fetch` and every module's own name do, since the
   core hands it to the index module. `TestMain_EveryCoreCommandIsReserved` keeps it whole both ways.
 - **threads@1 and decisions@1: newest first, so a cut keeps the newest** (SPEC §8.11). An ask is cut at 1000 rows
-  by default (at most 10000, §9.9), and `messages`, `answers`, `threads` (threads@1) and `proposals`, `decides`,
+  by default (at most 10000, SPEC §9.9), and `messages`, `answers`, `threads` (threads@1) and `proposals`, `decides`,
   `open`, `withdrawals` (decisions@1) ordered oldest first, so a registry past the limit lost its newest messages,
   threads and decisions. They now order `DESC(?when)` (`threads`: `DESC(?opened)`) with the same secondary keys,
   as `decided` already did; `thread` stays oldest first. threads@1 revision 4 and decisions@1 revision 5 of the same
