@@ -22,7 +22,8 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
   `KTON_TRACE_HASH` or `R_PROFILE_USER`, and never edits `cockpit.config.json` or the allowed templates.
 - **The environment is what a person gets.** Each person is a fresh HOME with the distribution's `.profile`, `.bashrc` and `.bash_logout` from `/etc/skel` (not the extras a CI image adds there: a `.bash_profile` would make a login shell skip `.profile`) and
   a git identity. The recorder is installed there as a person installs it:
-  - **variant A**: `sh recorder/install.sh` from the source tree (README of `recorder/`);
+  - **variant A**: `KTON_BUILD=1 sh recorder/install.sh` from the source tree (README of `recorder/`): it builds
+    the cockpit from this tree rather than installing the released preset;
   - **variant B**, the beta way: the `cockpit` binary built as the release builds it (`buildgen --preset recorder`,
     for improve `--with improve=…/improvemod@…` as kton-cockpit-improve's `release/beta-build.sh`), put in
     `~/.local/bin`, then `cockpit recorder install --profile` (BETA.md section 1).
