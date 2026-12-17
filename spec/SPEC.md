@@ -3149,7 +3149,10 @@ through the Go API:
   a locator that fails or yields other bytes is passed over, and when none is left it MUST refuse with
   `fetch.unverified`. A `file:` locator is read only when it names a regular file (checked before it is opened,
   so a FIFO cannot block the fetch), a symbolic link followed; a relative one no root resolved is passed over,
-  saying so. `run new --from` fetches each input with it.
+  saying so. `run new --from` fetches each input with it, and the run.sh it writes for a record that is not a
+  run folder MUST make the parent folders of the record's outputs before the command runs, so an output in a
+  folder none of its inputs are in is written; a record whose input or output path leaves the run folder is
+  refused before anything is written.
 - A record no key of the trust tiers verified is read by `Foton` (its `signerKeyId` empty, `signers` the
   keyids its signatures declare, `source` the federation source it came from), but `FetchFoton` MUST refuse it
   before anything is fetched or written, with `trust.untrusted`, naming who signed it, the source, and the
@@ -3201,7 +3204,8 @@ and MCP (`PRINCIPLES.md`, principle 3: Go first, and no logic only in a transpor
 > `TestReads_AnOwnRegistryNotThereIsEmptyAndNotMade`,
 > `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`,
 > `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`, `TestFoton_NotFoundPastAnUnreadSourceNamesIt`,
-> `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`.
+> `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestRunNewFrom_AnOutputInAFolderNoInputIsInReproduces`,
+> `TestRunNewFrom_APathOutsideTheRunFolderIsRefused`.
 
 `cockpit show` MUST mark everything it serves, the data and the viewer's files, for revalidation
 (`Cache-Control: no-cache`). The data changes with every record and the viewer with its checkout; a

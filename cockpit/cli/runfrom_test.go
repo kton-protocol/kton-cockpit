@@ -196,3 +196,60 @@ func TestRunList_ReadsPastASourceItCannotReadAndSaysItOnce(t *testing.T) {
 		}
 	}
 }
+
+// A record whose output sits in a folder none of its inputs are in reproduces through `run new --from`
+// and the run: run.sh makes its outputs' folders before the command runs (an R step writing
+// figures/….svg had none to write into), and the run's outputs are the record's bytes.
+func TestRunNewFrom_AnOutputInAFolderNoInputIsInReproduces(t *testing.T) {
+	r := testrepo.New(t)
+	raw := testrepo.DefaultConfig()
+	raw.Execution = hostExecution
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	r.Write(t, "data/in.csv", "id,value\n1,42\n")
+	r.Write(t, "figures/plot/out.csv", "id,value\n1,42\n")
+	pub, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{
+		Inputs: []string{"data/in.csv"}, Outputs: []string{"figures/plot/out.csv"}, Cmd: "cp data/in.csv figures/plot/out.csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+r.Origin+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/"+testrepo.Owner+"/"+testrepo.Name+".git")
+	if out, code := r.Cockpit(t, "run", "new", "copy", "--from", pub.FotonID); code != 0 {
+		t.Fatalf("run new --from: %d\n%s", code, out)
+	}
+	out, code := r.Cockpit(t, "run", "copy")
+	if code != 0 {
+		t.Fatalf("the run: exit %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "same bytes as ") {
+		t.Errorf("the run does not reproduce the record:\n%s", out)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.Root, "work", "copy", "out", "out.csv")); err != nil || string(b) != "id,value\n1,42\n" {
+		t.Errorf("the output in the run folder: %q %v", b, err)
+	}
+}
+
+// A record's paths are whatever its signer wrote: one that leaves the run folder, an input's or an
+// output's, is refused before anything is written.
+func TestRunNewFrom_APathOutsideTheRunFolderIsRefused(t *testing.T) {
+	for _, rec := range []*binaries.FotonDetail{
+		{ID: "sha256:cc", Cmd: "cp a b", Inputs: []binaries.FotonFile{{Path: "../../a"}}},
+		{ID: "sha256:cc", Cmd: "cd runs/first && sh run.sh",
+			Inputs: []binaries.FotonFile{{Path: "runs/first/../../x/run.sh"}, {Path: "runs/first/run.sh"}}},
+		{ID: "sha256:cc", Cmd: "cp a b", Inputs: []binaries.FotonFile{{Path: "a"}}, Outputs: []binaries.FotonFile{{Path: "/etc/b"}}},
+		{ID: "sha256:cc", Cmd: "cp a b", Inputs: []binaries.FotonFile{{Path: "a"}}, Outputs: []binaries.FotonFile{{Path: "x/../../b"}}},
+	} {
+		files, _, _ := layoutOf(rec)
+		if err := staysInside(rec, files); err == nil || !strings.Contains(err.Error(), "outside the run folder") {
+			t.Errorf("%+v: %v", rec, err)
+		}
+	}
+	ok := &binaries.FotonDetail{ID: "sha256:cc", Cmd: "cp a b", Inputs: []binaries.FotonFile{{Path: "a"}}, Outputs: []binaries.FotonFile{{Path: "fig/b"}}}
+	files, _, _ := layoutOf(ok)
+	if err := staysInside(ok, files); err != nil {
+		t.Errorf("a path inside: %v", err)
+	}
+}
