@@ -52,7 +52,9 @@ newest `v*` tag in the checkout's history, and checked against that release's `S
 a sha256 that differs, or no line for the asset, is refused before anything is installed. `KTON_BUILD=1` builds the
 preset from this tree instead (`go build ./presets/<preset>/cockpit`): for a checkout with changes of its own, and
 what the tests use. `KTON_RELEASE_URL` points the download at another copy of the releases
-(`<url>/<tag>/<asset>`, a `file://` folder too). The shim, ktonwatch and kton-call are built from the tree either way.
+(`<url>/<tag>/<asset>`, a `file://` folder too). The shim, ktonwatch and kton-call are built from the tree either way. So on a checkout past the
+tag (install.sh says so) the shim and the cockpit come from different commits: if the recorder misbehaves there,
+`KTON_BUILD=1` builds all of them from the same tree.
 
 **Without a source checkout** (a released cockpit, Linux): `cockpit recorder install [--shim libktontrace-linux-<arch>.so]`
 places the shim (the release asset given or lying beside the binary, else built with `cc` from the C source the
