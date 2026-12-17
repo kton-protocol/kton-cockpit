@@ -2,6 +2,7 @@ package cockpit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/trace"
 	"github.com/kton-protocol/kton-cockpit/internal/verify"
 
+	"kton.dev/plankton/core"
 	"kton.dev/plankton/vocab"
 )
 
@@ -593,18 +595,41 @@ func askReproductions(ctx context.Context, cfg *config.Config, r binaries.Reader
 		return nil, Refuse("kernel", "", "resolving this repo's configured keys failed: %v", kerr)
 	}
 
+	signersOf, serr := verify.SignersOf(cfg)
+	if serr != nil {
+		return nil, Refuse("kernel", "", "resolving this repo's configured keys failed: %v", serr)
+	}
+
+	// One entry per producer: a record two trusted keys signed is two producers, and each entry carries
+	// the tier and trust file of ITS signer, so the tier and signer filters select producers by their
+	// own key. The record's tier (verify.ResolveTier) is its first verifying key's, which is one
+	// signer's: labelling every producer with it, or filtering every producer by it, answered for the
+	// wrong party (a lab's co-signature read as the reader's own, and --tier lab found nothing).
 	out := AskResult{Query: in.Query, Ref: in.Ref, FilterApplied: filter.Describe()}
 	var lines []string
 	for _, p := range res.Producers {
-		included, verr := siftFoton(ctx, cfg, r, p.ID, filter, keyidOf, &out)
+		tier, key, verr := producerKey(ctx, r, signersOf, p)
+		if verr == "" {
+			var included bool
+			included, verr = siftVerified(ctx, cfg, r, p.ID, tier, key, filter, keyidOf, &out)
+			if included {
+				out.Fotons = append(out.Fotons, binaries.FotonRecord{ID: p.ID})
+				lines = append(lines, fmt.Sprintf("%s  by key:%s", p.ID, p.KeyID))
+			}
+		}
 		if verr != "" {
 			return nil, Refuse("kernel", "", "%s", verr)
 		}
-		if included {
-			out.Fotons = append(out.Fotons, binaries.FotonRecord{ID: p.ID})
-			lines = append(lines, fmt.Sprintf("%s  by key:%s", p.ID, p.KeyID))
+	}
+	// A record is "not shown" only when none of its producers is: one producer of it left out by the
+	// signer filter does not hide the record another producer of it shows.
+	var excluded []string
+	for _, id := range out.Excluded {
+		if !slices.Contains(out.Included, id) && !slices.Contains(excluded, id) {
+			excluded = append(excluded, id)
 		}
 	}
+	out.Excluded = excluded
 	out.VerifiedSigners = res.DistinctSigners
 	// A threshold on the count is the one dimension that can empty an answer without excluding any
 	// single record: the records are fine, there are just not enough of them. Said plainly rather
@@ -635,6 +660,32 @@ func siftFoton(ctx context.Context, cfg *config.Config, r binaries.Reader, id st
 	if err != nil {
 		return false, fmt.Sprintf("verifying %s failed: %v", id, err)
 	}
+	return siftVerified(ctx, cfg, r, id, tier, verifyingKey, filter, keyidOf, out)
+}
+
+// producerKey is the tier and trust file of the key a reproductions producer stands for: the
+// configured key whose signature on the record verifies and whose keyid the kernel reported for it.
+// Untrusted when none does (the kernel counted it under a key this configuration no longer holds).
+// The second return value is a non-empty error message.
+func producerKey(ctx context.Context, r binaries.Reader, signersOf func(core.Envelope) []verify.Signer, p binaries.ReproductionProducer) (string, string, string) {
+	raw, err := r.EnvelopeFor(ctx, p.ID)
+	if err != nil {
+		return verify.Untrusted, "", fmt.Sprintf("verifying %s failed: %v", p.ID, err)
+	}
+	var env core.Envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return verify.Untrusted, "", fmt.Sprintf("verifying %s failed: the stored envelope is not readable: %v", p.ID, err)
+	}
+	for _, s := range signersOf(env) {
+		if s.KeyID == p.KeyID {
+			return s.Tier, s.Path, ""
+		}
+	}
+	return verify.Untrusted, "", ""
+}
+
+// siftVerified is siftFoton for a record whose verifying key is already known.
+func siftVerified(ctx context.Context, cfg *config.Config, r binaries.Reader, id, tier, verifyingKey string, filter *AskFilter, keyidOf map[string]string, out *AskResult) (bool, string) {
 	verified := tier != verify.Untrusted
 	out.Records = append(out.Records, RecordVerification{ID: id, Tier: tier, Verified: verified, Key: verifyingKey})
 	// A foton carries no level and no scope; those dimensions are claim-shaped, so a lineage answer
@@ -732,6 +783,25 @@ func (f *AskFilter) keepsFoton(tier, verifiedBy string) bool {
 		return false
 	}
 	return true
+}
+
+// KeepsProducer reports whether a reproductions answer shows the producer one of its records entries
+// stands for: verified, and kept by the tier and signer filters on that producer's own key, as the
+// answer itself decided. Every query but reproductions has one entry per record.
+func (f *AskFilter) KeepsProducer(cfg *config.Config, rv RecordVerification) bool {
+	if !rv.Verified {
+		return false
+	}
+	if f == nil {
+		return true
+	}
+	keyid := ""
+	for _, k := range cfg.TrustedKeys() {
+		if k.Path == rv.Key {
+			keyid = k.KeyID
+		}
+	}
+	return f.keepsFoton(rv.Tier, keyid)
 }
 
 // keyidsByPath maps each configured pubkey path to the keyid a signature carries for it. Resolved

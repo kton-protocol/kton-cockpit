@@ -8,6 +8,15 @@
   its command in inputs/ without making the folders its outputs go in, so a step writing into a folder none of its
   inputs are in (`out/penguins.csv`, `figures/….svg`) failed. It now runs `mkdir -p` for each output's folder
   first; a record whose input or output path leaves the run folder is refused before anything is written.
+- **Each `ask reproductions` producer carries its own signer's tier** (SPEC §9.3). A record two trusted keys
+  signed is two producers, but each producer took the record's one tier and key, those of the first key that
+  verifies it: a foton the reader's own key and a `lab` key both signed read `self` twice on the command line,
+  each `records` entry named the reader's key, and `--tier lab` or `--signer <lab keyid>` answered "nothing
+  verified answers this" because the filter was applied to that first key. Each producer's `records` entry now
+  carries the tier and trust file of the key the kernel counted it under (`verify.SignersOf`), `--tier` and
+  `--signer` select producers by it, a record is listed as excluded only when none of its producers is shown,
+  and each command-line row shows its signer's tier. The JSON shape is unchanged; Go gains
+  `AskFilter.KeepsProducer`, which the command line uses to pick the rows.
 
 ## v0.5.39 — 2026-12-17
 
