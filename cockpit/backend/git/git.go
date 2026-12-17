@@ -275,6 +275,16 @@ func (Backend) Locate(r backend.Repo, rev backend.Revision, path string) (string
 	return Locator(gitrepo.RemoteURL(c.Remote, r.Dir), rev.ID, path), true
 }
 
+// LocateInTree names the path relative to the working tree's root (backend.InTree) once a commit holds it: the tree
+// a clone, an archive or a folder published from them holds, wherever it is put. It needs no remote: a copy of the
+// tree is found where it is, not where it came from. No commit, no locator, as for Locate.
+func (Backend) LocateInTree(_ backend.Repo, rev backend.Revision, path string) (string, bool) {
+	if rev.ID == "" {
+		return "", false
+	}
+	return backend.InTree(path), true
+}
+
 // Locator is the locator of path at commit in the repository at remoteURL. The path is
 // percent-encoded (SPDX), so a '#', '%' or space in it reads back as itself.
 func Locator(remoteURL, commit, path string) string {

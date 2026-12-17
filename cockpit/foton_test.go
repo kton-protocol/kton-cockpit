@@ -15,6 +15,7 @@ import (
 
 	"kton.dev/plankton/core"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -76,9 +77,9 @@ func fileText(t *testing.T, p string) string {
 }
 
 // The detail a recorder checks a step out from: id, command, every file with its role, hash and
-// commit-pinned locators, and the corpus the publish named (SPEC §12.3).
+// locators (relative to the repository, then commit-pinned), and the corpus the publish named (SPEC §12.3).
 func TestFoton_FilesRolesLocatorsCommandAndCorpus(t *testing.T) {
-	_, c, pub := publishForFetch(t)
+	r, c, pub := publishForFetch(t)
 	f, err := c.Foton(context.Background(), pub.FotonID)
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +95,10 @@ func TestFoton_FilesRolesLocatorsCommandAndCorpus(t *testing.T) {
 		if want[file.Path] != file.Role {
 			t.Errorf("%s has role %q", file.Path, file.Role)
 		}
-		if len(file.Locators) != 1 || !commitPinned.MatchString(file.Locators[0]) || !strings.HasSuffix(file.Locators[0], "/"+file.Path) {
-			t.Errorf("%s: not one commit-pinned locator of its path: %v", file.Path, file.Locators)
+		// relative to the repository's root, resolved under it (SPEC §5.2), then pinned to the commit
+		if len(file.Locators) != 2 || file.Locators[0] != backend.FileURL(filepath.Join(r.Root, filepath.FromSlash(file.Path))) ||
+			!commitPinned.MatchString(file.Locators[1]) || !strings.HasSuffix(file.Locators[1], "/"+file.Path) {
+			t.Errorf("%s: not its file under the root, then a commit-pinned locator of its path: %v", file.Path, file.Locators)
 		}
 	}
 	for _, file := range f.Files {

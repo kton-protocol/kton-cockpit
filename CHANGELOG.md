@@ -266,6 +266,17 @@ their entries are in this section too. It carries kernel v0.5.7 (kton, plankton 
   never list one graph. Measured with two readers of a 3,000-claim source in 3 scopes: 9.2 MB of log per claim
   (5.8 MB copy + 3.4 MB adoption) → 0.11 MB once each scope's first claim gave the copy (the reader's read of the
   source included).
+- **Locators that a copied store still resolves** (SPEC §5.2, SPEC §12.3). A publish in git mode signs each file's
+  locator relative to the repository's root, `./<path>` (percent-encoded), beside its commit-pinned
+  `git+<remote>@<commit>#<path>` or GitHub permalink, in the same kton-locator/v1 statement. A store copied or
+  published elsewhere (examples-done, built from `git archive` of stores under `/tmp/kton-examples`) therefore still
+  names its files; the absolute `git+file:///tmp/…` locators it held so far named a folder that is gone. Readers
+  take both: `Foton`, `FetchFoton(s)` and `run new --from` resolve a relative locator under the root of each store
+  its statement was read in (own repository, `dir` source, git source's clone), by name and never above it (a
+  symbolic link there is followed), and hand it on as a `file:` URL, which `FetchVerified` reads only when it names a
+  regular file; the bytes still count only when they hash to the record. Records
+  signed before keep only their absolute locators and read as they did. The kernel specifies no locator form and
+  does not read locators, so it needs no change.
 - **A moved federation source projects only its new lines** (SPEC §12.4). A source read through git has no
   numbering, so every pull is a read from 0, which projected every record again (and checked every signature
   under every trusted key) to write the few graphs the pull brought: about 80% of the 3.3 s a workbench window's

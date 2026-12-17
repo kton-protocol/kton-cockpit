@@ -117,7 +117,7 @@ func fotonFiles(ctx context.Context, cfg *config.Config, r binaries.Reader, id s
 			uris := slices.Clone(in.URI)
 			for _, l := range locs {
 				if l.Hash == in.Hash && (l.Path == "" || l.Path == in.Path) {
-					for _, u := range l.URI {
+					for _, u := range l.Fetchable() {
 						if !slices.Contains(uris, u) {
 							uris = append(uris, u)
 						}
@@ -208,7 +208,9 @@ var fetchClient = &http.Client{Timeout: 30 * time.Second}
 
 // FetchVerified gives back the bytes behind the first locator whose bytes hash to hash, and that locator.
 // A locator a backend made is fetched by that backend (backend.FetcherFor: a GitHub permalink falls back
-// to the pinned commit in a clone); any other http(s) locator is read as it is. A locator that fails or
+// to the pinned commit in a clone); a file: locator (a relative one resolved under the root of the store it was
+// read in, verify.Locator.Fetchable) is read from that file; any other http(s) locator is read as it is. A
+// relative locator no root resolved is passed over, saying so. A locator that fails or
 // yields other bytes is passed over for the next; when none is left the refusal is fetch.unverified.
 func FetchVerified(ctx context.Context, hash string, locators []string) ([]byte, string, error) {
 	if len(locators) == 0 {
@@ -220,6 +222,10 @@ func FetchVerified(ctx context.Context, hash string, locators []string) ([]byte,
 		var err error
 		if bf, ok := backend.FetcherFor(u); ok {
 			b, err = bf.Fetch(ctx, u)
+		} else if p, ok := backend.FilePath(u); ok {
+			b, err = fetchFile(p)
+		} else if backend.IsInTree(u) {
+			err = fmt.Errorf("a locator relative to its store, read where no store root resolves it")
 		} else {
 			b, err = fetchHTTP(ctx, u)
 		}
@@ -233,6 +239,28 @@ func FetchVerified(ctx context.Context, hash string, locators []string) ([]byte,
 		}
 	}
 	return nil, "", Refuse("fetch.unverified", "SPEC §12.3", "no locator yields the recorded bytes:\n    %s", strings.Join(tried, "\n    "))
+}
+
+// fetchFile reads a local file a file: locator names (a relative locator resolved under a store's root,
+// verify.Locator.Fetchable): a regular file, up to 1 GiB as an http locator is read.
+func fetchFile(p string) ([]byte, error) {
+	// Checked before opening: opening a FIFO blocks until something writes to it, and a fetch has no deadline.
+	if st, err := os.Stat(p); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file")
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() { // swapped for something else between the two calls
+		return nil, fmt.Errorf("not a regular file")
+	}
+	return io.ReadAll(io.LimitReader(f, 1<<30))
 }
 
 func fetchHTTP(ctx context.Context, u string) ([]byte, error) {

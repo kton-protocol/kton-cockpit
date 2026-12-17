@@ -106,6 +106,8 @@ func TestRunNewFrom_ARecordsInputsAreFetchedAndChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The checkout no longer holds the recorded bytes, so the locator relative to it (SPEC §5.2) yields nothing.
+	r.Write(t, "data/in.csv", "id,value\n1,43\n")
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "url."+filepath.Join(t.TempDir(), "nowhere.git")+".insteadOf")

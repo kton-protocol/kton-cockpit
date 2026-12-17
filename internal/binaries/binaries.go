@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1447,6 +1448,10 @@ type StoredMaterial struct {
 	Scheme    string `json:"scheme"`
 	MediaType string `json:"mediaType"`
 	Material  string `json:"material"` // base64 of the scheme's own artifact, exactly as stored
+	// Roots are the roots of the stores this material was read in (each the directory that holds the store's
+	// .kton/): what a relative locator in it resolves against (backend.ResolveInTree). The same statement in two
+	// stores names two places. Empty where a store has no root a file can be read under.
+	Roots []string `json:"-"`
 }
 
 // AttachFoton records evidence about a foton; AttachClaim does the same for a nekton claim.
@@ -1494,16 +1499,22 @@ func (r *Runner) MaterialForFoton(ctx context.Context, fotonID string) ([]Stored
 	if len(r.cfg.Raw.Federation.Sources) == 0 {
 		return r.material(ctx, "plankton", fotonID)
 	}
-	ms, err := r.unionMaterial(ctx, fotonID)
+	ms, err := r.unionMaterialRooted(ctx, fotonID)
 	if err != nil {
 		return nil, err
 	}
 	var out []StoredMaterial
-	seen := map[string]bool{}
+	at := map[string]int{}
 	for _, m := range ms {
-		if k := m.Scheme + "\x00" + m.Material; !seen[k] {
-			seen[k] = true
+		k := m.Scheme + "\x00" + m.Material
+		i, seen := at[k]
+		if !seen {
+			i = len(out)
+			at[k] = i
 			out = append(out, StoredMaterial{Subject: m.Subject, Scheme: m.Scheme, MediaType: m.MediaType, Material: m.Material})
+		}
+		if m.root != "" && !slices.Contains(out[i].Roots, m.root) {
+			out[i].Roots = append(out[i].Roots, m.root)
 		}
 	}
 	return out, nil
@@ -1520,11 +1531,29 @@ func (r *Runner) MaterialForClaim(ctx context.Context, claimID string) ([]Stored
 // answer: an empty answer reads as "this record carries no locators". Under ReadPast, Inputs leaves an
 // unreadable source out and names it, so only what is left fails here.
 func (r *Runner) unionMaterial(ctx context.Context, id string) ([]pregistry.VerificationMaterial, error) {
+	ms, err := r.unionMaterialRooted(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]pregistry.VerificationMaterial, len(ms))
+	for i, m := range ms {
+		out[i] = m.VerificationMaterial
+	}
+	return out, nil
+}
+
+// rootedMaterial is a piece of material and the root of the store it was read in ("" when it has none).
+type rootedMaterial struct {
+	pregistry.VerificationMaterial
+	root string
+}
+
+func (r *Runner) unionMaterialRooted(ctx context.Context, id string) ([]rootedMaterial, error) {
 	inputs, err := Inputs(ctx, r.cfg)
 	if err != nil {
 		return nil, err
 	}
-	var out []pregistry.VerificationMaterial
+	var out []rootedMaterial
 	for _, in := range inputs {
 		if !HasStore(in.PlanktonDir) {
 			continue
@@ -1533,9 +1562,26 @@ func (r *Runner) unionMaterial(ctx context.Context, id string) ([]pregistry.Veri
 		if err != nil {
 			return nil, fmt.Errorf("reading the material about %s in %s: %w", id, in.Name, err)
 		}
-		out = append(out, reg.Material(id)...)
+		root := StoreRoot(in.PlanktonDir)
+		if in.Name == Own {
+			root = r.cfg.RepoRoot
+		}
+		for _, m := range reg.Material(id) {
+			out = append(out, rootedMaterial{m, root})
+		}
 	}
 	return out, nil
+}
+
+// StoreRoot is the root of the store whose plankton registry is at planktonDir: the directory that holds its
+// .kton/, where a cockpit repository's files are (ADR-016). A registry in any other layout has no such root, and
+// "" says so: a relative locator read there resolves against nothing.
+func StoreRoot(planktonDir string) string {
+	d := filepath.Clean(planktonDir)
+	if filepath.Base(d) != "plankton" || filepath.Base(filepath.Dir(d)) != config.Dir {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(d))
 }
 
 func (r *Runner) material(ctx context.Context, bin, id string) ([]StoredMaterial, error) {
@@ -1558,7 +1604,8 @@ func (r *Runner) material(ctx context.Context, bin, id string) ([]StoredMaterial
 			r.ownP = reg
 		}
 		for _, m := range r.ownP.Material(id) {
-			out = append(out, StoredMaterial{Subject: m.Subject, Scheme: m.Scheme, MediaType: m.MediaType, Material: m.Material})
+			out = append(out, StoredMaterial{Subject: m.Subject, Scheme: m.Scheme, MediaType: m.MediaType, Material: m.Material,
+				Roots: []string{r.cfg.RepoRoot}})
 		}
 		return out, nil
 	}

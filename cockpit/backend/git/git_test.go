@@ -332,6 +332,26 @@ func TestLocate_WritesTheRemoteAsAURL(t *testing.T) {
 	}
 }
 
+// A path committed in a revision is also named relative to the working tree's root, with or without a remote, so
+// a copy of the tree names it wherever it is; with no commit there is none, as for Locate.
+func TestLocateInTree_RelativeToTheTreeOnceACommitHoldsIt(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	var b backend.Backend = git.Backend{}
+	tl, ok := b.(backend.TreeLocator)
+	if !ok {
+		t.Fatal("the git backend gives no locator relative to its tree")
+	}
+	for _, remote := range []string{"/srv/x.git", ""} {
+		r := repo(t, "/", map[string]string{"remote": remote})
+		if got, ok := tl.LocateInTree(r, backend.Revision{ID: sha}, "out/a b#1.csv"); !ok || got != "./out/a%20b%231.csv" {
+			t.Errorf("remote %q: LocateInTree = %q %v", remote, got, ok)
+		}
+		if got, ok := tl.LocateInTree(r, backend.Revision{}, "out/a.csv"); ok {
+			t.Errorf("remote %q: a locator with no commit: %q", remote, got)
+		}
+	}
+}
+
 // init proposes the origin as given.
 func TestPropose_TheOriginAsGiven(t *testing.T) {
 	c := newCheckout(t, plainPath)

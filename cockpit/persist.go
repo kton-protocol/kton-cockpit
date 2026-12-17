@@ -209,12 +209,20 @@ func shareable(p string) error {
 }
 
 // locators are the "path=uri" pairs for a revision, in the form the kernel's author step takes.
-// A backend that has no locator for a path gives none, and the record carries none for it.
+// A backend that has no locator for a path gives none, and the record carries none for it. A backend whose store is
+// a tree of files (backend.TreeLocator) also gives each path relative to that tree's root, so a copied or
+// published store still names its files; the absolute one stays beside it.
 func locators(cfg *config.Config, rev backend.Revision, paths []string) []string {
 	var out []string
+	tl, inTree := cfg.Backend.(backend.TreeLocator)
 	for _, p := range paths {
 		if uri, ok := cfg.Backend.Locate(cfg.Repo, rev, p); ok {
 			out = append(out, p+"="+uri)
+		}
+		if inTree {
+			if uri, ok := tl.LocateInTree(cfg.Repo, rev, p); ok {
+				out = append(out, p+"="+uri)
+			}
 		}
 	}
 	return out
