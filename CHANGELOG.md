@@ -13,7 +13,9 @@
   fetch module (`cockpit/fetchmod`, in `cockpit/defaults` and the preset `full`), with kton's guards unchanged: a
   120 s timeout, the destination check on the URL, every redirect and again in the dialer, a 512 MiB cap,
   `--trust-keys` before anything is dereferenced and `file://` only with `--allow-local`; off until
-  `claims.allowedModules` names `fetch` (SPEC §12.12). Rekor submission is `internal/sigstore`; the checks stay
+  `claims.allowedModules` names `fetch` (SPEC §12.12). Unlike kton's, it builds in no location term: which claims
+  are locations comes from the installed templates (each with a `url` field, such as located-at), and without one
+  it refuses. Rekor submission is `internal/sigstore`; the checks stay
   the kernel's (`kton.dev/kton/sigstore`). Both are CLI and Go, not MCP, and sign nothing.
 
 ### Fixed

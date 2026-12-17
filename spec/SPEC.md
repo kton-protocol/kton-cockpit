@@ -4717,16 +4717,21 @@ as a package in the scope format, sealed, and records where it came from (ADR-00
 > **Checked by:** `TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom`,
 > `TestRay_PublishRefusesWhatWasNotOffered`, `TestRay_PublishNeedsTheTemplateAdmitted`.
 
-### 12.12 Fetching content by its located-at claims *(optional)*
+### 12.12 Fetching content by its location claims *(optional)*
 
 The module `fetch` (`cockpit/fetchmod`, in `cockpit/defaults` and the preset `full`; moved from `kton fetch`, kton
 #103/#104) resolves a content hash to its bytes: `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]
-[--json]`, a Go function `fetchmod.Fetch`, CLI only, not on MCP. It reads the located-at claims about the hash in
-this repository's own claim registry (predicate `dcat:downloadURL`, object `uri`, the convention `kton fetch`
-defined), dereferences the locations a trusted key signed, and pins in the blob store (`.kton/blobs`) the first
-whose bytes hash to the hash asked for. It signs nothing, so it is no verb; it is off until `claims.allowedModules`
+[--json]`, a Go function `fetchmod.Fetch`, CLI only, not on MCP. It reads the location claims about the hash in
+this repository's own claim registry, dereferences the locations a trusted key signed, and pins in the blob store
+(`.kton/blobs`) the first whose bytes hash to the hash asked for. It signs nothing, so it is no verb; it is off until `claims.allowedModules`
 names `fetch`, and MUST be refused `module.off` before that (§6.4).
 
+- Which claims are locations MUST come from the installed claim templates, never from a term built into the
+  cockpit (PRINCIPLES.md 4): every installed template that declares a field `url` describes a location, under its
+  own predicate (resolved as `say` signs it), and a claim's `url` value is the location. The located-at template
+  (`https://kton.dev/v/located-at`) is one; several such templates are each read. Where no installed template
+  declares one, the command MUST refuse, naming what is missing. A claim whose predicate no installed template
+  describes is not a location — `kton fetch`'s `dcat:downloadURL` claims among them, unless a template brings it.
 - A location is dereferenced only when a key in `--trust-keys` (a directory of `*.pub` keys) verifies the claim
   that names it; the signer reported is the verifying key, never the envelope's declared keyid. Without
   `--trust-keys` the claims are listed and nothing is dereferenced; a directory holding no key MUST be refused.
@@ -4738,7 +4743,7 @@ names `fetch`, and MUST be refused `module.off` before that (§6.4).
 - A `file://` location MUST be refused without `--allow-local`: a signature about content cannot vouch for a path
   on this host. Any other scheme is refused.
 
-> **Checked by:** `TestFetch_OffUntilConfigured`,
+> **Checked by:** `TestFetch_OffUntilConfigured`, `TestFetch_TheLocationPredicateComesFromTheInstalledTemplates`,
 > `TestFetch_OnlyATrustedSignersLocationIsOpenedAndOnlyMatchingBytesArePinned`,
 > `TestDerefRefusesWhatASignatureCannotVouchFor`, `TestFetchDoesNotFollowADNSRebind`, `TestGuardedDialPolicy`.
 

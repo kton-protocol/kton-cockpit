@@ -11,14 +11,14 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
-const fetchUsage = "<sha256:...> --trust-keys <dir> [--allow-local] [--json]   resolve content via located-at claims " +
-	"signed by a key you named, dereference, verify sha256, and pin"
+const fetchUsage = "<sha256:...> --trust-keys <dir> [--allow-local] [--json]   resolve content via location claims " +
+	"(an installed template's url field) signed by a key you named, dereference, verify sha256, and pin"
 
 func runFetch(ctx context.Context, args []string) error {
 	a, err := cliargs.Parse(args, "--allow-local")
 	if err != nil || len(a.Pos) != 1 {
 		return fmt.Errorf("usage: cockpit fetch %s\n"+
-			"  a located-at claim is a SUGGESTION from whoever signed it. Dereferencing one is a\n"+
+			"  a location claim is a SUGGESTION from whoever signed it. Dereferencing one is a\n"+
 			"  request from this host - and for file://, a read of this disk - which the hash check\n"+
 			"  afterwards cannot undo. So it happens only for signers you named.", fetchUsage)
 	}
@@ -41,13 +41,13 @@ func printResult(out *Result) {
 		return
 	}
 	if out.TrustKeys == 0 {
-		fmt.Printf("%s: %d located-at claim(s), NONE verified - nothing dereferenced\n", out.Hash, len(out.Locations))
+		fmt.Printf("%s: %d location claim(s), NONE verified - nothing dereferenced\n", out.Hash, len(out.Locations))
 		for i, l := range out.Locations {
 			fmt.Printf("  [%d] %s  (self-asserted by=%q, signature UNVERIFIED)\n", i+1, termsafe.Graphic(l.URI), termsafe.Graphic(l.By))
 		}
 		return
 	}
-	fmt.Printf("%s: %d located-at claim(s), %d signed by a trusted key\n", out.Hash, len(out.Locations), out.Verified)
+	fmt.Printf("%s: %d location claim(s), %d signed by a trusted key\n", out.Hash, len(out.Locations), out.Verified)
 	n := 0
 	for _, l := range out.Locations {
 		if l.Signer == "" || l.Outcome == "" {

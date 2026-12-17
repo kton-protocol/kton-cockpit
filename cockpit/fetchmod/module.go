@@ -1,6 +1,7 @@
 // Package fetchmod is the fetch module: `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]` resolves a
-// content hash to its bytes through signed located-at claims, dereferences each suggested location, verifies
-// sha256(bytes) against the hash and pins the bytes in the repository's blob store. It moved here from `kton
+// content hash to its bytes through signed location claims (the claims of an installed template with a url field,
+// such as located-at), dereferences each suggested location, verifies sha256(bytes) against the hash and pins the
+// bytes in the repository's blob store. It moved here from `kton
 // fetch` (kton #103/#104): a kernel carries a URI as an opaque signed string and never opens it, so the one place
 // a locator of this kind is dereferenced is a cockpit.
 //

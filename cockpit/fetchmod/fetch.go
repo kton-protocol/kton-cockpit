@@ -1,11 +1,12 @@
 package fetchmod
 
-// fetch.go is the RESOLVER - the one place a located-at claim's URI is dereferenced. The kernels are strictly
+// fetch.go is the RESOLVER - the one place a location claim's URL is dereferenced. The kernels are strictly
 // neutral: they CARRY a URI as an opaque signed string and never execute it. A location is a signed nekton
-// claim (subject = content hash, object = uri); this reads those claims, dereferences each suggested URI via a
-// resolver backend that lives here, and verifies sha256(bytes) == hash before trusting a byte. Multiple claims
+// claim (subject = content hash, object = its URL); this reads those claims, dereferences each suggested URL via
+// a resolver backend that lives here, and verifies sha256(bytes) == hash before trusting a byte. Multiple claims
 // = multiple signed suggestions. Moved from kton's reference/cmd/kton/fetch.go (kton #103/#104); the behaviour
-// is kton's.
+// is kton's, except that which claims are locations is no longer a term built in here (PRINCIPLES.md 4): it is
+// read from the installed claim templates (locations.go).
 
 import (
 	"context"
@@ -26,11 +27,6 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
 
-// LocatedAtTerm is the predicate IRI recognized as "this content hash is retrievable at this URI" - the
-// published DCAT term dcat:downloadURL, reused rather than minting one (kton's docs/decisions.md, decision 20). It is
-// the convention `kton fetch` defined and this command keeps; the kernels never interpret it.
-const LocatedAtTerm = "http://www.w3.org/ns/dcat#downloadURL"
-
 // Request is what Fetch is asked.
 type Request struct {
 	// Hash is the content hash to resolve: sha256:<hex>, or bare hex.
@@ -43,9 +39,11 @@ type Request struct {
 	AllowLocal bool `json:"allowLocal,omitempty"`
 }
 
-// Location is one located-at claim about the hash and what became of it.
+// Location is one location claim about the hash and what became of it.
 type Location struct {
 	URI string `json:"uri"`
+	// Template is the installed template whose predicate the claim carries.
+	Template string `json:"template"`
 	// By is the claim's self-asserted `by`, never checked.
 	By string `json:"by,omitempty"`
 	// Signer is the keyid of a trusted key that VERIFIED the claim, never the envelope's declared keyid (kton §8:
@@ -68,9 +66,10 @@ type Result struct {
 	Bytes  int    `json:"bytes,omitempty"`
 }
 
-// Fetch resolves a content hash to its bytes via signed located-at claims in this repository's own claim
-// registry, verifies them and pins them in its blob store (SPEC §12.12). It is off until claims.allowedModules
-// names fetch: module.off before that.
+// Fetch resolves a content hash to its bytes via signed location claims in this repository's own claim
+// registry, verifies them and pins them in its blob store (SPEC §12.12). Which claims are locations the installed
+// claim templates say (locations.go); where none does, Fetch refuses naming what is missing. It is off until
+// claims.allowedModules names fetch: module.off before that.
 func Fetch(ctx context.Context, c *cockpit.Cockpit, in Request) (*Result, error) {
 	cfg, err := c.Config(ctx)
 	if err != nil {
@@ -79,11 +78,19 @@ func Fetch(ctx context.Context, c *cockpit.Cockpit, in Request) (*Result, error)
 	if !cockpit.ModuleOn(cfg, Name) {
 		return nil, cockpit.ModuleOff(Name, `"claims": {"allowedModules": ["fetch"]}`)
 	}
-	return fetch(ctx, cfg.NektonDir, cfg.BlobsDir, in)
+	set, err := binaries.New(cfg).Templates()
+	if err != nil {
+		return nil, err
+	}
+	kinds := locationTemplates(set)
+	if len(kinds) == 0 {
+		return nil, errNoLocationTemplate
+	}
+	return fetch(ctx, cfg.NektonDir, cfg.BlobsDir, kinds, in)
 }
 
-// fetch resolves a content hash to its bytes via signed located-at claims, verifies, and pins.
-func fetch(ctx context.Context, nektonDir, blobsDir string, in Request) (*Result, error) {
+// fetch resolves a content hash to its bytes via signed location claims of the given kinds, verifies, and pins.
+func fetch(ctx context.Context, nektonDir, blobsDir string, kinds []locationTemplate, in Request) (*Result, error) {
 	hash := normalizeHash(in.Hash)
 	res := &Result{Hash: hash, Locations: []Location{}}
 	var trusted []ed25519.PublicKey
@@ -103,10 +110,10 @@ func fetch(ctx context.Context, nektonDir, blobsDir string, in Request) (*Result
 	}
 	var locs []Location
 	if r != nil {
-		locs = locatedAt(r, hash, trusted)
+		locs = locatedAt(r, hash, trusted, kinds)
 	}
 	if len(locs) == 0 {
-		return res, fmt.Errorf("no located-at claim for %s in %s (nothing suggests where it is)", hash, nektonDir)
+		return res, fmt.Errorf("no location claim (%s) for %s in %s (nothing suggests where it is)", kindNames(kinds), hash, nektonDir)
 	}
 	res.Locations = locs
 	if len(trusted) == 0 {
@@ -121,7 +128,7 @@ func fetch(ctx context.Context, nektonDir, blobsDir string, in Request) (*Result
 		}
 	}
 	if res.Verified == 0 {
-		return res, fmt.Errorf("no located-at claim for %s verifies against --trust-keys", hash)
+		return res, fmt.Errorf("no location claim for %s verifies against --trust-keys", hash)
 	}
 
 	bs, err := blobstore.Open(blobsDir)
@@ -164,9 +171,10 @@ func normalizeHash(h string) string {
 	return strings.ToLower(h)
 }
 
-// locatedAt collects the signed location suggestions for `hash`: located-at claims whose subject is that hash.
-// The located-at predicate is recognized as a convention and nothing else is read into it.
-func locatedAt(r *nreg.Registry, hash string, trusted []ed25519.PublicKey) []Location {
+// locatedAt collects the signed location suggestions for `hash`: claims whose subject is that hash and whose
+// predicate is one of the location templates', read through that template's URL field. Nothing else is read into
+// them.
+func locatedAt(r *nreg.Registry, hash string, trusted []ed25519.PublicKey, kinds []locationTemplate) []Location {
 	var out []Location
 	for _, rec := range r.About(hash) {
 		st, _, err := claim.ParseEnvelope(rec.Envelope)
@@ -181,16 +189,20 @@ func locatedAt(r *nreg.Registry, hash string, trusted []ed25519.PublicKey) []Loc
 		if err := json.Unmarshal(st.Predicate, &body); err != nil {
 			continue
 		}
-		if predURI(body) != LocatedAtTerm {
-			continue
-		}
+		pred := predURI(body)
 		obj, _ := body["object"].(map[string]any)
-		uri, _ := obj["uri"].(string)
-		if uri == "" {
-			continue
-		}
 		by, _ := body["by"].(string)
-		out = append(out, Location{URI: uri, By: by, Signer: signer})
+		for _, k := range kinds {
+			if pred != k.Predicate {
+				continue
+			}
+			uri, _ := obj[k.Field].(string)
+			if uri == "" {
+				continue
+			}
+			out = append(out, Location{URI: uri, Template: k.Name, By: by, Signer: signer})
+			break
+		}
 	}
 	return out
 }
