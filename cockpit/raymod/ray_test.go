@@ -1,10 +1,9 @@
-package workflowmod
+package raymod
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kton-protocol/kton-cockpit/internal/gitops"
+
 	"github.com/gitmick/ktonpkg"
+	"github.com/gitmick/ktonpkg/scope"
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
@@ -55,6 +57,7 @@ func rayRepo(t *testing.T) (*testrepo.Repo, *cockpit.Cockpit, []string) {
 	raw := r.Config(t).Raw
 	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "derived-from")
 	r.WriteConfig(t, raw)
+	rayOn(t, r, nil, "extract", "install", "export")
 	c := cockpit.New(cockpit.Start{Dir: r.Root})
 	e1 := pipelineRun(t, r, c, "r1", []string{"a", "b", "c", "d"}, 3)
 	e2 := pipelineRun(t, r, c, "r2", []string{"x", "y"}, 1)
@@ -124,17 +127,26 @@ func TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom(t *testing.T) {
 	if out.Ray == nil || !strings.HasPrefix(out.Ray.RayID, "sha256:") || len(out.Ray.DerivedFrom) != 2 {
 		t.Fatalf("a ray with two source records expected, got %+v", out.Ray)
 	}
-	b, err := ktonpkg.Open(filepath.Join(r.Root, "packages", "zaehlen"))
+	// The scope format (ADR-036 section 2), sealed: no Bundle.
+	pkg, err := scope.Open(filepath.Join(r.Root, "packages", "zaehlen"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if problems := b.Verify(); len(problems) > 0 {
+	if problems := pkg.Verify(); len(problems) > 0 {
 		t.Fatalf("the package does not pass its own check: %v", problems)
 	}
-	if len(b.Ray.Holes) != 2 {
-		t.Fatalf("the two chosen holes expected, got %+v", b.Ray.Holes)
+	rev, seal, err := pkg.Sealed()
+	if err != nil || seal.ID != out.Ray.BundleID {
+		t.Fatalf("a sealed revision whose seal the answer names expected: %v (seal %s, answer %s)", err, seal.ID, out.Ray.BundleID)
 	}
-	if got := b.Ray.Step("count").Protocol.Command.Args; got != "sh\n<command-file>\n<n>" {
+	ray, err := rev.Ray()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ray.Holes) != 2 {
+		t.Fatalf("the two chosen holes expected, got %+v", ray.Holes)
+	}
+	if got := ray.Step("count").Protocol.Command.Args; got != "sh\n<command-file>\n<n>" {
 		t.Fatalf("the command line with its parameter expected, got %q", got)
 	}
 	if !r.OriginContains(t, out.Revision) {
@@ -181,6 +193,7 @@ func TestRay_PublishRefusesWhatWasNotOffered(t *testing.T) {
 
 func TestRay_PublishNeedsTheTemplateAdmitted(t *testing.T) {
 	r := testrepo.New(t)
+	rayOn(t, r, nil, "extract")
 	c := cockpit.New(cockpit.Start{Dir: r.Root})
 	_, err := c.Publish(context.Background(), cockpit.PublishRequest{Kind: "ray", Ray: &cockpit.RayPublish{
 		Refs: []string{unknownHash}, Dir: "packages/x", Choice: ktonpkg.Choice{Name: "x"}}})

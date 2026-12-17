@@ -1,4 +1,4 @@
-// Package workflowmod is the packages module: workflows, rays and the jobs journal of the runs it starts.
+// Package workflowmod is the packages module: workflows and the jobs journal of the runs it starts.
 // The core never imports it (PRINCIPLES.md principle 1); cockpit/defaults does, and without it what needs it
 // refuses module.absent (SPEC §9.7).
 package workflowmod

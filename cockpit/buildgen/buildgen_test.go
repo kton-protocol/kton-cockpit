@@ -215,7 +215,7 @@ func TestResolve_APresetPlusChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.Names(), []string{"asif", "container", "git", "github", "host", "ktonwatch", "local", "mainline", "recorder", "vocab"}) || slices.Contains(r.Names(), "session") {
+	if !slices.Equal(r.Names(), []string{"asif", "container", "git", "github", "host", "ktonwatch", "local", "mainline", "packages", "ray", "recorder", "vocab"}) || slices.Contains(r.Names(), "session") {
 		t.Errorf("recorder: %v", r.Names())
 	}
 	r, err = c.Resolve(Spec{Preset: "lanes"})
@@ -253,16 +253,28 @@ func TestResolve_RefusesAnUnknownNameAndAMissingNeed(t *testing.T) {
 	}
 	wantRefusal(t, func() error { _, err := c.Resolve(Spec{Preset: "standard"}); return err }(), "build.unknown")
 	wantRefusal(t, func() error { _, err := c.Resolve(Spec{Without: []string{"nope"}}); return err }(), "build.unknown")
-	r = wantRefusal(t, func() error { _, err := c.Resolve(Spec{With: []string{"ray"}}); return err }(), "build.unknown")
-	if !strings.Contains(r.Reason, "ADR-036 accepted, module not built yet") {
-		t.Errorf("ray: %s", r.Reason)
+	absent, err := Parse([]byte(`{"go":"1.25.0","modules":{"github.com/kton-protocol/kton-cockpit":""},
+	  "units":{"git":{"path":"github.com/kton-protocol/kton-cockpit/cockpit/backend/git","port":"backend"},
+	           "later":{"absent":"decided, not built yet"}},
+	  "presets":{"minimal":["git"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = wantRefusal(t, func() error { _, err := absent.Resolve(Spec{With: []string{"later"}}); return err }(), "build.unknown")
+	if !strings.Contains(r.Reason, "decided, not built yet") {
+		t.Errorf("an absent unit: %s", r.Reason)
+	}
+	if u, err := c.Resolve(Spec{With: []string{"ray"}}); err != nil ||
+		!slices.ContainsFunc(u.Units, func(x Unit) bool { return x.Name == "packages" }) ||
+		!slices.ContainsFunc(u.Units, func(x Unit) bool { return x.Name == "vocab" }) {
+		t.Errorf("ray brings what it needs (packages, vocab): %+v %v", u, err)
 	}
 	r = wantRefusal(t, func() error { _, err := c.Resolve(Spec{Preset: "lanes", Without: []string{"vocab"}}); return err }(), "build.needs")
 	if !strings.Contains(r.Reason, "listen needs vocab") {
 		t.Errorf("build.needs: %s", r.Reason)
 	}
 	wantRefusal(t, func() error { _, err := c.Resolve(Spec{With: []string{"git=example.org/x@v1.0.0"}}); return err }(), "build.unknown")
-	_, err := ParseArgs([]string{"--preset"})
+	_, err = ParseArgs([]string{"--preset"})
 	wantRefusal(t, err, "build.unknown")
 	_, err = ParseArgs([]string{"--frob", "x"})
 	wantRefusal(t, err, "build.unknown")

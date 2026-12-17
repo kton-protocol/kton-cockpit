@@ -1,4 +1,4 @@
-package workflowmod
+package raymod
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead(t *testing.T) {
 	raw.Federation.Sources = []source.Spec{spec}
 	r.WriteConfig(t, raw)
 
-	out, errOut, err := captured(t, func() error { return workflowPropose(context.Background(), c, ends) })
+	out, errOut, err := captured(t, func() error { return proposeCmd(context.Background(), c, ends) })
 	if err != nil {
 		t.Fatalf("propose past a source it cannot read: %v\n%s", err, errOut)
 	}

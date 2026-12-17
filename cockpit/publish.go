@@ -265,11 +265,12 @@ func (c *Cockpit) Publish(ctx context.Context, in PublishRequest) (*PublishResul
 		if len(in.HashOnly) > 0 {
 			return nil, Refuse("argument", "SPEC §7.1", "hashOnly names inputs of a foton; a ray has none")
 		}
-		pk, err := linkedPkgs.get("publish ray")
+		rays, err := linkedRays.get("publish ray")
 		if err != nil {
 			return nil, err
 		}
-		return pk.PublishRay(ctx, cfg, in)
+		fmt.Fprintln(os.Stderr, `cockpit: publish {kind: "ray"} is an alias of cockpit ray extract for one release (ADR-036)`)
+		return rays.Extract(ctx, cfg, in)
 	default:
 		return nil, Refuse("argument", "", "unknown kind %q (must be foton or ray)", in.Kind)
 	}
@@ -1105,8 +1106,9 @@ type RayPublish struct {
 
 // RayResult reports a published ray.
 type RayResult struct {
-	Dir         string   `json:"dir"`
-	RayID       string   `json:"rayId"`
+	Dir   string `json:"dir"`
+	RayID string `json:"rayId"`
+	// BundleID is the package's seal: since ADR-036 a ray is written in the scope format, not as a Bundle.
 	BundleID    string   `json:"bundleId"`
 	DerivedFrom []string `json:"derivedFrom"`
 	// ClaimID is the signed prov:wasDerivedFrom claim from the ray to the executions it came from.

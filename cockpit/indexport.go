@@ -71,7 +71,7 @@ func RegisterIndex(ix Index) { linkedIdx.register(ix) }
 func LinkedIndex(what string) (Index, error) { return linkedIdx.get(what) }
 
 // moduleClauses name the ADR clause of the modules a binary may leave out.
-var moduleClauses = map[string]string{"index": "ADR-012", "packages": "ADR-015"}
+var moduleClauses = map[string]string{"index": "ADR-012", "packages": "ADR-015", "ray": "ADR-036"}
 
 // ModuleAbsent refuses what needs a module in a binary that does not link it: module.absent, its reason
 // "module X is not in this build" with the presets that hold X and `cockpit build --with X` (ADR-033 section 7).

@@ -25,11 +25,11 @@
     "session":   {"path": "github.com/kton-protocol/kton-cockpit/cockpit/sessionmod", "port": "module", "needs": ["listen"]},
     "recorder":  {"path": "github.com/kton-protocol/kton-cockpit/recorder/recordermod", "module": "github.com/kton-protocol/kton-cockpit/recorder", "port": "module", "needs": ["ktonwatch"]},
     "ktonwatch": {"path": "github.com/kton-protocol/kton-cockpit/recorder/ktonwatch", "module": "github.com/kton-protocol/kton-cockpit/recorder", "port": "module"},
-    "ray":       {"absent": "ADR-036 accepted, module not built yet", "sections": ["ray"], "verbs": ["ray.extract", "ray.install", "ray.export"]}
+    "ray":       {"path": "github.com/kton-protocol/kton-cockpit/cockpit/raymod", "port": "module", "sections": ["ray"], "verbs": ["ray.extract", "ray.install", "ray.export"], "needs": ["packages", "vocab"]}
   },
   "presets": {
     "minimal":  ["git", "local", "container"],
-    "recorder": ["minimal", "github", "host", "vocab", "recorder", "asif", "mainline"],
+    "recorder": ["minimal", "github", "host", "vocab", "ray", "recorder", "asif", "mainline"],
     "lanes":    ["minimal", "session", "listen", "index", "mainline"],
     "full":     ["*"]
   },

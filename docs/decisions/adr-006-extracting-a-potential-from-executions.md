@@ -18,6 +18,9 @@ Proposed (2026-09-30), on `jam-beta`. Steps 1 to 5 are built and pass in
   sealed groups.
 - The cockpit has `ask {query: "ray"}` and `publish {kind: "ray"}` (SPEC §7.6, SPEC §9.7).
 
+Where the words live now: the ray module, `cockpit ray propose|extract|install|export` ([ADR-036](adr-036-rays-are-a-backend-neutral-module.md),
+SPEC §12.11); the two core forms above are its aliases for one release.
+
 What still waits for ADR-005 S5 is recording executions through `ktonpkg`'s step identity.
 
 ## Context

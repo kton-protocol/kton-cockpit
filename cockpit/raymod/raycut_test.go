@@ -1,4 +1,4 @@
-package workflowmod
+package raymod
 
 import (
 	"context"

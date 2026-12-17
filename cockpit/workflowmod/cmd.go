@@ -3,8 +3,7 @@ package workflowmod
 // cmd.go is the command line for working with workflows. Each command prints for a person by default and
 // the full answer with --json.
 //
-//	cockpit workflow propose <result>...
-//	cockpit workflow extract <result>... --name NAME --reference RESULT [--hole NAME=N]... [--param NAME=N]...
+//	cockpit workflow propose|extract …   aliases of cockpit ray propose|extract for one release (ADR-036)
 //	cockpit workflow list
 //	cockpit workflow show <name>
 //	cockpit workflow run <name> [--check] [--bind NAME=VALUE]... [--dir DIR]
@@ -19,9 +18,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gitmick/ktonpkg"
-
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
@@ -34,10 +32,8 @@ func runWorkflow(ctx context.Context, args []string) error {
 	}
 	c := cockpit.New(cockpit.Start{})
 	switch args[0] {
-	case "propose":
-		return workflowPropose(ctx, c, args[1:])
-	case "extract":
-		return workflowExtract(ctx, c, args[1:])
+	case "propose", "extract":
+		return workflowAlias(ctx, args[0], args[1:])
 	case "list":
 		return workflowList(ctx, c, args[1:])
 	case "show":
@@ -54,139 +50,19 @@ func runWorkflow(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown workflow command %q (propose, extract, list, show, run, runs, status, trace)", args[0])
 }
 
-func workflowPropose(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := cliargs.Parse(args)
-	if err != nil || len(a.Pos) == 0 {
-		return fmt.Errorf("usage: cockpit workflow propose <result>... [--cut EXECUTION]... [--json]")
+// workflowAlias is workflow propose|extract for one release (ADR-036 section 6): the ray module's propose or
+// extract with the same arguments, saying so on stderr. Without the ray module it refuses module.absent.
+func workflowAlias(ctx context.Context, word string, args []string) error {
+	m, ok := module.Lookup("ray")
+	if !ok {
+		return cockpit.ModuleAbsent("ray", "workflow "+word)
 	}
-	out, err := WorkflowPropose(ctx, c, a.Pos, a.Multi["--cut"]...)
-	if err != nil {
-		return err
+	cmd, ok := m.Command("ray")
+	if !ok {
+		return cockpit.ModuleAbsent("ray", "workflow "+word)
 	}
-	// A source the ray was read past is said as ask says it (SPEC §9.8): its runs are not in the proposal. A
-	// proposal decides nothing, and extract, which does, fails on that source.
-	for _, u := range out.UnreadSources {
-		fmt.Fprintln(os.Stderr, termsafe.Graphic(cockpit.UnreadLine(u)))
-	}
-	if a.Flags["--json"] {
-		return cliargs.EmitJSON(out)
-	}
-	p := out.Proposal.(*ktonpkg.Proposal)
-	fmt.Printf("%d run(s) behind %s\n", len(p.Runs), termsafe.GraphicList(a.Pos, ", "))
-	for _, r := range p.Runs {
-		var ends []string
-		for _, e := range r.Endpoints {
-			if f := out.Endpoints[e]; f != "" {
-				ends = append(ends, f)
-			}
-		}
-		fmt.Printf("  %s  ends in %s  (%d executions)\n", termsafe.Graphic(r.ID), termsafe.GraphicList(ends, ", "), len(r.Executions))
-	}
-	fmt.Printf("  (--reference takes a run or the result it ended in)\n")
-	fmt.Printf("\nsteps\n")
-	for _, s := range p.Steps {
-		fmt.Printf("  %-18s %s\n", termsafe.Graphic(s.ID), termsafe.Graphic(s.CommandFile))
-	}
-	fmt.Printf("\ncandidates of proposal %s — choose with --hole NAME=N (files) and --param NAME=N (command-line places),\n"+
-		"  and give extract --proposal %s, so the numbers mean these\n", out.ProposalFingerprint, out.ProposalFingerprint)
-	for _, c := range Candidates(p) {
-		var vals []string
-		for run, v := range c.Values {
-			if c.Kind == "file" {
-				v = cliargs.Short(v)
-			}
-			vals = append(vals, run+": "+v)
-		}
-		sort.Strings(vals)
-		vary := ""
-		if c.Kind == "file" && distinct(c.Values) == 1 {
-			vary = "  (same in every run)"
-		}
-		where := c.Step + "/" + c.Slot
-		if c.Kind == "param" {
-			where = fmt.Sprintf("%s, argument %d", c.Step, c.Position)
-		}
-		fmt.Printf("  [%d] %-5s %-28s %s%s\n", c.N, c.Kind, termsafe.Graphic(where), termsafe.GraphicList(vals, ", "), vary)
-	}
-	if len(p.Conflicts) > 0 {
-		fmt.Printf("\nconflicts (extract will refuse)\n")
-		for _, x := range p.Conflicts {
-			fmt.Printf("  %s\n", termsafe.Graphic(x))
-		}
-	}
-	// An ambiguous input (ktonpkg Proposal.Ambiguous): its bytes came out of more than one execution and none
-	// lies in its own run, so ktonpkg picks no origin. The proposal is not unique there; one line per input
-	// names it and its candidates.
-	if len(p.Ambiguous) > 0 {
-		fmt.Printf("\nambiguous inputs — the same bytes came out of several executions, none in the input's run, so the\n" +
-			"  proposal picks no origin and is not unique (extract will refuse; --cut the executions it did not come from)\n")
-		for _, x := range p.Ambiguous {
-			fmt.Printf("  %s in %s (execution %s): came out of %s\n", termsafe.Graphic(x.Step+"/"+x.Slot),
-				termsafe.Graphic(x.Run), termsafe.Graphic(x.Execution), termsafe.GraphicList(x.Producers, ", "))
-		}
-	}
-	return nil
-}
-
-func distinct(m map[string]string) int {
-	seen := map[string]bool{}
-	for _, v := range m {
-		seen[v] = true
-	}
-	return len(seen)
-}
-
-func workflowExtract(ctx context.Context, c *cockpit.Cockpit, args []string) error {
-	a, err := cliargs.Parse(args)
-	usage := fmt.Errorf("usage: cockpit workflow extract <result>... --name NAME --reference RESULT " +
-		"[--hole NAME=N]... [--param NAME=N]... --proposal FINGERPRINT [--cut EXECUTION]... [--json]   " +
-		"(N: the numbers propose prints, under the fingerprint it prints; --cut as given to propose)")
-	if err != nil || len(a.Pos) == 0 || a.One("--name") == "" || a.One("--reference") == "" {
-		return usage
-	}
-	ch := ktonpkg.Choice{Name: a.One("--name"), Reference: a.One("--reference")}
-	var picks []Pick
-	for kind, flag := range map[string]string{"hole": "--hole", "param": "--param"} {
-		for _, v := range a.Multi[flag] {
-			name, where, ok := strings.Cut(v, "=")
-			if !ok {
-				return fmt.Errorf("%s wants NAME=N (a number from propose), got %q", flag, v)
-			}
-			if n, err := strconv.Atoi(where); err == nil {
-				picks = append(picks, Pick{Name: name, Kind: kind, Number: n})
-				continue
-			}
-			step, rest, ok := strings.Cut(where, "/")
-			if !ok {
-				return fmt.Errorf("%s wants NAME=N, or NAME=STEP/%s, got %q", flag, map[string]string{"hole": "SLOT", "param": "POSITION"}[kind], v)
-			}
-			if kind == "hole" {
-				ch.Holes = append(ch.Holes, ktonpkg.HoleChoice{Name: name, Step: step, Slot: rest})
-			} else {
-				n, err := strconv.Atoi(rest)
-				if err != nil {
-					return fmt.Errorf("--param wants NAME=N or NAME=STEP/POSITION, got %q", v)
-				}
-				ch.Params = append(ch.Params, ktonpkg.ParamChoice{Name: name, Step: step, Position: n})
-			}
-		}
-	}
-	out, err := WorkflowExtract(ctx, c, WorkflowExtractRequest{Refs: a.Pos, Choice: ch, Picks: picks,
-		Cut: a.Multi["--cut"], Proposal: a.One("--proposal")})
-	if err != nil {
-		return err
-	}
-	if a.Flags["--json"] {
-		return cliargs.EmitJSON(out)
-	}
-	fmt.Printf("extracted %s  →  %s\n", termsafe.Graphic(ch.Name), termsafe.Graphic(out.Dir))
-	fmt.Printf("  package     %s\n", termsafe.Graphic(out.Package))
-	fmt.Printf("  ray         %s\n", termsafe.Graphic(out.Ray))
-	fmt.Printf("  holes       %s\n", termsafe.GraphicList(out.Holes, ", "))
-	fmt.Printf("  parameters  %s\n", termsafe.GraphicList(out.Params, ", "))
-	fmt.Printf("  reference   %d run(s) of %s packed with it\n", len(out.References), termsafe.Graphic(ch.Reference))
-	fmt.Printf("  sealed      %s\n", termsafe.Graphic(cliargs.ID(out.Seal)))
-	return nil
+	fmt.Fprintf(os.Stderr, "cockpit: workflow %s is an alias of cockpit ray %s for one release (ADR-036)\n", word, word)
+	return cmd.Run(ctx, append([]string{word}, args...))
 }
 
 func workflowList(ctx context.Context, c *cockpit.Cockpit, args []string) error {

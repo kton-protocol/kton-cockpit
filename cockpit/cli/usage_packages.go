@@ -3,8 +3,7 @@ package cli
 const packageUsage = `  cockpit install <package-dir> [--allow] [--as <key>]
                    take a package in and say so; --allow also admits its templates and queries;
                    --as signs its scope's seed and the installed claim as that keyring key (say --as)
-  cockpit workflow propose <result>...   what the runs behind results offer, numbered
-  cockpit workflow extract <result>... --name NAME --reference RESULT [--hole NAME=N]... [--param NAME=N]...
+  cockpit workflow propose|extract ...   aliases of cockpit ray propose|extract for one release (the ray module)
   cockpit workflow list                  the installed workflows
   cockpit workflow show <name>           steps, holes, parameters, reference
   cockpit workflow run <name> [--check] [--bind NAME=VALUE]...

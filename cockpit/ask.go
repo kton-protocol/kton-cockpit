@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -277,7 +278,7 @@ func UnreadLine(s binaries.UnreadSource) string {
 
 func (c *Cockpit) ask(ctx context.Context, in AskRequest, loaded **config.Config) (*AskResult, error) {
 	if len(in.Cut) > 0 && in.Query != "ray" {
-		return nil, Refuse("argument", "SPEC §9.7", "cut applies to query ray only, not %q", in.Query)
+		return nil, Refuse("argument", "SPEC §12.11", "cut applies to query ray only, not %q", in.Query)
 	}
 	// COCKPIT_TRACE: the phases of an ask, as say's (trace.go); the index marks its own through ctx. Without it, an
 	// ask slower than slowAsk prints them in one line.
@@ -405,11 +406,12 @@ func dispatchAsk(ctx context.Context, cfg *config.Config, r binaries.Reader, in 
 	case "record":
 		return askRecord(ctx, cfg, r, in, filter)
 	case "ray":
-		pk, err := linkedPkgs.get("ask ray")
+		rays, err := linkedRays.get("ask ray")
 		if err != nil {
 			return nil, err
 		}
-		return pk.Ray(ctx, cfg, r, in, filter)
+		fmt.Fprintln(os.Stderr, `cockpit: ask {query: "ray"} is an alias of cockpit ray propose for one release (ADR-036)`)
+		return rays.Propose(ctx, cfg, r, in, filter)
 	case "scope":
 		// The one query that asks about a STRUCTURE rather than about a record, and the only place
 		// this cockpit reaches a verdict about completeness — which kton §7.4 assigns to a consumer
