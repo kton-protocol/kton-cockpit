@@ -4728,13 +4728,15 @@ names `fetch`, and MUST be refused `module.off` before that (§6.4).
 
 - Which claims are locations MUST come from the installed claim templates, never from a term built into the
   cockpit (PRINCIPLES.md 4): every installed template that declares a field `url` describes a location, under its
-  own predicate (resolved as `say` signs it), and a claim's `url` value is the location. The located-at template
+  own predicate (resolved as `say` signs it), and a claim's `url` value is the location; a `url` field of type
+  `file` (bytes, not a place) and a seed template do not count. The located-at template
   (`https://kton.dev/v/located-at`) is one; several such templates are each read. Where no installed template
   declares one, the command MUST refuse, naming what is missing. A claim whose predicate no installed template
   describes is not a location — `kton fetch`'s `dcat:downloadURL` claims among them, unless a template brings it.
 - A location is dereferenced only when a key in `--trust-keys` (a directory of `*.pub` keys) verifies the claim
   that names it; the signer reported is the verifying key, never the envelope's declared keyid. Without
   `--trust-keys` the claims are listed and nothing is dereferenced; a directory holding no key MUST be refused.
+- The hash is read as it is spelled: surrounding whitespace is trimmed, bare hex gets `sha256:`, hex is lowercased.
 - Bytes that do not hash to the hash asked for MUST NOT be pinned; the next location is tried.
 - An http(s) location MUST be refused when its host, or the host of any redirect, resolves to a loopback,
   link-local, private or unspecified address, unless `--allow-local`; the check MUST be made again by the dialer on
@@ -4744,6 +4746,8 @@ names `fetch`, and MUST be refused `module.off` before that (§6.4).
   on this host. Any other scheme is refused.
 
 > **Checked by:** `TestFetch_OffUntilConfigured`, `TestFetch_TheLocationPredicateComesFromTheInstalledTemplates`,
+> `TestFetch_AURLFieldOfTypeFileIsNoLocation`, `TestFetch_ASeedTemplateIsNoLocation`,
+> `TestFetch_AHashWithAStrayNewlineIsTheSameHash`,
 > `TestFetch_OnlyATrustedSignersLocationIsOpenedAndOnlyMatchingBytesArePinned`,
 > `TestDerefRefusesWhatASignatureCannotVouchFor`, `TestFetchDoesNotFollowADNSRebind`, `TestGuardedDialPolicy`.
 
