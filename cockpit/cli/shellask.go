@@ -211,7 +211,7 @@ func shellAsk(ctx context.Context, args []string) error {
 	if asJSON {
 		return printJSON(out)
 	}
-	printAnswer(ctx, cfg, out)
+	printAnswer(ctx, cfg, out, in.Filter)
 	return nil
 }
 
@@ -361,7 +361,7 @@ func predicateOf(cfg *config.Config, name string) string {
 	return name
 }
 
-func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult) {
+func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult, filter *cockpit.AskFilter) {
 	tier := map[string]string{}
 	for _, r := range out.Records {
 		if r.Verified {
@@ -404,8 +404,12 @@ func printAnswer(ctx context.Context, cfg *config.Config, out *cockpit.AskResult
 		}
 	case "reproductions":
 		fmt.Printf("↻%d — %d distinct verified signer(s) produced these bytes\n", out.VerifiedSigners, out.VerifiedSigners)
-		for _, f := range out.Fotons {
-			fmt.Printf("  %s  %s\n", graphicOnly(cliargs.ID(f.ID)), graphicOnly(tier[f.ID]))
+		// One row per producer the answer shows, each with its own signer's tier (SPEC §9.3): a record
+		// two trusted keys signed is two producers, and its entries carry one tier each.
+		for _, rv := range out.Records {
+			if slices.Contains(out.Included, rv.ID) && filter.KeepsProducer(cfg, rv) {
+				fmt.Printf("  %s  %s\n", graphicOnly(cliargs.ID(rv.ID)), graphicOnly(rv.Tier))
+			}
 		}
 	case "about", "by":
 		names := map[string]string{}

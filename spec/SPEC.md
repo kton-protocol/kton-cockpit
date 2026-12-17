@@ -2018,8 +2018,15 @@ self-declared count — which it does when it had no trusted key to check agains
 refuse rather than return it. A forgeable number under a field named for verification is worse than
 no number.
 
+A record two trusted keys signed is two producers. The answer MUST carry one `records` entry per producer,
+with the tier and the trust file (`key`) of that producer's own signing key in this reader's configuration,
+never the record's tier (the tier of its first verifying key). `--tier` (`trustTier`) and `--signer` select
+producers by their own key, and a record is excluded only when none of its producers is shown. On the
+command line the answer prints one row per producer shown, and each row shows its signer's tier.
+
 > **Checked by:** `TestAsk_RefusesASelfDeclaredReproductionCount`,
-> `TestAsk_ReproductionsCountsTheVerifiedProducer`.
+> `TestAsk_ReproductionsCountsTheVerifiedProducer`, `TestAsk_ReproductionsEntriesCarryEachProducersOwnTierAndKey`,
+> `TestShellAsk_ReproductionsRowsShowEachSignersTier`, `TestShellAsk_ReproductionsFiltersSelectEachProducersOwnKey`.
 
 A `reproduces` claim (`https://kton.dev/v/reproduces`) without its level, or at L1 without the normalizer it
 was compared under, is one a conforming reader rejects (kton §9). Reading warns and never refuses: an
