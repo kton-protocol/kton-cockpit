@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OpenTabs, QUICK_EXIT_S, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { OpenTabs, QUICK_EXIT_S, AFTER_HANDBACK_TRIES, AFTER_HANDBACK_MS, keptWakes, refusedOpenText, type Ended, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { chatWindow, handoffName, releasedSince, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { ActivitySample } from "../src/sessions/activity.js";
@@ -14,11 +14,11 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number; reconnectGate: Promise<unknown>; waitGate: Promise<unknown> }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number; reconnectGate: Promise<unknown>; waitGate: Promise<unknown>; opens: Array<Outcome<SessionOpened>> }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
-    sessionOpen: async (name) => (calls.push(`open ${name}`), over.open ?? { ok: true, value: OPENED }),
+    sessionOpen: async (name) => (calls.push(`open ${name}`), over.opens?.shift() ?? over.open ?? { ok: true, value: OPENED }),
     sessionHandover: async (name, pid) => {
       calls.push(`handover ${name}${pid !== undefined ? ` --wait-pid ${pid}` : ""}`);
       if (over.handover === "throws") throw new Error("cockpit: not reached");
@@ -1165,4 +1165,32 @@ test("KR: two clicks that wait for the sweep's look at the same conversation: it
   assert.equal(f.calls.filter((c) => c.startsWith("handover")).length, 1, f.calls.join(" | "));
   assert.equal(f.calls.filter((c) => c.startsWith("release")).length, 1, f.calls.join(" | "));
   assert.deepEqual([...answers].sort(), [false, true]);
+});
+
+test("Open conversation right after its own hand back: an input or busy refusal from the program still starting is asked again, and the tab opens", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-a": { pid: 6225, mark: "c0ffee" } } };
+  const input: Outcome<SessionOpened> = { ok: false, refusal: { code: "session.input", reason: "s-a has typed or queued input; left running" } };
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, opens: [input, { ok: false, refusal: { code: "session.busy", reason: "in a turn" } }] });
+  await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.calls, ["handover s-a --wait-pid 6225", "release s-a", "take s-a --as window-a", "open s-a", `wait ${AFTER_HANDBACK_MS}`, "open s-a", `wait ${AFTER_HANDBACK_MS}`, "open s-a"]);
+  assert.equal(f.tabs.length, 1, "the tab opens once the program is ready");
+  assert.deepEqual(f.warned, []);
+  assert.ok(f.logs.some((l) => l.includes("open refused (session.input) right after the hand back; asked again (1 of 4)")), f.logs.join(" | "));
+});
+
+test("the retry is only after this click's own hand back, and gives up after its tries with the refusal said", async () => {
+  // no hand back by this click: an input refusal is said at once, asked once
+  const plain = fake({ opens: [{ ok: false, refusal: { code: "session.input", reason: "unsent input" } }] });
+  await plain.ct.openTab("s-a", "lane-a");
+  assert.equal(plain.calls.filter((c) => c === "open s-a").length, 1);
+  assert.equal(plain.warned.length, 1);
+  // after its own hand back, still refused every time: asked 1 + AFTER_HANDBACK_TRIES times, then said, nothing left taken
+  const files: Record<string, TabRecords> = { gone: { "s-a": { pid: 6225, mark: "c0ffee" } } };
+  const input: Outcome<SessionOpened> = { ok: false, refusal: { code: "session.input", reason: "typed input" } };
+  const stuck = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, open: input });
+  await stuck.ct.openTab("s-a", "lane-a");
+  assert.equal(stuck.calls.filter((c) => c === "open s-a").length, 1 + AFTER_HANDBACK_TRIES);
+  assert.equal(stuck.tabs.length, 0);
+  assert.equal(stuck.warned.length, 1);
+  assert.equal(stuck.calls.at(-1), "release s-a", "nothing is left taken");
 });
