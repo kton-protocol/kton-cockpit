@@ -1,12 +1,12 @@
 # packages
 
 Neutral packages kton-cockpit ships as files, not compiled in (ADR-035, SPEC §8.11), sealed with the
-kton-cockpit package key `f0e3240cff7089ab` (the key that seals listen@1, `examples/13-listen`). Install one and
+kton-cockpit package key `f0e3240cff7089ab`. Install one and
 admit it like any other package: `cockpit install packages/lane@1 --allow` (`claims.allowedPackages`).
 Predicates under `https://kton.dev/v/<package>/`, no person, product, company or workgroup in them.
 
-Each package sits as listen does: its sources in `packages/<name>/` (`templates/`, `queries/` and, for
-decisions and threads, `controls/`, with the README that lists its columns), and beside them the sealed build in
+Each package sits the same way: its sources in `packages/<name>/` (`templates/`, `queries/` and, for
+decisions and threads, `controls/`, with the README that lists its columns or fields), and beside them the sealed build in
 `packages/<name>@1/`, the folder to install. A changed source is a new revision of the same package, built into
 that folder (as listen@1 gained revision 2): the package id an operator allowed stays, and installing the folder
 installs its latest revision.
@@ -17,19 +17,22 @@ installs its latest revision.
 | [`decisions/`](decisions/README.md) | `decisions@1/` | package `sha256:8c860c9a4e10bc74b79fa30bcc60af7d689e1405041b006265bb628c4464af53`; revision 1 `sha256:9a27cef03ef6629992ab2f9013560c32e4daab7cdde670db3b2929bc8e42f7af`, revision 2 `sha256:2d046744a62e99eab1744a4f2cf2b4d75f0c383998593040f4346d4aa6dbefc9` (the query `withdrawals`, `type` columns, `answers: proposes`), revision 3 `sha256:eb31b34490fdfa1beeaad17749225b6a1b744437a04212cb7c94fa94349e6d4d` (a decider's linked keys decide: `open`, `decided`), revision 4 `sha256:158b13733bbc5eddf266802a0b90f434e66b8a3c9c29b813495091860d15fae9` (a link counts as it stood when the decides was made) | a proposal on a thread, its decision or withdrawal | `proposals`, `decides`, `open`, `decided`, `withdrawals` |
 | [`lane/`](lane/README.md) | `lane@1/` | package `sha256:758de84fb419bf1d5f2fcf3ed29df9d17cd60efa9a75646f4f83aabaf6971d59`, revision `sha256:5e145ca83013cfd1d0de64b3cb4bf680c1031477c60bd0dfdfaf8bd7cb3d8549` | a lane: its session, key, branch, listen rules and areas | `lanes`, `lane`, `routes`, `new-for` |
 | [`steps/`](steps/README.md) | `steps@1/` | package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`; revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`, revision 2 `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` (`reviews`) | the step words a recorder and a repository backend share (ADR-037): `based-on`, `parent-step`, the marks, `describes`, `rationale`, `reproduces`, `differs`, `reviews` | `marks`, `edges` |
+| [`listen/`](listen/README.md) | `listen@1/` | package `sha256:09d72a545103e3958182a1e9024136f9dc7e23dd660bc232bf2d1e8bc15cc9de`; revision 1 `sha256:5d73fe1d2911c1afa14e6a901a1bb7a713766ff52832ee09ba764d1a75174466`, revision 2 `sha256:7fd6fd989c6cf9ed1aabf25f19c83e51478996fa2280d3e2e4522afdebd73330` (`listen-ran` gains `result` and `result-note`) | the listener's words (SPEC §12.7, ADR-026): a rule, and the link from a run back to its rule and claim; moved here from `examples/13-listen` with its bytes and ids unchanged | none |
 | [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`; revision 1 `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461`, revision 2 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` (`key`, `keys`) | a member and the branch they write on: the read list for recorder users; from revision 2 the keys of one person, each link signed by both keys | `members`, `member`, `keys` |
 
 steps@1 (ADR-037, accepted 16.12.) keeps the predicates already signed (`https://kton.dev/v/pmx/…` and the core's)
 instead of `https://kton.dev/v/steps/`; `cockpit/indexmod/steps*_test.go` check its words.
 
 The tests in `cockpit/indexmod/neutralpackages*_test.go` check that each sealed build's latest revision is its
-sources, byte for byte, every revision sealed by `f0e3240cff7089ab` (steps@1 included); install every sealed build; sign with each template; and ask each query.
+sources, byte for byte, every revision sealed by `f0e3240cff7089ab` (steps@1 and listen@1 included); install every sealed build; sign with each template; and ask each query.
 
 ## Building and sealing
 
 The package key is kept by the kton-cockpit maintainers, outside every repository. A changed source needs a
 new sealed revision: build it from the sources with that key (a build seals it), with ktonpkg's `scope` command
-from the version `go.mod` requires. Revision 1 was built into new folders this way:
+from the version `go.mod` requires. Revision 1 was built into new folders this way (listen@1 in
+`examples/13-listen` with `bin/scope templates listen@1 listen 1 --templates listen/templates --key <package key>`,
+revision 2 onto it; the folder moved to `packages/` unchanged):
 
 ```sh
 go build -o bin/scope github.com/gitmick/ktonpkg/cmd/scope

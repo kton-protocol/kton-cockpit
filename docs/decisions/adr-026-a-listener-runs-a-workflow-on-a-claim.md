@@ -65,7 +65,7 @@ brings it"), and nothing runs. That is not a refusal: the listener is configured
 `listen-rule` that lacks one of the fields `on`, `workflow`, `hole`, `value` is named in the note the same way.
 Where rules count but the package brings no `listen-ran`, a pass refuses with `listen.template` before anything
 runs, since no run could be linked to its rule. kton-cockpit ships one such package as an example, kton-neutral:
-listen@1 ([`examples/13-listen`](../../examples/13-listen/), predicates `https://kton.dev/v/listen/listen-rule` and
+listen@1 ([`packages/listen`](../../packages/listen/README.md), used by [`examples/13-listen`](../../examples/13-listen/), predicates `https://kton.dev/v/listen/listen-rule` and
 `https://kton.dev/v/listen/listen-ran`); any package may bring its own instead. The fields a `listen-rule` declares:
 
 | field | | |
@@ -362,7 +362,7 @@ with this checkout's nekton key. Then it says `listen-ran` as before and names t
   its field `result-note`, as does the pass's line (`resultError`). Nothing is retried (section 6).
 - `listen-ran` names the result (`result`) and why there is none (`result-note`) when its template declares
   those fields; a `listen-ran` template without them still links the run, and only the pass's line says what
-  happened to the result. listen@1 revision 2 (examples/13-listen) declares both, and the example shows a
+  happened to the result. listen@1 revision 2 (`packages/listen@1`) declares both, and the example shows a
   workflow with a result.
 
 ### A2.4 Rules on a result

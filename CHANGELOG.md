@@ -22,6 +22,15 @@
   names `<module>.<name>` true; until now every signing module tool was off. A module is on by its name in
   `claims.allowedModules` or by its own configuration section in the file (`config.Config.Sections`).
 
+### Changed
+
+- **listen@1 moved to `packages/listen`** (SPEC §12.7, ADR-033 section 1.3, ADR-035 section 4): its sources from
+  `examples/13-listen/listen/` to `packages/listen/`, its sealed build from `examples/13-listen/listen@1/` to
+  `packages/listen@1/`, with a README listing both templates' fields and a row in `packages/README.md`. The sealed
+  objects are unchanged, byte for byte: same package, revisions and seals (`scope inspect` before and after).
+  `examples/13-listen` installs it from there; `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`
+  now checks listen@1 too. Install it with `cockpit install packages/listen@1 --allow`.
+
 ### Fixed
 
 - **No MCP tool replaces another** (SPEC §6.4): `cockpit mcp` checks the vocabulary, run, declared and module tools
