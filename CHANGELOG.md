@@ -30,6 +30,8 @@
   (`cockpit.Packages` lost `Ray` and `PublishRay`): `ask {query: "ray"}`, `publish {kind: "ray"}` and
   `workflow propose|extract` stay for one release as aliases that say so on stderr; without the ray module the
   first two refuse `module.absent` naming it.
+  The `derived-from` claim's field `bundle` now holds the package's seal (it held the Bundle id): the field name
+  says less than it holds.
 - **Module tools under the verbs ceiling, and a module's own section turns it on** (SPEC §6.4, ADR-033 section 7):
   `cockpit.ModuleVerbOn` reads `verbs` (`config.Verbs.On`), so a module tool that signs is served where `verbs`
   names `<module>.<name>` true; until now every signing module tool was off. A module is on by its name in

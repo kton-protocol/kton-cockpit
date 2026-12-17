@@ -4559,7 +4559,8 @@ kind its built-in source reads (`git`, `local`, `dir`).
   `ray propose|extract` and MUST say so on stderr (§7.6, §9.7).
 
 > **Checked by:** `TestRay_OffUntilConfiguredAndEachSigningWordUnderVerbs`, `TestRay_TheToolsAndWhichSign`,
-> `TestRay_InstallTheScopeFormatAndExportItUnchanged`, `TestRay_TheOldSurfacesAreAliasesThatSaySo`,
+> `TestRay_InstallTheScopeFormatAndExportItUnchanged`, `TestRay_ADryRunNeedsTheInstallVerbToo`,
+> `TestRay_ExportRefusesAnInstalledRevisionThatFailsItsCheck`, `TestRay_TheOldSurfacesAreAliasesThatSaySo`,
 > `TestNotInThisBuild_NamesThePresetsAndTheBuild`, `TestResolve_RefusesAnUnknownNameAndAMissingNeed`.
 
 #### Sources
@@ -4568,7 +4569,8 @@ A word reads its end points from a source (`RaySource`: `Resolve` maps end point
 file's bytes by hash) and installs into a target (`RayTarget`); a unit registers them by the repository mode or
 federation kind they serve (`raymod.RegisterSource`, `RegisterTarget`). The built-in source `records` serves `git`,
 `local` and `dir`: an end point is a foton id, a unique start of one, an output hash or a repository file. A source
-adds a mapping and bytes, never trust.
+adds a mapping and bytes, never trust: a record a source resolves an end point to that does not verify against
+the trust tiers MUST NOT reach the proposal (`ray.empty` when none does).
 
 - An end point no record produced MUST be refused `ray.unrecorded`: a ray is read only from recorded runs.
 - `--from` names the repository (`repo`, the default, always allowed) or a source `ray.sources` lists; any other
@@ -4581,7 +4583,8 @@ adds a mapping and bytes, never trust.
   takes MUST be refused `ray.form`, naming it.
 
 > **Checked by:** `TestRay_SourcesAreTheListedOnesAndAKindNobodyReadsIsAbsent`,
-> `TestRecords_ResolveTakesAnIdAPrefixAHashOrAFile`, `TestReadExecution_ARecordNoReaderTakesIsRayForm`.
+> `TestRecords_ResolveTakesAnIdAPrefixAHashOrAFile`, `TestReadExecution_ARecordNoReaderTakesIsRayForm`,
+> `TestRay_AnEndRecordThatDoesNotVerifyIsNotRead`.
 
 #### Proposing a ray (formerly §9.7)
 
