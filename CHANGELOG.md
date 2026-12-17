@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- **The SPEC's header names the cockpit release** (MH 17.12., from comms-review's editorial review): `### Cockpit
+  release: vX.Y.Z` instead of a document version of its own; who decided what and when stays in this CHANGELOG.
+  `TestSpec_TheHeaderNamesTheNewestRelease` fails when the header and the newest release heading here differ,
+  so a release sets both.
+
 ### Added
 
 - **`cockpit anchor <record id>` and `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]`, moved here
