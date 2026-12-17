@@ -951,3 +951,70 @@ test("no /proc: a closed window's conversation is never sampled, counted idle, e
   assert.deepEqual(files, { live: { "s-l": { pid: 6831, mark: "f00d" } } }, "a live window's record is left; the closed one's goes");
   assert.ok(f.logs.includes("session s-o: left as it is: conversation, process 9640 (closed window gone): its state cannot be read here; its record is dropped"));
 });
+
+test("Open in terminal on a session a closed window's idle conversation holds: that one is looked at now, ended, handed back, released and its record dropped (no second idle look); the row said so until then", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD } });
+  await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(f.ended, [], "the sweep's first idle look ends nothing");
+  assert.equal(f.ct.heldByLeft("s-left"), true, "the row says a closed window's conversation holds it");
+  assert.equal(await f.ct.freeLeft("s-left", "lane-x"), true, "the terminal opens after it");
+  assert.deepEqual(f.ended, ["6225 c0ffee"]);
+  assert.deepEqual(f.calls, ["handover s-left --wait-pid 6225", "release s-left"], "ended, then handed back, then released");
+  assert.ok(f.logs.includes("session s-left: idle: ending (process 6225) (asked to open)"), f.logs.join("\n"));
+  assert.ok(f.logs.includes("session s-left: ended a conversation left by a closed window (process 6225), handed back (asked to open)"));
+  assert.deepEqual(files, {}, "its record dropped");
+  assert.equal(f.ct.heldByLeft("s-left"), false);
+  assert.deepEqual(f.warned, []);
+});
+
+test("Open in terminal on a session a closed window's busy conversation holds: nothing is ended or attached, the person is told and it is logged", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, busy: ["s-left"] });
+  await f.ct.releaseStale(new Map());
+  assert.equal(await f.ct.freeLeft("s-left", "lane-x"), false);
+  const say = "lane-x is finishing a turn in a conversation a closed window left; open it again when the turn ends";
+  assert.deepEqual(f.warned, [say]);
+  assert.ok(f.logs.includes(`session s-left: ${say}`));
+  assert.deepEqual(f.ended, []);
+  assert.ok(f.calls.every((c) => !c.startsWith("handover") && !c.startsWith("release")), f.calls.join(", "));
+  assert.equal(f.ct.heldByLeft("s-left"), true);
+});
+
+test("Open in terminal on a session whose conversation's window is still alive, or whose state cannot be read: nothing is ended, the attach goes on as before", async () => {
+  const files: Record<string, TabRecords> = { live: { "s-live": { pid: 6831, mark: "f00d" } }, gone: { "s-unk": { pid: 6832, mark: "beef" } } };
+  const f = fake({ window: "now", files, states: { 6831: "runs", 6832: "unknown" }, alive: { live: NOW, gone: OLD } });
+  await f.ct.releaseStale(new Map());
+  assert.equal(f.ct.heldByLeft("s-live"), false);
+  assert.equal(await f.ct.freeLeft("s-live", "lane-l"), true);
+  assert.equal(await f.ct.freeLeft("s-unk", "lane-u"), true);
+  assert.equal(await f.ct.freeLeft("s-none", "lane-n"), true, "no record at all");
+  assert.deepEqual(f.ended, []);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.warned, []);
+});
+
+test("kton-review 836: a click while the sweep is still handing back the same conversation ends nothing more", async () => {
+  let done!: (v: unknown) => void;
+  const slow = new Promise((r) => (done = r));
+  // SIGTERM is sent, but the process keeps running it (the sweep's hand back then waits for it: slow)
+  const states: Record<number, ProcessState> = {};
+  Object.defineProperty(states, 6225, { get: () => "runs", set: () => undefined, enumerable: true });
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states, alive: { gone: OLD }, handover: slow as never });
+  const held = new Map([["s-left", { by: "window-a", state: "held" }]]);
+  await f.ct.releaseStale(held); // the first idle look
+  const sweep = f.ct.sweepClosed(held, true); // the second: ends it, then hands back (still waiting)
+  for (let i = 0; i < 200; i++) await settle();
+  assert.deepEqual(f.ended, ["6225 c0ffee"], "the sweep ended it");
+  assert.ok(f.calls.some((c) => c.startsWith("handover")), f.calls.join(", "));
+  const click = f.ct.freeLeft("s-left", "lane-x");
+  for (let i = 0; i < 2000; i++) await settle();
+  const ended = [...f.ended];
+  const calls = [...f.calls];
+  done({ ok: true, value: {} });
+  await sweep;
+  assert.equal(await click, false, "the click opens nothing while the sweep hands it back");
+  assert.deepEqual(ended, ["6225 c0ffee"], `the click ended it a second time while the sweep was handing it back; calls: ${calls.join(", ")}`);
+  assert.ok(f.warned.some((w) => w.includes("is being handed back")), f.warned.join(" | "));
+});
