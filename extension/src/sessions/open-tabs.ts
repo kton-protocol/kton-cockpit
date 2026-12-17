@@ -202,6 +202,23 @@ export class OpenTabs {
       this.focus(session);
       return;
     }
+    // an open of it is under way (between its take and its tab): a second one starts nothing
+    if (this.opening.has(session)) {
+      this.host.log(`session ${session}: ${lane} is opening already: this open starts nothing`);
+      this.host.status(`${lane} is opening already`);
+      return;
+    }
+    this.opening.add(session);
+    try {
+      await this.openTabNow(session, lane, dir, surface, heldAs);
+    } finally {
+      this.opening.delete(session);
+    }
+  }
+  /** the sessions an open is under way for */
+  private readonly opening = new Set<string>();
+
+  private async openTabNow(session: string, lane: string, dir?: string, surface?: string, heldAs?: string): Promise<void> {
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
     // in a browser a new window is a new browser tab: never; the conversation opens in this window (its chat when the window is on the
