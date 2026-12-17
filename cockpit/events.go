@@ -93,7 +93,7 @@ type SourcePullFailedEvent struct {
 // Slot names the view a query reads, so a frontend showing one view ignores another's moves.
 //
 // With the index, Key names the view's dataset as it now stands, and Graphs and Removed name the view's
-// graphs (the record graph, the rest, each scope graph) whose content changed or came, and that went,
+// graphs (the record graph, the reader graph, each scope graph) whose content changed or came, and that went,
 // since the connection's last indexMoved: a frontend re-asks only the queries that read one of them.
 // All says they cannot be named (the first look at a view, another view, one built before graphs
 // carried hashes): re-ask everything. Without them (no index, or the view could not be read) the event
