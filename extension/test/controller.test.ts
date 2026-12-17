@@ -3,7 +3,7 @@
 import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Workbench, DEFAULT_CONFIG, claimSubject } from "../src/ui/controller.js";
+import { Workbench, DEFAULT_CONFIG, claimSubject, INBOX_LIMIT } from "../src/ui/controller.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
@@ -93,6 +93,8 @@ class FakeTransport implements Transport {
     "N answers": [{ d: iri("4"), answers: M2, outcome: "done", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self" }],
   };
   asked: AskRequest[] = [];
+  /** the named queries whose answer says it was cut at the limit (SPEC: truncated) */
+  truncatedFor = new Set<string>();
   /** cockpit #405: the warnings every ask answer carries (the own key is in no trust tier) */
   askWarnings: string[] = [];
   /** `ask kept`: undefined is a cockpit that does not know the query (an older one) */
@@ -108,7 +110,8 @@ class FakeTransport implements Transport {
     const key = req.name !== undefined ? `N ${req.name}` : (req.sparql ?? "");
     // decisions@1 (revision 2) gives every proposals row its type, the predicate of the claim (a row that names one keeps it)
     const rows = key === "N proposals" ? (this.answers[key] ?? []).map((r) => ({ type: PROPOSES, ...r })) : (this.answers[key] ?? []);
-    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows }, ...(this.askWarnings.length ? { warnings: this.askWarnings } : {}) } };
+    const cut = req.name !== undefined && this.truncatedFor.has(req.name);
+    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows, ...(cut ? { truncated: true } : {}) }, ...(this.askWarnings.length ? { warnings: this.askWarnings } : {}) } };
   }
   /** the --expect-* values of every say (SPEC §8.5), kept apart from says so they read as before */
   expects: Array<Pick<SayRequest, "expectTemplate" | "expectRevision" | "expectPredicate">> = [];
@@ -4868,4 +4871,23 @@ test("a batch stored but refused after the store (a push that failed): a warning
   assert.ok(!h.infos.some((i) => /stored although the cockpit then refused/.test(i)), "not as an info toast");
   assert.equal(h.statusSticky.at(-1), true, "kept in the status bar until replaced");
   assert.ok(h.logs.some((l) => /refused after \(store: push to origin failed: no route\)/.test(l)), h.logs.filter((l) => l.includes("refused after")).join(" | "));
+});
+
+test("the inbox reads ask the cockpit for its most rows; an answer still cut at the limit is a workbench problem naming the query, and it goes when the answer is whole", async () => {
+  const { t, wb } = await setup();
+  await wb.refresh();
+  for (const n of ["proposals", "decides", "messages", "answers"]) {
+    const a = t.asked.filter((x) => x.name !== undefined && x.name.endsWith(n)).at(-1);
+    assert.equal(a?.limit, INBOX_LIMIT, `${n} is asked with limit ${INBOX_LIMIT}`);
+  }
+  assert.equal(INBOX_LIMIT, 10000, "the cockpit's most rows (SPEC)");
+  const messages = t.asked.filter((x) => x.name !== undefined && x.name.endsWith("messages")).at(-1)?.name as string;
+  t.truncatedFor.add(messages);
+  await wb.refresh();
+  const cut = wb.problems.visible().find((p) => /messages answered only its first \d+ rows; newer ones are not shown/.test(p.message));
+  assert.ok(cut, wb.problems.visible().map((p) => p.message).join(" | "));
+  assert.equal(cut?.kind, "package");
+  t.truncatedFor.clear();
+  await wb.refresh();
+  assert.ok(!wb.problems.visible().some((p) => /answered only its first/.test(p.message)), "a whole answer clears it");
 });

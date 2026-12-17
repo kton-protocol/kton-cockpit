@@ -220,6 +220,8 @@ export const CMD = {
  * the shell's, and each act is offered only where the decision template lists its value. An option click needs no such
  * constant: it signs optionOutcome's value, which comes from the template and its control.
  */
+/** The inbox's reads ask the cockpit for its most rows (SPEC: default 1000, at most 10000): a registry past 1000 messages lost its newest. */
+export const INBOX_LIMIT = 10000;
 const REJECT = "https://schema.org/RejectAction";
 const MODIFIED = "https://kton.dev/v/decisions/Modified";
 /** the decision template's field that holds the outcome (ADR-035 §3: the decide control signs the template with this field) */
@@ -823,15 +825,20 @@ export class Workbench {
    * package, never from this checkout (review check 7, Q1).
    */
   private async named(name: string): Promise<Row[]> {
-    this.host.log(`ask sparql --name ${name}`);
-    const out = await this.t.ask({ query: "sparql", name });
+    return (await this.namedRead(name)).rows;
+  }
+
+  /** A named query's rows, and whether the cockpit cut them at the limit (SPEC: the answer says truncated). */
+  private async namedRead(name: string, limit?: number): Promise<{ rows: Row[]; truncated: boolean }> {
+    this.host.log(`ask sparql --name ${name}${limit !== undefined ? ` --limit ${limit}` : ""}`);
+    const out = await this.t.ask({ query: "sparql", name, ...(limit !== undefined ? { limit } : {}) });
 
     if (!out.ok) {
       const hint = out.refusal.code === "query.unknown" ? " (no admitted package brings it: install the vocabulary package with --allow)" : "";
       throw new Error(`the cockpit refused ${name}: ${out.refusal.reason}${hint}`);
     }
     this.noteWarnings(warningsOf(out.value));
-    return rowsOf(out.value);
+    return { rows: rowsOf(out.value), truncated: (out.value["sparql"] as { truncated?: unknown } | undefined)?.truncated === true };
   }
 
   /**
@@ -850,7 +857,13 @@ export class Workbench {
         return [];
       }
       const all = await Promise.all(pkgs.map(async (pkg) => {
-        const rows = await this.named(this.packages.queryNameFor(pkg, name));
+        // the cockpit cuts an answer at its default limit (1000 rows) and the packages order oldest first, so a cut drops the
+        // newest messages and decisions: asked with the cockpit's most (INBOX_LIMIT), and a cut that remains is a problem, never silent
+        const qn = this.packages.queryNameFor(pkg, name);
+        const { rows, truncated } = await this.namedRead(qn, INBOX_LIMIT);
+        const key = `cut:${pkg}:${name}`;
+        if (truncated) this.problems.report({ key, kind: "package", where: pkg, message: `${pkg}: ${name} answered only its first ${rows.length} rows; newer ones are not shown`, lines: [`ask sparql --name ${qn} --limit ${INBOX_LIMIT}: truncated at ${rows.length} rows; the query orders oldest first, so the newest are missing`] });
+        else this.problems.clear(key);
         for (const r of rows) this.provider.set(r, pkg);
         return rows;
       }));
