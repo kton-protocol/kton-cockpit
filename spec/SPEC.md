@@ -433,7 +433,7 @@ template, package or registry name, a path read from a file, a refusal's reason)
 every control, line or paragraph separator and bidi control as a visible escape (`\x1b`, `\n`,
 `\u202e`), so a value cannot move the cursor, recolour the screen, start a line the cockpit did not
 write or reorder what is read. The renderer's own newlines and tabs are kept; `--json` is unchanged,
-JSON escaping the characters itself (kton-review round 11, G2).
+JSON escaping the characters itself.
 
 > **Checked by:** `TestGraphicOnly_EscapesEveryControlSeparatorAndBidiRune`,
 > `TestTerminal_ClaimStringFieldsAreEscapedInSayAndAskText`, `TestTerminal_DoctorEscapesNamesFromTheRepository`,
@@ -443,7 +443,7 @@ An id that text a command prints for a person names — a claim, a record, the h
 scope, in `ask`, `say`, `publish`, `run`, `workflow`, `install` and `listen` — MUST be printed whole,
 `sha256:` and every hex digit, never cut short (`sha256:1a2b…`): a person copies what is printed into the
 next command, and a short id invites completing it by hand, which signs a ref to nothing as readily as to the
-claim meant (§8; userinterface's dry run on v0.5.27). Two hashes stay short because nobody types them back: a git
+claim meant (§8). Two hashes stay short because nobody types them back: a git
 commit, and a file that a numbered candidate of `workflow propose` stands for (chosen by its number).
 
 > **Checked by:** `TestShellAsk_AboutPrintsEveryIDWhole`.
@@ -472,7 +472,7 @@ MUST refuse it and name the module's command.
 > **Checked by:** `TestRegister_RefusesWhatWouldBeAmbiguous`, `TestModule_CommandsAreReachableAndListed`,
 > `TestInstall_HandsToolPackagesToTheModule`.
 
-`help` means help in every command (MH 15.12.). `cockpit <command> help`, `cockpit <command> <subcommand>
+`help` means help in every command. `cockpit <command> help`, `cockpit <command> <subcommand>
 help`, `cockpit help <command>` and `--help` or `-h` anywhere after a command, up to a `--`, MUST print that
 command's usage on stdout, exit 0 and run nothing; so no key, scope or tier can be named `help` there, and a file
 `help` is written `./help`. The usage comes from where the command's arguments are defined: a verb's from the request type its
@@ -513,7 +513,7 @@ argument, stdout MUST be one JSON document whatever happens:
   `publish.heading`), so a frontend checks a feature rather than a release number, which a build from main
   does not have (it reports `(devel)`); a feature, once listed, stays listed while its behaviour holds;
   a feature's word is tied to its behaviour, so each is held by the tests of that behaviour, not only by the list:
-  `say.batch` by the batch tests of §8.9, `say.stored-fields` by the stored-field tests of §6 (kton-review on #287),
+  `say.batch` by the batch tests of §8.9, `say.stored-fields` by the stored-field tests of §6 (#287),
   `identity` by the identity tests of §12.8, `say.unless-said` by the repeat tests of §8.10, `runs` by the run tests of §12.5,
   `federation.pull` by the pull tests of §9.8 and §12.5, `publish.claims` by the claim tests of §7.9,
   `publish.heading` by the heading tests of §7.4.
@@ -926,9 +926,9 @@ that must exist before it is authored. Consequently (in git terms, two commits):
 One commit is not possible while a locator names the commit that holds the bytes: the foton's id covers its
 locators, so it depends on the first commit's id, and a commit cannot hold an object that names that commit.
 The second persist carries the foton, its evidence and anchor, the union, and the claims the publish was given
-about the foton (§7.9): a step is two commits, its files and then its foton with its words (MH 15.12.).
+about the foton (§7.9): a step is two commits, its files and then its foton with its words.
 
-Both commits are headed by the step's words (MH 15.12., kton-coordination 191923d0): the files commit's message is
+Both commits are headed by the step's words: the files commit's message is
 `files: <words>`, the record commit's `kton: <words>`, the same text in both. The words are the publish's claims
 (§7.9) in the order given, each with its text (§12.1): the first heads the step, its first line escaped and cut at
 72 characters (`…` where cut), and every other is a block of the body, `<template> of this step:` over its text,
@@ -1067,7 +1067,7 @@ range's objects plus one full tree per boundary commit on disk, twice (written, 
 > `TestPackIndex_AnOffsetPast2GiBIsInTheLargeOffsetTable`.
 
 A folder hole MAY also be bound to the checkout form `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md)
-item 9, amended on qualification f4adf43f): `since` is the head of the checkout branch's remote-tracking ref as last
+item 9, as amended): `since` is the head of the checkout branch's remote-tracking ref as last
 fetched (`refs/remotes/origin/<branch>`, the branch `repo.branch` names, else the one checked out), C the checkout's `HEAD`.
 These two names are the only ones: any other `@` name, or one mixed with a field, MUST NOT be read as a range.
 `workflowmod` MUST resolve the form at the run's start (a listen rule resolves it when it matches, §12.7) to two
@@ -1226,14 +1226,14 @@ local or no, with why).
 > **Checked by:** `TestSay_KeepsTheSignedFiles`.
 
 A say that keeps SHOULD record what it kept, per claim, so a reader who did not make the say learns the
-files the claim is about (ui-shell 45490f23): `{"claim", "files": [{path, hash, size, where, why}]}`, as
+files the claim is about: `{"claim", "files": [{path, hash, size, where, why}]}`, as
 the answer's `kept`. This checkout's record, `.kton/local/kept/<hh>/<hex>.json`, lists every file; the
 shared record, `.kton/kept/<hh>/<hex>.json`, committed and pushed with the claim, lists only the files git
 tracks (kept in the shared store, or not kept although git tracks them: over the limit, keeping off). It
 MUST NOT name a file git does not track: an untracked file's name stays in this checkout, as its bytes do.
-Tracked means in git's index, committed or staged (kton-review N1 on #442). In local mode, where there is no
+Tracked means in git's index, committed or staged (#442). In local mode, where there is no
 git, every file counts as tracked, so the shared record names every file, as the shared store keeps every
-byte: nothing is pushed, but a `dir` federation source reading the folder sees both (N2). The shared store and
+byte: nothing is pushed, but a `dir` federation source reading the folder sees both. The shared store and
 the record directory are committed by every say that finds them, so what a say whose commit met git's lock
 left behind goes with the next say, as its claim does.
 A file not kept although its bytes were the signed ones (over the limit, keeping off) carries in the record
@@ -1337,7 +1337,7 @@ outputs do not match is a difference: a call that cannot be compared (a field mi
 level the repository's policy does not take stays `reproduction.not-met`. A difference MUST be grounded in the records, never
 in what the caller names: the compared hash an output of the subject, the reproducing record one a key of the
 trust tiers verified, and the reproduced file's bytes one of its outputs; otherwise say MUST refuse
-`reproduction.not-met` naming which, and sign nothing (kton-review #754). `say differs` itself, `SayIn` and a
+`reproduction.not-met` naming which, and sign nothing (#754). `say differs` itself, `SayIn` and a
 batch refuse the template (`argument`).
 
 > **Checked by:** `TestReproducesFromRun_ARunThatDiffersIsSignedAsDiffers`, `TestSay_DiffersIsSignedOnlyFromSaysOwnComparison`,
@@ -1350,7 +1350,7 @@ Absent, both levels are recorded.
 
 > **Checked by:** `TestConfig_RequiredLevelIsL0OrL1`.
 
-The normalizer comes with the environment (MH 11.11.). When the call names none, the cockpit MUST offer
+The normalizer comes with the environment. When the call names none, the cockpit MUST offer
 the one of the reproduced run's environment class: the subject foton's `descriptor.environment` (or the
 one class all producers of the subject's output agree on), found as a spectrum in an installed package's
 latest sealed revision, matched by the hash of its manifest or its ktonpkg id computed from the manifest
@@ -1742,7 +1742,7 @@ say many claims in one write. Each claim takes the request and the checks of one
   `replace: previous`, and, after storing, this repository's own claim registry, through which every
   claim's files are kept and every claim is confirmed. One `say` reads each of them once as well. A call
   holds none of it for the next: a template, package or configuration changed between two calls is what
-  the second reads (coordination fc81aa89).
+  the second reads.
 - **Each claim carries what one `say`'s claim carries:** the configured evidence (§11) and, where the
   repository anchors, its own anchor, reported per claim. No form of `say` is laxer than another (§6).
 - `reproduces` runs a reproduction per claim and MUST NOT be in a batch.
@@ -1965,7 +1965,7 @@ not write, and one record it cannot place would otherwise deny every answer that
 > `TestVerifiedSignerKeyID_AStrangerIsUntrustedNotAnError`.
 
 A checkout whose own signing key no trust tier holds leaves its own records out of every answer it
-reads, and an empty answer then looks like "nothing is there" (userinterface W3). Every `ask` answer
+reads, and an empty answer then looks like "nothing is there". Every `ask` answer
 MUST then carry `warnings`, one per such key (its claims key, its fotons key), and the command line
 MUST print each on stderr; the answer is otherwise the same, and it is never refused. `index status`
 MUST say the same in its text and in `--json`'s `warnings`, whether or not a daemon runs, since the
@@ -2353,8 +2353,8 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   requests a start or restart makes under the daemon lock take no slot. The number is the daemon's, not a
   repository's (repositories sharing a daemon would disagree about it), so it is no configuration key. A slot
   counts the engine's work, not the caller's wait: a query the cockpit gives up on (its timeout spent, or its
-  caller's context ended) is still evaluated by the engine until its answer or its own timeout (kton-review F1 on
-  #752: 100 % CPU 8 s after the client left). So its caller MUST be answered at once (`query.timeout`, or its
+  caller's context ended) is still evaluated by the engine until its answer or its own timeout (#752:
+  100 % CPU 8 s after the client left). So its caller MUST be answered at once (`query.timeout`, or its
   context's error), while the request goes on and its answer is read and dropped; its slot MUST stay taken until the
   engine has answered, or for at most 120 s and a grace of 10 s, also when its process ends first (a one-shot
   `cockpit ask` that timed out and exited). A slot is a file lock, which goes with its process, so the slot's file
@@ -2620,7 +2620,7 @@ values in the view, and an `iri` value written in its prefixes at `say`. What th
 is, the repository's alias file resolves. No package alias joins the set the repository's templates
 resolve through, so no package changes what another package's, or the repository's, words mean. A
 package whose alias file names template short names is refused (`doctor` names it): the kernel prefers
-such a name over a real template's, so one package could redirect another's `say` (kton-review A1). A
+such a name over a real template's, so one package could redirect another's `say`. A
 claim whose predicate no template of the set declares (one a federation source signed under a template
 this repository does not hold) has no aliases: its fields stay `lab:<field>`, so no alias file renames
 another source's words (`TestClaimView_TheAliasFileRenamesOnlyItsOwnTemplatesFields`).
@@ -2629,7 +2629,8 @@ One predicate, one template: the view finds a claim's template, and with it the 
 resolve through, by its predicate. The repository's own templates come first, then the admitted
 packages in the order they were admitted (`claims.allowedPackages`), each package's templates by name;
 a package template whose resolved predicate an earlier one declares is not offered, and `doctor` names
-it. A second package therefore never changes how the first's claims read (kton-review P1). A claim id in `replaces` and in a `ref` field is named in lower case.
+it. A second package therefore never changes how the first's claims read. A claim id in `replaces` and in a `ref` field
+is named in lower case.
 The vocabulary 0 terms `nk:current` and `nk:supersededBy` are gone with v0.5.0, without a compatibility
 period.
 
@@ -3001,7 +3002,7 @@ A commit's message says what it carries. The subject line names the write (`file
 `kton: …` for its record, both headed by the caller's heading, the step's words or its command (§7.4), `claim: <template> on <subject>` for a say, `claims: N said in one batch`
 for a batch, `claim: <template> on <ray>` for a ray's provenance claim) and MUST NOT change with what follows,
 so a reader of subject lines keeps working. A commit that carries claims MUST have the claims' text as its body
-after a blank line (MH 15.12.): a claim's text is the fields of its template of type `string` (or untyped), as
+after a blank line: a claim's text is the fields of its template of type `string` (or untyped), as
 the caller gave them, never a field the cockpit fills (the identity field) nor a ref, file, IRI, enum, date or
 number; one such field is its value, several are `<field>: <value>` lines in field-name order. A say's body is
 its claim's text; a batch's holds one block per claim with text, a blank line between them, headed
@@ -3037,7 +3038,7 @@ changed the same file it MUST refuse and leave the repository as it was.
 > **Checked by:** `TestSync_TakesInTheirsKeepsOursAndRefusesAConflict`.
 
 In git the stores' numbering (`.kton/plankton/.seq`, `.kton/nekton/.seq`), their `peers.json` and lock files
-are this checkout's own and MUST NOT be committed (P4 finding G1, kton 15.12.): `.kton/.gitignore` names them.
+are this checkout's own and MUST NOT be committed: `.kton/.gitignore` names them.
 plankton's material file (`plankton/objects/material.jsonl`) is append-only lines in no order and gets git's
 union merge in `.kton/.gitattributes`, so two branches' publishes merge into main. `init` writes both files.
 The git backend brings a repository made before up to date with its next commit (any write) and before `sync`
@@ -3181,11 +3182,11 @@ through the Go API:
 - A record no key of the trust tiers verified is read by `Foton` (its `signerKeyId` empty, `signers` the
   keyids its signatures declare, `source` the federation source it came from), but `FetchFoton` MUST refuse it
   before anything is fetched or written, with `trust.untrusted`, naming who signed it, the source, and the
-  command that trusts it (`cockpit trust add <tier> <source>`): nothing is trusted silently (MH 09.12.).
+  command that trusts it (`cockpit trust add <tier> <source>`): nothing is trusted silently.
 - A read MUST NOT create a registry: this repository's own registry, when it is not there yet (a clone that never stored
   a
   record; git keeps no empty folder) reads as empty, so `Foton`, a refused `FetchFoton` and `ask`
-  leave the checkout as they found it (MH 09.12.: an untrusted check-out writes nothing). Only a write makes it.
+  leave the checkout as they found it: an untrusted check-out writes nothing. Only a write makes it.
 - `Cockpit.FetchFoton` fetches a foton's files (optionally only some roles or record paths) with it and writes
   each at its record path, in the checkout (under a repo-relative base) or under a directory. It MUST be all
   or nothing: a file no locator yields (`fetch.unverified`, naming the file), a target publish never touches
@@ -3295,7 +3296,7 @@ A start of the daemon on a store whose write-ahead log exceeds 256 MiB first flu
 The `optimize` runs in the daemon's memory limit unless the log needs more to replay (about its own size, and
 somewhat more): its limit is then twice the log plus 256 MiB, for that one flush, and
 the daemon then starts in its own limit on a store with nothing to replay. Otherwise a daemon killed for its memory
-left a log its own limit cannot replay, and every start after was killed the same way (cockpit-runtime 058fffc9).
+left a log its own limit cannot replay, and every start after was killed the same way.
 
 > **Checked by:** `TestOptimizeMemory_ALogTheDaemonCannotReplayGetsMore`,
 > `TestOxigraph_AStartFlushesALogLargerThanTheDaemonsMemory` (`-tags docker`).
@@ -3308,7 +3309,7 @@ query), up to 15 minutes in all. Only a daemon whose container does not run is r
 has not answered within the start's wait and does not work, or has not answered by the 15 minutes, is stopped with
 the engine's `stop` and a grace of 10 s (the pinned image ignores SIGTERM, so the grace flushes nothing; the start after it flushes a
 large log, above) and then replaced. Replacing a busy daemon killed it unflushed, and the next one replayed the same
-log, which grew each round, while every ask timed out (cockpit-runtime, 15.12.: a 1.48 GB log, one extension host's
+log, which grew each round, while every ask timed out (seen in use: a 1.48 GB log, one extension host's
 four startup asks, asks hanging 135–147 s). The wait is made under the daemon lock, so every other query waits for it
 instead of deciding for itself, and queries that come at once start at most one daemon. A query waits for the
 daemon lock only while its own context lasts: one whose context ends while another holds the lock (waiting for a
@@ -3326,7 +3327,7 @@ port is found where the engine publishes it, used, and recorded there in `daemon
 The daemon runs with the engine's restart policy `no`: one that dies (killed for its memory, or by a reboot) stays
 down, and the next query that needs it starts it through the start above, which flushes a large log first. The
 engine MUST NOT start it again by itself: started by the engine, it replays its whole log inside the same limit
-and is killed again, in a loop no cockpit sees (cockpit-runtime 058fffc9, a 1g window's index: `die 137` and
+and is killed again, in a loop no cockpit sees (seen with a 1g window's index: `die 137` and
 `start`, over and over). A daemon an older cockpit started with `unless-stopped` (its `daemon.json` has no
 `restart`) is changed to `no` in place by the next query, with the engine's `update --restart no`, once; where the
 engine cannot, `daemon.json` says `"restart": "unchanged"` and `cockpit index stop` once gives a daemon started anew.
@@ -3349,10 +3350,10 @@ removed, nothing is (the daemon goes on serving, unflushed, and `flush.log` says
 whose daemon does not come up (it fails, does not answer within its wait, or its store cannot be marked) removes
 the container it created, and `daemon.json` is written only for a daemon that answers. The first time a cockpit
 finds a running daemon an older cockpit started (its `daemon.json` does not say `"restart": "no"`), the other
-containers on its store go: while that daemon holds the store's lock none of them can serve (cockpit-runtime a3acfc71: a
+containers on its store go: while that daemon holds the store's lock none of them can serve (seen in use: a
 v0.5.24 daemon named after one spelling of the directory kept serving while a flush under another spelling,
 which removed only the name it computed, failed on `/data/LOCK` and left a second container, `unless-stopped`,
-in a restart loop beside it; 5187594d: the same build, in another window whose spelling of its own directory was
+in a restart loop beside it; and the same build, in another window whose spelling of its own directory was
 the same, removed that container and started one of that name on its own store). Containers on another store are
 never touched.
 
@@ -3369,7 +3370,7 @@ never touched.
 > `TestStoreID_ACopyBesideItsOriginalGetsItsOwnAndAMovedOneKeepsIts`, `TestStoreID_ACopyOfADirectoryWhosePathHasASpaceGetsItsOwn`.
 
 Nothing stops a daemon nobody uses: a scratch index directory (`COCKPIT_INDEX_DIR`), a deleted home or a killed test
-keeps its container (16.12.: 26 containers on one host, at least three whose directories were gone). `cockpit index
+keeps its container (seen in use: 26 containers on one host, at least three whose directories were gone). `cockpit index
 ls [--json]` lists every container of the cockpit's on the engine's host, by the whole name prefix
 `kton-cockpit-index-` (the engine's name filter matches anywhere in a name; a name that only contains the prefix is
 not listed): its name, state, when it was started, its store label, whether it is a test's (`kton.test`), its index
@@ -3402,7 +3403,7 @@ A registry is written into the store in bounded steps: at most 2000 records (a r
 attribution a newly trusted key adds to a record held already) or 8 MiB of their quads per step, a record larger
 than that a step of its own. The store applies one load as one transaction it holds in memory until it commits; a
 registry of 63,763 records written in one load took a 4g daemon past its limit, and since nothing said how far the
-read had come, each start read it from the first record again (cockpit-runtime 058fffc9, hub 08.12.). Each step
+read had come, each start read it from the first record again. Each step
 writes what the registry holds of the step's records (the holds, layers and arrival numbers), then their quads
 together with a marker `<urn:kton:reg:<id>> urn:kton:applied "<read> <n>"` in `urn:kton:index`, in one load, so
 the marker never says more than the store holds. `<read>` names everything that decides what the read writes
@@ -3425,7 +3426,7 @@ functions of the record and the key, and a graph a registry lists stays in the s
 it lists is there already. A read from 0 is what every pull of a federation source through git gets (git brings
 objects, never their numbering, so the source's position moves with its numbering unchanged); it used to write
 the whole registry again, ~22 KB of write-ahead log per claim the source held, a quarter of a gigabyte per pull
-of a source of 11,000 claims (cockpit-runtime, ai1 v0.5.28: the log refilled to 0.5 GB within minutes of a few
+of a source of 11,000 claims (seen with v0.5.28: the log refilled to 0.5 GB within minutes of a few
 posts and pulls, and every query after waited for the flush). It still reads the whole registry, and still
 removes what the registry no longer lists; what its kernel says of the claims (resolved, waiting) is written
 where it changed. The store and the view a refresh leaves answer as a full build of the same registries in an
@@ -3456,7 +3457,7 @@ Bounding each transaction does not bound the daemon: its memory grows with the l
 put in place by one update that copied every record into the view's records graph and every scope graph into
 the union of the claims, a transaction of several times the view's size; for a 63,769-record registry no 1g or
 2g daemon held it, and since a build keeps nothing until its mark, every query after built the view from the
-start and was killed at the same point, with the same 1.47 GB of log (cockpit-runtime 5796f463, ai1 08.12.). So:
+start and was killed at the same point, with the same 1.47 GB of log. So:
 
 - A registry read, and the first build of a view, flush between their steps once the log is above the flush
   threshold of the daemon's memory (above), and above half its limit at most: the same restart, done where
@@ -3520,7 +3521,7 @@ nothing. A request waits for a restart that holds `busy.lock` only while its con
 count that wait, §9.9), and one the daemon
 dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
 requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
-again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within
+again, and four asks at once each built the same view (seen in use: the log past 1 GB within
 minutes, a restart with a 1–2 minute `optimize` in each round, 7 minutes per ask).
 
 > **Checked by:** `TestEnsure_AMemoryRaiseNeverRestartsADaemonInUse`, `TestFlush_NeverRestartsUnderARequestInFlight`,
@@ -3584,7 +3585,7 @@ current, and waits only when every registry it has left is held
 and the path, size, modification time and status-change time (ctime) of every object file, stored beside
 the position when the index last found the registry current. A write to a file moves its ctime, which,
 unlike the modification time, cannot be set back, so a line overwritten with bytes of the same length and
-its modification time reset is still a move (kton-review F1 on #322,
+its modification time reset is still a move (#322,
 `TestOxigraph_ALineOverwrittenWithItsSizeAndTimeKeptIsStillALoss`, `-tags docker`). A stat read while a
 file's ctime is within 50 ms of it is read again once that has passed (a second write in the same ctime
 tick would leave it equal; one still that recent is neither trusted nor stored), and where the platform gives no ctime the stat is the full position. A view
@@ -3633,15 +3634,16 @@ the view got there: assembled whole, or patched by what arrived (ADR-022), its s
 up, or what a graph the view no longer lists held, leaves the union only where no graph the view lists after the edit
 still holds it, and what came is added after every deletion. Every query an allowed package brings MUST therefore
 give the same rows, each as often, over the union, over the scope graphs and their side graphs as the default graph
-in its place, and narrowed to every scope (§9.9; kton-review R5 on ADR-018). A build or patch MUST then check its view before any query reads it, once per build and never on a
+in its place, and narrowed to every scope (§9.9; [ADR-018](../docs/decisions/adr-018-claims-in-a-graph-per-scope.md)). A
+build or patch MUST then check its view before any query reads it, once per build and never on a
 warm query: the claim nodes (`a nk:Claim`) of the union and of its claim graphs are counted, and a difference
 (a node the union lost, a node in two graphs, a node in the union alone) unmarks the view, which is built
 again whole; a view that still differs fails the query (`ErrPartialView`, naming both counts and
 `cockpit index rebuild`) rather than answer partially. The same check MUST hold the view's records graph against
 itself: a plankton record it attributes (`prov:wasAttributedTo`) without the record's own triples (its
 `prov:Activity` node) is a record graph the view lost or never took beside its attribution, and is handled as a
-difference in the counts; it is one query over the records graph's attribution, run with the counts (kton-review
-on #466). The check holds the union against the view's own graphs, and the records graph against itself,
+difference in the counts; it is one query over the records graph's attribution, run with the counts
+(#466). The check holds the union against the view's own graphs, and the records graph against itself,
 only: it cannot see records the store lacks (a registry marked current without what it holds), since both
 counts then come out short alike, nor a record whose attribution the view lacks too; only the epoch below closes that.
 
@@ -3900,8 +3902,11 @@ notifications (no id), of what changed in the registries this repository reads, 
   inserted, so the state changes when the graph does and not otherwise; a view built whole keeps the hash of each
   graph's content, which a patched graph's state never equals, so the first `indexMoved` after a full build names every
   graph a patch had changed, and every graph of a new view. The view's chain graph
-  `…:chain`, the index's own bookkeeping that is in no dataset, is never named. Checked by
-  `TestOxigraph_ASayIntoALargeViewIsOnePatch` and `TestPatch_AGraphsStateChangesWithItsContentAndOtherwiseNot`). `all: true` says
+  `…:chain`, the index's own bookkeeping that is in no dataset, is never named. Nor is the view's union of the claims
+  `…:claims`, which a claims query also reads: the view keeps no hash of it, and it holds exactly what the scope
+  graphs it lists and their side graphs hold (§12.4), so a change to it is named as the scope graph that
+  changed. Checked by `TestOxigraph_ASayIntoALargeViewIsOnePatch` and
+  `TestPatch_AGraphsStateChangesWithItsContentAndOtherwiseNot`). `all: true` says
   they cannot be named (another view, a view without those hashes, a connection without an earlier
   state: one resuming from `since`, or whose view did not exist when it started): re-ask everything. A
   connection without `since` compares with the view as it stood when it started, read before its
@@ -4081,8 +4086,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   MUST NOT run anything. A claim of the template `listen-ran` MUST NOT run anything, and a rule whose `on`
   names it MUST NOT count: the listener would run on the link of its own run, without end. A rule that does
   not read MUST be listed by `listen rules` with why.
-- `listen run` MUST follow the feed (§9.10) from `--since` or, without it, from the feed's beginning (MH
-  03.12.), and print one JSON line per pass with the cursor to resume from; the cockpit MUST NOT keep the
+- `listen run` MUST follow the feed (§9.10) from `--since` or, without it, from the feed's beginning,
+  and print one JSON line per pass with the cursor to resume from; the cockpit MUST NOT keep the
   cursor. A rule MUST apply to every matching claim after where the listener started, also a rule that
   appears while it listens: a pass that finds a rule no earlier scan read from the start with MUST read from
   the start again, with only the rules it has not read with; only a scan with every rule MUST move the
@@ -4106,7 +4111,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   claim co-signed on separate lines gives the merged envelope, and another writer's formatting is not kept. Its
   signatures verify either way. The hole stages it into its slot as
   any bound file, so the step's record names those bytes by hash among its inputs, and the step can check the
-  claim's signatures and template without reading that registry (qualification 3cc3752d). Such a rule MUST
+  claim's signatures and template without reading that registry. Such a rule MUST
   count only when its hole takes one file: a rule naming an action, or a hole of the installed workflow that is
   a parameter, a folder or no hole at all, MUST be listed by `listen rules` with why; a workflow not installed
   fails its run as for any rule. Checked by `TestListen_AClaimValueStagesTheStoredEnvelope`,
@@ -4120,8 +4125,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   and MUST count only when that hole of the installed workflow is a folder slot; otherwise `listen rules` MUST
   list it with why, as for `value: claim`. Checked by `TestListen_ARangeValueBindsAFolderHole`,
   `TestFields_ParsesAtTheFirstSeparator`.
-- With `value` `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md) item 9, amended
-  on qualification f4adf43f) the value names no field: it MUST be resolved when the rule matches a claim, once per
+- With `value` `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md) item 9, as
+  amended) the value names no field: it MUST be resolved when the rule matches a claim, once per
   rule and claim, to `<since>..<C>`, `since` the checkout branch's remote-tracking head as last fetched and C the
   checkout's `HEAD`, both full hashes, nothing fetched (§7.5). A workflow rule MUST bind its folder hole to
   `range:<since>..<C>` (counting as for `range:FROM..TO`); an action rule (`push.commit`) MUST receive
@@ -4140,7 +4145,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   no run is made whose `listen-ran` the key could not sign. `listen run` is not a one-shot command (ADR-021 section 2.4):
   it takes no passphrase, so its `--as` key is a plain agent key. Without `--as` the listener's claims are signed
   with the checkout's nekton key. A checkout whose identity is a person runs its listener under an agent's key,
-  so a run record never says the person acted (cockpit-runtime e5cf1f64). Checked by
+  so a run record never says the person acted. Checked by
   `TestListen_AsSignsTheListenersClaimsWithThatKey`, `TestListen_AsSignsAWorkflowsResult`,
   `TestListen_AsSignsAnActionsListenRan`, `TestListen_AsWithALockedKeyIsRefusedBeforeAnyRun`,
   `TestListenRun_TakesAs`.
@@ -4154,10 +4159,10 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `--once` pulls once, then makes its pass. The pull MUST happen before the pass, never during it, so it takes
   the source cache's lock while no read of the pass holds it. A pull that fails MUST NOT stop the listener: the
   pass MUST read what the source's copy holds and say why in `pullError`; `pulled` lists the sources the pull
-  moved. Without a pull, a claim pushed to a git source never reaches a listener (dryrun1-personas fb17f040).
+  moved. Without a pull, a claim pushed to a git source never reaches a listener.
   One pull MUST end within `PullTimeout` (20 s), and the listener's git MUST NOT prompt (no terminal prompt, ssh
   in batch mode): a remote that stalls or wants a password fails that pull (`pullError` says it timed out) and
-  the passes go on (kton-review F1 on #447).
+  the passes go on (#447).
   Checked by `TestListen_PullsGitSourcesOnItsOwn` (and its negative control, pulling off),
   `TestListen_PullsAtMostOncePerPullEvery`, `TestListen_AFailedPullIsReportedAndThePassRuns`,
   `TestListenRun_TakesPullEvery`, `TestListen_AStalledRemoteFailsThePullNotThePasses`,
@@ -4196,7 +4201,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   beginning MUST run such a match like any other, once: from the beginning every claim runs once, whatever
   registry it came from.
 
-- *(ADR-026 amendment A1, accepted by MH 03.12.)* A rule MAY name a module's action (`action`: `<module>.<name>`,
+- *(ADR-026 amendment A1, accepted)* A rule MAY name a module's action (`action`: `<module>.<name>`,
   `module.Module.Actions`) instead of a workflow, and MUST name exactly one of the two; a rule that names a
   workflow MUST name its hole. A rule naming an action MUST count only when a linked module brings the action,
   `claims.allowedModules` names that module, and the template `listen-ran` takes either target, declares
@@ -4244,7 +4249,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `TestListen_APushRulePushesExactlyTheNamedCommit`, `TestListen_ARefusedPushEndsFailed`,
   `TestListen_APushRuleNeedsTheModuleAllowed`, `TestListen_AClaimWithoutARangesFieldIsSkipped`.
 
-- *(ADR-026 amendment A2, accepted by MH 03.12.)* An installed workflow MAY declare a result: the member
+- *(ADR-026 amendment A2, accepted)* An installed workflow MAY declare a result: the member
   `content/listen-result.json` of its package, a JSON object `{"template": T, "output": F}` with no other field,
   F a path inside the last step's folder; a declaration that does not read MUST be refused (`workflow.package`).
   After a run that succeeded, the listener MUST read F from the last step's recorded outputs, and only if its
@@ -4280,7 +4285,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 ### 12.8 Who signs here: the identity verb *(optional)*
 
 The verb `identity` answers who this checkout signs as, or a key of its keyring (§8.7), with its name, the
-trust tier its keys are in and both of its keys, each fact checked when asked (architecture view G5). It is
+trust tier its keys are in and both of its keys, each fact checked when asked. It is
 the Go API `Cockpit.Identity`, the command `cockpit identity [--as NAME] [--json]`, the MCP tool
 `cockpit_identity` and serve's method `identity`, one implementation (§6).
 
@@ -4331,7 +4336,7 @@ protocol through an `Adapter`; the command line uses Claude Code's (`ClaudeAdapt
 publishes nothing, and knows no order: the text a rule's wake types is the instance's own configuration. A
 session's lane it reads from signed lane@1 claims, only where its configuration says so (**Lanes**, below).
 "Session" here is this module's word; ADR-019's withdrawn idea of a session as a signing actor is called an actor
-(ADR-019, amendment of 15.12.).
+(as [ADR-019](../docs/decisions/adr-019-sessions-as-actors.md) is amended).
 
 - It MUST be a module that can be left out: the core MUST NOT import it (checked by
   `TestTheCoreDoesNotImportReferenceModules`); the build catalog lists it as the unit `session`, a package that
@@ -4493,7 +4498,7 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   section 2). Without `lanes` in `config.json` the module MUST ask nothing and run every session from
   `config.json` alone (checked by `TestLane_NoPointerAsksNothing`). `lanes` names the repository (relative: the
   home's) whose lane@1 claims say each session's lane, and `lanesTier` the lead's tier in that repository's trust
-  configuration. Only claims a key of the lead tier signed count (MH 16.12.): start, wake and fresh MUST read the
+  configuration. Only claims a key of the lead tier signed count: start, wake and fresh MUST read the
   session's current claim at every call through lane@1's `lane` query with `$SESSION` and `$TIER` bound, so a claim
   another trusted tier signed MUST be ignored, and a session no lead-tier claim names MUST run from `config.json`
   (checked by `TestLane_NoClaimRunsFromConfig`, `TestLane_OnlyTheLeadTierCounts`,
@@ -4516,7 +4521,7 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   unreadable claims is not kept (checked by `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
   `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`). A claim whose key is not the key the session's folder
   signs as (its `.kton/local/identity.json`), or a folder whose identity cannot be read, MUST be reported and never
-  refused (MH 16.12.): start goes ahead with the warning `session.key: <name>: …; started anyway`, `session list`
+  refused: start goes ahead with the warning `session.key: <name>: …; started anyway`, `session list`
   marks the session `⚠ key` with a line below the table saying why, and `session lanes` reports it (checked by
   `TestLane_KeyMismatchReported`, `TestLane_SignedClaimsInARepository`). `session lanes` MUST list each session with
   where its lane comes from (`claim`, `config.json` or `refused`), its claim, the branch its folder is on and the key
@@ -4761,7 +4766,7 @@ conformance is demonstrable rather than asserted:
 ```bash
 go test ./...                 # every check named without a tag
 go test -tags docker ./...    # also the checks marked -tags docker (§10, many of §9 and §12): a container runtime
-go test -tags live ./...      # clause 11's public-log half
+go test -tags live ./...      # §11's public-log half
 examples/run-all.sh           # one property per directory, end to end over the tool surface
 ```
 
