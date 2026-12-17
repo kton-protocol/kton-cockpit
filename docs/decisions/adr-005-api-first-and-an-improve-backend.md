@@ -218,7 +218,7 @@ SPEC §13 stays: three verbs. Everything maps onto them.
 |---|---|---|
 | **potential** | the kernel: a foton with holes and/or virtual outputs, with an id but no action key (kton §6.4) | `publish {kind: "potential"}` registers the definition |
 | **realisation** | the kernel computes the realised foton; the backend's `Executor` runs it | `publish {from: <potential id>, bindings}` |
-| **ray** | **the package format** (`kton-package/1`, kind `ray`), not the cockpit | `publish` a ray package; `ask {query: "ray"}` reads the subgraph |
+| **ray** | **the package format** (`kton-package/1`, kind `ray`), not the cockpit | `publish` a ray package; `ask {query: "ray"}` reads the subgraph (since [ADR-036](adr-036-rays-are-a-backend-neutral-module.md): the ray module's four words, SPEC §12.11) |
 | **spectrum** | the kernel's shape (kton §10) | `publish {kind: "spectrum"}`, `say qualifies-as`, `ask {query: "fulfils"}` |
 | **reuse** | the kernel: action key plus `Registry.Reuse` | `ask {query: "reuse"}`; hits compete, they are not trusted |
 

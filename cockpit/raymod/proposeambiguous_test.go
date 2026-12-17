@@ -1,4 +1,4 @@
-package workflowmod
+package raymod
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 func ambiguousHeaderRepo(t *testing.T) (*cockpit.Cockpit, string, []string) {
 	t.Helper()
 	r := testrepo.New(t)
+	rayOn(t, r, nil)
 	c := cockpit.New(cockpit.Start{Dir: r.Root})
 	ctx := context.Background()
 	header := "% common header\n"
@@ -55,7 +56,7 @@ func TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin(t *testing.T) {
 	c, end, writers := ambiguousHeaderRepo(t)
 	ctx := context.Background()
 
-	js, errOut, err := captured(t, func() error { return workflowPropose(ctx, c, []string{end, "--json"}) })
+	js, errOut, err := captured(t, func() error { return proposeCmd(ctx, c, []string{end, "--json"}) })
 	if err != nil {
 		t.Fatalf("propose --json: %v\n%s", err, errOut)
 	}
@@ -78,7 +79,7 @@ func TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin(t *testing.T) {
 		t.Fatalf("want one ambiguous input header.tex from %v, got %+v\n%s", writers, a, js)
 	}
 
-	text, errOut, err := captured(t, func() error { return workflowPropose(ctx, c, []string{end}) })
+	text, errOut, err := captured(t, func() error { return proposeCmd(ctx, c, []string{end}) })
 	if err != nil {
 		t.Fatalf("propose: %v\n%s", err, errOut)
 	}
@@ -98,7 +99,7 @@ func TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin(t *testing.T) {
 	}
 
 	// Cutting one writer leaves the other as the one origin: the hint the text form gives resolves it.
-	cut, _, err := captured(t, func() error { return workflowPropose(ctx, c, []string{end, "--cut", writers[0]}) })
+	cut, _, err := captured(t, func() error { return proposeCmd(ctx, c, []string{end, "--cut", writers[0]}) })
 	if err != nil || strings.Contains(cut, "ambiguous inputs") {
 		t.Fatalf("after --cut %s the input should have one origin (%v):\n%s", writers[0], err, cut)
 	}
@@ -108,14 +109,14 @@ func TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin(t *testing.T) {
 func TestWorkflowPropose_AnUnambiguousProposalSaysNoAmbiguity(t *testing.T) {
 	_, c, ends := rayRepo(t)
 	ctx := context.Background()
-	text, errOut, err := captured(t, func() error { return workflowPropose(ctx, c, ends) })
+	text, errOut, err := captured(t, func() error { return proposeCmd(ctx, c, ends) })
 	if err != nil {
 		t.Fatalf("propose: %v\n%s", err, errOut)
 	}
 	if strings.Contains(text, "ambiguous") {
 		t.Fatalf("an unambiguous proposal names an ambiguity:\n%s", text)
 	}
-	js, _, err := captured(t, func() error { return workflowPropose(ctx, c, append(ends, "--json")) })
+	js, _, err := captured(t, func() error { return proposeCmd(ctx, c, append(ends, "--json")) })
 	if err != nil || strings.Contains(js, `"ambiguous"`) {
 		t.Fatalf("an unambiguous proposal carries an ambiguous field (%v):\n%s", err, js)
 	}

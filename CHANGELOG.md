@@ -17,6 +17,19 @@
   the nearest known one; every other command warns once on stderr and runs (loading refuses neither).
   `module.absent`'s reason is now "module X is not in this build", the presets that hold X and
   `cockpit build --with X`, also for `cockpit <module>` of a catalog module the binary does not link.
+- **The ray module** (SPEC §12.11, SPEC §5.9, ADR-036, MH's cleanup decision 9): `cockpit/raymod`, in the presets
+  `recorder` and `full`, brings `cockpit ray propose|extract|install|export` as Go functions, command lines and MCP
+  tools (`ray_propose`, `ray_extract`, `ray_install`, `ray_export`), the same on every backend. It is off until a
+  `ray` section (`{"sources": [...]}`) or `claims.allowedModules` turns it on (`module.off`); the three words that
+  sign are verbs, each off until `verbs` names `ray.extract`, `ray.install` or `ray.export`. A word reads from a
+  source (`RaySource{Resolve, Fetch}`) and installs into a target (`RayTarget{Install, Export}`), registered by repo
+  mode or federation kind (`RegisterSource`, `RegisterTarget`; a form reader for records in the tool's form with
+  `RegisterForm`); the built-in `records` source serves `git`, `local` and `dir`. New refusals `ray.unrecorded`,
+  `ray.source.off`, `ray.source.absent`, `ray.form` and `package.format` (an old Bundle). Extract now writes the scope
+  format, sealed; export copies an installed revision out unchanged. The rays left the packages module and the core
+  (`cockpit.Packages` lost `Ray` and `PublishRay`): `ask {query: "ray"}`, `publish {kind: "ray"}` and
+  `workflow propose|extract` stay for one release as aliases that say so on stderr; without the ray module the
+  first two refuse `module.absent` naming it.
 - **Module tools under the verbs ceiling, and a module's own section turns it on** (SPEC §6.4, ADR-033 section 7):
   `cockpit.ModuleVerbOn` reads `verbs` (`config.Verbs.On`), so a module tool that signs is served where `verbs`
   names `<module>.<name>` true; until now every signing module tool was off. A module is on by its name in

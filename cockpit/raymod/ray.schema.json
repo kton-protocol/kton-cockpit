@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "description": "The ray module (ADR-036, SPEC §12.11): rays proposed from verified records and extracted, installed and exported as packages in the scope format. Present, the module is on; ray.extract, ray.install and ray.export sign and are on only where verbs names them.",
+  "additionalProperties": false,
+  "properties": {
+    "sources": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Where --from may read: repo (the repository through its backend; always allowed) and names of federation.sources."
+    }
+  }
+}

@@ -50,16 +50,13 @@ func TestNotInThisBuild_NamesThePresetsAndTheBuild(t *testing.T) {
 	if got := c.PresetsHolding("git"); !slices.Equal(got, []string{"minimal", "recorder", "lanes", "full"}) {
 		t.Errorf("presets holding git = %v", got)
 	}
-	if got := c.PresetsHolding("ray"); len(got) != 0 {
-		t.Errorf("presets holding ray = %v", got)
+	if got := c.PresetsHolding("ray"); !slices.Equal(got, []string{"recorder", "full"}) {
+		t.Errorf("presets holding ray = %v (ADR-036 section 5)", got)
 	}
 	r := NotInThisBuild("listen")
 	for _, want := range []string{"module listen is not in this build", "the presets lanes, full hold it", "cockpit build --with listen"} {
 		if !strings.Contains(r, want) {
 			t.Errorf("reason %q lacks %q", r, want)
 		}
-	}
-	if r := NotInThisBuild("ray"); !strings.Contains(r, "no build can hold it yet") || strings.Contains(r, "--with") {
-		t.Errorf("ray: %q", r)
 	}
 }

@@ -70,6 +70,18 @@
         "identity": {
           "type": "boolean",
           "description": "The identity verb (SPEC §12.8): who this checkout, or a key of its keyring, signs as — name, trust tier, both keys — each fact checked when asked. Reads only. Default false."
+        },
+        "ray.export": {
+          "description": "A verb of the ray module (ADR-009, ADR-033 section 1.2): off unless true here.",
+          "type": "boolean"
+        },
+        "ray.extract": {
+          "description": "A verb of the ray module (ADR-009, ADR-033 section 1.2): off unless true here.",
+          "type": "boolean"
+        },
+        "ray.install": {
+          "description": "A verb of the ray module (ADR-009, ADR-033 section 1.2): off unless true here.",
+          "type": "boolean"
         }
       }
     },
@@ -516,6 +528,22 @@
           "type": "string",
           "pattern": "^[1-9][0-9]*[kmg]$",
           "description": "The memory a container of the engine may use (docker --memory); default 4g."
+        }
+      }
+    },
+    "ray": {
+      "type": "object",
+      "description": "The ray module (ADR-036, SPEC §12.11): rays proposed from verified records and extracted, installed and exported as packages in the scope format. Present, the module is on; ray.extract, ray.install and ray.export sign and are on only where verbs names them.",
+      "additionalProperties": false,
+      "properties": {
+        "sources": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Where --from may read: repo (the repository through its backend; always allowed) and names of federation.sources."
         }
       }
     },

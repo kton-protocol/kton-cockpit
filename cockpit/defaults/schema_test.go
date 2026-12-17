@@ -20,6 +20,7 @@ import (
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/buildmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/defaults"
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
+	_ "github.com/kton-protocol/kton-cockpit/cockpit/raymod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/sessionmod"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/tool"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
@@ -94,6 +95,7 @@ var samples = map[string]string{
 	"query":    `{"image": "oci://example.org/oxigraph@sha256:` + zeros + `", "memory": "4g"}`,
 	"anchor":   `{"enabled": true}`,
 	"material": `{"attach": [{"scheme": "pgp-detached", "mediaType": "application/pgp-signature", "file": "keys/a.asc"}]}`,
+	"ray":      `{"sources": ["repo"]}`,
 	"shims":    `{"nmfe75": {"collector": "nonmem", "image": "oci://example.org/nonmem@sha256:` + zeros + `"}}`,
 }
 

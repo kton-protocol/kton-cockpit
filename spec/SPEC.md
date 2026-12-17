@@ -399,6 +399,21 @@ configured, `PRINCIPLES.md` principle 6):
 > `TestConfigSections_DoctorRefusesUnknownKeysAndListsAbsentModules`,
 > `TestConfigSections_ACatalogModuleNotLinkedIsModuleAbsent`.
 
+### 5.9 The ray section ([ADR-036](../docs/decisions/adr-036-rays-are-a-backend-neutral-module.md) section 4)
+
+The ray module (§12.11) owns the section `ray`; present, it turns the module on:
+
+```json
+"ray": {"sources": ["repo", "<a name of federation.sources>"]}
+```
+
+`sources` lists where `--from` may read besides the repository; its schema fragment (`cockpit/raymod/ray.schema.json`)
+admits nothing else. Extract writes under `.kton/packages/<name>/` unless `--to` says otherwise; the directory is
+not configurable. The verbs `ray.extract`, `ray.install` and `ray.export` are the module's (§5.8).
+
+> **Checked by:** `TestRay_SourcesAreTheListedOnesAndAKindNobodyReadsIsAbsent`, `TestRay_TheToolsAndWhichSign`,
+> `TestCatalog_SectionsAreWhatTheUnitsRegister`.
+
 ## 6 The surface
 
 A cockpit MUST expose the verbs `publish`, `say`, `ask`. A further verb MAY be added as
@@ -1056,19 +1071,8 @@ the remote), and when `since` equals C (nothing committed since the last push: t
 
 ### 7.6 Publishing a ray *(optional)*
 
-`publish` with `kind: "ray"` writes a potential extracted from executions that already ran as a
-`kton-package/1` ray, and records where it came from (ADR-006).
-
-- The cockpit MUST compute the proposal again from the endpoints it is given, and MUST NOT take one
-  from the caller. A proposal passed in could name candidates that do not exist.
-- A hole or a parameter MUST be one the proposal offers; anything else is refused, and nothing is
-  written. Whatever is not chosen stays fixed.
-- The target directory MUST NOT exist. An extracted package is written new, never over an old one.
-- The package MUST be recorded by a signed claim from the ray to the executions of the reference
-  run (`prov:wasDerivedFrom`), under a template the configuration admits (SPEC §8.1).
-
-> **Checked by:** `TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom`,
-> `TestRay_PublishRefusesWhatWasNotOffered`, `TestRay_PublishNeedsTheTemplateAdmitted`.
+Rays are the ray module's (§12.11, [ADR-036](../docs/decisions/adr-036-rays-are-a-backend-neutral-module.md)). `publish` with `kind: "ray"` is, for one release, an alias of
+`cockpit ray extract` that says so on stderr; its rules are §12.11's.
 
 ### 7.7 Work that is already a record
 
@@ -2137,18 +2141,19 @@ before a test caught it. Both were readings of a projection rather than of the t
 > substrate gained a verdict for it. Any such exception MUST be named here and raised upstream, not
 > left implied.
 
-### 9.7 Proposing a ray
+### 9.7 Proposing a ray, and the packages module
 
-`ask` with `query: "ray"` returns what `ktonpkg.Propose` observes in the executions behind one or
-more endpoints: runs, steps, wiring, file candidates and parameter candidates. It decides nothing.
+Rays are the ray module's (§12.11, [ADR-036](../docs/decisions/adr-036-rays-are-a-backend-neutral-module.md)). `ask` with `query: "ray"` is, for one release, an alias of
+`cockpit ray propose` that says so on stderr; so are `workflow propose|extract` of `ray propose|extract`. A binary
+without the ray module MUST refuse `ask` with `query: "ray"` and `publish` with `kind: "ray"` as `module.absent`
+(clause ADR-036), naming the ray module.
 
-Rays, `workflow …` (propose, extract, list, show, run, runs, status, trace), the jobs journal of the runs it
-starts (§12.5: `workflow/run`, `run/list`, `run/status`, `events/run*`) and the MCP tools that run an installed
-workflow come from the packages module (`cockpit/workflowmod`, linked by `cockpit/defaults`; `PRINCIPLES.md`,
-principle 1). A binary that does not link it MUST refuse `ask` with `query: "ray"`, `publish` with `kind: "ray"`,
-`cockpit workflow` and those three serve methods as `module.absent` (clause ADR-015), naming the module and how
-a binary gets it, MUST still answer every other `ask`, `say` and `publish`, and serves no run events and no
-workflow tools.
+`workflow …` (list, show, run, runs, status, trace), the jobs journal of the runs it starts (§12.5: `workflow/run`,
+`run/list`, `run/status`, `events/run*`) and the MCP tools that run an installed workflow come from the packages
+module (`cockpit/workflowmod`, linked by `cockpit/defaults`; `PRINCIPLES.md`, principle 1). A binary that does not
+link it MUST refuse `cockpit workflow` and those three serve methods as `module.absent` (clause ADR-015), naming the
+module and how a binary gets it, MUST still answer every other `ask`, `say` and `publish`, and serves no run events
+and no workflow tools.
 
 The same module brings `cockpit install`, the spectrum an environment class names (§7.5) and the labels of the
 build keys of admitted packages (`show --json`, §12.3). Without it `cockpit install` is refused as
@@ -2158,42 +2163,12 @@ class's normaliser, and the reproduction level must not change silently); a repo
 `reproduction.normalizer` and `viaFrom` says so. A module's serve methods MUST NOT take a name the core serves
 (`module.ReservedMethods`): registering one is refused, as a command named like a core command is.
 
-> **Checked by:** `TestPackagesAbsent_RaysRefuseModuleAbsent`, `TestPackagesAbsent_RecordsAreStillReadAndWritten`,
+> **Checked by:** `TestRayAbsent_TheRayAliasesRefuseModuleAbsent`, `TestRay_TheOldSurfacesAreAliasesThatSaySo`,
+> `TestPackagesAbsent_RecordsAreStillReadAndWritten`,
 > `TestPackagesAbsent_SayFallsBackToTheConfiguredNormalizerWhenNothingIsInstalled`,
 > `TestPackagesAbsent_SayRefusesWhereInstalledPackagesCouldCarryTheNormalizer`,
 > `TestServe_WithoutThePackagesModuleItsMethodsRefuseModuleAbsent`, `TestRegister_RefusesWhatWouldBeAmbiguous`,
 > `TestServe_EveryCoreMethodIsReserved`, `TestTheCoreGainsNoOptionalModule`.
-
-- Executions MUST be selected by the same path as `lineage`. Only records that verify against a
-  configured trust tier, and pass the filter, reach the proposal; that includes federated records.
-- A parameter candidate MUST come only from runs of the same step that differ at the same position
-  of the command line, never from a rule about what looks like a parameter.
-- With `execution.entrypoint` configured, a recorded command line MUST start with that word, which
-  is dropped, and the image from the record's `envRef` comes first. This is the form a package
-  carries. A command line that does not start with it is refused, not rewritten. A record whose `envRef` is
-  `host:<name>` (§10.5) is not translated: there is no image for the first line, so its command line MUST be
-  kept as it ran.
-- The lineage links an input to an earlier output by its bytes alone, and cannot tell a fixed file that
-  happens to carry those bytes from one that came out of that step. `cut` (`workflow propose|extract --cut
-  EXECUTION`, a foton id or unique prefix) leaves the named executions out of the ray, with every execution
-  that reaches the endpoints only through them; their outputs then reach the rest as plain inputs, fixed or
-  holes. A cut that names no execution of the ray, or several, is refused; `cut` beside another query is
-  refused; extract must be given the cuts propose was given.
-- A pick by number names a candidate of one proposal. propose prints that proposal's fingerprint (its
-  numbered candidate list), and extract MUST be given it with numbered picks: without it the picks are refused
-  (`proposal.unpinned`), against another proposal (another cut, records that moved) too (`proposal.changed`), so a
-  number never binds another candidate.
-- An input whose bytes came out of more than one execution, none of them in the input's own run, has no origin
-  the proposal can pick (ktonpkg v0.12.0, `Proposal.Ambiguous`): ktonpkg leaves it without an edge and extract
-  refuses while it stands. The proposal MUST carry it as `ambiguous: [{step, run, execution, slot, hash,
-  producers}]` (absent when there is none), and `workflow propose`'s text form MUST print one line per such
-  input naming the input, its run and execution, and the executions it could have come from, so a proposal
-  that is not unique is not read as one. `cut` of the executions it did not come from leaves it one origin.
-
-> **Checked by:** `TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing`,
-> `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`, `TestCutLineage_LeavesOutTheCutProducerAndWhatOnlyItLeadsTo`,
-> `TestAsk_CutBesideAnotherQueryIsRefused`, `TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom`,
-> `TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin`, `TestWorkflowPropose_AnUnambiguousProposalSaysNoAmbiguity`.
 
 ### 9.8 Federated sources *(optional)*
 
@@ -2815,7 +2790,7 @@ record says where it ran and offers no pin.
 > **Checked by:** `TestRun_RefusesWhatItCannotDo`, `TestHost_NetworkOffIsRefused`,
 > `TestHost_ARunIsARecordOfWhereItRan`, `TestWhereItRan_AHostIsNotOfferedAsAPin`.
 
-A ray extracted from host records (§9.7) MUST NOT name `host:<name>` as its steps' image, with or without
+A ray extracted from host records (§12.11) MUST NOT name `host:<name>` as its steps' image, with or without
 `execution.entrypoint`: the steps name no image, so `workflow run` runs them under the host executor, which
 records `host:<name>` again, and under the container executor they run in `execution.image` like any step
 that names no image.
@@ -4557,6 +4532,108 @@ from a pane and writes to its settings.
 > `TestLane_BranchDisagrees`, `TestLane_Closed`, `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
 > `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`, `TestLane_KeyMismatchReported`,
 > `TestLane_ConfigDisagrees`, `TestLane_SignedClaimsInARepository` (`-tags docker`).
+
+### 12.11 Rays *(optional)* ([ADR-036](../docs/decisions/adr-036-rays-are-a-backend-neutral-module.md))
+
+The module `ray` (`cockpit/raymod`, in the presets `recorder` and `full` with `packages` and `vocab`, which it needs)
+brings four words, each a Go function in `cockpit/raymod`, a command line and an MCP tool, the same on every
+backend: `cockpit ray propose <end>… [--from SOURCE] [--cut EXECUTION]…` (`ray_propose`), `cockpit ray extract
+<end>… --name N --reference R --proposal FP [--hole N=K]… [--param N=K]… [--from SOURCE] [--cut …] [--to DIR]`
+(`ray_extract`), `cockpit ray install <package-dir> [--allow] [--as KEY] [--into repo] [--dry-run]` (`ray_install`)
+and `cockpit ray export <ref> --name N [--from SOURCE] [--to DIR]` (`ray_export`); `--json` prints the answer whole.
+`version --json` lists `ray.propose`, `ray.extract`, `ray.install`, `ray.export` and `ray.source.<kind>` for each
+kind its built-in source reads (`git`, `local`, `dir`).
+
+- The module is off until the configuration's `ray` section (§5.9) or `claims.allowedModules` naming `ray` turns
+  it on; every word MUST be refused `module.off` before that, naming the line that turns it on (§6.4).
+- `extract`, `install` and `export` sign (through the core, with the repository's identity), so each is a verb:
+  `verbs` MUST name it (`"ray.extract": true`, `"ray.install": true`, `"ray.export": true`), or it is refused
+  `verb.disabled`, naming the key; on the MCP door the three tools declare that they sign (§6.4). `propose` signs
+  nothing and is on with the module.
+- The module reads and writes only the scope format (`ktonpkg/scope`): `install` MUST refuse an old Bundle
+  (`kton-package/1`) as `package.format`, naming the conversion. `install --dry-run` reads and checks a package and
+  writes nothing; `install` is `cockpit install` plus the target's place, `--into` naming only the
+  repository. `export` from the repository copies an installed revision out unchanged, its seal verified, never
+  over a directory (`ray.exists`), under its own name and revision only; it records no claim.
+- For one release `ask {query: "ray"}`, `publish {kind: "ray"}` and `workflow propose|extract` are aliases of
+  `ray propose|extract` and MUST say so on stderr (§7.6, §9.7).
+
+> **Checked by:** `TestRay_OffUntilConfiguredAndEachSigningWordUnderVerbs`, `TestRay_TheToolsAndWhichSign`,
+> `TestRay_InstallTheScopeFormatAndExportItUnchanged`, `TestRay_TheOldSurfacesAreAliasesThatSaySo`,
+> `TestNotInThisBuild_NamesThePresetsAndTheBuild`, `TestResolve_RefusesAnUnknownNameAndAMissingNeed`.
+
+#### Sources
+
+A word reads its end points from a source (`RaySource`: `Resolve` maps end points to record ids, `Fetch` gives a
+file's bytes by hash) and installs into a target (`RayTarget`); a unit registers them by the repository mode or
+federation kind they serve (`raymod.RegisterSource`, `RegisterTarget`). The built-in source `records` serves `git`,
+`local` and `dir`: an end point is a foton id, a unique start of one, an output hash or a repository file. A source
+adds a mapping and bytes, never trust.
+
+- An end point no record produced MUST be refused `ray.unrecorded`: a ray is read only from recorded runs.
+- `--from` names the repository (`repo`, the default, always allowed) or a source `ray.sources` lists; any other
+  MUST be refused `ray.source.off`, naming what is listed. A name in `ray.sources` that is neither `repo` nor a
+  name of `federation.sources` is refused (`binding`).
+- A source or target whose kind no linked unit serves MUST be refused `ray.source.absent`, naming the kind (and
+  cockpit-improve for `improve`).
+- The module reads each execution from its verified record (`cockpit.Record`): itself for the person's form, and
+  with a registered `RecordForm` (`raymod.RegisterForm`) for the tool's form (`<command-file>`); a record no reader
+  takes MUST be refused `ray.form`, naming it.
+
+> **Checked by:** `TestRay_SourcesAreTheListedOnesAndAKindNobodyReadsIsAbsent`,
+> `TestRecords_ResolveTakesAnIdAPrefixAHashOrAFile`, `TestReadExecution_ARecordNoReaderTakesIsRayForm`.
+
+#### Proposing a ray (formerly §9.7)
+
+`ray propose` returns what `ktonpkg.Propose` observes in the executions behind one or more end points: runs,
+steps, wiring, file candidates and parameter candidates. It decides nothing.
+
+- Executions MUST be selected by the same path as `lineage`. Only records that verify against a
+  configured trust tier, and pass the filter, reach the proposal; that includes federated records.
+- A parameter candidate MUST come only from runs of the same step that differ at the same position
+  of the command line, never from a rule about what looks like a parameter.
+- With `execution.entrypoint` configured, a recorded command line MUST start with that word, which
+  is dropped, and the image from the record's `envRef` comes first. This is the form a package
+  carries. A command line that does not start with it is refused, not rewritten. A record whose `envRef` is
+  `host:<name>` (§10.5) is not translated: there is no image for the first line, so its command line MUST be
+  kept as it ran.
+- The lineage links an input to an earlier output by its bytes alone, and cannot tell a fixed file that
+  happens to carry those bytes from one that came out of that step. `cut` (`ray propose|extract --cut
+  EXECUTION`, a foton id or unique prefix) leaves the named executions out of the ray, with every execution
+  that reaches the endpoints only through them; their outputs then reach the rest as plain inputs, fixed or
+  holes. A cut that names no execution of the ray, or several, is refused; `cut` beside another query is
+  refused; extract must be given the cuts propose was given.
+- A pick by number names a candidate of one proposal. propose prints that proposal's fingerprint (its
+  numbered candidate list), and extract MUST be given it with numbered picks: without it the picks are refused
+  (`proposal.unpinned`), against another proposal (another cut, records that moved) too (`proposal.changed`), so a
+  number never binds another candidate.
+- An input whose bytes came out of more than one execution, none of them in the input's own run, has no origin
+  the proposal can pick (ktonpkg v0.12.0, `Proposal.Ambiguous`): ktonpkg leaves it without an edge and extract
+  refuses while it stands. The proposal MUST carry it as `ambiguous: [{step, run, execution, slot, hash,
+  producers}]` (absent when there is none), and `ray propose`'s text form MUST print one line per such
+  input naming the input, its run and execution, and the executions it could have come from, so a proposal
+  that is not unique is not read as one. `cut` of the executions it did not come from leaves it one origin.
+
+> **Checked by:** `TestRay_TheProposalOffersWhatTheRunsShowAndDecidesNothing`,
+> `TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint`, `TestCutLineage_LeavesOutTheCutProducerAndWhatOnlyItLeadsTo`,
+> `TestAsk_CutBesideAnotherQueryIsRefused`, `TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom`,
+> `TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin`, `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestWorkflowPropose_AnUnambiguousProposalSaysNoAmbiguity`.
+
+#### Extracting a ray (formerly §7.6)
+
+`ray extract` (formerly `publish` with `kind: "ray"`) writes a potential extracted from executions that already ran
+as a package in the scope format, sealed, and records where it came from (ADR-006).
+
+- The cockpit MUST compute the proposal again from the endpoints it is given, and MUST NOT take one
+  from the caller. A proposal passed in could name candidates that do not exist.
+- A hole or a parameter MUST be one the proposal offers; anything else is refused, and nothing is
+  written. Whatever is not chosen stays fixed.
+- The target directory MUST NOT exist. An extracted package is written new, never over an old one.
+- The package MUST be recorded by a signed claim from the ray to the executions of the reference
+  run (`prov:wasDerivedFrom`), under a template the configuration admits (SPEC §8.1).
+
+> **Checked by:** `TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom`,
+> `TestRay_PublishRefusesWhatWasNotOffered`, `TestRay_PublishNeedsTheTemplateAdmitted`.
 
 ## 13 What a cockpit does not do
 

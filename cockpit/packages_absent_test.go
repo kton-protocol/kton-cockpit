@@ -20,15 +20,21 @@ func absentPackages(err error) bool {
 	return errors.As(err, &r) && r.Code == "module.absent" && r.Clause == "ADR-015"
 }
 
-func TestPackagesAbsent_RaysRefuseModuleAbsent(t *testing.T) {
+// ask {query: "ray"} and publish {kind: "ray"} are the ray module's aliases (ADR-036 section 6): without it
+// they refuse module.absent naming the ray module.
+func TestRayAbsent_TheRayAliasesRefuseModuleAbsent(t *testing.T) {
 	ctx := context.Background()
 	r := describesRepo(t)
 	pub := publishOne(t, r)
 	c := New(Start{})
-	if _, err := c.Ask(ctx, AskRequest{Query: "ray", Refs: []string{pub.FotonID}}); !absentPackages(err) {
+	absentRay := func(err error) bool {
+		var r *Refusal
+		return errors.As(err, &r) && r.Code == "module.absent" && r.Clause == "ADR-036" && strings.Contains(r.Reason, "ray module")
+	}
+	if _, err := c.Ask(ctx, AskRequest{Query: "ray", Refs: []string{pub.FotonID}}); !absentRay(err) {
 		t.Errorf("ask {query: ray}: want module.absent, got %v", err)
 	}
-	if _, err := c.Publish(ctx, PublishRequest{Kind: "ray", Ray: &RayPublish{Refs: []string{"data/out.csv"}, Dir: "packages/x"}}); !absentPackages(err) {
+	if _, err := c.Publish(ctx, PublishRequest{Kind: "ray", Ray: &RayPublish{Refs: []string{"data/out.csv"}, Dir: "packages/x"}}); !absentRay(err) {
 		t.Errorf("publish {kind: ray}: want module.absent, got %v", err)
 	}
 }
