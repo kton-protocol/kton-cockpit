@@ -8,7 +8,7 @@ import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
 import { LaneOfKey } from "../sessions/lane-of-key.js";
 import { PersonKeys } from "./person-keys.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { EventsSource, KeptAnswer, Outcome, SayResult, TemplateInfo, Transport } from "../transport/port.js";
+import type { BoundTerm, EventsSource, KeptAnswer, Outcome, SayResult, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
 import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
 import { TransportError, TransportNotSent } from "../transport/port.js";
@@ -37,7 +37,7 @@ import { firstClause, type PullResult } from "../transport/pull.js";
 import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
 import { idOf, kindOf, rowsOf } from "./queries.js";
-import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers } from "./waiting.js";
+import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers, waitingSince } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
 import type { CheckState } from "./claim-checks.js";
@@ -267,6 +267,13 @@ interface ClickWaits {
 }
 /** the real clock, its timers never keeping the process alive (a click's notice is no reason to stay) */
 const UNREF_CLOCK = { ...realClock, setTimeout: (fn: () => void, ms: number): unknown => { const t = setTimeout(fn, ms); (t as { unref?: () => void }).unref?.(); return t; } };
+/**
+ * How far back answers-since reads the answers to this window's requests (SINCE: now minus this). The answers a window
+ * waits for are days old, not months; an older one that still waits is in the thread, which stays open in the Inbox.
+ */
+export const SINCE_DAYS = 30;
+const XSD_DATETIME = "http://www.w3.org/2001/XMLSchema#dateTime";
+
 const NO_WAITS: ClickWaits = { wait: (_what, p) => p, shown: () => undefined, end: () => undefined };
 
 export class Workbench {
@@ -319,6 +326,14 @@ export class Workbench {
     now: () => Date.now(),
   });
   private answers: Row[] = [];
+  /**
+   * The packages whose messages are read as their open threads (threads@1 revision 5's `open`): their rows are the open
+   * messages, so neither their messages nor their answers are read. Every other package that brings messages keeps the old
+   * path (all its messages, its answers, the window's own open filter).
+   */
+  private openPkgs: ReadonlySet<string> = new Set();
+  /** answers-since's rows (answers on threads a window key opened, closes of its messages), per package and key that asked */
+  private since: ReadonlyArray<{ readonly pkg: string; readonly by: "person" | "agent"; readonly rows: readonly Row[] }> = [];
   /** the admitted package each inbox row came from (its query's provider): what a decision or an answer on it signs with */
   private provider = new WeakMap<Row, string>();
   /** the inbox's queries no admitted package brings (ADR-035): the views that need one say so instead of showing nothing */
@@ -823,41 +838,78 @@ export class Workbench {
    * package, never from this checkout (review check 7, Q1).
    */
   private async named(name: string): Promise<Row[]> {
-    this.host.log(`ask sparql --name ${name}`);
-    const out = await this.t.ask({ query: "sparql", name });
+    return (await this.namedAnswer(name)).rows;
+  }
+
+  /** A named query's rows, and whether the cockpit cut its answer at the limit (`truncated`, under sparql or at the top). */
+  private async namedAnswer(name: string, bindTerms?: Readonly<Record<string, BoundTerm>>): Promise<{ rows: Row[]; truncated: boolean }> {
+    this.host.log(`ask sparql --name ${name}${bindTerms ? ` (${Object.keys(bindTerms).join(", ")} bound)` : ""}`);
+    const out = await this.t.ask({ query: "sparql", name, ...(bindTerms ? { bindTerms } : {}) });
 
     if (!out.ok) {
       const hint = out.refusal.code === "query.unknown" ? " (no admitted package brings it: install the vocabulary package with --allow)" : "";
       throw new Error(`the cockpit refused ${name}: ${out.refusal.reason}${hint}`);
     }
     this.noteWarnings(warningsOf(out.value));
-    return rowsOf(out.value);
+    const v = out.value as { truncated?: unknown; sparql?: { truncated?: unknown } };
+    return { rows: rowsOf(out.value), truncated: v.truncated === true || v.sparql?.truncated === true };
+  }
+
+  /**
+   * The packages whose messages are read as their open threads: those that bring a query `open` beside a threads query
+   * (messages, thread or answers-since). decisions@1 brings an `open` too, but none of those: its proposals stay where they are.
+   */
+  private threadsOpenPackages(): string[] {
+    const kin = new Set([this.cfg.queries.messages, "thread", "answers-since"].flatMap((n) => this.packages.queryProviders(n) ?? []));
+    return (this.packages.queryProviders("open") ?? []).filter((p) => p !== "" && kin.has(p));
   }
 
   /**
    * The inbox's four queries, each from every admitted package that brings it (ADR-035), its rows in the order the
    * packages are named; which package a row came from is kept (provider). A query no admitted package brings is named in
    * `missing`, under the view that needs it: never an empty answer that would read as "nothing open".
+   * A package that brings the open threads (threads@1 revision 5: `open`, newest first, only what no closes is about) is
+   * read through them instead of its messages and answers, and the answers to this window's requests through its
+   * `answers-since`; a package without them keeps the old path, and an answer the cockpit cut at its limit is a problem.
    */
-  private async readInbox(): Promise<{ proposals: Row[]; decides: Row[]; messages: Row[]; answers: Row[]; missing: { decisions: string[]; messages: string[] } }> {
+  private async readInbox(): Promise<{ proposals: Row[]; decides: Row[]; messages: Row[]; answers: Row[]; missing: { decisions: string[]; messages: string[] }; openPkgs: Set<string>; since: Array<{ pkg: string; by: "person" | "agent"; rows: Row[] }> }> {
     const q = this.cfg.queries;
-    const read = async (name: string, missing: string[]): Promise<Row[]> => {
+    const providers = (name: string): string[] => {
       const pkgs = this.packages.queryProviders(name);
       // the packages could not be read: their read's own error is the cause (a cockpit that cannot be run names the setting), not this consequence
       if (pkgs === undefined) throw this.packages.failure ?? new Error(`the admitted packages are not read yet, so ${name} has no package to ask`);
+      return pkgs;
+    };
+    // the old path's answers stop at the cockpit's default limit: a cut answer is said (one problem per package and query), never raised
+    const cut = new Set<string>();
+    const ask = async (pkg: string, name: string, opts: { binds?: Readonly<Record<string, BoundTerm>>; cut?: boolean } = {}): Promise<Row[]> => {
+      const { rows, truncated } = await this.namedAnswer(this.packages.queryNameFor(pkg, name), opts.binds);
+      if (opts.cut) {
+        const key = `cut:${pkg}:${name}`;
+        const where = pkg || name;
+        if (truncated) {
+          cut.add(key);
+          const message = `${where}: ${name} answered only its first ${rows.length} rows; newer ones are not shown`;
+          this.problems.report({ key, kind: "package", where, message, lines: [message] });
+        } else this.problems.clear(key);
+      }
+      for (const r of rows) this.provider.set(r, pkg);
+      return rows;
+    };
+    const read = async (name: string, missing: string[], skip: ReadonlySet<string> = new Set(), cutSaid = false): Promise<Row[]> => {
+      const pkgs = providers(name);
       if (pkgs.length === 0) {
         missing.push(name);
         return [];
       }
-      const all = await Promise.all(pkgs.map(async (pkg) => {
-        const rows = await this.named(this.packages.queryNameFor(pkg, name));
-        for (const r of rows) this.provider.set(r, pkg);
-        return rows;
-      }));
+      const all = await Promise.all(pkgs.filter((p) => !skip.has(p)).map((pkg) => ask(pkg, name, { cut: cutSaid })));
       return all.flat();
     };
     const decisions: string[] = [];
     const messages: string[] = [];
+    const openPkgs = new Set(this.threadsOpenPackages());
+    // with a package that brings the open threads, messages can be shown even when no package brings messages any more
+    const msgMissing = openPkgs.size ? [] : messages;
     // withdrawals: optional (no package brings it: nothing is left out); a failed read leaves nothing out either, and is logged
     const withdrawals = read("withdrawals", []).catch((e: unknown) => {
       this.host.log(`withdrawals: not read (${describe(e)}); no proposal is left out as withdrawn`);
@@ -868,8 +920,30 @@ export class Workbench {
       this.host.log(`decided: not read (${describe(e)}); a decides counts only when a person signed it`);
       return [] as Row[];
     });
-    const [proposals, decides, msgs, answers, gone, byDecider] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, messages), read(q.answers, messages), withdrawals, decided]);
-    return { ...withdrawnLeftOut(proposals, msgs, gone), decides: this.withByDecider(decides, byDecider), answers, missing: { decisions, messages } };
+    const open = Promise.all([...openPkgs].map((pkg) => ask(pkg, "open"))).then((r) => r.flat());
+    const since = this.readSince(openPkgs, ask);
+    const [proposals, decides, msgs, answers, gone, byDecider, openRows, sinceRows] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, msgMissing, openPkgs, true), read(q.answers, msgMissing, openPkgs, true), withdrawals, decided, open, since]);
+    this.problems.sync("cut:", cut);
+    return { ...withdrawnLeftOut(proposals, [...openRows, ...msgs], gone), decides: this.withByDecider(decides, byDecider), answers, missing: { decisions, messages }, openPkgs, since: sinceRows };
+  }
+
+  /**
+   * answers-since of every open-threads package that brings it, asked once per key of this window (ME: the key id) for the last
+   * SINCE_DAYS days. A package whose answers-since fails is logged and left out: its answers are then found in its open rows.
+   */
+  private async readSince(openPkgs: ReadonlySet<string>, ask: (pkg: string, name: string, opts: { binds: Readonly<Record<string, BoundTerm>> }) => Promise<Row[]>): Promise<Array<{ pkg: string; by: "person" | "agent"; rows: Row[] }>> {
+    const pkgs = (this.packages.queryProviders("answers-since") ?? []).filter((p) => openPkgs.has(p));
+    const since = new Date(Date.now() - SINCE_DAYS * 86_400_000).toISOString();
+    const keys = (["person", "agent"] as const).filter((by) => this.identity[by].keyId !== "");
+    const all = await Promise.all(pkgs.map(async (pkg) => {
+      try {
+        return await Promise.all(keys.map(async (by) => ({ pkg, by, rows: await ask(pkg, "answers-since", { binds: { ME: { type: "literal", value: this.identity[by].keyId }, SINCE: { type: "literal", value: since, datatype: XSD_DATETIME } } }) })));
+      } catch (e) {
+        this.host.log(`answers-since of ${pkg}: not read (${describe(e)}); its answers to your requests are looked for in its open threads`);
+        return [];
+      }
+    }));
+    return all.flat();
   }
 
   /**
@@ -1245,8 +1319,8 @@ export class Workbench {
       };
       Object.assign(this, { templates: tpl.value });
       if (index) {
-        const { proposals, decides, messages, answers, missing } = index;
-        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing });
+        const { proposals, decides, messages, answers, missing, openPkgs, since } = index;
+        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing, openPkgs, since: since.map((x) => ({ ...x, rows: x.rows.map(relay) })) });
       }
       await packages;
       if (!this.cfg.startup) this.checkTemplates();
@@ -1405,8 +1479,19 @@ export class Workbench {
   /** Answers to requests this window's keys signed that nothing has ended (src/ui/waiting.ts), in the surface. */
   waitingAnswers(): ReturnType<typeof waitingAnswers> {
     const inSurface = this.areaFilter();
+    const k = this.keys();
+    // a package that answered answers-since: its rows say what waits; any other package's messages are looked through as before
+    const asked = new Set(this.since.map((x) => x.pkg));
     // an answer on a thread that was closed waits no more
-    return waitingAnswers(this.messages, this.keys()).filter((w) => inSurface(w.answer["area"]) && this.closersOf(w.answer).length === 0);
+    const old = waitingAnswers(this.messages.filter((m) => !asked.has(this.provider.get(m) ?? "")), k).filter((w) => this.closersOf(w.answer).length === 0);
+    const fresh = this.since.flatMap(({ pkg, by, rows }) =>
+      waitingSince(rows, by, k, this.messages).map((w) => {
+        if (this.provider.get(w.answer) === undefined) this.provider.set(w.answer, pkg);
+        return w;
+      }),
+    );
+    const all = [...old, ...fresh].filter((w) => inSurface(w.answer["area"]));
+    return oldestFirst(all.map((w) => w.answer)).map((a) => all.find((w) => w.answer === a) as (typeof all)[number]);
   }
 
   private records(msg: string): Row[] {
@@ -1822,8 +1907,25 @@ export class Workbench {
     return "cannot" in a ? a.cannot : this.cannotSign(a.control.kind);
   }
 
+  /**
+   * The closes of a thread root, from the thread's history (`thread`, THREAD bound) of each package read by its open threads:
+   * those packages' answers are not read. Not a root, no such package, or a failed read: none (logged).
+   */
+  private async closesOfThread(hex: string): Promise<RelatedRow[]> {
+    const pkgs = (this.packages.queryProviders("thread") ?? []).filter((p) => this.openPkgs.has(p));
+    if (!pkgs.length) return [];
+    try {
+      const rows = (await Promise.all(pkgs.map((pkg) => this.packages.askQuery(pkg, "thread", { THREAD: { type: "iri", value: iriOfHex(hex) } }, 20)))).flat();
+      return rows.filter((r) => r["c"] && kindOf(r["kind"] ?? "") === "closes").map((r) => ({ x: r["c"] ?? "", p: "answers", ...(r["from"] ? { from: r["from"] } : {}), ...(r["when"] ? { when: r["when"] } : {}) }));
+    } catch (e) {
+      this.host.log(`claim ${hex.slice(0, 8)}: its thread could not be read (${describe(e)}); no closes is shown`);
+      return [];
+    }
+  }
+
   openThread(msg: string, view: { draft?: string; error?: string; end?: boolean } = {}): void {
-    const row = this.messages.find((m) => m["msg"] === msg);
+    // an answer to your request (answers-since) is one of the open messages; the row of the waiting list where it is not
+    const row = this.messages.find((m) => m["msg"] === msg) ?? (this.since.length ? this.waitingAnswers().find((w) => w.answer["msg"] === msg)?.answer : undefined);
     if (!row) return this.host.error("That message is no longer in the feed.");
     const ans = this.closersOf(row);
     const cannot = this.cannotAnswer(row);
@@ -2290,7 +2392,9 @@ export class Workbench {
       const key = `claim:${hex}`;
       const after = chainedAfter(writerRows);
       // what closes it: the admitted packages' answers query (ADR-035), not a template name
-      const closers: RelatedRow[] = this.answers.filter((a) => a["d"] && a["answers"] && hexOfId(a["answers"]) === hex).map((a) => ({ x: a["d"] ?? "", p: "answers", ...(a["s"] ? { s: a["s"] } : {}), ...(a["by"] ? { from: a["by"] } : {}), ...(a["when"] ? { when: a["when"] } : {}) }));
+      const answered: RelatedRow[] = this.answers.filter((a) => a["d"] && a["answers"] && hexOfId(a["answers"]) === hex).map((a) => ({ x: a["d"] ?? "", p: "answers", ...(a["s"] ? { s: a["s"] } : {}), ...(a["by"] ? { from: a["by"] } : {}), ...(a["when"] ? { when: a["when"] } : {}) }));
+      // a package read by its open threads brings no answers: what closed a thread root is in that thread's history (threads/thread)
+      const closers = answered.length ? answered : await this.closesOfThread(hex);
       // withdrawn: the admitted packages' withdrawals query (decisions@1), which says whether the proposer withdrew it
       const withdrawals: WithdrawalRow[] = (await this.withdrawalsOf(hex)).map((w) => ({ x: w["d"] ?? "", byProposer: w["byProposer"] === "true", ...(w["by"] ? { from: w["by"] } : {}), ...(w["when"] ? { when: w["when"] } : {}) }));
       // answered by, where the relation is a decision's: a claim about this one whose template declares it answers this one's (G4)

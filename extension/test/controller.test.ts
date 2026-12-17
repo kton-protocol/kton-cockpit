@@ -3,10 +3,11 @@
 import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Workbench, DEFAULT_CONFIG, claimSubject } from "../src/ui/controller.js";
+import { Workbench, DEFAULT_CONFIG, SINCE_DAYS, claimSubject } from "../src/ui/controller.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
+import { waitingAnswers as kr_wa, waitingSince as kr_ws } from "../src/ui/waiting.js";
 import { decisionPage, esc, signDialogPage } from "../src/ui/pages.js";
 import { noSurfaces, TreeSurfaces, type Surface } from "../src/ui/surfaces.js";
 import type { ActPick, EvidenceItem, EvidencePick } from "../src/ui/evidence.js";
@@ -108,8 +109,10 @@ class FakeTransport implements Transport {
     const key = req.name !== undefined ? `N ${req.name}` : (req.sparql ?? "");
     // decisions@1 (revision 2) gives every proposals row its type, the predicate of the claim (a row that names one keeps it)
     const rows = key === "N proposals" ? (this.answers[key] ?? []).map((r) => ({ type: PROPOSES, ...r })) : (this.answers[key] ?? []);
-    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows }, ...(this.askWarnings.length ? { warnings: this.askWarnings } : {}) } };
+    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows, ...(this.truncated.has(key) ? { truncated: true } : {}) }, ...(this.askWarnings.length ? { warnings: this.askWarnings } : {}) } };
   }
+  /** the answers (by their "N <name>" key) the cockpit cut at its limit: `sparql.truncated` */
+  truncated = new Set<string>();
   /** the --expect-* values of every say (SPEC §8.5), kept apart from says so they read as before */
   expects: Array<Pick<SayRequest, "expectTemplate" | "expectRevision" | "expectPredicate">> = [];
   async say(full: SayRequest): Promise<Outcome<SayResult>> {
@@ -4868,4 +4871,134 @@ test("a batch stored but refused after the store (a push that failed): a warning
   assert.ok(!h.infos.some((i) => /stored although the cockpit then refused/.test(i)), "not as an info toast");
   assert.equal(h.statusSticky.at(-1), true, "kept in the status bar until replaced");
   assert.ok(h.logs.some((l) => /refused after \(store: push to origin failed: no route\)/.test(l)), h.logs.filter((l) => l.includes("refused after")).join(" | "));
+});
+
+// --- threads@1 revision 5: the window reads the open threads, never every message ---
+
+const TH = "https://kton.dev/v/threads/";
+const HELPER = "9999888877776666";
+/** a window whose threads package brings open, answers-since and thread (decisions@1 brings an open of its own) */
+function openThreadsTransport(): FakeTransport {
+  const t = new FakeTransport();
+  t.queryList = [
+    ...t.queryList,
+    { name: "open", parameters: [], package: "decisions" },
+    { name: "open", parameters: [], package: "threads" },
+    { name: "answers-since", parameters: [], package: "threads" },
+    { name: "thread", parameters: [], package: "threads" },
+  ];
+  return t;
+}
+const OPENS = (n: string, by: string, over: Record<string, string> = {}) => ({ msg: iri(n), kind: `${TH}opens`, thread: iri(n), area: "qa", title: `Thread ${n}`, text: "t", from: "someone", fromTier: "self", s: agentIri(by), when: ago(10 * H), ...over });
+const POST = (n: string, root: string, by: string, over: Record<string, string> = {}) => ({ msg: iri(n), kind: `${TH}posts`, thread: iri(root), area: "qa", title: `Post ${n}`, text: "t", from: "helper", fromTier: "self", s: agentIri(by), when: ago(2 * H), ...over });
+const SINCE_ROW = (n: string, root: string, by: string, over: Record<string, string> = {}) => ({ d: iri(n), answers: iri(root), from: "helper", fromTier: "self", s: agentIri(by), when: ago(2 * H), text: "t", area: "qa", thread: iri(root), kind: `${TH}posts`, ...over });
+
+test("threads/open: a package that brings the open threads is read through them, never through its messages or answers; its rows are the Inbox and a thread page opens", async () => {
+  const t = openThreadsTransport();
+  t.answers["N threads/open"] = [POST("b", "a", HELPER, { title: "Newer post", when: ago(H) }), OPENS("a", HELPER, { title: "Root" })];
+  // what messages would answer (a closed message among every message) is never asked for this package
+  t.answers["N messages"] = [OPENS("c", HELPER, { title: "Closed long ago" })];
+  const { h, wb } = await setup({}, t);
+  const names = t.asked.map((q) => q.name);
+  assert.ok(names.includes("threads/open"), "asked by its full name: decisions brings an open too");
+  for (const n of ["messages", "answers", "threads/messages", "threads/answers", "decisions/open", "open"]) assert.ok(!names.includes(n), `${n} is not asked`);
+  assert.deepEqual(openIn(h.trees["inbox"]).map((n) => (n as TreeNode).label), ["Newer post", "Root"]);
+  assert.match(h.status.get("poll") ?? "", / · 2 open$/);
+  wb.openThread(iri("a"));
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.match(html, /<h1>Root<\/h1>/);
+  assert.match(html, /No answer yet/, "an open row has no closes");
+});
+
+test("threads/answers-since: asked with ME (the window's key id) and SINCE (now minus SINCE_DAYS); its rows are the answers to your requests", async () => {
+  const t = openThreadsTransport();
+  t.answers["N threads/open"] = [POST("b", "a", HELPER, { title: "Here is how", postKind: "answer", answers: iri("a") }), OPENS("a", PKID, { title: "My question" })];
+  t.answers["N answers-since"] = [
+    SINCE_ROW("b", "a", HELPER),
+    // a closes about the request ends the answer on it
+    SINCE_ROW("c", "d", HELPER, { when: ago(3 * H) }),
+    SINCE_ROW("e", "d", HELPER, { closes: iri("d"), kind: `${TH}closes`, when: ago(H) }),
+    // a later answer of the window's own key on the thread ends what waited there; the own row itself waits for nobody
+    SINCE_ROW("f1", "f", HELPER, { when: ago(3 * H) }),
+    SINCE_ROW("f2", "f", PKID, { when: ago(H) }),
+  ];
+  const { h, wb } = await setup({}, t, PERSON_ONLY);
+  const asked = t.asked.filter((q) => q.name === "answers-since");
+  assert.equal(asked.length, 1, "one key: one ask");
+  assert.deepEqual(asked[0]?.bindTerms?.["ME"], { type: "literal", value: PKID });
+  const since = asked[0]?.bindTerms?.["SINCE"];
+  assert.equal(since?.datatype, "http://www.w3.org/2001/XMLSchema#dateTime");
+  assert.ok(Math.abs(Date.now() - Date.parse(since?.value ?? "") - SINCE_DAYS * 24 * H) < 60_000, `SINCE is ${SINCE_DAYS} days back: ${since?.value}`);
+  const node = (h.trees["home"] ?? []).find((n) => n.id === "answers");
+  assert.deepEqual(node?.children?.map((c) => c.label), ["Here is how"]);
+  assert.equal(node?.description, "1");
+  assert.match(node?.children?.[0]?.tooltip ?? "", /"My question"/);
+  assert.deepEqual(node?.children?.[0]?.command, { id: "ktonWorkbench.openThread", args: [iri("b")] });
+  wb.openThread(iri("b"));
+  assert.match(h.panels.at(-1)?.html ?? "", /<h1>Here is how<\/h1>/);
+  // both keys: one ask per key, each with its own ME
+  const two = openThreadsTransport();
+  await setup({}, two);
+  assert.deepEqual(two.asked.filter((q) => q.name === "answers-since").map((q) => q.bindTerms?.["ME"]?.value).sort(), [AKID, PKID].sort());
+});
+
+test("threads/open fallback: a package without the open threads keeps its messages and answers and the window's own filter; a cut answer is one workbench problem, gone when whole", async () => {
+  const t = new FakeTransport();
+  t.truncated.add("N messages");
+  const { h, wb } = await setup({}, t);
+  assert.ok(t.asked.some((q) => q.name === "messages") && t.asked.some((q) => q.name === "answers"));
+  assert.ok(!t.asked.some((q) => q.name?.endsWith("open") || q.name === "answers-since"));
+  assert.deepEqual(openIn(h.trees["inbox"]).map((n) => (n as TreeNode).label), ["Check the notes"], "the answered message is left out by the window");
+  const cut = wb.problems.visible().filter((p) => p.key.startsWith("cut:"));
+  assert.deepEqual(cut.map((p) => [p.key, p.kind, p.message]), [["cut:threads:messages", "package", "threads: messages answered only its first 2 rows; newer ones are not shown"]]);
+  assert.ok(t.asked.filter((q) => q.name === "messages").every((q) => q.limit === undefined), "the limit is not raised");
+  t.truncated.clear();
+  await wb.refresh();
+  assert.equal(wb.problems.visible().filter((p) => p.key.startsWith("cut:")).length, 0, "cleared when whole");
+});
+
+test("threads/open: the Claim page of a thread root takes its closes from the thread's history (threads/thread), the package's answers are not read", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const t = openThreadsTransport();
+  t.answers[FIND_QUERY] = [FIND_ROW("a")];
+  t.answers["N threads/open"] = [];
+  const ask = t.ask.bind(t);
+  const threadAsks: AskRequest[] = [];
+  t.ask = async (req) => {
+    if (req.name !== "thread") return ask(req);
+    threadAsks.push(req);
+    const rows = [{ c: iri("a"), kind: `${TH}opens`, from: "someone", when: "2026-12-08T09:00:00Z" }, { c: iri("c"), kind: `${TH}closes`, from: "closer-claims", when: "2026-12-09T09:00:00Z", outcome: "done" }];
+    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["c", "kind", "from", "when", "outcome"] }, results: { bindings: rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { type: "literal", value: v }]))) } } } } } as Outcome<AskResult>;
+  };
+  const { h, wb } = await setup({}, t);
+  await wb.openById("aaaaaaaa");
+  assert.deepEqual(threadAsks.map((q) => q.bindTerms?.["THREAD"]), [{ type: "iri", value: iri("a") }]);
+  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="closed">Closed by closer-claims · 09\.12\./);
+});
+
+test("kton-review R1: your later reply (a question, not an answer) on the thread ends the waiting answer, on the new path as on the old", async () => {
+  const rows = [
+    POST("g", "a", PKID, { title: "Thanks, but what about X?", postKind: "question", when: ago(H) }),
+    POST("b", "a", HELPER, { title: "Here is how", postKind: "answer", answers: iri("a"), when: ago(2 * H) }),
+    OPENS("a", PKID, { title: "My question", when: ago(3 * H) }),
+  ];
+  const old = new FakeTransport(); old.answers["N messages"] = rows;
+  const o = await setup({}, old, PERSON_ONLY);
+  const oldNode = (o.h.trees["home"] ?? []).find((n) => n.id === "answers");
+  const t = openThreadsTransport(); t.answers["N threads/open"] = rows; t.answers["N answers-since"] = [SINCE_ROW("b", "a", HELPER)];
+  const { h } = await setup({}, t, PERSON_ONLY);
+  const newNode = (h.trees["home"] ?? []).find((n) => n.id === "answers");
+  assert.deepEqual(newNode?.children?.map((c) => c.label) ?? [], oldNode?.children?.map((c) => c.label) ?? [], "old and new path disagree");
+});
+
+test("kton-review R2: a Noted by your person key on the answer ends its wait, on the new path as on the old", () => {
+  const k = { person: { keyId: PKID, keyName: "p" }, agent: { keyId: "", keyName: "" }, hintName: "" } as unknown as Parameters<typeof kr_wa>[1];
+  const open = [
+    { msg: iri("n"), kind: "https://kton.dev/v/lab/announces", answers: iri("b"), text: "noted", s: agentIri(PKID), when: ago(H), area: "qa" },
+    POST("b", "a", HELPER, { title: "Here is how", postKind: "answer", answers: iri("a"), when: ago(2 * H) }),
+    OPENS("a", PKID, { title: "My question", when: ago(3 * H) }),
+  ];
+  const oldW = kr_wa(open, k).map((w) => w.answer["title"]);
+  const newW = kr_ws([SINCE_ROW("b", "a", HELPER)], "person", k, open).map((w) => w.answer["title"]);
+  assert.deepEqual(newW, oldW, "old and new path disagree");
 });
