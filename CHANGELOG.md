@@ -1,9 +1,24 @@
 # Changelog
 
-## Unreleased
+## v0.5.39 — 2026-12-17
+
+Relative locators (#815), the one exception to the feature freeze (MH 16.12.), and the cleanup rows since v0.5.38:
+module configuration sections, the ray module, listen@1 under `packages/`, and no company image names in the
+code. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.38 did.
 
 ### Added
 
+- **Locators that a copied store still resolves** (SPEC §5.2, SPEC §12.3). A publish in git mode signs each file's
+  locator relative to the repository's root, `./<path>` (percent-encoded), beside its commit-pinned
+  `git+<remote>@<commit>#<path>` or GitHub permalink, in the same kton-locator/v1 statement. A store copied or
+  published elsewhere (examples-done, built from `git archive` of stores under `/tmp/kton-examples`) therefore still
+  names its files; the absolute `git+file:///tmp/…` locators it held so far named a folder that is gone. Readers
+  take both: `Foton`, `FetchFoton(s)` and `run new --from` resolve a relative locator under the root of each store
+  its statement was read in (own repository, `dir` source, git source's clone), by name and never above it (a
+  symbolic link there is followed), and hand it on as a `file:` URL, which `FetchVerified` reads only when it names a
+  regular file; the bytes still count only when they hash to the record. Records
+  signed before keep only their absolute locators and read as they did. The kernel specifies no locator form and
+  does not read locators, so it needs no change.
 - **Each module owns its configuration section** (SPEC §5.8, ADR-033 section 1.2, MH's cleanup decision 6):
   `module.Module.Config` (`module.Config{Sections, Verbs}`, and `module.RegisterConfig` for a unit on another
   port) declares the top-level sections of `cockpit.config.json` a unit owns with their JSON schema fragments, and
@@ -37,8 +52,21 @@
   names `<module>.<name>` true; until now every signing module tool was off. A module is on by its name in
   `claims.allowedModules` or by its own configuration section in the file (`config.Config.Sections`).
 
+- **Lanes are read from the lead tier only** (SPEC §12.9, cockpit-runtime, #821): `config.json` names the tier
+  (`lanesTier`, beside `lanes`), and the lane query is asked with it bound; a lane claim another trusted tier signed
+  is ignored and `session lanes` lists it as a problem. Without `lanesTier` the lane reading refuses `session.lane`
+  (ADR-035 fixes no lead tier, so nothing is guessed).
+
 ### Changed
 
+- **The MCP token lives in the cockpit's configuration folder** (cockpit-runtime, #803):
+  `<UserConfigDir>/kton-cockpit/mcp-token` (ADR-016 section 2; honours `XDG_CONFIG_HOME`). The old
+  `~/.config/kton/mcp-token` is still read, and left in place, when the new file is missing.
+- **`reproduce --unpublished` has no built-in image** (cockpit-runtime, #828): `-image-r` and `-image-nonmem` name
+  the images, else `KTON_REPRO_IMAGE_R` and `KTON_REPRO_IMAGE_NONMEM`; a flag wins. A call whose image is not named
+  is not run, and the output and the error name the flag and the variable. The recorder extension then reproduces
+  from the recipe, as when docker is down. The defaults named a company's private images and were in the release
+  binaries; no preset binary names one now (#829 and #830 did the same for two tests and a comment).
 - **listen@1 moved to `packages/listen`** (SPEC §12.7, ADR-033 section 1.3, ADR-035 section 4): its sources from
   `examples/13-listen/listen/` to `packages/listen/`, its sealed build from `examples/13-listen/listen@1/` to
   `packages/listen@1/`, with a README listing both templates' fields and a row in `packages/README.md`. The sealed
@@ -54,6 +82,11 @@
 
 ### Docs
 
+- **SPEC §12.9 corrected after cockpit-runtime's reading** (SPEC §12.9): `session wake` starts a stopped session
+  (only a flush and a rule's wake leave it alone); the sweep after a pass is registered with its result every 30 s
+  and sweeps `$KTON_SESSION_HOME`, else `~/.local/state/kton-session`, creating no home; `Stop` marks idle the
+  marker of its own process; `session.unknown`, `session.take-refresh` and a home's `HOME` cite what their tests
+  check; the instance's files name the typing lock.
 - **SPEC §12.9 names what #818's tests check** (cockpit-runtime): the hook never fails the program's turn; the verbs
   and the hook write nothing outside the home but the program's own files; adopt trusts the folder or refuses
   `session.untrusted`; `adopt --hooks` refuses an existing settings file; `session wake` starts a stopped session;
@@ -310,17 +343,6 @@ their entries are in this section too. It carries kernel v0.5.7 (kton, plankton 
   never list one graph. Measured with two readers of a 3,000-claim source in 3 scopes: 9.2 MB of log per claim
   (5.8 MB copy + 3.4 MB adoption) → 0.11 MB once each scope's first claim gave the copy (the reader's read of the
   source included).
-- **Locators that a copied store still resolves** (SPEC §5.2, SPEC §12.3). A publish in git mode signs each file's
-  locator relative to the repository's root, `./<path>` (percent-encoded), beside its commit-pinned
-  `git+<remote>@<commit>#<path>` or GitHub permalink, in the same kton-locator/v1 statement. A store copied or
-  published elsewhere (examples-done, built from `git archive` of stores under `/tmp/kton-examples`) therefore still
-  names its files; the absolute `git+file:///tmp/…` locators it held so far named a folder that is gone. Readers
-  take both: `Foton`, `FetchFoton(s)` and `run new --from` resolve a relative locator under the root of each store
-  its statement was read in (own repository, `dir` source, git source's clone), by name and never above it (a
-  symbolic link there is followed), and hand it on as a `file:` URL, which `FetchVerified` reads only when it names a
-  regular file; the bytes still count only when they hash to the record. Records
-  signed before keep only their absolute locators and read as they did. The kernel specifies no locator form and
-  does not read locators, so it needs no change.
 - **A moved federation source projects only its new lines** (SPEC §12.4). A source read through git has no
   numbering, so every pull is a read from 0, which projected every record again (and checked every signature
   under every trusted key) to write the few graphs the pull brought: about 80% of the 3.3 s a workbench window's
@@ -499,11 +521,6 @@ their entries are in this section too. It carries kernel v0.5.7 (kton, plankton 
   it do; SPEC §5.6 that anyone who can push can change the tiers; SPEC §8.6 that `when` is the signer's clock. `SECURITY.md`
   names the tier folders as trusted, the private keys outside the repository, the kernels as linked libraries,
   GitHub's private vulnerability reporting as the route, and that keys have no revocation or rotation.
-- **SPEC §12.9 corrected after cockpit-runtime's reading** (SPEC §12.9): `session wake` starts a stopped session
-  (only a flush and a rule's wake leave it alone); the sweep after a pass is registered with its result every 30 s
-  and sweeps `$KTON_SESSION_HOME`, else `~/.local/state/kton-session`, creating no home; `Stop` marks idle the
-  marker of its own process; `session.unknown`, `session.take-refresh` and a home's `HOME` cite what their tests
-  check; the instance's files name the typing lock.
 
 - **SPEC §12.9: the session module** (`cockpit/sessionmod`, ADR-033 section 1.4, planned there "after acceptance"):
   what is built and tested, each statement naming its test: the instance and its files, adopt, start, wake, flush,
