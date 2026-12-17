@@ -81,6 +81,9 @@ P4=$(say proposes "$TH" title="Decided by an agent key only" text="An agent sign
   options='[{"id":"a","label":"Yes"},{"id":"b","label":"No"}]' --as qa-requestor)
 say decides "$P4" outcome=https://schema.org/AcceptAction choice=a thread="$TH" --as qa-decider-agent >/dev/null
 say decides "$P4" outcome=https://schema.org/RejectAction choice=b thread="$TH" --as qa-lookalike >/dev/null
+# P5: open until S3.8 rejects it through the Decisions view's Actions… (no other step decides it)
+P5=$(say proposes "$TH" title="Which archive format?" text="Both formats are supported." why="e2e seed" \
+  options='[{"id":"a","label":"Zip archive"},{"id":"b","label":"Tar archive"}]' --as qa-requestor)
 # the look-alike's public keys go to tier agent under the person key's file names
 mv .kton/keys/self/qa-lookalike-claims.pub .kton/keys/agent/qa-decider-claims.pub
 mv .kton/keys/self/qa-lookalike.pub .kton/keys/agent/qa-decider.pub
@@ -177,7 +180,7 @@ EXTRA_SEED_JSON=null
 if [ -f /extra/seed.sh ]; then . /extra/seed.sh; cd "$E2E/repo"; fi
 
 cat > "$E2E/seed.json" <<EOF
-{"scope": "$SEED", "scopeName": "$SCOPE_NAME", "requests": ["$R1", "$R2"], "announce": "$ANN", "thread": "$TH", "proposals": {"P1": "$P1", "P2": "$P2", "P3": "$P3", "P4": "$P4"},
+{"scope": "$SEED", "scopeName": "$SCOPE_NAME", "requests": ["$R1", "$R2"], "announce": "$ANN", "thread": "$TH", "proposals": {"P1": "$P1", "P2": "$P2", "P3": "$P3", "P4": "$P4", "P5": "$P5"},
  "personKeyId": "$PKID", "agentKeyId": "$AKID", "lookalikeKeyId": "$LKID",
  "w": $W_JSON,
  "extra": $EXTRA_SEED_JSON,
