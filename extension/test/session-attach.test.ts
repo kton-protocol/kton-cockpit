@@ -18,6 +18,7 @@ function harness(calls: AttachCalls) {
   const opened: Array<{ name: string; argv: readonly string[]; env: Readonly<Record<string, string>>; cwd?: string }> = [];
   const terms: Array<{ shown: number; closed: number; end(exit: AttachExit): void }> = [];
   const statuses: string[] = [];
+  const errors: string[] = [];
   const logs: string[] = [];
   let changed = 0;
   const t = new SessionTerminals(() => calls, lineOf, {
@@ -30,9 +31,10 @@ function harness(calls: AttachCalls) {
       return term;
     },
     status: (x) => void statuses.push(x),
+    error: (x) => void errors.push(x),
     log: (l) => void logs.push(l),
   }, () => void changed++, async () => undefined);
-  return { t, opened, terms, statuses, logs, changed: () => changed };
+  return { t, opened, terms, statuses, errors, logs, changed: () => changed };
 }
 
 test("attach: only offered when the module has attach; the terminal opens at once, named after the session, running the cockpit's own attach with its env and folder (nothing asked first)", async () => {
@@ -81,6 +83,15 @@ test("attach: a line that ends with an error (a stopped session: can't find sess
   await h.t.attach("a", "a");
   h.terms[2]?.end({ by: "process", code: 2 });
   assert.equal(h.statuses[1], "Can't attach a: exit code 2");
+});
+
+test("attach: a session whose tmux session is gone (exit 1, can't find session) is an error message the person sees, not only the log", async () => {
+  const h = harness({ sessionAttachAvailable: async () => true });
+  await h.t.init();
+  await h.t.attach("g6", "g6");
+  h.terms[0]?.end({ by: "process", code: 1, error: "can't find session: g6" });
+  assert.deepEqual(h.errors, ["Can't attach g6: can't find session: g6"]);
+  assert.ok(h.logs.includes("session g6: attach failed: Can't attach g6: can't find session: g6"));
 });
 
 test("detach: closes this window's terminal of the session and says whether there was one", async () => {

@@ -995,3 +995,51 @@ test("redraw: a session tree read again with equal rows fires nothing; one row's
   replay();
   assert.equal(fires.at(-1)?.kind, "all");
 });
+
+test("a running lane a closed window's conversation holds: its row says so in place of a bare running; Open in terminal frees it first (ended, handed back, released) and then attaches once; busy, nothing attaches", async () => {
+  const { OpenTabs } = await import("../src/sessions/open-tabs.js");
+  const order: string[] = [];
+  const warned: string[] = [];
+  const files: Record<string, Record<string, { pid: number; mark: string }>> = { gone: { a: { pid: 6225, mark: "c0ffee" } } };
+  const states: Record<number, "runs" | "gone"> = { 6225: "runs" };
+  let busy = false;
+  const ot = new OpenTabs(() => ({
+    sessionHandover: async (n: string, pid?: number) => (order.push(`handover ${n} ${pid}`), { ok: true as const, value: {} }),
+    sessionRelease: async (n: string) => (order.push(`release ${n}`), { ok: true as const, value: [] }),
+  }), {
+    openTab: () => assert.fail("no tab"),
+    warn: (x) => void warned.push(x),
+    status: () => undefined,
+    log: () => undefined,
+    busy: () => busy,
+    wait: async () => undefined,
+    processState: (pid) => states[pid] ?? "gone",
+    endProcess: (pid) => (order.push(`end ${pid}`), (states[pid] = "gone"), "ended"),
+    records: {
+      get: () => ({}),
+      set: () => undefined,
+      earlier: () => Object.entries(files).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: new Date(0).toISOString() }))),
+      dropEarlier: (from: string, key: string) => void delete files[from]?.[key],
+    },
+  }, () => "me", () => undefined);
+  await ot.releaseStale(new Map());
+  const tabs: SessionTabs = { ...tabsOf([]), heldByLeft: (s: string) => ot.heldByLeft(s), freeLeft: (s: string, l: string) => ot.freeLeft(s, l) };
+  const rows = SESSION_ROWS.filter((r) => r.name !== "b");
+  const tree = sessionTree({ attach: attachOf().a, tabs, rows });
+  assert.equal(tree.nodes[0]?.description, "● running · held by a closed window's conversation");
+  assert.equal(tree.nodes[0]?.contextValue, "session open-terminal conversation click", "the button stays Open in terminal");
+  assert.match(tree.nodes[1]?.description ?? "", /^— not started$/, "a stopped row is not said to be held");
+  const at = attachOf();
+  const sb = bar({ rows: () => rows, bySurface: "name", attach: { ...at.a, attach: async (s, l, t) => (order.push(`attach ${s}`), at.a.attach(s, l, t)) }, tabs, acts: SESSION_ACTS, mapped: MAPPED });
+  await sb.sb.sync();
+  await tick();
+  busy = true;
+  await sb.sb.button(0, sb.last()?.nodes[0]?.id as string, "open-terminal");
+  assert.deepEqual(order, [], "busy: nothing ended, nothing attached");
+  assert.deepEqual(warned, ["a is finishing a turn in a conversation a closed window left; open it again when the turn ends"]);
+  busy = false;
+  await sb.sb.button(0, sb.last()?.nodes[0]?.id as string, "open-terminal");
+  assert.deepEqual(order, ["end 6225", "handover a 6225", "release a", "attach a"]);
+  assert.equal(ot.heldByLeft("a"), false);
+  assert.equal(sessionTree({ attach: attachOf().a, tabs, rows }).nodes[0]?.description, "● running");
+});

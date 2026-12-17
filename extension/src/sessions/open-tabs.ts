@@ -482,12 +482,15 @@ export class OpenTabs {
     this.sweeping = true;
     let moved = false;
     const seen = new Set<string>();
+    // the sessions a closed window's running conversation still holds after this look (the rows say so)
+    const leftHeld = new Set<string>();
     try {
       for (const e of rec.earlier()) {
         const { from, key: session, value: r } = e;
         const lk = `${from} ${session} ${r.pid}`;
         seen.add(lk);
-        if (this.open.has(session)) continue;
+        if (this.open.has(session) || this.asked.has(session)) continue;
+        this.lookingAt = session;
         if (!windowLeft(e, t)) {
           this.host.log(
             e.closing
@@ -507,40 +510,22 @@ export class OpenTabs {
           continue;
         }
         if (state === "runs") {
-          if (this.host.busy?.(session)) {
+          if (await this.looksBusy(session, r.pid, "; looked at again later")) {
             this.idleLooks.delete(lk);
-            this.host.log(`session ${session}: waiting: busy (process ${r.pid}; its row says busy), left by a closed window; looked at again later`);
+            leftHeld.add(session);
             continue;
-          }
-          // what the process tree does over SAMPLE_GAP_MS: a turn reads, writes, computes or runs a tool
-          const first = this.host.sampleActivity?.(r.pid);
-          if (first) {
-            await (this.host.wait ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(SAMPLE_GAP_MS);
-            const second = this.host.sampleActivity?.(r.pid);
-            if (second) {
-              const act = activityBetween(first, second);
-              if (act.busy) {
-                this.idleLooks.delete(lk);
-                this.host.log(`session ${session}: waiting: busy (process ${r.pid}; ${act.text}), left by a closed window; looked at again later`);
-                continue;
-              }
-              this.host.log(`session ${session}: idle (process ${r.pid}; ${act.text}), left by a closed window`);
-            }
           }
           // ended only after IDLE_LOOKS idle looks in a row, each on its own look (a turn may start between two)
           const idle = (this.idleLooks.get(lk) ?? 0) + 1;
           if (idle < IDLE_LOOKS) {
             this.idleLooks.set(lk, idle);
+            leftHeld.add(session);
             this.host.log(`session ${session}: idle ${idle} of ${IDLE_LOOKS} (process ${r.pid}): looked at again later`);
             continue;
           }
           this.idleLooks.delete(lk);
           this.host.log(`session ${session}: idle ${idle} of ${IDLE_LOOKS}: ending (process ${r.pid})`);
-          const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
-          if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
-          await this.handover(session, ended === "other" ? undefined : r.pid);
-          await this.release(session);
-          this.host.log(`session ${session}: ended a conversation left by a closed window (process ${r.pid}), handed back`);
+          await this.endLeft(session, r);
         } else {
           this.host.log(`session ${session}: conversation, process ${r.pid} (closed window ${from}): ${state === "gone" ? "gone" : "the pid runs something else now"}: handed back`);
           const h = held.get(session);
@@ -556,10 +541,97 @@ export class OpenTabs {
       // a record that went (adopted, dropped) takes its count with it
       for (const k of [...this.idleLooks.keys()]) if (!seen.has(k)) this.idleLooks.delete(k);
       rec.pruneClosed?.();
+      if ([...leftHeld].sort().join(" ") !== [...this.leftHeld].sort().join(" ")) moved = true;
+      this.leftHeld = leftHeld;
     } finally {
       this.sweeping = false;
+      this.lookingAt = undefined;
     }
     if (moved) this.changed();
+  }
+
+  /** the sessions a closed window's running conversation held at the last look (the row says so) */
+  private leftHeld = new Set<string>();
+  /** the sessions whose left conversation a click looks at now: the sweep leaves them alone meanwhile */
+  private readonly asked = new Set<string>();
+  /** the session the sweep looks at now: a click on it waits for that look */
+  private lookingAt: string | undefined;
+
+  /** Whether a conversation a closed window left still runs and holds the session (as of the last look at them). */
+  heldByLeft(session: string): boolean {
+    return this.leftHeld.has(session) && !this.open.has(session);
+  }
+
+  /**
+   * Before a session is shown in a terminal: a conversation a closed window left that still runs holds it, and an attach would find no
+   * session. That one conversation is looked at now, by the sweep's rules but for the idle count: busy, nothing opens and the person is
+   * told (false); idle, it is ended, handed back and released, and the terminal opens (true). No such conversation, its window still
+   * alive, or a state that cannot be read here (no /proc): true, the attach goes on as it would.
+   */
+  async freeLeft(session: string, lane: string): Promise<boolean> {
+    const rec = this.host.records;
+    if (!rec?.earlier || !this.adoptionOver || this.open.has(session)) return true;
+    // a second click while the first one looks: that one opens it, or says why not
+    if (this.asked.has(session)) return false;
+    const wait = this.host.wait ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
+    for (let w = 0; this.lookingAt === session && w < SAMPLE_GAP_MS + END_WAIT_MS + 5000; w += 200) await wait(200);
+    const t = this.now();
+    const e = rec.earlier().find((x) => x.key === session && windowLeft(x, t));
+    if (!e) return true;
+    const { from, value: r } = e;
+    if ((this.host.processState?.(r.pid, r.mark, r.start) ?? "gone") !== "runs") return true;
+    this.asked.add(session);
+    try {
+      if (await this.looksBusy(session, r.pid, " (asked to open)")) {
+        const say = `${lane} is finishing a turn in a conversation a closed window left; open it again when the turn ends`;
+        this.host.log(`session ${session}: ${say}`);
+        this.host.warn(say);
+        if (!this.leftHeld.has(session)) {
+          this.leftHeld.add(session);
+          this.changed();
+        }
+        return false;
+      }
+      this.host.log(`session ${session}: idle: ending (process ${r.pid}) (asked to open)`);
+      await this.endLeft(session, r, " (asked to open)");
+      this.leftRunning.delete(session);
+      this.leftHeld.delete(session);
+      rec.dropEarlier?.(from, session);
+      this.changed();
+      return true;
+    } finally {
+      this.asked.delete(session);
+    }
+  }
+
+  /** Whether a closed window's conversation is busy now: its row says busy, or its process tree over SAMPLE_GAP_MS (logged either way). */
+  private async looksBusy(session: string, pid: number, then: string): Promise<boolean> {
+    if (this.host.busy?.(session)) {
+      this.host.log(`session ${session}: waiting: busy (process ${pid}; its row says busy), left by a closed window${then}`);
+      return true;
+    }
+    // what the process tree does over SAMPLE_GAP_MS: a turn reads, writes, computes or runs a tool
+    const first = this.host.sampleActivity?.(pid);
+    if (!first) return false;
+    await (this.host.wait ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(SAMPLE_GAP_MS);
+    const second = this.host.sampleActivity?.(pid);
+    if (!second) return false;
+    const act = activityBetween(first, second);
+    if (act.busy) {
+      this.host.log(`session ${session}: waiting: busy (process ${pid}; ${act.text}), left by a closed window${then}`);
+      return true;
+    }
+    this.host.log(`session ${session}: idle (process ${pid}; ${act.text}), left by a closed window`);
+    return false;
+  }
+
+  /** End a closed window's idle conversation (only while its process runs it), wait for it, hand the session back and release the take. */
+  private async endLeft(session: string, r: { pid: number; mark: string; start?: string }, why = ""): Promise<void> {
+    const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
+    if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
+    await this.handover(session, ended === "other" ? undefined : r.pid);
+    await this.release(session);
+    this.host.log(`session ${session}: ended a conversation left by a closed window (process ${r.pid}), handed back${why}`);
   }
 
   /** Wait until an ended process no longer runs its conversation, at most END_WAIT_MS: false when it still does. */

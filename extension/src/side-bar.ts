@@ -237,6 +237,8 @@ export function stateOf(row: Row): string {
   const running = (row["running"] ?? "").trim().toLowerCase();
   return running === "false" || running === "no" || running === "0" ? "stopped" : "";
 }
+/** A running lane whose session a closed window's conversation still holds: the row says so beside its state. */
+export const LEFT_HELD = "held by a closed window's conversation";
 /** A conversation process an earlier window left that still runs while the module says stopped: the tooltip says so (never ended). */
 export const orphanLine = (pid: number): string => `a conversation process from a closed window still runs (process ${pid})`;
 /** A cell that says yes: true, "true", "yes", or a count above 0 (cells are strings: true and 1 arrive as "true" and "1"). */
@@ -380,7 +382,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, who: ctx.me });
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
-      const lane = runStateText(row);
+      const lane = ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session) ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
       const others = joined(row, (Array.isArray(p.tree.description) ? p.tree.description : p.tree.description !== undefined ? [p.tree.description] : []).filter((c) => c !== "state"));
       const host = otherHost(row, ctx.scope?.machineOf?.get(session), ctx.here);
       const open = ctx.openFor?.(session, label) ?? [];
@@ -523,6 +525,10 @@ export interface SessionTabs {
   sendBack(session: string): void;
   /** a conversation process an earlier window recorded that still runs, not in this window (its pid); undefined when none */
   orphan?(session: string): number | undefined;
+  /** whether a conversation a closed window left still runs and holds the session */
+  heldByLeft?(session: string): boolean;
+  /** before an attach: a closed window's conversation that holds the session is ended when idle (true: attach); busy, the person is told (false) */
+  freeLeft?(session: string, lane: string): Promise<boolean>;
 }
 
 /** A session's folder on its row, when the tree's columns carry it (a `dir`, `cwd` or `folder` column with an absolute path). */
@@ -935,6 +941,11 @@ export class SideBar {
     if (isStopped(row)) {
       this.d.log(`session ${session}: ${label} is not started: nothing to open`);
       this.d.status?.(`${label} is not started: nothing to open`);
+      return;
+    }
+    // a conversation a closed window left holds the session (its tmux session is gone): ended first when idle, else nothing opens
+    if (!attach.isAttached(session) && this.d.tabs?.freeLeft && !(await this.d.tabs.freeLeft(session, label))) {
+      this.render();
       return;
     }
     await attach.attach(session, label, this.terminalTitle(session, label, row));
