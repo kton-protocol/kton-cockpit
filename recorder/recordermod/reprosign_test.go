@@ -321,3 +321,18 @@ func TestRunSlugTakesTheNextFreeName(t *testing.T) {
 		t.Errorf("second slug %q, want %s-2", second, first)
 	}
 }
+
+// The executor's own sections come first; a step whose stdout prints the same headers (it runs cockpit run
+// itself) must not move the split into its log (kton-review on #839).
+func TestFailureOfTakesTheExecutorsSectionNotOneTheStepPrinted(t *testing.T) {
+	for _, c := range []struct{ out, want string }{
+		{"the command failed on host:x: exit status 1\n--- stderr ---\nreal reason\n--- stdout ---\nlog line\n--- stderr ---\nfake\n",
+			"exit status 1; stderr: real reason"},
+		{"the command failed on host:x: exit status 2\n--- stderr ---\n\n--- stdout ---\nlog line\n--- stdout ---\nfake\n",
+			"exit status 2; stdout: log line / --- stdout --- / fake"},
+	} {
+		if got := failureOf(c.out); got != c.want {
+			t.Errorf("why of %q: %q, want %q", c.out, got, c.want)
+		}
+	}
+}

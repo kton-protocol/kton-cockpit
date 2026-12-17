@@ -187,7 +187,9 @@ const failureLines = 8
 // failure is its last line.
 func failureOf(out string) string {
 	const errHead, outHead = "\n--- stderr ---\n", "\n--- stdout ---"
-	i := strings.LastIndex(out, errHead)
+	// The executor writes its own stderr section first and the step's stdout last, so its headers are the first
+	// ones: a step whose own output prints such a header (a step that runs cockpit run itself) comes after them.
+	i := strings.Index(out, errHead)
 	if i < 0 {
 		return clean(lastLine(out))
 	}
@@ -199,7 +201,7 @@ func failureOf(out string) string {
 		}
 	}
 	stderr, stdout := out[i+len(errHead):], ""
-	if j := strings.LastIndex(stderr, outHead); j >= 0 {
+	if j := strings.Index(stderr, outHead); j >= 0 {
 		stderr, stdout = stderr[:j], stderr[j+len(outHead):]
 	}
 	said, from := nonEmptyLines(stderr), "stderr"
