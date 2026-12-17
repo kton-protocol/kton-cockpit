@@ -3205,7 +3205,7 @@ and MCP (`PRINCIPLES.md`, principle 3: Go first, and no logic only in a transpor
 > `TestFetch_GitAtThePinnedCommitAndOnlyTheRecordedBytes`, `TestRunNewFrom_ARecordsInputsAreFetchedAndChecked`,
 > `TestFoton_ReadsPastASourceItCannotReadAndNamesIt`, `TestFoton_NotFoundPastAnUnreadSourceNamesIt`,
 > `TestRunNewFrom_ReadsPastASourceItCannotReadAndSaysIt`, `TestRunNewFrom_AnOutputInAFolderNoInputIsInReproduces`,
-> `TestRunNewFrom_APathOutsideTheRunFolderIsRefused`.
+> `TestRunNewFrom_APathOutsideTheRunFolderIsRefused`, `TestRunNewFrom_TheCommandRefusesAClimbingPathAndWritesNothing`.
 
 `cockpit show` MUST mark everything it serves, the data and the viewer's files, for revalidation
 (`Cache-Control: no-cache`). The data changes with every record and the viewer with its checkout; a

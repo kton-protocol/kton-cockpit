@@ -253,3 +253,34 @@ func TestRunNewFrom_APathOutsideTheRunFolderIsRefused(t *testing.T) {
 		t.Errorf("a path inside: %v", err)
 	}
 }
+
+// The command, not only the helper, refuses a run-folder record whose input climbs out of its folder,
+// and writes nothing: the kernel's own path rule takes "runs/first/../../x/run.sh" (it cleans to
+// "x/run.sh"), but laid out as a run folder it would land outside it (kton-review on #841).
+func TestRunNewFrom_TheCommandRefusesAClimbingPathAndWritesNothing(t *testing.T) {
+	r := testrepo.New(t)
+	raw := testrepo.DefaultConfig()
+	raw.Execution = hostExecution
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	r.Write(t, "runs/first/run.sh", "echo b > b\n")
+	r.Write(t, "x/run.sh", "elsewhere\n")
+	r.Write(t, "runs/first/b", "b\n")
+	pub, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{
+		Inputs: []string{"runs/first/run.sh", "runs/first/../../x/run.sh"}, Outputs: []string{"runs/first/b"},
+		Cmd: "cd runs/first && sh run.sh"})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+r.Origin+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/"+testrepo.Owner+"/"+testrepo.Name+".git")
+	out, code := r.Cockpit(t, "run", "new", "copy", "--from", pub.FotonID)
+	if code == 0 || !strings.Contains(out, "outside the run folder") {
+		t.Errorf("run new --from: exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, "work", "copy")); err == nil {
+		t.Error("the run folder was made")
+	}
+}
