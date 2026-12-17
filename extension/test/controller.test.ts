@@ -240,6 +240,8 @@ class FakeHost implements UiHost {
   verified: Array<{ run: string; name: string; sha256: string }> = [];
   async verifyArtifact(t: { run: string; name: string; sha256: string }): Promise<"ok" | "no-folder" | { why: string }> { this.verified.push(t); return this.verifyAnswer; }
   info(t: string): void { this.infos.push(t); }
+  warns: string[] = [];
+  warn(t: string): void { this.warns.push(t); }
   error(t: string): void { this.errors.push(t); }
   statusMessages: string[] = [];
   statusSticky: boolean[] = [];
@@ -847,6 +849,12 @@ test("S7.9: a refusal that carries stored ids is a signature: told as signed and
   assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed sha256:7+, stored although the cockpit then refused \(store\.busy: busy after the store\); it is waiting for what it chains onto; do not sign it again/);
   assert.equal(h.outcomes.at(-1)?.ok, true);
   assert.ok(!h.errors.some((e) => /Not signed|Unknown whether/.test(e)));
+  // never only an info toast that goes by unread: a warning, kept in the status bar, and the reason in the log
+  assert.match(h.warns.at(-1) ?? "", /stored although the cockpit then refused \(store\.busy: busy after the store\)/);
+  assert.ok(!h.infos.some((i) => /stored although the cockpit then refused/.test(i)), "not as an info toast");
+  assert.match(h.statusMessages.at(-1) ?? "", /stored although the cockpit then refused/);
+  assert.equal(h.statusSticky.at(-1), true, "kept in the status bar until replaced");
+  assert.ok(h.logs.some((l) => /refused after \(store\.busy: busy after the store\)/.test(l)), h.logs.filter((l) => l.includes("refused after")).join(" | "));
 });
 
 test("A1: a refusal known to come before storing (argument) is 'Not signed'", async () => {
@@ -4845,4 +4853,19 @@ test("a click that ends without a dialog or a refusal leaves no sticky 'Preparin
   release();
   await out;
   assert.notEqual(h.statusNow, "Preparing the sign dialog…");
+});
+
+test("a batch stored but refused after the store (a push that failed): a warning kept in the status bar, never only an info toast; the reason in the log", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  (t as unknown as { sayBatch: Transport["sayBatch"] }).sayBatch = async (reqs) => ({ ok: false, refusal: { code: "store", reason: "push to origin failed: no route", stored: reqs.map((_, i) => sha(String(i + 1))) } });
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  const out = await wb.signBatchAct(rankControl, [rankItem(1, "a"), rankItem(2, "b")], "Rank 2");
+  assert.equal(out.result, "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed 2 claims.*stored although the cockpit then refused \(store: push to origin failed: no route\)/);
+  assert.match(h.warns.at(-1) ?? "", /stored although the cockpit then refused \(store: push to origin failed: no route\)/);
+  assert.ok(!h.infos.some((i) => /stored although the cockpit then refused/.test(i)), "not as an info toast");
+  assert.equal(h.statusSticky.at(-1), true, "kept in the status bar until replaced");
+  assert.ok(h.logs.some((l) => /refused after \(store: push to origin failed: no route\)/.test(l)), h.logs.filter((l) => l.includes("refused after")).join(" | "));
 });
