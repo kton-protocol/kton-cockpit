@@ -449,8 +449,7 @@ await step("S1", 1, "status bar: who the window is and whether the cockpit check
   await status().getByText("TEST MODE").waitFor();
   // three open threads: the two seeded ones and the thread the proposals are asked on
   await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) · 3 open · cockpit-faults$`)).waitFor({ timeout: PT(60000) });
-  // five open proposals: P1–P5 (P4's decides are by agent keys and do not count)
-  await status().getByText("5 unread decisions", { exact: true }).waitFor({ timeout: PT(60000) });
+  await status().getByText("4 unread decisions", { exact: true }).waitFor({ timeout: PT(60000) });
   const id = await status().getByText(/^as qa-decider · /).first().textContent();
   check(!/qa-requestor/.test(id), "the identity shows no name from a claim's signer", false, /qa-requestor/.test(id));
   await shot("s1-status-bar");
@@ -1036,7 +1035,7 @@ await step("S3", 5, "choose b and sign: the dialog showed the plan; the registry
 });
 
 await step("S3", 6, "the decided proposal leaves Home", async () => {
-  await row("Decisions waiting").getByText("4 unread decisions").waitFor({ timeout: PT(15000) });
+  await row("Decisions waiting").getByText("3 unread decisions").waitFor({ timeout: PT(15000) });
   check((await rowCount("Which build goes to qualification?")) === 0, "P1 is no longer listed");
 });
 
@@ -1098,6 +1097,11 @@ const P5_TITLE = "Which archive format?";
 const decidesWithOutcome = (pid) => sparql(`SELECT ?d ?s ?outcome ?choice ?text WHERE { ?d nk:predicate dc:decides ; nk:about <${iriOf(pid)}> ; nk:signer ?s . OPTIONAL { ?d lab:outcome ?outcome } OPTIONAL { ?d lab:choice ?choice } OPTIONAL { ?d lab:text ?text } }`);
 
 await step("S3", 8, "a decision is rejected through Actions…: the dialog signs RejectAction with the note, the row leaves Decisions", async () => {
+  // A proposal of its own, made now (as S7.8 does): seeded at the start it would add rows to Home and Decisions and push
+  // the rows earlier steps read (S5.3's packages) out of the rendered part of the tree. P4 stays open: 2 open, then 1.
+  const made = await cockpit(["say", "proposes", seed.thread, `title=${P5_TITLE}`, "text=Both formats are supported.", "why=e2e S3.8", `options=${JSON.stringify([{ id: "a", label: "Zip archive" }, { id: "b", label: "Tar archive" }])}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
+  check(made.code === 0, "the proposal is made", 0, made.code);
+  const P5 = JSON.parse(made.stdout).claimId;
   await closeEditors();
   await views();
   const head = pane("Decisions").locator(".pane-header").first();
@@ -1111,9 +1115,9 @@ await step("S3", 8, "a decision is rejected through Actions…: the dialog signs
     if (!(await r.count())) return false;
     await r.hover();
     return (await actionsOf(r).count()) > 0;
-  }, PT(60000));
+  }, PT(90000)); // the outside claim arrives (by event, or within two polls) and the template is read
   current.checks.push({ ok: true, message: `the row offered Actions… after ${((Date.now() - t0) / 1000).toFixed(1)} s` });
-  check((await decidesAbout(P.P5)).length === 0, "the proposal has no decides yet", 0, (await decidesAbout(P.P5)).length);
+  check((await decidesAbout(P5)).length === 0, "the proposal has no decides yet", 0, (await decidesAbout(P5)).length);
   // 2. the pick and the dialog: Actions… lists Reject…; Reject opens the one sign dialog with RejectAction (a redraw of the
   // tree may take the hover away: the button is looked up again, and the pick must name this decision)
   const items = page.locator(".quick-input-list .monaco-list-row");
@@ -1131,10 +1135,10 @@ await step("S3", 8, "a decision is rejected through Actions…: the dialog signs
   }
   const labels = (await items.allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
   check(labels.some((t) => /^Reject…/.test(t)), "the pick lists Reject…", "Reject…", labels);
-  check((await decidesAbout(P.P5)).length === 0, "opening the pick signed nothing", 0, (await decidesAbout(P.P5)).length);
+  check((await decidesAbout(P5)).length === 0, "opening the pick signed nothing", 0, (await decidesAbout(P5)).length);
   await pickQuick("Reject…");
   const d = await dialog();
-  for (const t of [`Sign: Reject on ${P5_TITLE}`, "Template: decides", `About: ${P.P5}`, "outcome = https://schema.org/RejectAction", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor({ timeout: PT(15000) });
+  for (const t of [`Sign: Reject on ${P5_TITLE}`, "Template: decides", `About: ${P5}`, "outcome = https://schema.org/RejectAction", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor({ timeout: PT(15000) });
   const outcomeLine = ((await d.locator('[data-field="outcome"]').first().textContent()) ?? "").replace(/\s+/g, " ").trim();
   check(outcomeLine === "outcome = https://schema.org/RejectAction", "the dialog lists the outcome RejectAction", "outcome = https://schema.org/RejectAction", outcomeLine);
   check((await d.locator('[data-field="choice"]').count()) === 0, "the dialog lists no choice", 0, await d.locator('[data-field="choice"]').count());
@@ -1146,7 +1150,7 @@ await step("S3", 8, "a decision is rejected through Actions…: the dialog signs
   await signInDialog(d);
   await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
   // 4. the signed claim: one decides by the person key, outcome RejectAction, no choice, text = the note
-  const dec = await decidesWithOutcome(P.P5);
+  const dec = await decidesWithOutcome(P5);
   check(dec.length === 1, "one decides about the proposal", 1, dec.length);
   check(dec[0].s === PERSON, "by the person key id", PERSON, dec[0].s);
   check(dec[0].outcome === "https://schema.org/RejectAction", "its outcome is RejectAction", "https://schema.org/RejectAction", dec[0].outcome);
