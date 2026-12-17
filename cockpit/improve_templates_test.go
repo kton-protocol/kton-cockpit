@@ -17,22 +17,22 @@ func TestSay_LocatedAtAndRunsOnAreClaims(t *testing.T) {
 	ctx := context.Background()
 
 	res, out, err := Say(ctx, nil, SayRequest{Subject: pub.FotonID, Template: "located-at", Fields: map[string]string{
-		"server": "https://robert1.hc.scinteco.com/api", "step": "robert1.hc.scinteco.com-10110:ST-306627",
-		"url": "https://robert1.hc.scinteco.com/e/ST-306627", "tree": "/projects/demo/analysis"}})
+		"server": "https://improve.example.org/api", "step": "improve.example.org-10110:ST-306627",
+		"url": "https://improve.example.org/e/ST-306627", "tree": "/projects/demo/analysis"}})
 	if err != nil || res.IsError {
 		t.Fatalf("say located-at: err=%v result=%+v", err, errText(res))
 	}
 	located := out.ClaimID
 
 	res, out, err = Say(ctx, nil, SayRequest{Subject: located, Template: "runs-on", Fields: map[string]string{
-		"server": "https://robert1.hc.scinteco.com/api", "runServer": "rs1", "instance": "nonmem_7.5 psn5.4.0 docker",
+		"server": "https://improve.example.org/api", "runServer": "rs1", "instance": "nonmem_7.5 psn5.4.0 docker",
 		"envRef": "oci://example/nonmem@" + pub.FotonID}})
 	if err != nil || res.IsError {
 		t.Fatalf("say runs-on about a claim: err=%v result=%+v", err, errText(res))
 	}
 
 	for tmpl, fields := range map[string]map[string]string{
-		"located-at": {"server": "https://robert1.hc.scinteco.com/api"},
+		"located-at": {"server": "https://improve.example.org/api"},
 		"runs-on":    {"server": "s", "runServer": "rs1", "instance": "i"},
 	} {
 		res, _, err := Say(ctx, nil, SayRequest{Subject: pub.FotonID, Template: tmpl, Fields: fields})
