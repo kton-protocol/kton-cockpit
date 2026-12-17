@@ -4465,7 +4465,12 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   another trusted tier signed MUST be ignored, and a session no lead-tier claim names MUST run from `config.json`
   (checked by `TestLane_NoClaimRunsFromConfig`, `TestLane_OnlyTheLeadTierCounts`,
   `TestLane_SignedClaimsInARepository`); a claim no key of the trust tiers verifies is not read (checked by
-  `TestLane_SignedClaimsInARepository`). The claim gives the session's key, branch, rules scope, areas (split at
+  `TestLane_SignedClaimsInARepository`). The module MUST ask lane@1's queries qualified by its package, `lane/lane`
+  and `lane/lanes` (§8.1's `<package>/<name>`), so another admitted package bringing a query of the same plain name
+  neither makes them ambiguous nor is read in their place; where the cockpit offers a query under its plain name
+  alone (no other source brings it), the plain name's answer counts only when it came from package `lane` (checked
+  by `TestLane_QueriesAskedByPackage`; the fake reader of the other lane tests knows only the qualified
+  names). The claim gives the session's key, branch, rules scope, areas (split at
   commas, spaces ignored) and state (checked by `TestLane_ClaimCounts`, `TestLane_SplitAreas`). `start` and `fresh`
   MUST refuse a folder that is not on the claim's branch with `session.branch` and MUST NOT check it out; a wake
   that has to start such a session keeps the wake (checked by `TestLane_BranchDisagrees`). For a closed lane,
