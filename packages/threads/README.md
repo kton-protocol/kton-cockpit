@@ -5,6 +5,10 @@ templates are those of revision 1. Revision 3 makes `reply` and `end` of kind `d
 templates and queries are those of revision 2. Revision 4 orders `messages`, `answers` and `threads` newest first
 (they were oldest first), so a reader that cuts the rows at a limit keeps the newest; `thread` stays oldest first, a
 thread read in order. Templates and controls are those of revision 3.
+Revision 5 adds the queries `open` (the messages still open, `AREA` optional) and `answers-since` (the answers to
+one key's requests after a time), so a window reads what it shows rather than every message; templates, controls
+and the other queries are those of revision 4. Where decisions@1 is admitted too, both bring an `open`: ask them
+as `threads/open` and `decisions/open`.
 
 The one message model (ADR-035 section 1): a thread is opened in an area (`opens`), owned (`takes`, `hands`), talked on
 (`posts`), parked (`waits`, `resumes`) and ended (`closes`). Other packages' messages join a thread through a
@@ -56,6 +60,8 @@ choices.
 |---|---|---|
 | `messages` | none | msg, kind (the predicate), thread, area, title, text, why, to, postKind, from, fromTier, s, when, about, answers (the thread, for a post of kind answer), closes (the claim that closed the thread), evidence (a post's `cites`): every `opens`, `posts` and `waits`, newest first |
 | `answers` | none | d, answers (the thread root), outcome, text, ref, s, by, byTier, when: every `closes`, newest first |
+| `open` | `AREA` (optional) | as `messages`: every `opens`, `posts` and `waits` that no `closes` ends (none about the message, none about its thread's root), newest first; with `AREA`, only those whose thread's area is it. `closes` stays empty (revision 5) |
+| `answers-since` | `ME` (a key id or agent IRI), `SINCE` (an `xsd:dateTime`, typed or plain) | d, answers (the request), closes, from, fromTier, s, when, text, area, thread, kind (`posts` or `closes`): every `posts` of kind answer on a thread whose root `ME` signed, and every `closes` about a message (`opens`, `posts`, `waits`) `ME` signed, made after `SINCE`, newest first. For a `closes` row `closes` is the message it ends, as `answers` is; for a reply it is empty. `ME`'s own rows are listed too (revision 5) |
 | `threads` | none | thread, title, area, window, ref, opener, opened, owner, ownerAs, taken, handedTo, handedAs, waitingOn, last, closed: every thread, newest opened first |
 | `thread` | `THREAD` as an IRI (`--bind-iri THREAD=sha256:<64 hex>`) | c, kind, from, when, as, to, title, text, outcome, on, verdict, ref, replaces, cites, template; one `no-such-thread` row when the root opens no thread |
 | `addressed` | `TO` (a key label) | c, kind, thread, from, when, handled, closed, text |

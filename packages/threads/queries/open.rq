@@ -1,0 +1,34 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The messages still open, newest first: messages' rows (a thread's root, a post on it, a wait) without those a
+# closing claim (closes) ends: one about the message itself or about its thread's root. A Noted (an announces
+# answering a message with the text "noted") is no message of this package, so none is a row. $AREA (plain
+# --bind, optional) narrows the rows to one area, the thread's; unbound, every area. The columns are messages'
+# (?closes stays empty: a closed thread is not open), so a reader can take these rows where it took messages'.
+# ?type is the row's claim's predicate (as ?kind), what a slot entry's when.type matches.
+SELECT ?msg ?kind ?thread ?area ?title ?text ?why ?to ?postKind ?from ?fromTier ?s ?when ?about ?answers ?closes ?evidence ?type WHERE {
+  {
+    ?msg nk:predicate th:opens . BIND (?msg AS ?thread)
+  } UNION {
+    VALUES ?k { th:posts th:waits } ?msg nk:predicate ?k ; nk:about ?thread . ?thread nk:predicate th:opens .
+  }
+  FILTER NOT EXISTS { ?cl nk:predicate th:closes ; nk:about ?thread }
+  FILTER NOT EXISTS { ?cm nk:predicate th:closes ; nk:about ?msg }
+  ?msg nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  BIND (?kind AS ?type)
+  OPTIONAL { ?thread lab:area ?area }
+  FILTER (!BOUND(?AREA) || COALESCE(STR(?area) = STR(?AREA), false))
+  OPTIONAL { ?msg lab:title ?title }
+  OPTIONAL { ?msg lab:text ?text }
+  OPTIONAL { ?msg lab:why ?why }
+  OPTIONAL { ?msg lab:to ?to }
+  OPTIONAL { ?msg lab:kind ?postKind }
+  OPTIONAL { ?msg nk:about ?about }
+  BIND (IF(COALESCE(STR(?postKind) = "answer", false), ?thread, ?none) AS ?answers)
+  OPTIONAL { ?msg lab:cites ?evidence }
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?s nk:tier ?fromTier }
+} ORDER BY DESC(?when) ?msg

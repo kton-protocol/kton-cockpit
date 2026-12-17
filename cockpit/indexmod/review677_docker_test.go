@@ -27,7 +27,7 @@ func TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers(
 		"options": `[{"id":"a","label":"A"}]`, "decider": n.lead})
 	n.say(t, "peer", "decides", prop, map[string]string{"outcome": "https://schema.org/AcceptAction", "choice": "a"})
 	open := false
-	for _, row := range n.ask(t, "open", nil, nil) {
+	for _, row := range n.ask(t, "decisions/open", nil, nil) {
 		if row["msg"] == iriOf(prop) {
 			open = true
 		}

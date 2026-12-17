@@ -140,9 +140,9 @@ func TestNeutralPackages_DecisionsProposalsDecidesOpenDecided(t *testing.T) {
 			t.Errorf("a decision nobody signed: %v", d)
 		}
 	}
-	want(t, "open: decided by nobody", colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(iriOf(p4)))
-	want(t, "open for the tier leads", colOf(n.ask(t, "open", map[string]string{"TIER": "leads"}, nil), "msg"), sortedOf(iriOf(p3), iriOf(p4)))
-	want(t, "open for the tier peers", colOf(n.ask(t, "open", map[string]string{"TIER": "peers"}, nil), "msg"), sortedOf(iriOf(p1), iriOf(p4)))
+	want(t, "open: decided by nobody", colOf(n.ask(t, "decisions/open", nil, nil), "msg"), sortedOf(iriOf(p4)))
+	want(t, "open for the tier leads", colOf(n.ask(t, "decisions/open", map[string]string{"TIER": "leads"}, nil), "msg"), sortedOf(iriOf(p3), iriOf(p4)))
+	want(t, "open for the tier peers", colOf(n.ask(t, "decisions/open", map[string]string{"TIER": "peers"}, nil), "msg"), sortedOf(iriOf(p1), iriOf(p4)))
 	decided := n.ask(t, "decided", nil, nil)
 	want(t, "decided: each decision", colOf(decided, "d"), sortedOf(iriOf(d1), iriOf(d3)))
 	for _, d := range decided {
@@ -265,11 +265,11 @@ func TestNeutralPackages_DecisionsHonourTheDecider(t *testing.T) {
 	accept := map[string]string{"outcome": "https://schema.org/AcceptAction"}
 	byPeer := n.say(t, "peer", "decides", named, accept)
 	n.say(t, "peer", "decides", free, accept)
-	want(t, "open: the decider has not decided", colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(iriOf(named)))
-	want(t, "open for the tier peers: still the decider's", colOf(n.ask(t, "open", map[string]string{"TIER": "peers"}, nil), "msg"), sortedOf(iriOf(named)))
-	want(t, "open for the tier leads: the free one too", colOf(n.ask(t, "open", map[string]string{"TIER": "leads"}, nil), "msg"), sortedOf(iriOf(free), iriOf(named)))
+	want(t, "open: the decider has not decided", colOf(n.ask(t, "decisions/open", nil, nil), "msg"), sortedOf(iriOf(named)))
+	want(t, "open for the tier peers: still the decider's", colOf(n.ask(t, "decisions/open", map[string]string{"TIER": "peers"}, nil), "msg"), sortedOf(iriOf(named)))
+	want(t, "open for the tier leads: the free one too", colOf(n.ask(t, "decisions/open", map[string]string{"TIER": "leads"}, nil), "msg"), sortedOf(iriOf(free), iriOf(named)))
 	byLead := n.say(t, "lead", "decides", named, accept)
-	want(t, "open once the decider decided", colOf(n.ask(t, "open", nil, nil), "msg"), nil)
+	want(t, "open once the decider decided", colOf(n.ask(t, "decisions/open", nil, nil), "msg"), nil)
 	for _, d := range n.ask(t, "decided", nil, nil) {
 		exp := map[string]string{iriOf(byPeer): "false", iriOf(byLead): "true"}[d["d"]]
 		if d["byDecider"] != exp {
@@ -488,7 +488,7 @@ func TestNeutralPackages_ClaimRowsSayTheirType(t *testing.T) {
 		types      map[string]string // the row's claim -> its type; "" for every row
 	}{
 		{"proposals", "msg", nil, nil, map[string]string{"": dc + "proposes"}},
-		{"open", "msg", nil, nil, map[string]string{"": dc + "proposes"}},
+		{"decisions/open", "msg", nil, nil, map[string]string{"": dc + "proposes"}},
 		{"decides", "d", nil, nil, map[string]string{"": dc + "decides"}},
 		{"decided", "d", nil, nil, map[string]string{"": dc + "decides"}},
 		{"withdrawals", "d", nil, nil, map[string]string{"": dc + "withdraws"}},

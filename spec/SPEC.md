@@ -1824,7 +1824,7 @@ kton-cockpit ships four neutral packages as files in `packages/`, as it ships li
 `packages/<name>/` and the build sealed with the package key `f0e3240cff7089ab` in `packages/<name>@1/`, admitted with
 `claims.allowedPackages` (§8.1) and never built in: `threads@1` (the one message model: templates `opens`,
 `takes`, `hands`, `posts`, `waits`, `resumes`, `closes`, `reviews`; queries `messages`, `answers`, `threads`,
-`thread`, `addressed`; controls `reply` and `end`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
+`thread`, `addressed` and, from revision 5, `open` and `answers-since`; controls `reply` and `end`), `decisions@1` (`proposes`, `decides`, `withdraws`, a
 proposal being a message on a thread; queries `proposals`, `decides`, `open`, `decided`, `withdrawals`), `lane@1` (template
 `lane`: a lane's session, key, branch, listen rules and areas; queries `lanes`, `lane`, `routes`, `new-for`) and `member@1`
 (template `member`: a member's branch, the read list for recorder users, and from revision 2 `key`, which links one
@@ -1834,7 +1834,7 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 at revision 4, decisions@1 at 5, member@1 at 2, lane@1 at 1; threads@1's revision 4 is
+allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 1; threads@1's revision 4 is
 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
@@ -1883,6 +1883,13 @@ threads@1's `messages`, `answers` and `threads` (from revision 4) and decisions@
 `withdrawals` (from revision 5) and `decided` MUST return their rows newest first (by `when`; `threads` by `opened`),
 so an ask cut at its limit (§9.9: default 1000 rows) keeps the newest rows and leaves out the oldest; `thread` stays
 oldest first, one thread read in order.
+threads@1's `open` (revision 5) MUST return `messages`' columns for exactly the `opens`, `posts` and `waits` that no
+`closes` is about, neither the message itself nor its thread's root, newest first, and with `AREA` bound only those
+whose thread's area it is. `answers-since` (revision 5), bound to a key (`ME`, a key id or agent IRI,
+case-insensitive) and a time (`SINCE`, an `xsd:dateTime`), MUST return every `posts` of kind `answer` on a thread
+whose root that key signed and every `closes` about a message that key signed, each created after `SINCE`, newest
+first, and nothing when either is unbound. Where decisions@1 is admitted too, both `open` queries are asked qualified
+(§8.1: `threads/open`, `decisions/open`).
 `routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
 out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
@@ -1890,7 +1897,7 @@ whose `to` names its key, each until the lane's key says something later on that
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
-> `TestNeutralPackages_ClaimRowsSayTheirType`, `TestNeutralPackages_ACutKeepsTheNewest`,
+> `TestNeutralPackages_ClaimRowsSayTheirType`, `TestNeutralPackages_ACutKeepsTheNewest`, `TestNeutralPackages_ThreadsOpen`, `TestNeutralPackages_ThreadsAnswersSince`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
