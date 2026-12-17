@@ -1,7 +1,11 @@
 # kton-cockpit — what the cockpit guarantees
 
-### Version 0.1
+### Cockpit release: v0.5.39
 ### Status: draft
+
+The header names the newest cockpit release. On `main` this document also holds the rules of the changes listed
+under `Unreleased` in `CHANGELOG.md`; the CHANGELOG says who decided what and when, this document keeps only
+the rules.
 
 ## Foreword
 
