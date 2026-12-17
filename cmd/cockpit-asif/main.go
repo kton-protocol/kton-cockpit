@@ -58,7 +58,7 @@ func main() {
 	// First, before anything starts a child: no tool this starts inherits a key passphrase (ADR-021 section 2.3).
 	keys.TakeEnvPassphrase()
 	tool := filepath.Base(os.Args[0])
-	if tool == "cockpit-asif" || tool == "cockpit-shim" {
+	if tool == "cockpit-asif" {
 		fmt.Fprintf(os.Stderr, "%s: install it under a tool's name (nmfe75, execute …) ahead of the tool on PATH; see ADR-014\n", tool)
 		os.Exit(2)
 	}

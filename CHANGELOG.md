@@ -9,6 +9,12 @@
   inputs are in (`out/penguins.csv`, `figures/….svg`) failed. It now runs `mkdir -p` for each output's folder
   first; a record whose input or output path leaves the run folder is refused before anything is written.
 
+### Removed
+
+- **The `shim` alias** (decision 10 kept it for one release; MH 17.12.). `cockpit shim …` is now an unknown
+  command and prints the usage; the dispatcher is `cockpit asif serve` (SPEC §10.4, ADR-014). `cockpit-asif`
+  no longer answers to the binary name `cockpit-shim`, and `shim` is no longer a reserved module name.
+
 ## v0.5.39 — 2026-12-17
 
 Relative locators (#815), the one exception to the feature freeze (MH 16.12.), and the cleanup rows since v0.5.38:

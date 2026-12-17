@@ -13,8 +13,9 @@ tags: [architecture, execution, environment, reuse, qualification, pharmacometri
 
 **Renamed 15.12.2026 (MH, cleanup decision 10):** the cockpit's tool shim is **asif**. The binary is
 `cockpit-asif` (built from `cmd/cockpit-asif`), the dispatcher is `cockpit asif serve` and the Go package
-`cockpit/asif`; the environment variables are `KTON_ASIF` and `KTON_ASIF_COLLECTOR`. `cockpit shim` still
-works for one release and says on stderr that it is now asif. `KTON_SHIM` and `KTON_SHIM_COLLECTOR` are not
+`cockpit/asif`; the environment variables are `KTON_ASIF` and `KTON_ASIF_COLLECTOR`. `cockpit shim` was
+kept as an alias for one release; **removed 17.12.2026 (MH), after v0.5.39**, together with the binary name
+`cockpit-shim`. `KTON_SHIM` and `KTON_SHIM_COLLECTOR` are not
 read any more: `KTON_SHIM` is also the recorder tracer's library path, so asif's refusal names `KTON_ASIF`. The configuration block keeps its name `shims`, and the refusal codes keep
 `shim.*`, until the modules ADR gives each module its configuration section. Other shims keep their names:
 the recorder's tracer (the `LD_PRELOAD` shim) and cockpit-improve's `nmfe75` shim. ktonwatch no longer

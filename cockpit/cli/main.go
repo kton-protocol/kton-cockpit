@@ -169,11 +169,7 @@ var commands = map[string]func(ctx context.Context, args []string) error{
 	"workflow": func(ctx context.Context, args []string) error {
 		return runModuleWord(ctx, "packages", "workflow", args)
 	},
-	"asif": runAsif,
-	"shim": func(ctx context.Context, args []string) error { // the old word, for one release (MH 15.12.)
-		fmt.Fprint(os.Stderr, shimDeprecated)
-		return runAsif(ctx, args)
-	},
+	"asif":      runAsif,
 	"ui":        runUI,
 	"index":     func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "index", args) },
 	"load":      func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "load", args) },
@@ -201,9 +197,6 @@ func helpFor(args []string) (string, bool) {
 		return "", false
 	}
 	cmd := args[0]
-	if cmd == "shim" {
-		cmd = "asif"
-	}
 	var b strings.Builder
 	switch cmd {
 	case "publish":

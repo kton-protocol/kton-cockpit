@@ -17,10 +17,6 @@ import (
 // asifUsage is `cockpit asif`'s line of the usage, and its help.
 const asifUsage = "  cockpit asif     serve --socket PATH | --listen 127.0.0.1:PORT — answer asif, the tool shim (ADR-014)\n"
 
-// shimDeprecated is what `cockpit shim` says on stderr: the word is asif since MH's cleanup of 15.12., and
-// shim stays an alias for one release.
-const shimDeprecated = "cockpit: 'shim' is now 'asif' (cockpit asif serve …); 'shim' goes in the next release\n"
-
 // runAsif serves the dispatcher of asif, the cockpit's tool shim (ADR-014): `cockpit asif serve --socket
 // PATH` for a unix socket a container mounts, or `--listen ADDR` for TCP on this machine.
 func runAsif(ctx context.Context, args []string) error {
