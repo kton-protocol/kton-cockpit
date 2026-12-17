@@ -1097,3 +1097,11 @@ test("Open conversation on a session open in this window's own tab: the tab is s
   assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "show lane-a"], "one take and one open only; the tab is shown");
   assert.equal(f.tabs.length, 1);
 });
+
+test("Open conversation on a session the list says is taken, with no record of its conversation and no tab or take of this window: no take, no open, the person is told", async () => {
+  const f = fake({ window: "now", files: {} });
+  await f.ct.openTab("s-a", "lane-a", undefined, undefined, "taken by you");
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.tabs.length, 0);
+  assert.deepEqual(f.warned, ["Can't open lane-a now: it is open as a conversation (taken by you) in another window; open it there, or hand it back first"]);
+});

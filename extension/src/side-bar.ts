@@ -524,7 +524,8 @@ export interface SessionTabs {
   /** bring its tab to the front; false when it cannot be shown from here */
   focus(session: string): boolean;
   /** `dir`: the session's folder when the row has it (a second window opens on it at once); `surface`: its surface's label (a terminal tab's name) */
-  open(session: string, lane: string, dir?: string, surface?: string): Promise<void>;
+  /** `taken`: the take's words when the list says a take holds it ("taken by you"): with no tab or take of this window, nothing starts */
+  open(session: string, lane: string, dir?: string, surface?: string, taken?: string): Promise<void>;
   sendBack(session: string): void;
   /** a conversation process an earlier window recorded that still runs, not in this window (its pid); undefined when none */
   orphan?(session: string): number | undefined;
@@ -848,7 +849,9 @@ export class SideBar {
         return;
       }
     }
-    await tabs.open(session, label, sessionDir(row), this.surfaceFor(session, row));
+    const scope = this.d.surface?.();
+    const hold = scope?.held.get(session);
+    await tabs.open(session, label, sessionDir(row), this.surfaceFor(session, row), hold?.state === "held" ? holdText(hold, scope?.isMe) : undefined);
     this.render();
   }
 

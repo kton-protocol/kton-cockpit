@@ -196,7 +196,7 @@ export class OpenTabs {
    * click, so that window opens first when the folder is known (`dir`: the row's, else the one remembered from an earlier open),
    * and the hand-off follows the take and open; a refusal is handed off too, so the new window stops waiting and says why.
    */
-  async openTab(session: string, lane: string, dir?: string, surface?: string): Promise<void> {
+  async openTab(session: string, lane: string, dir?: string, surface?: string, heldAs?: string): Promise<void> {
     // this window's own tab of it: shown, never a second process
     if (this.open.has(session)) {
       this.focus(session);
@@ -230,6 +230,14 @@ export class OpenTabs {
       const say = `Can't open ${lane} now: its conversation already runs in another window (process ${left.pid}); open it there, or hand it back first`;
       this.host.log(`session ${session}: ${say}`);
       refused(`its conversation already runs in another window (process ${left.pid})`);
+      return this.host.warn(say);
+    }
+    // the list says a take holds it, and this window neither has its tab nor refreshes that take: another live window, or a
+    // conversation process with no record here, holds the conversation (a take lives only while refreshed): nothing starts
+    if (left.is === "none" && heldAs !== undefined && !this.refreshing.has(session) && !this.refreshWanted.has(session)) {
+      const say = `Can't open ${lane} now: it is open as a conversation (${heldAs}) in another window; open it there, or hand it back first`;
+      this.host.log(`session ${session}: ${say}`);
+      refused(`it is open as a conversation (${heldAs}) in another window`);
       return this.host.warn(say);
     }
     const taken = await c.sessionTake(session, this.identity()).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
