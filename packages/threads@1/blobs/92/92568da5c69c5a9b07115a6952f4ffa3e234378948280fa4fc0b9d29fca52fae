@@ -1,0 +1,32 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Every message, newest first: a thread's root (opens), a post on it (posts) and a wait (waits), with the signer's
+# IRI (?s), label (?from) and trust tier (?fromTier). ?kind is the template's predicate; ?thread the thread root;
+# ?area the thread's area. Optional: ?postKind (a post's question/answer/info), ?to, ?about (what the claim is
+# about), ?answers (the thread root, for a post of kind answer), ?closes (the claim that closed the thread, one if there are several) and
+# ?evidence (the id a post cites). The closing claims themselves are the query answers.
+# ?type is the row's claim's predicate (as ?kind), what a slot entry's when.type matches.
+SELECT ?msg ?kind ?thread ?area ?title ?text ?why ?to ?postKind ?from ?fromTier ?s ?when ?about ?answers ?closes ?evidence ?type WHERE {
+  {
+    ?msg nk:predicate th:opens . BIND (?msg AS ?thread)
+  } UNION {
+    VALUES ?k { th:posts th:waits } ?msg nk:predicate ?k ; nk:about ?thread . ?thread nk:predicate th:opens .
+  }
+  ?msg nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  BIND (?kind AS ?type)
+  OPTIONAL { ?thread lab:area ?area }
+  OPTIONAL { ?msg lab:title ?title }
+  OPTIONAL { ?msg lab:text ?text }
+  OPTIONAL { ?msg lab:why ?why }
+  OPTIONAL { ?msg lab:to ?to }
+  OPTIONAL { ?msg lab:kind ?postKind }
+  OPTIONAL { ?msg nk:about ?about }
+  BIND (IF(COALESCE(STR(?postKind) = "answer", false), ?thread, ?none) AS ?answers)
+  OPTIONAL { SELECT ?thread (SAMPLE(?cl) AS ?closes) WHERE { ?cl nk:predicate th:closes ; nk:about ?thread } GROUP BY ?thread }
+  OPTIONAL { ?msg lab:cites ?evidence }
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?s nk:tier ?fromTier }
+} ORDER BY DESC(?when) ?msg

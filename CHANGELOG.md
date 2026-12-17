@@ -38,7 +38,9 @@
   threads and decisions. They now order `DESC(?when)` (`threads`: `DESC(?opened)`) with the same secondary keys,
   as `decided` already did; `thread` stays oldest first. threads@1 revision 4 and decisions@1 revision 5 of the same
   packages, built with `scope verticle` onto the existing folders and sealed with the package key
-  `f0e3240cff7089ab`; a repository that installed them installs the folder again to read the new order.
+  `f0e3240cff7089ab` (threads@1 revision 4 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`,
+  decisions@1 revision 5 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`); a repository that
+  installed them installs the folder again to read the new order.
   `TestNeutralPackages_ACutKeepsTheNewest` asks each of the seven with a limit of 2 over three rows.
 - **`run new --from`: run.sh makes its outputs' parent folders** (SPEC §12.3). The run.sh written for a record ran
   its command in inputs/ without making the folders its outputs go in, so a step writing into a folder none of its

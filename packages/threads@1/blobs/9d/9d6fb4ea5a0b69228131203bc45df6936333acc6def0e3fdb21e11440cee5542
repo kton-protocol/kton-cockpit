@@ -1,0 +1,44 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Every thread, newest first: its root, who owns it now and in which role, whether it is handed on, waiting or
+# closed, and its last activity. The owner is the signer of the latest takes; a hands after it names who it goes
+# to. Stale = now > the owner's last claim + window, unless the thread waits; the reader decides.
+# ?type is the row's claim's predicate (th:opens), what a slot entry's when.type matches.
+SELECT ?thread ?title ?area ?window ?ref ?opener ?opened ?owner ?ownerAs ?taken ?handedTo ?handedAs ?waitingOn ?last ?closed ?type WHERE {
+  ?thread nk:predicate th:opens ; lab:title ?title ; lab:area ?area ; nk:signer ?os ; dct:created ?opened .
+  BIND (th:opens AS ?type)
+  OPTIONAL { ?thread lab:window ?window }
+  OPTIONAL { ?os rdfs:label ?opener }
+  OPTIONAL { ?thread lab:ref ?ref }
+  OPTIONAL {
+    { SELECT ?thread (MAX(?tw) AS ?taken) WHERE { ?t nk:predicate th:takes ; nk:about ?thread ; dct:created ?tw } GROUP BY ?thread }
+    ?tk nk:predicate th:takes ; nk:about ?thread ; dct:created ?taken ; lab:as ?ownerAs ; nk:signer ?ok .
+    OPTIONAL { ?ok rdfs:label ?owner }
+  }
+  OPTIONAL {
+    { SELECT ?thread (MAX(?hw) AS ?handed) WHERE { ?h nk:predicate th:hands ; nk:about ?thread ; dct:created ?hw } GROUP BY ?thread }
+    ?hd nk:predicate th:hands ; nk:about ?thread ; dct:created ?handed ; lab:to ?handedTo .
+    OPTIONAL { ?hd lab:as ?handedAs }
+    # open until the receiver takes it (times are whole seconds, so a hand in the second of the take still counts)
+    FILTER (!BOUND(?taken) || ?handed >= ?taken)
+    FILTER NOT EXISTS { ?t2 nk:predicate th:takes ; nk:about ?thread ; nk:signer ?s2 ; dct:created ?w2 .
+                        ?s2 rdfs:label ?handedTo . FILTER (?w2 >= ?handed) }
+  }
+  OPTIONAL {
+    { SELECT ?thread (MAX(?ww) AS ?waited) WHERE { ?w nk:predicate th:waits ; nk:about ?thread ; dct:created ?ww } GROUP BY ?thread }
+    ?wt nk:predicate th:waits ; nk:about ?thread ; dct:created ?waited ; lab:on ?waitingOn ; nk:signer ?ws .
+    # a waits holds whatever others post; it ends with a later takes or closes by anyone, or a later hands or
+    # resumes by the signer of the waits (a later waits replaces it through the MAX above)
+    FILTER NOT EXISTS { ?later nk:about ?thread ; dct:created ?lw ; nk:predicate ?lp . FILTER (?lw > ?waited)
+                        FILTER (?lp IN (th:takes, th:closes)) }
+    FILTER NOT EXISTS { ?later2 nk:about ?thread ; dct:created ?lw2 ; nk:predicate ?lp2 ; nk:signer ?ws . FILTER (?lw2 > ?waited)
+                        FILTER (?lp2 IN (th:hands, th:resumes)) }
+  }
+  OPTIONAL {
+    { SELECT ?thread (MAX(?aw) AS ?last) WHERE { { ?a nk:about ?thread } UNION { ?a lab:thread ?thread } ?a dct:created ?aw } GROUP BY ?thread }
+  }
+  BIND (EXISTS { ?c nk:predicate th:closes ; nk:about ?thread } AS ?closed)
+} ORDER BY DESC(?opened)
