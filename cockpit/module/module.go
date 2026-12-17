@@ -218,10 +218,13 @@ type Connection interface {
 	Go(work func(ctx context.Context), atEnd func())
 }
 
-// Reserved are the core's own commands. A module cannot take one of them as its name.
+// Reserved are the core's own commands. A module cannot take one of them as its name, or the core's
+// command would shadow the module's. A word the core hands to a module of the same name (index) is the
+// module's, not reserved (cli's TestMain_EveryCoreCommandIsReserved keeps the list whole).
 var Reserved = []string{
-	"mcp", "init", "show", "doctor", "scope", "publish", "say", "ask", "version", "run", "keygen", "pin",
-	"trust", "federation", "sync", "config", "install", "workflow", "ui", "help",
+	"mcp", "serve", "init", "show", "doctor", "scope", "publish", "say", "ask", "identity", "version", "run",
+	"keygen", "pin", "trust", "federation", "sync", "config", "install", "workflow", "asif", "ui", "load",
+	"reproduce", "help",
 }
 
 // ReservedMethods are the methods `cockpit serve` answers itself. A module's Methods cannot take one of

@@ -3932,7 +3932,7 @@ notifications (no id), of what changed in the registries this repository reads, 
   `…:chain`, the index's own bookkeeping that is in no dataset, is never named. Nor is the view's union of the claims
   `…:claims`, which a claims query also reads: the view keeps no hash of it, and it holds exactly what the scope
   graphs it lists and their side graphs hold (§12.4), so a change to it is named as the scope graph that
-  changed. Checked by `TestOxigraph_ASayIntoALargeViewIsOnePatch` and
+  changed. Checked by: `TestOxigraph_ASayIntoALargeViewIsOnePatch` and
   `TestPatch_AGraphsStateChangesWithItsContentAndOtherwiseNot`). `all: true` says
   they cannot be named (another view, a view without those hashes, a connection without an earlier
   state: one resuming from `since`, or whose view did not exist when it started): re-ask everything. A
@@ -4141,7 +4141,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   claim's signatures and template without reading that registry. Such a rule MUST
   count only when its hole takes one file: a rule naming an action, or a hole of the installed workflow that is
   a parameter, a folder or no hole at all, MUST be listed by `listen rules` with why; a workflow not installed
-  fails its run as for any rule. Checked by `TestListen_AClaimValueStagesTheStoredEnvelope`,
+  fails its run as for any rule. Checked by: `TestListen_AClaimValueStagesTheStoredEnvelope`,
   `TestListen_AClaimValueNeedsAFileHole`.
 - With `value` `range:FROM..TO` ([ADR-029](../docs/decisions/adr-029-push-exactly-a-commit.md) item 3) the value
   is the matched claim's fields FROM and TO as signed, joined as `<FROM's value>..<TO's value>`; a claim lacking
@@ -4150,7 +4150,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `range:a..`, `range:a..b..c`) MUST NOT count. A rule that runs a workflow MUST bind its hole to
   `range:<FROM's value>..<TO's value>` (§7.5, [ADR-030](../docs/decisions/adr-030-a-git-range-input.md) item 6),
   and MUST count only when that hole of the installed workflow is a folder slot; otherwise `listen rules` MUST
-  list it with why, as for `value: claim`. Checked by `TestListen_ARangeValueBindsAFolderHole`,
+  list it with why, as for `value: claim`. Checked by: `TestListen_ARangeValueBindsAFolderHole`,
   `TestFields_ParsesAtTheFirstSeparator`.
 - With `value` `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md) item 9, as
   amended) the value names no field: it MUST be resolved when the rule matches a claim, once per
@@ -4179,7 +4179,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 - The listener's own claims (`listen-ran`, a workflow's declared result) name no scope, so they MUST take the
   default as any `say` does (§8.5, ADR-031): unscoped while `claims.defaultScope` is off, else the scope of the
   branch written on, signed with the listener's key. On a detached checkout with the rule on they are refused
-  `scope.nobranch`, as a `say` is. Checked by `TestListen_TheListenersClaimsTakeTheBranchScope`.
+  `scope.nobranch`, as a `say` is. Checked by: `TestListen_TheListenersClaimsTakeTheBranchScope`.
 - A listener MUST pull the federation sources that can be pulled (git, §9.8) on its own: before its first pass,
   and then before a pass once `PullEvery` has gone by since its last pull (Go `ListenRequest.PullEvery`: `0` is
   the default, 30 s; a negative value never pulls; `listen run --pull-every DURATION|off`, which refuses `0`).
@@ -4190,7 +4190,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   One pull MUST end within `PullTimeout` (20 s), and the listener's git MUST NOT prompt (no terminal prompt, ssh
   in batch mode): a remote that stalls or wants a password fails that pull (`pullError` says it timed out) and
   the passes go on (#447).
-  Checked by `TestListen_PullsGitSourcesOnItsOwn` (and its negative control, pulling off),
+  Checked by: `TestListen_PullsGitSourcesOnItsOwn` (and its negative control, pulling off),
   `TestListen_PullsAtMostOncePerPullEvery`, `TestListen_AFailedPullIsReportedAndThePassRuns`,
   `TestListenRun_TakesPullEvery`, `TestListen_AStalledRemoteFailsThePullNotThePasses`,
   `TestNonInteractive_TurnsPromptsOff`.
@@ -4209,7 +4209,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   exists (and refuse `listen.off` when none does), and then only drive that work: its passes MUST read no rule,
   pull no source, run nothing and keep the cursor, and their line says `rules: 0` with a `note` saying why; the
   configuration is not read again while it runs. Every pass line carries `rules`, the number of rules the pass
-  followed. Checked by `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
+  followed. Checked by: `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`,
   `TestListen_WithoutRulesAfterPassWorkStillRuns`, `TestListen_OffUntilConfigured`,
   `TestListen_AfterPassErrorsAndPanicsAreReportedAndTheListenerGoesOn`,
   `TestListen_AfterPassIsBoundedAndNeverRunsTwiceAtOnce`, `TestListen_AfterPassStopsWithTheListenersContext`,
@@ -4221,7 +4221,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   result `f` returns with an error MUST be kept beside the error; a panic or a call that did not return has none.
   On stderr a call that succeeded with a result writes `listen: after the pass, NAME: RESULT`, and one that failed
   with a result `listen: after the pass, NAME failed: ERROR (result: RESULT)`, the values terminal-safe (every
-  control, format and bidi character escaped). Checked by `TestListen_AfterPassResultShowsInThePassLine`.
+  control, format and bidi character escaped). Checked by: `TestListen_AfterPassResultShowsInThePassLine`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the
