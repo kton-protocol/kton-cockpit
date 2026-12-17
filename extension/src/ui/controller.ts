@@ -2196,6 +2196,17 @@ export class Workbench {
   /** the opening of a claim page whose checks may answer, by panel key: an older opening or a closed panel drops its answers */
   private readonly claimChecks = new Map<string, object>();
   /** A sign that did not happen: the toast, and the reason in the log too (the composition's own line only says "see the sign dialog"). */
+  /**
+   * Signed and stored, but the cockpit refused after the store (a push that failed, a busy store): never only an info toast,
+   * which goes by unread. A warning, kept in the status bar until something replaces it, and the reason in the log.
+   */
+  private storedRefused(text: string, logLine: string): void {
+    this.host.log(logLine);
+    if (this.host.warn) this.host.warn(text);
+    else this.host.info(text);
+    this.host.statusMessage?.(text, { sticky: true });
+  }
+
   private signRefused(text: string): void {
     this.host.log(`sign refused: ${text}`);
     this.host.error(text);
@@ -2679,8 +2690,7 @@ export class Workbench {
           const a = out.value.afterStore;
           const text = `Signed ${out.value.id}, stored although the cockpit then refused (${a.code}: ${a.reason})${a.waiting ? "; it is waiting for what it chains onto" : ""}; do not sign it again`;
           if (viaDialog) this.host.signOutcome(dialogId, true, text);
-          this.host.info(text);
-          this.host.log(`signed, stored, refused after (${a.code}): ${out.value.id}`);
+          this.storedRefused(text, `signed, stored, refused after (${a.code}: ${a.reason}): ${out.value.id}`);
           onSigned?.({ id: out.value.id, fields: planned.fields });
           break;
         }
@@ -3073,7 +3083,8 @@ export class Workbench {
       const repeats = !again ? "" : r.value.skipRepeats === false ? "; this cockpit cannot skip claims it already signed: check the registry for duplicates" : skipped ? `; ${skipped} of them ${skipped === 1 ? "was" : "were"} already signed and ${skipped === 1 ? "was" : "were"} not signed again` : "";
       const text = `Signed ${signed.length} claims${repeats}${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}${waiting ? `, ${waiting} waiting for what they chain onto` : ""}: ${ids}${r.value.afterStore ? `; stored although the cockpit then refused (${r.value.afterStore.code}: ${r.value.afterStore.reason}), do not say them again` : ""}`;
       this.host.signOutcome(dialogId, true, text);
-      this.host.info(text);
+      if (r.value.afterStore) this.storedRefused(text, `signed ${signed.length}, stored, refused after (${r.value.afterStore.code}: ${r.value.afterStore.reason})`);
+      else this.host.info(text);
       outcome = { result: "signed", signed };
     }
     } finally {
