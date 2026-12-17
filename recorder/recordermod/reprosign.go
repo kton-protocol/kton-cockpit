@@ -162,18 +162,69 @@ func runSlug(root, runs, id string) string {
 	}
 }
 
-// runCockpit runs this cockpit in root; its last line of output when it fails.
+// runCockpit runs this cockpit in root; why it failed (failureOf) when it fails.
 func runCockpit(ctx context.Context, self, root string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, self, args...)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		if l := clean(lastLine(string(out))); l != "" {
+		if l := failureOf(string(out)); l != "" {
 			return l, err
 		}
 		return err.Error(), err
 	}
 	return "", nil
+}
+
+// failureLines is how many lines of a failed command's output failureOf keeps: the last ones, where R, Python
+// and a shell say what went wrong.
+const failureLines = 8
+
+// failureOf is why `cockpit run` failed, on one line. An executor's failure ends in its command's output as
+// sections (`the command failed …: exit status N`, `--- stderr ---`, `--- stdout ---`): the last line of that
+// output is the stdout header when the command printed nothing there, which says nothing (lens-penguins,
+// 17.12.). It is then the exit status and the last lines of stderr (of stdout when stderr is empty); any other
+// failure is its last line.
+func failureOf(out string) string {
+	const errHead, outHead = "\n--- stderr ---\n", "\n--- stdout ---"
+	// The executor writes its own stderr section first and the step's stdout last, so its headers are the first
+	// ones: a step whose own output prints such a header (a step that runs cockpit run itself) comes after them.
+	i := strings.Index(out, errHead)
+	if i < 0 {
+		return clean(lastLine(out))
+	}
+	status := lastLine(out[:i])
+	for _, w := range []string{"exit status ", "signal: "} {
+		if j := strings.LastIndex(status, w); j >= 0 {
+			status = status[j:] // "exit status 1": the executor's words before it name the image, said already
+			break
+		}
+	}
+	stderr, stdout := out[i+len(errHead):], ""
+	if j := strings.Index(stderr, outHead); j >= 0 {
+		stderr, stdout = stderr[:j], stderr[j+len(outHead):]
+	}
+	said, from := nonEmptyLines(stderr), "stderr"
+	if len(said) == 0 {
+		said, from = nonEmptyLines(stdout), "stdout"
+	}
+	if len(said) == 0 {
+		return clean(status + ", with no output")
+	}
+	if len(said) > failureLines {
+		said = append([]string{"…"}, said[len(said)-failureLines:]...)
+	}
+	return clean(status + "; " + from + ": " + strings.Join(said, " / "))
+}
+
+func nonEmptyLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // clean drops control and bidi characters from text the core or a record gives, before it is printed (as the

@@ -3,6 +3,7 @@ package recordermod
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -244,6 +245,67 @@ func differingMark(t *testing.T, withDiffers bool) (*testrepo.Repo, reproStep, r
 	return r, a.Steps[len(a.Steps)-1], a
 }
 
+// A step that fails where the run folder runs says why, from what it printed: its exit status and its stderr,
+// not the empty stdout section the executor's failure ends with (lens-penguins, 17.12.). The host executor
+// passes only PATH, HOME, LANG and TMPDIR, so a step that needs a variable of this process runs here and
+// fails there.
+func TestReproduceSignSaysWhyAStepCouldNotRunThere(t *testing.T) {
+	bin := theCockpit(t)
+	t.Setenv("KTON_REPRO_MARK", "here")
+	r, _, _, step := reproRepo(t)
+	raw := r.Config(t).Raw
+	raw.Execution.Executor = "host"
+	raw.Execution.Options = json.RawMessage(`{"name":"test-host"}`)
+	raw.Execution.Network = true
+	r.WriteConfig(t, raw)
+	r.Write(t, "R/need.sh", "[ -n \"$KTON_REPRO_MARK\" ] || { echo 'KTON_REPRO_MARK is not set' >&2; echo 'stopped' >&2; exit 3; }\nmkdir -p out && echo marked > out/need.txt\n")
+	need := step("sh R/need.sh", []string{"R/need.sh"}, []string{"out/need.txt"})
+	was := cockpitBinary
+	cockpitBinary = func() (string, error) { return bin, nil }
+	t.Cleanup(func() { cockpitBinary = was })
+	a := reproJSON(t, need, "--sign")
+	s := a.Steps[len(a.Steps)-1]
+	if s.Result != "same" || s.Sign == nil || s.Sign.Signed {
+		t.Fatalf("the step: %s %+v, want same here and not signed", s.Result, s.Sign)
+	}
+	if want := "it could not run in the host executor: exit status 3; stderr: KTON_REPRO_MARK is not set / stopped"; s.Sign.Why != want {
+		t.Errorf("why not signed: %q, want %q", s.Sign.Why, want)
+	}
+	if !strings.Contains(a.Answer, "(1 not: it could not run in the host executor)") {
+		t.Errorf("answer %q", a.Answer)
+	}
+}
+
+// failureOf on an image's failure as the container executor words it: R's reason is not its last line, and the
+// stdout section is empty.
+func TestFailureOfKeepsTheStatusAndTheLastLinesOfStderr(t *testing.T) {
+	r := "running work/reproduce-0629/run.sh in oci://rocker/r-ver:4.4.3@sha256:3dae\n" +
+		"the command failed inside oci://rocker/r-ver:4.4.3@sha256:3dae (docker): exit status 1\n--- stderr ---\n" +
+		"Error in file(file, ifelse(append, \"a\", \"w\")) : \n  cannot open the connection\n" +
+		"In file(file, ifelse(append, \"a\", \"w\")) :\n  cannot open file 'out/penguins.csv': No such file or directory\n" +
+		"Execution halted\n--- stdout ---\n\n"
+	want := `exit status 1; stderr: Error in file(file, ifelse(append, "a", "w")) : / cannot open the connection / In file(file, ifelse(append, "a", "w")) : / cannot open file 'out/penguins.csv': No such file or directory / Execution halted`
+	if got := failureOf(r); got != want {
+		t.Errorf("failureOf R's failure:\n got %q\nwant %q", got, want)
+	}
+	if got := failureOf("the command failed on host:x: exit status 2\n--- stderr ---\n\n--- stdout ---\nonly here\n"); got != "exit status 2; stdout: only here" {
+		t.Errorf("stderr empty: %q", got)
+	}
+	if got := failureOf("the command failed on host:x: exit status 2\n--- stderr ---\n\n--- stdout ---\n"); got != "exit status 2, with no output" {
+		t.Errorf("no output: %q", got)
+	}
+	long := "the command failed on host:x: signal: killed\n--- stderr ---\n"
+	for i := 1; i <= 10; i++ {
+		long += fmt.Sprintf("line %d\n", i)
+	}
+	if got := failureOf(long + "--- stdout ---\n"); got != "signal: killed; stderr: … / line 3 / line 4 / line 5 / line 6 / line 7 / line 8 / line 9 / line 10" {
+		t.Errorf("long stderr: %q", got)
+	}
+	if got := failureOf("cockpit: no such run folder\n"); got != "cockpit: no such run folder" {
+		t.Errorf("no sections: %q", got)
+	}
+}
+
 // A second reproduction of the same step takes the next run folder name; runs.dir names where they go.
 func TestRunSlugTakesTheNextFreeName(t *testing.T) {
 	root := t.TempDir()
@@ -257,5 +319,20 @@ func TestRunSlugTakesTheNextFreeName(t *testing.T) {
 	}
 	if second := runSlug(root, "runs/here", id); second != first+"-2" {
 		t.Errorf("second slug %q, want %s-2", second, first)
+	}
+}
+
+// The executor's own sections come first; a step whose stdout prints the same headers (it runs cockpit run
+// itself) must not move the split into its log (kton-review on #839).
+func TestFailureOfTakesTheExecutorsSectionNotOneTheStepPrinted(t *testing.T) {
+	for _, c := range []struct{ out, want string }{
+		{"the command failed on host:x: exit status 1\n--- stderr ---\nreal reason\n--- stdout ---\nlog line\n--- stderr ---\nfake\n",
+			"exit status 1; stderr: real reason"},
+		{"the command failed on host:x: exit status 2\n--- stderr ---\n\n--- stdout ---\nlog line\n--- stdout ---\nfake\n",
+			"exit status 2; stdout: log line / --- stdout --- / fake"},
+	} {
+		if got := failureOf(c.out); got != c.want {
+			t.Errorf("why of %q: %q, want %q", c.out, got, c.want)
+		}
 	}
 }
