@@ -2718,8 +2718,7 @@ visible; it is the only point at which a declaration can be held against anythin
 
 A repository MAY configure `shims`: tools that asif, the cockpit's tool shim (`cockpit-asif`, installed
 under a tool's name in a calling environment), hands its calls to (ADR-014). The dispatcher is `cockpit
-asif serve`; `cockpit shim` MUST still run it for one release and MUST say on stderr that the word is now
-`asif`. asif finds the dispatcher in `KTON_ASIF` and only there. The dispatcher MUST treat everything asif sends as untrusted. It MUST refuse a path
+asif serve`. asif finds the dispatcher in `KTON_ASIF` and only there. The dispatcher MUST treat everything asif sends as untrusted. It MUST refuse a path
 that is absolute or contains `..`, `.`, an empty segment or NUL, MUST hash the bytes it is sent
 itself, and MUST run the tool on exactly what it staged, in the configured digest-pinned image.
 
@@ -2762,7 +2761,7 @@ The dispatcher is an optional module, package `cockpit/asif`; the core package `
 > `TestAsif_AMissRunsInTheToolsImageAndTheSameCallIsAHit`, `TestAsif_ARunThatLeavesALinkIsNotReadOrRecorded`,
 > `TestAsif_ASecretOrAFailureIsNotRecorded`, `TestAsif_ACallIsKeyedRelativeToItsBase`,
 > `TestAsif_AnOutputAboveTheCallsDirectoryIsWritten`, `TestAsif_FilesUnderTheStreamsDirectoryNeverComeBack`,
-> `TestAsif_ARunThatLeavesTooMuchIsNotRead`, `TestAsifCommand_ShimIsAnAliasThatSaysSo`,
+> `TestAsif_ARunThatLeavesTooMuchIsNotRead`, `TestAsifCommand_ShimIsAnUnknownCommand`,
 > `TestRun_TakesTheDispatcherFromKTON_ASIFOnly`, `TestSend_CarriesNoToken`, `TestCollect_ARepeatedIncludeIsReadOnce`,
 > `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`,
 > `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreGainsNoOptionalModule`.

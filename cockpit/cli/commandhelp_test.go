@@ -32,10 +32,6 @@ func TestCommandHelp_AnswersBeforeTheCommandRuns(t *testing.T) {
 			t.Errorf("%v: want the verb's fields, got ok=%v:\n%s", args, ok, h)
 		}
 	}
-	// `shim` is asif's old word: its help is asif's.
-	if h, ok := helpFor([]string{"shim", "help"}); !ok || !strings.Contains(h, "cockpit asif") {
-		t.Errorf("shim help = %q", h)
-	}
 	// A command with other arguments runs; `help` further along, or as a flag's value, is an argument.
 	for _, args := range [][]string{{"init"}, {"doctor", "--json"}, {"say", "describes", "x", "help"},
 		{"run", "--dir", "help"}, {"run", "--dir", "d", "--", "tool", "help"}} {
@@ -76,9 +72,9 @@ func TestHelp_EveryCommandAnswersHelp(t *testing.T) {
 			words = append(words, f[1])
 		}
 	}
-	// The usage lists every word of the table (`shim`, the old word, aside) and every linked module.
+	// The usage lists every word of the table and every linked module.
 	for w := range commands {
-		if w != "shim" && !slices.Contains(words, w) {
+		if !slices.Contains(words, w) {
 			t.Errorf("%s runs but the usage does not list it", w)
 		}
 	}
@@ -88,12 +84,8 @@ func TestHelp_EveryCommandAnswersHelp(t *testing.T) {
 			t.Errorf("module %s: help = %q", m.Name, h)
 		}
 	}
-	words = append(words, "shim")
 	for _, w := range words {
 		want := "cockpit " + w
-		if w == "shim" {
-			want = "cockpit asif"
-		}
 		for _, args := range [][]string{{w, "help"}, {w, "--help"}, {"help", w}} {
 			out, errOut, code := cmd(args...)
 			if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "cockpit - kton-cockpit") {

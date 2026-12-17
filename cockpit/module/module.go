@@ -221,7 +221,7 @@ type Connection interface {
 // Reserved are the core's own commands. A module cannot take one of them as its name.
 var Reserved = []string{
 	"mcp", "init", "show", "doctor", "scope", "publish", "say", "ask", "version", "run", "keygen", "pin",
-	"trust", "federation", "sync", "config", "install", "workflow", "shim", "ui", "help",
+	"trust", "federation", "sync", "config", "install", "workflow", "ui", "help",
 }
 
 // ReservedMethods are the methods `cockpit serve` answers itself. A module's Methods cannot take one of

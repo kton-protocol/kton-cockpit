@@ -18,6 +18,12 @@
   and each command-line row shows its signer's tier. The JSON shape is unchanged; Go gains
   `AskFilter.KeepsProducer`, which the command line uses to pick the rows.
 
+### Removed
+
+- **The `shim` alias** (decision 10 kept it for one release; MH 17.12.). `cockpit shim …` is now an unknown
+  command and prints the usage; the dispatcher is `cockpit asif serve` (SPEC §10.4, ADR-014). `cockpit-asif`
+  no longer answers to the binary name `cockpit-shim`, and `shim` is no longer a reserved module name.
+
 ## v0.5.39 — 2026-12-17
 
 Relative locators (#815), the one exception to the feature freeze (MH 16.12.), and the cleanup rows since v0.5.38:
