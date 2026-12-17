@@ -55,7 +55,7 @@ that it applies that file on every call, and refuses when it cannot.
 ## 2 Normative references
 
 - **kton SPEC** — `spec/SPEC.md` in kton-protocol/kton. Clause references below written as
-  "kton §n" refer to it.
+  "kton §N" refer to it.
 - **Model Context Protocol** — the transport the three verbs are exposed over.
 - **cockpit.config.schema.json** — in this repository. Normative for the configuration's shape; this
   document is normative for its meaning.
@@ -142,7 +142,7 @@ cockpit MUST refuse unless that branch is checked out, with code `binding.branch
 and the branches as fields, `branch: {written, checkout}` (`checkout` is `""` on a detached HEAD), so a frontend
 shows them without reading the reason; in Go the refusal is a `*backend.BranchMismatch`, found with `errors.As`
 through `config.Load`'s wrapping. `doctor` reports it rather than failing (§6). A write (persist, sync) MUST refuse a detached
-HEAD, which has no own branch to push. The configuration MUST sit at the repository root. A remote is GitHub's
+HEAD, which has no branch of its own to push. The configuration MUST sit at the repository root. A remote is GitHub's
 (the shorthand, raw permalinks, the token) only when its host is exactly `github.com` and its path exactly
 `<owner>/<name>`; a mirror elsewhere or a host that merely contains the name is not.
 
@@ -212,7 +212,8 @@ trade an independent second source for the configuration agreeing with itself, b
 | git | acting on a different repository than configured, fetched from or pushed to | a duplicated clone of the right one; with the GitHub shorthand, a `pushurl` elsewhere (only the fetch URL is compared); with `repo.remote`, a machine's `url.insteadOf` that sends the named remote elsewhere |
 | local | a directory copied or moved from the one it was written for | two directories whose paths both look right |
 
-Neither is complete, and a cockpit MUST NOT present either as if it were.
+Neither is complete, and a cockpit MUST NOT present either as if it were. Local mode is the stricter shape for
+the original incident, which was sibling directories under one parent rather than a different remote.
 
 The action `push.commit` (§12.7, ADR-029) pushes only after binding, as every call does, so the guard covers it:
 the remote and every push URL are the configured ones, and the branch is `repo.branch` or the one checked out.
@@ -225,9 +226,7 @@ branch it writes is the one `persist.records` names. What it does not catch: tha
 
 Neither mode makes the host executor (§10.5) a sandbox: its copy keeps the trust base out of reach through
 the repository, and a command it runs can still read whatever the user can, the original checkout by its
-absolute path included. What a reader has is the record naming where it ran and who signed it. Local mode is the stricter
-shape for the original incident, which was sibling directories under one parent rather than a
-different remote.
+absolute path included. What a reader has is the record naming where it ran and who signed it.
 
 ### 5.5 Modes from extensions
 
@@ -269,7 +268,7 @@ which the cockpit MUST NOT read or write.
   the repository, and `keygen` MUST refuse to write one there. A checkout without an identity can
   still ask; the verbs that sign say what is missing. `keygen` is a Go API first — `cockpit.Keygen`, which
   needs no repository and writes a private key through the kernel's `core.WriteKeyFile` (it refuses to
-  overwrite one) — with the command line on top: it parses, calls and prints (PRINCIPLES.md, principle 3).
+  overwrite one) — with the command line on top: it parses, calls and prints (`PRINCIPLES.md`, principle 3).
   Its refusals carry codes (`keygen.name`, `keygen.ring`, `keygen.pubkey`).
 - **A tier is its folder.** `trust.tiers` names the tiers; a tier's keys are the `*.pub` files in
   `.kton/keys/<tier>/` and nothing else, never a package's `keys/`. A private key in a tier folder, by
@@ -278,7 +277,7 @@ which the cockpit MUST NOT read or write.
   read `…/repoEVIL`'s keys, and one whose path holds `\` or `[` does not lose its own. The same holds
   wherever the cockpit lists files by name (key rings, package keys, run journals, query leftovers).
 - **`trust add`, `trust list` and `trust remove` are a Go API first** — `cockpit.TrustAdd`, `TrustList` and
-  `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (PRINCIPLES.md,
+  `TrustRemove` on `*Cockpit` — with the command line on top: it parses, calls and prints (`PRINCIPLES.md`,
   principle 3). Tier `self` is refused for both add and remove (`trust.self`), removing a tier that is not
   configured is `trust.unknown`, a tier name the configuration would refuse is `trust.name` before any key is written; `TrustAdd` without `Yes` writes nothing.
 - **Anyone who can push can change the tiers.** A tier is a committed folder of public keys, and nothing
@@ -288,7 +287,7 @@ which the cockpit MUST NOT read or write.
   not even there). An operator SHOULD protect `.kton/keys/` and `.kton/cockpit.config.json` with the git
   host's branch protection and review (§13).
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
-- **The public keys go with the first signed write.** `keygen` and `init` write tier self's public keys into
+- **The public keys go with the first signed write.** `keygen` and `init` write tier `self`'s public keys into
   the working tree only. Every persist, through any backend, MUST take with the paths it was given the regular
   files named `*.pub` directly in `.kton/keys/self/`, and nothing else in that folder (not a symlink so named), so the write that carries
   the first signature by a key also shares the key a peer's `trust add` reads. A private key in the folder is
@@ -385,7 +384,7 @@ repository MUST be the full build's.
 The build catalog (`cockpit/buildgen/catalog.json`) MUST name each unit's sections and verbs as the unit
 declares them, so a binary tells a section of a module it does not link from a typo. Loading the configuration
 MUST refuse neither of the two (a cockpit without a module still reads and writes records where the module is
-configured, `PRINCIPLES.md` principle 6):
+configured; `PRINCIPLES.md`, principle 6):
 
 - a section or verb of a module the binary does not link MUST be refused at use as `module.absent`, its reason
   "module X is not in this build" followed by the presets that hold X and `cockpit build --with X` (also for
@@ -418,7 +417,7 @@ not configurable. The verbs `ray.extract`, `ray.install` and `ray.export` are th
 
 A cockpit MUST expose the verbs `publish`, `say`, `ask`. A further verb MAY be added as
 [ADR-009](../docs/decisions/adr-009-no-fixed-verb-count.md) allows; this one adds `identity` (§12.8), off unless
-`verbs.identity` is `true`. No verb MAY expose the configuration, the signing keys, the registry, or a general
+`verbs.identity` is `true`. A verb MUST NOT expose the configuration, the signing keys, the registry, or a general
 command channel.
 
 Text that a command prints for a person (not `--json`) and that came from data (a claim's field, a
@@ -446,6 +445,10 @@ subcommands, over MCP, and over the frontend protocol (§12.5). Where it does, e
 belongs to the configuration, never to the way a call arrived, and a verb that is stricter over one
 transport than another has a ceiling that depends on who is asking.
 
+> **Checked by:** `TestAsk_UnknownQueryIsRejected`,
+> `TestSay_RefusesATemplateOutsideTheConfiguredCeiling`,
+> `TestVerbs_TheGuardsApplyAtTheCommandLineToo`.
+
 Operator subcommands (`init`, `doctor`, `show`, `scope`) MAY exist on the binary. They MUST NOT be
 reachable over the tool transport (MCP), which an agent uses, except the read-only `ui list` an operator
 MAY give it (§6.2). The frontend protocol (§12.5) serves a
@@ -454,7 +457,7 @@ that changes the repository.
 
 A linked module (ADR-015) adds operator subcommands, as `cockpit <module> <command>`, and MCP tools only as
 §6.4 says. Its name
-MUST NOT shadow a core command, and no two modules may claim one name or one package profile. A
+MUST NOT shadow a core command, and two modules MUST NOT claim one name or one package profile. A
 package whose profile a linked module claims MUST be installed through that module: plain `install`
 MUST refuse it and name the module's command.
 
@@ -470,16 +473,12 @@ of the binary's usage, which lists every command the binary runs.
 
 > **Checked by:** `TestHelp_EveryCommandAnswersHelp`, `TestCommandHelp_AnswersBeforeTheCommandRuns`.
 
-> **Checked by:** `TestAsk_UnknownQueryIsRejected`,
-> `TestSay_RefusesATemplateOutsideTheConfiguredCeiling`,
-> `TestVerbs_TheGuardsApplyAtTheCommandLineToo`.
-
 `doctor` ends by saying whether the repository is ready for the verbs, and which steps are left. It
 MUST say so in its exit code as well as in its text: exit 3 while a step the verbs need is left, so a
 script does not have to parse prose to learn it. `doctor --json` MUST print the same readiness and
 steps as one JSON object (`ready`, `steps[]{must, text}`, `fields`) and nothing else.
 
-On a checkout the configuration refuses only because another branch than `repo.branch` is checked out, or
+On a checkout the configuration refuses only because a branch other than `repo.branch` is checked out, or
 none (§5.2), `doctor` MUST report instead of failing, and exit 3 as not ready: `doctor --json` prints `ready:
 false`, one `must` step with the refusal's text, and `refused: {reason: "branch mismatch", code:
 "binding.branch-mismatch", written, checkout}` (`checkout` `""` on a detached HEAD); `fields` is `{}`, since
@@ -493,7 +492,7 @@ backend): `mode`; in git mode also `remote` (`repo.remote` as written; with a ho
 repository writes it), `branch` (`repo.branch` when written, else the branch checked out; `""` on a detached
 HEAD), `branchFrom` (`written` or `checkout`; absent without a branch), `head` (HEAD's commit) and `detached`.
 A backend with nothing checked out (local mode) gives `mode` alone; what could not be read is said in
-`problem`. The text doctor says the branch and commit in one line.
+`problem`. `doctor`'s text form says the branch and commit in one line.
 
 > **Checked by:** `TestDoctorJSON_SaysTheCheckedOutRepo`.
 
@@ -541,15 +540,15 @@ argument, stdout MUST be one JSON document whatever happens:
 - **a refusal that came after a claim was stored MUST say so in fields, not only in prose.** `say` and
   `say --batch` store a claim before they attach evidence (§11), anchor, publish the union, commit and
   confirm, and any of those can refuse with an ordinary code. The refusal then carries, each omitted when
-  empty: `stored` (the ids of the claims that ARE stored in this repository's registry), `waiting` (the
+  empty: `stored` (the ids of the claims that *are* stored in this repository's registry), `waiting` (the
   stored claims the registry holds waiting: the predecessor or seed they chain onto is not resolvable
   here now; set where the refusal read the registry), `hanging` (a batch: stored, but chaining onto a
   claim the store refused) and `refused` (a batch: the positions, from 1, of the claims the substrate
   refused while storing). **A refusal with none of them set means nothing was stored**: a caller may say
   again. With `stored` set, a caller MUST NOT say the same claim again: that makes a duplicate or a fork.
   The ids are in the reason too, so a text reader (the command line's stderr, an MCP tool error) sees
-  them; the codes `claim.unconfirmed` (§8.5), `material`, `anchor`, `union`, `store`, `store.busy` and
-  `kernel` after the store set them (§8.5, §8.9). Checked by `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`.
+  them; the codes `claim.unconfirmed`, `material`, `anchor`, `union`, `store`, `store.busy` and
+  `kernel` after the store set them (§8.5, §8.9). Checked by: `TestSay_AnAnchorFailureAfterStoringNamesTheStoredClaim`.
 - **once a record or claim is stored, the write MUST run to its end whatever its caller cancels.** Every
   write that stores one holds to it: `say`, `say --batch`, `publish` (a ray's claim too), `scope seed`, `scope seal`, `install`
   and a query run or its reproduction run the rest (the hooks, keeping the files, the union, the commit and push,
@@ -557,7 +556,7 @@ argument, stdout MUST be one JSON document whatever happens:
   kills git mid-commit (a stale `.git/index.lock`); the answer is the normal one, or a refusal with the
   stored fields for a real failure. What goes to the network bounds itself instead: the record hooks
   2 minutes per record (the anchor's Rekor requests 30 s each, in the kernel), `git push` 2 minutes (four
-  times the lock wait of §12.1); a push cut off is a push that failed, and the commit stays. Checked by
+  times the lock wait of §12.1); a push cut off is a push that failed, and the commit stays. Checked by:
   `TestSay_ACancelAfterTheStoreStillCommitsAndAnswers`, `TestSayBatch_ACancelAfterTheStoreStillCommitsAndAnswers`,
   `TestPublish_ACancelAfterTheRecordStillCommitsAndAnswers`, `TestScopeSeed_ACancelAfterTheStoreStillCommitsAndAnswers`,
   `TestScopeSeal_ACancelAfterTheStoreStillCommitsAndAnswers`, `TestRay_ACancelAfterTheClaimIsStoredStillCommitsAndAnswers`,
@@ -618,7 +617,7 @@ why?}`). Install MUST refuse the package (`package.requires`) unless each is ins
 that name, at the revision `at` names, whose seal names the head `head` names, checked by ktonpkg's
 `PackageRequireProblems` against the installed revision at that label, else the latest one. The refusal
 names every unmet requirement, not only the first, and nothing is written; so a required package is
-installed first, and a later revision of it installed beside the one named does not unmeet it. Neither
+installed first, and a later revision of it installed beside the one named does not leave it unmet. Neither
 ktonpkg nor install looks for cycles: two packages that require each other can never both be installed,
 and keeping requires acyclic is the publisher's to do.
 
@@ -793,7 +792,7 @@ alone does not say it was observed (older records and other tools lack the field
 descriptor, so a declared step is another record than the same step observed. A declared step MUST NOT be
 run, also where the cockpit runs commands (§10); it records no environment but one its caller asserts, and
 takes no outputs only a run finds (`outputDir`, `outputsIn`); any other value is refused. A declared step is
-no reproduction: the count of independent producers (`ask reproductions`, the corpus check) leaves it out and
+no reproduction: the count of distinct producers (`ask reproductions`, the corpus check) leaves it out and
 says how many it left out (`excludedDeclared`).
 
 > **Checked by:** `examples/01-publish`, `TestPublish_RecordsASignedFotonAndPushesIt`,
@@ -846,7 +845,7 @@ as a module.
 A result that depended on state the record cannot pin (a host, a database, the network) says so with
 `conditions`, a list of `{kind, ref}` (`--condition KIND[=REF]`, repeatable, on `publish` and on both forms of
 `run`). The cockpit MUST write them as the foton's `protocol.conditions` exactly as `plankton author --statement
-v1 --condition` does (kton SPEC §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
+v1 --condition` does (kton §6.2), and adds no rule of its own: it hands the kernel the conditions in canonical
 order, an empty list as none (the kernel refuses `[]`), and surfaces the kernel's refusal (a condition without a
 kind, a duplicate) as `kernel`. They are covered, so a conditional record is another foton with another action key
 than the same call without them, and kton counts it as no reproduction. The answer names them (`conditions`) as the
@@ -868,7 +867,7 @@ Where the cockpit runs the command (§10), each of its stdout and stderr is read
 
 ### 7.2 What is proven and what is attested
 
-The output hashes are computed by the substrate from the bytes on disk and MAY be relied upon.
+The output hashes are computed by the substrate from the bytes on disk and may be relied upon.
 
 The command, the environment, and the *selection* of inputs are attested by the signature and must
 not be relied upon as proven. An omitted input produces a foton that understates what the result
@@ -947,7 +946,7 @@ the bytes is the failure locators exist to prevent.
 ### 7.5 The execution environment
 
 `envRef` names where the work ran: an OCI image digest, a nix store path, a run-server id. Without an
-environment class (`environment.spectrum`) it is COVERED (kton §6.5), so the same command in a different
+environment class (`environment.spectrum`) it is covered (kton §6.5), so the same command in a different
 pinned environment is a different foton.
 
 With a class, the record covers the class and not the image (ADR-010): on `foton/v1` the cockpit MUST leave `envRef` out of the record and attach it as this producer's signed
@@ -1035,12 +1034,22 @@ NOT be committed or located: their bytes follow from the range, so anyone holdin
 again byte for byte with the same `RangeWriter` on the same range. The folder's `packed-refs`, `refs/heads/range`,
 `shallow`, `HEAD` and `config` MUST be committed like any input: they name the range (`since`, C and every
 boundary commit) a reader writes the pack again from, and a later range run in the same folder replaces them. The core takes such files as `PublishRequest.Regenerable` (Go only; each
-must be one of the inputs, else `argument`). The run MUST remove a step's staged `objects/` once the step is
+MUST be one of the inputs, else `argument`). The run MUST remove a step's staged `objects/` once the step is
 published, and `<run>/.range/<hole>/` when the run ends, however it ends, so no uncommitted file of a range
 stays in the work tree.
 
 Known limit: objects are stored uncompressed, so while a step runs the folder takes about the size of the
 range's objects plus one full tree per boundary commit on disk, twice (written, then staged).
+
+> **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`,
+> `TestWorkflowRun_ASecondRangeInTheSameFolderReplacesTheFirst`,
+> `TestPublish_ARegenerableInputIsRecordedNotCommitted`,
+> `TestWorkflowRun_ARangeIsRefusedBeforeAnythingIsStaged`, `TestMCP_ADeclaredToolTakesARangeForAFolderOnly`,
+> `TestRangeBindings_RebindTheFolderHoleToTheRunsRangeFolder`,
+> `TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole`, `TestBinding_TakesTwoFullHashesOnly`,
+> `TestWriteRange_TheSlotIsTheRangeAndGitReadsIt`, `TestWriteRange_TheBytesFollowFromTheRange`,
+> `TestWriteRange_RefusesWhatIsNotARangeOfThisCheckout`,
+> `TestPackIndex_AnOffsetPast2GiBIsInTheLargeOffsetTable`.
 
 A folder hole MAY also be bound to the checkout form `range:@remote..@head` ([ADR-030](../docs/decisions/adr-030-a-git-range-input.md)
 item 9, amended on qualification f4adf43f): `since` is the head of the checkout branch's remote-tracking ref as last
@@ -1058,16 +1067,6 @@ the remote), and when `since` equals C (nothing committed since the last push: t
 > `TestCheckoutRange_IsTheTrackingHeadAsFetchedAndHEAD`, `TestCheckoutRange_RefusedWithoutATrackingRefOrABranch`,
 > `TestCheckoutRange_RepoBranchNamesTheTrackingRefOverTheCheckedOutOne`,
 > `TestFields_TheCheckoutFormIsTheOnlyAtName`, `TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole`.
-
-> **Checked by:** `TestWorkflowRun_ARangeBindsAFolderHoleAndTheStepReadsIt`,
-> `TestWorkflowRun_ASecondRangeInTheSameFolderReplacesTheFirst`,
-> `TestPublish_ARegenerableInputIsRecordedNotCommitted`,
-> `TestWorkflowRun_ARangeIsRefusedBeforeAnythingIsStaged`, `TestMCP_ADeclaredToolTakesARangeForAFolderOnly`,
-> `TestRangeBindings_RebindTheFolderHoleToTheRunsRangeFolder`,
-> `TestRangeBindings_RefusedWithoutAWriterAndOutsideAFolderHole`, `TestBinding_TakesTwoFullHashesOnly`,
-> `TestWriteRange_TheSlotIsTheRangeAndGitReadsIt`, `TestWriteRange_TheBytesFollowFromTheRange`,
-> `TestWriteRange_RefusesWhatIsNotARangeOfThisCheckout`,
-> `TestPackIndex_AnOffsetPast2GiBIsInTheLargeOffsetTable`.
 
 ### 7.6 Publishing a ray *(optional)*
 
@@ -1189,7 +1188,7 @@ it off and nothing is refused: which ids a claim may name is not the cockpit's t
 looked up. The id is held when a registry holds it as a claim (resolved, or waiting for its predecessor), as
 something a claim is about, as a record, or as the hash of a file a record names as an input or an output,
 or when the content store (`.kton/blobs`, `.kton/local/blobs`) keeps its bytes. Trust plays no part: an
-untrusted claim still exists. The own registries are asked first, through the opens the say makes anyway;
+untrusted claim still exists. This repository's own registries are asked first, through the opens the say makes anyway;
 only an id they do not hold is looked up in the federation sources, read once for the say or the batch
 (claim registries as the kernel's union, plankton registries as held for the process), beside the commit
 and push; a source that cannot be read is named in the line. The derived index (§12.4) is not asked: it is
@@ -1256,7 +1255,7 @@ packages (as `<name>@<label>`) and saying that one must be removed from `claims.
 `say`'s overview list each collision; `ui list --json` carries `collisions: [{with, kind, name}]` on each
 colliding package (absent when none) and its text form says so; and `install --allow` of a package that
 collides with an already admitted one still installs but prints a warning naming the collision. Which of
-the two wins is the configuration's explicit choice, not install order. Checked by
+the two wins is the configuration's explicit choice, not install order. Checked by:
 `TestVocabulary_ACollisionIsNamedByTheRefusal` and `TestCollision_IsNamedWhereAPersonLooks`. Since the qualifier is a package's own name, two admitted
 packages of one name MUST both be refused, so a qualified name never means another key's package. A
 template MUST declare the name it is filed under, without `/`, or its package is refused; of one package
@@ -1283,7 +1282,7 @@ configuration that admits none needs no module.
 
 A template MUST name its predicate by full IRI, never by a CURIE. An alias file resolves a prefix
 before the claim is built, so the signed record carries the full IRI either way — which means two
-repositories with different alias files produce DIFFERENT records from the same template text, and
+repositories with different alias files produce *different* records from the same template text, and
 nothing in either record says which file decided. Writing the IRI out removes the resolution step
 rather than pinning it.
 
@@ -1301,10 +1300,13 @@ already means this is a term a reader may already know.
 For a `reproduces` claim the caller MUST NOT supply the level. The cockpit MUST run the comparison
 itself and record what the substrate answers.
 
-The level MUST be read from the substrate's verdict, never inferred from whether a normalizer was
+The level MUST be read from the substrate's verdict, never inferred from whether a normaliser was
 offered: byte-identical outputs are L0 even when one was, because the substrate compares before
 consulting it (kton §9). Inferring otherwise mislabels a genuine L0 in any repository with a default
-normalizer, which an L0 policy then rejects.
+normaliser, which an L0 policy then rejects.
+
+> **Checked by:** `TestSay_ReproducesRecordsL0ForIdenticalBytes`,
+> `TestSay_ReproducesRefusesWhenTheOutputsDoNotMatch`, `examples/04-claim-ceiling`.
 
 If the outputs do not reproduce, **no `reproduces` claim is written.** Where the repository admits a
 `differs` template (steps@1, §8.12: allowed, with the fields `reproducedBy` and `differs`), say MUST sign a
@@ -1341,7 +1343,7 @@ normaliser was offered and where it came from.
 
 > **Checked by:** `TestSay_ReproducesThroughTheNormaliserOfTheRunsEnvironment`.
 
-A reproduction at L1 MUST carry the normaliser it was compared under (kton SPEC §9, kton #362): the claim's
+A reproduction at L1 MUST carry the normaliser it was compared under (kton §9, kton #362): the claim's
 `normalizer` field is the normaliser potential's id the comparison was offered. A conforming reader rejects an
 L1 `reproduces` claim without it, so the cockpit MUST NOT sign one: when the reproduction reaches L1 and no
 normaliser is known, or the repository's `reproduces` template has no `normalizer` field (a template from
@@ -1366,10 +1368,6 @@ It is Go and the command line only: `cockpit_say` takes the filled fields.
 
 > **Checked by:** `TestReproducesFromRun_FillsTheClaimSaySigns`, `TestReproducesFromRun_RefusesWhatItCannotClaim`, `TestReproducesFromRun_AnotherFoldersRecordIsNotThisRun`, `TestReproducesFromRun_ARecordNotHereIsFotonUnknown`,
 > `TestShellSayReproduces_CallsTheGoAPI`.
-
-> **Checked by:** `TestSay_ReproducesRecordsL0ForIdenticalBytes`,
-> `TestSay_ReproducesRefusesWhenTheOutputsDoNotMatch`,
-> `TestSay_ReproducesRecordsL0ForIdenticalBytes`, `examples/04-claim-ceiling`.
 
 ### 8.4 Building on someone else's result
 
@@ -1458,7 +1456,7 @@ as `say --as` (§8.7, `identity.as`), and the answer names the key that signed i
 > `TestScopeSeed_RefusesAFlagNameAndSignsAsTheNamedKey`, `TestCommandHelp_AnswersBeforeTheCommandRuns`.
 
 `scope seed`, `scope seal` and `scope read` are a Go API first — `cockpit.ScopeSeed`, `ScopeSeal` and
-`ScopeRead` on `*Cockpit` — with the command line on top: it parses, calls them and prints (PRINCIPLES.md,
+`ScopeRead` on `*Cockpit` — with the command line on top: it parses, calls them and prints (`PRINCIPLES.md`,
 principle 3). A refusal they make carries a code (`scope.name`, `scope.exists`, `scope.unknown`,
 `scope.noparent`, `scope.parentmissing`, `scope.empty`, `scope.notscope`); a seal's warnings come back in
 the result instead of being printed.
@@ -1473,7 +1471,7 @@ another writer's claim arrived.
 `say` reads a scope's head from the kernel, never from the index: `registry.ScopeHeads` over the scope's own
 file in the repository's claim registry and in every federation source that exists, which answers what the
 union of the registries answers for that scope without opening the rest of the stores. The oxigraph index
-(§12) is a derived view in a daemon any local user can write to, so what a `say` signs onto MUST NOT depend
+(§12.4) is a derived view in a daemon any local user can write to, so what a `say` signs onto MUST NOT depend
 on it: a deleted head row would fork the scope, an inserted one would be signed onto. When the kernel's
 answer is not the whole scope (an error, no registry holds the seed, a line of the scope's files that does
 not parse) the head is read from the union of the registries, which refuses an incomplete store. The trace
@@ -1500,16 +1498,22 @@ The position MUST be reported: which statement this claim follows, how long the 
 head the substrate saw, and how many claims had an unresolvable predecessor. A reader must be able
 to see the order as it stood rather than infer a clean line that was never there.
 
+**Why refusing was wrong.** An earlier version of this clause refused to write on both conditions.
+Besides contradicting the two clauses above, it was exploitable: a scope id is public and the
+substrate restricts nobody from chaining under it, so one claim from a key in no configured trust
+tier froze writing entirely — a veto over a repository's own records, handed to anyone it mirrors
+from. Recorded here because the refusal looked like caution.
+
 **Confirming a chained claim MUST NOT refuse one the federation resolves.** A claim chained onto a
 predecessor that only a federation source holds (a teammate's claim as the scope's head, a seed from a
 source) is held deferred by this repository's own registry, which waits for it. A cockpit confirms a claim
-in the own registry first; only when the own registry holds it deferred does it read the union of the own
+in this repository's own registry first; only when its own registry holds it deferred does it read the union of its own
 registry and every source's, in place and without a copy, and a claim the union resolves is registered. The
 answer then names the scope it waits in (`waitingOn`) and says so in `confirmation`. A claim neither
-registry resolves it is refused as **`claim.unconfirmed`**, naming what it waits for, with `stored` and
-`waiting` set to the claim's id: the own registry holds it, so it is stored and resolves once the federation
+registry resolves is refused as **`claim.unconfirmed`**, naming what it waits for, with `stored` and
+`waiting` set to the claim's id: its own registry holds it, so it is stored and resolves once the federation
 (a source that vanished between storing and confirming, a predecessor not yet fetched) is readable again, and
-it MUST NOT be said again. `claim.not-registered` is only for a claim the own registry holds neither resolved
+it MUST NOT be said again. `claim.not-registered` is only for a claim its own registry holds neither resolved
 nor deferred: the claim is not stored, and no stored field is set.
 A batch confirms the same way, per claim, and opens the union at most once for all the claims that wait.
 
@@ -1544,7 +1548,7 @@ key's own included); when no trusted key verifies it, `headSigner` is empty. `wa
 `scope <name>: its head <id> was signed by keyid <x>, not by the key signing now; one writer per scope
 keeps its chain whole — a child scope per writer is the pattern` — which the command line prints on
 stderr. With no verified signer it says `another key (declared keyid <x>, not verified)`, naming the keyids
-the record declares only as declared, or `another key` when it declares none. When the own registry holds the claim waiting for that head (`waitingOn`), the line adds that the
+the record declares only as declared, or `another key` when it declares none. When this repository's own registry holds the claim waiting for that head (`waitingOn`), the line adds that the
 predecessor it waits for is the other writer's. A batch sets it on the first claim of each scope only: the
 later ones chain onto the batch's own. `headSigner` is set whenever that record was found and a key
 verifies it, the signer's own key included. The claim is signed and stored as any other, and no setting turns the line off: who writes
@@ -1611,12 +1615,6 @@ kernel's reason.
 > **Checked by:** `TestShellSay_ARefusedTemplateIsNamedByDoctorAndTheOverview`.
 
 > **Checked by:** `TestSay_AMisplacedAliasFileAndAnUnresolvedPredicateAreRefused`.
-
-**Why refusing was wrong.** An earlier version of this clause refused to write on both conditions.
-Besides contradicting the two clauses above, it was exploitable: a scope id is public and the
-substrate restricts nobody from chaining under it, so one claim from a key in no configured trust
-tier froze writing entirely — a veto over a repository's own records, handed to anyone it mirrors
-from. Recorded here because the refusal looked like caution.
 
 ### 8.6 Describing a step
 
@@ -1714,7 +1712,7 @@ say many claims in one write. Each claim takes the request and the checks of one
   it. With `expectHead`, the first names a head the scope has, and each later one the claim of the batch
   before it.
 - **`replace: previous` sees the earlier claims of the same batch.**
-- **The claims are stored through one open of the store, committed once, and confirmed once** (SPEC §8.3),
+- **The claims are stored through one open of the store, committed once, and confirmed once** (§8.3),
   and answered in the order asked, each with its chain position.
 - **What a batch reads, it reads once for all its claims, not once per claim:** the template set (the
   repository's templates and the admitted packages', with their checks), each scope's head, the union for
@@ -1723,7 +1721,7 @@ say many claims in one write. Each claim takes the request and the checks of one
   holds none of it for the next: a template, package or configuration changed between two calls is what
   the second reads (coordination fc81aa89).
 - **Each claim carries what one `say`'s claim carries:** the configured evidence (§11) and, where the
-  repository anchors, its own anchor, reported per claim. No form of `say` is laxer than another (SPEC §6).
+  repository anchors, its own anchor, reported per claim. No form of `say` is laxer than another (§6).
 - `reproduces` runs a reproduction per claim and MUST NOT be in a batch.
 - **A claim that names no scope takes the default (§8.5),** resolved once per batch and signing key: the branch
   is read once, a missing branch refuses the whole batch with nothing written, and the batch's first claim in a
@@ -1732,7 +1730,7 @@ say many claims in one write. Each claim takes the request and the checks of one
 
 The store is append-only. A claim the substrate refuses while storing is named in the refusal, and the
 others are stored. A later claim of the same scope is stored but chains onto the refused claim, so it
-hangs: the refusal MUST name it as such, not as stored, and say to say the refused and the hanging claims
+hangs: the refusal MUST name it as such, not as stored, and tell the caller to say the refused and the hanging claims
 again as a new batch from the scope's current head.
 
 **Every refusal after the first claim is stored carries the stored fields (§6).** From the store on, the
@@ -1759,12 +1757,12 @@ writes nothing.
 A claim is a **repeat** when the key that signs it said the same statement before in this repository's own
 registry, by a claim that is still in force. The same statement is the same statement key (kton §7.5: the
 claim's payload without `when`, `prev`, `by` and `replaces`); the cockpit computes no key and judges no sameness of
-its own: it builds the claim as for signing, asks the kernel for its key, and asks the kernel which claim of the
+its own: it builds the claim as for signing, asks the kernel for its key, and asks the kernel which claims of the
 registry have that key (`Registry.Said`, the claim's scope loaded first). Of these, only the claims whose signature
-verifies under the signing key are this signer's, never on the keyid one declares; the newest of them still in
-force is the claim repeated, so an older claim of the statement counts when only a newer one was replaced. A claim
+verifies under the signing key are this signer's, judged by the signature, never by the keyid a claim declares;
+the newest of them still in force is the claim repeated, so an older claim of the statement counts when only a newer one was replaced. A claim
 is **in force** when no claim of the signer, of the same predicate, about the subject names it in
-`replaces` (ADR-013 A5, the reading of `replace: previous`, §8.6), in the registry and its federation or earlier in
+`replaces` (ADR-013 A5, the reading of `replace: previous`, §8), in the registry and its federation or earlier in
 the same batch. Another `why`, other evidence, another object or another scope is another statement.
 
 - Say MUST ask the registry it writes to, under the claims lock, and MUST NOT count a federation source's claim,
@@ -1814,7 +1812,7 @@ allowed stays (threads@1 at revision 3, decisions@1 at 4, member@1 at 2, lane@1 
 revision MUST be its sources byte for byte, every revision sealed by that key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
 and refuse a value outside a template's enum. Their predicates MUST be under `https://kton.dev/v/<package>/`, and
-no file of them MAY carry an IRI outside kton.dev and the standard vocabularies, a company's or a workgroup's
+their files MUST NOT carry an IRI outside kton.dev and the standard vocabularies, a company's or a workgroup's
 namespace, or a person's name.
 
 decisions@1 MUST declare exactly one control of kind `decision`, `decide`, which signs `decides`; `withdraw`
@@ -1938,7 +1936,7 @@ the appearance of a working one. Skipping a key that will not load narrows what 
 trusts without saying so, and every record that key signed then reads as untrusted. So an unusable
 key is refused outright, never skipped.
 
-The first row must NOT fail the call, for the mirror-image reason: this cockpit reads stores it did
+The first row MUST NOT fail the call, for the mirror-image reason: this cockpit reads stores it did
 not write, and one record it cannot place would otherwise deny every answer that touched it.
 
 > **Checked by:** `TestAsk_ProducerFindsTheJustPublishedFotonAndVerifiesIt`,
@@ -2067,7 +2065,7 @@ A scope is read over the union of sources (§9.8), like any record: its seed, it
 so the tip a claim chains onto (§8.5) is the head over everything held. The seed MUST be verified
 against this repository's tiers, wherever it was read from, and its tier reported. What an
 unverified seed says — its name, its signer, its parent, its `responsible` — MUST NOT reach the
-answer (§9.4), and its parent MUST NOT be followed.
+answer (§9.1), and its parent MUST NOT be followed.
 
 The answer MUST carry the scope's context: its parents, nearest first, each verified the same way.
 The walk ends at a seed with no parent, at one no source holds (reported as missing: the chain goes
@@ -2078,14 +2076,14 @@ record of what it said. A store the kernel's own write path touched (`nekton see
 `nekton root`) may hold a root (`root/<keyid>`) that knows only part of what the store holds; the
 cockpit's stores are not written that way.
 
+> **Checked by:** `TestScope_ASeedFromASourceIsVerifiedAndCarriesItsContext`, `TestScope_ACockpitSeededScopeHasNoRootAbove`,
+> `TestScope_AnUntrustedSeedFromASourceSaysNothingItClaims`.
+
 `@` in a scope name is reserved for the scopes `install` opens, `<package>@<label>`: `cockpit scope
 seed` MUST refuse a name containing it, so a records scope never shares a name with an installed
 package's.
 
 > **Checked by:** `TestScopeSeed_RefusesANameAnInstallScopeCouldHave`.
-
-> **Checked by:** `TestScope_ASeedFromASourceIsVerifiedAndCarriesItsContext`, `TestScope_ACockpitSeededScopeHasNoRootAbove`,
-> `TestScope_AnUntrustedSeedFromASourceSaysNothingItClaims`.
 
 Every claim an answer carries that names a scope MUST carry, beside `scope` (the seed's id), `scopeLabel`: the
 name its seed gives it (`branch/<b>` for a branch's scope, §8.5), wherever ask is answered (Go, the command
@@ -2112,7 +2110,7 @@ no number.
 > `TestAsk_ReproductionsCountsTheVerifiedProducer`.
 
 A `reproduces` claim (`https://kton.dev/v/reproduces`) without its level, or at L1 without the normaliser it
-was compared under, is one a conforming reader rejects (kton SPEC §9). Reading warns and never refuses: an
+was compared under, is one a conforming reader rejects (kton §9). Reading warns and never refuses: an
 `about` or `by` answer MUST keep such a claim, set `illFormed` on its record to why, mark its line, and name
 it in a warning, so it is never taken as a well-formed reproduction in silence.
 
@@ -2409,7 +2407,7 @@ projected variable (`SELECT *` cannot), answers with a blank node, or has more r
 decided on the query's words, not inside its strings, IRIs or comments. It is recorded as a foton of kind
 `query/sparql` (descriptor: dataset, projection version, engine): inputs the query and a manifest of what it
 read (version 2: each registry's sorted record and claim ids, each scope's tips, the trust keys and tiers,
-the view it was evaluated with — the signers' names, the templates, the alias files and the row templates —,
+the view it was evaluated with (the signers' names, the templates, the alias files and the row templates),
 the admitted package revisions, the projection version, the engine, and in the claims dataset with
 `index.derived` on each file loaded for the repository, its own loads and its sources' (§12.6), by its hash and media type), output its result as a sorted multiset
 of terms in N-Triples form; it MUST be evaluated with the pinned trust and view, not the repository's
@@ -2454,7 +2452,7 @@ hash names, and compare the canonical result's hash with the run's output. A mat
 `reproducible`. It MUST be signed (recorded as the run's own foton, signed by the reproducer, so the run's
 `reproductions` count it) only when a key of the reproducer's tiers signed the run and every key the run's
 trust pinned is in them, or the reproducer asks for it (`--sign-anyway`); otherwise it MUST be answered
-reproducible and not signed, saying why (`notSigned`: the run's signer, or the keys not trusted here): a co-signature counts as an independent reproduction by a
+reproducible and not signed, saying why (`notSigned`: the run's signer, or the keys not trusted here): a co-signature counts as a reproduction by a distinct
 key others may trust. What differs from the reproducer's present (a pinned key not trusted here, a run
 signed by no key trusted here, another vocabulary, other packages) MUST be said beside the match (`notes`),
 not counted against it. It MUST be refused: `reproduce.missing`
@@ -2544,8 +2542,8 @@ A claim is a node `a nk:Claim` (the cockpit's) with:
 | `nk:position` | kernel | its place in the chain; the seed is 0. Unscoped claims are in the root scope's chain (kton #213) in a store that keeps a root; the cockpit's stores keep none (§9.6) |
 | `nk:genesis` | kernel | `true` on a seed |
 | `nk:parent` | kernel | on a seed: the parent scope's seed (kton #241) |
-| `nk:replacedBy` | cockpit | on a claim that a trusted claim names in its `replaces` field, when every signer of the replaced claim also signed the replacing one, with the same template and a shared `nk:about`: that claim (ADR-013 amendment, A5) |
-| `nk:replaces` | kernel | from a trusted claim to every claim its `replaces` field names, whoever signed either; a rule decides what a name by another signer means (ADR-013 amendment, A5) |
+| `nk:replacedBy` | cockpit | on a claim that a trusted claim names in its `replaces` field, when every signer of the replaced claim also signed the replacing one, with the same template and a shared `nk:about`: that claim (ADR-013 A5) |
+| `nk:replaces` | kernel | from a trusted claim to every claim its `replaces` field names, whoever signed either; a rule decides what a name by another signer means (ADR-013 A5) |
 | `nk:row` | cockpit | `true` on a claim of a template that says its claims are rows, not versions (`"claims": "rows"`, ADR-018 section 5), so a "latest per subject" query leaves it out; absent otherwise |
 | a field | the alias file's | under the term the template's aliases give it, else `lab:<field>` (`https://kton.dev/v/lab/`, the kernel's namespace for fields no alias resolves, no term of its own), typed by the field's type (`docs/sparql.md`); a nested object's fields, at any depth, go through the aliases the same way |
 
@@ -2576,8 +2574,8 @@ no query's dataset holds.
 > `TestScopeGraphs_AGraphNamesItsSource`, `TestLoad_ALoadedGraphIsDescribedForAQuery` (`-tags docker`).
 
 A claim is a node only when its chain resolves in the registries the view reads: its seed and every
-predecessor held (ADR-022). A claim the kernel holds waiting for a seed or predecessor no registry of the
-view has has no node, no signer label, no position and is counted in no scope; its record graph stays in
+predecessor held (ADR-022). A claim the kernel holds waiting for a seed or predecessor that no registry of the
+view holds has no node, no signer label, no position and is counted in no scope; its record graph stays in
 the store and in the nanopublication dataset (§12.4), as data like any imported graph. A claim whose chain
 only the union of the registries settles (its seed in one federation source, the claim in another) is a node.
 
@@ -2732,7 +2730,7 @@ The dispatcher is an optional module, package `cockpit/asif`; the core package `
 > `TestAsif_AnOutputAboveTheCallsDirectoryIsWritten`, `TestAsif_FilesUnderTheStreamsDirectoryNeverComeBack`,
 > `TestAsif_ARunThatLeavesTooMuchIsNotRead`, `TestAsifCommand_ShimIsAnAliasThatSaysSo`,
 > `TestRun_TakesTheDispatcherFromKTON_ASIFOnly`, `TestSend_CarriesNoToken`, `TestCollect_ARepeatedIncludeIsReadOnce`,
-> `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`.
+> `TestCollect_NonmemTakesTheControlStreamAndWhatItReads`,
 > `TestLoopbackOnly`, `TestLoopbackDoors_RefuseOtherPages`, `TestTheCoreGainsNoOptionalModule`.
 
 ### 10.5 The host executor *(optional)*
@@ -2896,7 +2894,7 @@ operator believes an identity was established. Nothing fails, so nothing says so
 > This is stated rather than implied because operators reliably assume the opposite. *Verified* reads
 > like a property of the record; it is a property of the reading. A record is not "a verified record"
 > anywhere but in the repository whose configuration produced that word, which is the same shape as
-> §9.1: a trust tier is this repository's judgement, not a label the record carries.
+> §9.1: a trust tier is this repository's judgment, not a label the record carries.
 
 > **Checked by:** `TestEvaluate_CertificateBoundToSigningKeyAndChainingToAConfiguredRoot`,
 > `TestEvaluate_CertificateForAnotherKeyIsFailed`, `TestEvaluate_ExpiredCertificateIsFailed`,
@@ -3113,7 +3111,7 @@ what a query excludes.
 ### 12.3 Reading records
 
 A cockpit MUST obtain records through the substrate and MUST NOT parse the registry's files. The
-store's layout is the substrate's, and a consumer that assumes one shape loses records silently
+registry's layout is the substrate's, and a consumer that assumes one shape loses records silently
 rather than failing (kton §11).
 
 A viewer MAY ask for a portion instead of the whole union (`cockpit show`, `/data/select`): the
@@ -3166,10 +3164,10 @@ through the Go API:
   (`fetch.exists`) refuse the call before anything is written. A different existing file MUST NOT be
   replaced unless the caller names its path in `Replace`; a file that already holds the recorded bytes is left
   as it is. A record's paths are whatever its signer wrote, so a path that leaves the directory, one inside
-`.git/` or `.kton/` (anything publish never touches), and one under a symbolic link MUST be refused, as MUST a
-target that is not a regular file. Each file is fetched, checked and written to a temporary file beside its
-target one at a time, so one file's bytes are held at once; all are renamed into place only when every file
-is checked, and a refusal removes the temporary files, leaving every target as it was. It
+  `.git/` or `.kton/` (anything publish never touches), and one under a symbolic link MUST be refused, as MUST a
+  target that is not a regular file. Each file is fetched, checked and written to a temporary file beside its
+  target one at a time, so one file's bytes are held at once; all are renamed into place only when every file
+  is checked, and a refusal removes the temporary files, leaving every target as it was. It
   persists nothing: that is the caller's (`Persist`, §12.1). There is no content store of published outputs
   to try besides the locators: publish keeps none, so an output's bytes are its commit-pinned locators.
 - `Cockpit.FetchFotons` fetches the files of several fotons in one act (a check-out of several steps): per
@@ -3188,7 +3186,7 @@ is checked, and a refusal removes the temporary files, leaving every target as i
 
 These are Go only: they are what a program that embeds the cockpit composes, and the command line already
 reaches them through `run new --from` and `doctor`; `ask record` stays the record query of the command line
-and MCP (PRINCIPLES.md, principle 3: Go first, and no logic only in a transport).
+and MCP (`PRINCIPLES.md`, principle 3: Go first, and no logic only in a transport).
 
 > **Checked by:** `TestFoton_FilesRolesLocatorsCommandAndCorpus`,
 > `TestFetchFoton_IntoADirAndAtItsPathsTheBytesAreTheRecords`, `TestFetchFoton_ADifferentFileIsReplacedOnlyWhenNamed`,
@@ -3221,7 +3219,7 @@ re-check what it signed (`/data/packages.json`, and in `show --json`).
 The label MUST be a key the package's seal verifies under, among the public keys in its `keys/`,
 never the keyid an envelope declares. A package that fails its check MUST NOT be labelled, and a key
 of the trusted ring MUST NOT be labelled as a package's: the ring wins, and `doctor` names the
-collision. It MUST NOT be in `keys`, the ring of the configured
+collision. The build key MUST NOT be in `keys`, the ring of the configured
 tiers: admitting a package admits its words, not its key, so a record it signed is shown as an admitted
 package's, never as trusted.
 
@@ -3243,12 +3241,12 @@ A cockpit MAY keep what it read between calls (`index.kind`, ADR-012). Such an i
 MUST answer exactly as reading the registries would, it MUST be rebuildable from them alone, and it
 MUST NOT hold a trust tier. Tiers come from the calling repository's configuration at answer time.
 It MUST NOT answer from what it holds after a registry it was built from changed. An answer read
-through it MUST say so (ask's `index`: the kind, whether the registries were the ones it held, and
+through it MUST say so (`ask`'s `index`: the kind, whether the registries were the ones it held, and
 since when).
 
 `memory` holds the opened registries for as long as the process runs. Before each answer it compares
 the path, size and modification time of every file under those registries (with `stat`, without
-reading them, following symlinks), leaving out only the store's bookkeeping, which opening rewrites
+reading them, following symbolic links), leaving out only the store's bookkeeping, which opening rewrites
 (`.seq`, `.format`, `*.lock`, `.tmp-*`), and reads them again on any difference. When only the nekton
 registries differ and the same ones exist, it MAY bring what it holds up to date with the kernel's
 `Registry.Refresh`, which reads what was appended; a store the kernel refuses to refresh (rewritten before
@@ -3282,7 +3280,7 @@ has not answered within the start's wait and does not work, or has not answered 
 the engine's `stop` and a grace of 10 s (the pinned image ignores SIGTERM, so the grace flushes nothing; the start after it flushes a
 large log, above) and then replaced. Replacing a busy daemon killed it unflushed, and the next one replayed the same
 log, which grew each round, while every ask timed out (cockpit-runtime, 15.12.: a 1.48 GB log, one extension host's
-four startup asks, asks hanging 135-147 s). The wait is made under the daemon lock, so every other query waits for it
+four startup asks, asks hanging 135–147 s). The wait is made under the daemon lock, so every other query waits for it
 instead of deciding for itself, and queries that come at once start at most one daemon. A query waits for the
 daemon lock only while its own context lasts: one whose context ends while another holds the lock (waiting for a
 busy daemon, minutes perhaps) returns then. A query whose context ends while it waits for the daemon itself returns
@@ -3302,8 +3300,8 @@ engine MUST NOT start it again by itself: started by the engine, it replays its 
 and is killed again, in a loop no cockpit sees (cockpit-runtime 058fffc9, a 1g window's index: `die 137` and
 `start`, over and over). A daemon an older cockpit started with `unless-stopped` (its `daemon.json` has no
 `restart`) is changed to `no` in place by the next query, with the engine's `update --restart no`, once; where the
-engine cannot, the lock says `"restart": "unchanged"` and `cockpit index stop` once gives a daemon started anew.
-A lock that names another policy than `no` is changed the same way, and so is a daemon a flush finds running.
+engine cannot, `daemon.json` says `"restart": "unchanged"` and `cockpit index stop` once gives a daemon started anew.
+A `daemon.json` that names another policy than `no` is changed the same way, and so is a daemon a flush finds running.
 Every container the cockpit creates for an index (the daemon, and the one-off `optimize`) is created with
 `--restart no` and the label `kton.index.store` naming the store's id: a random id the index directory keeps in
 `store.id`, written the first time a container is named or created for it, with the canonical path it was
@@ -3321,8 +3319,8 @@ changed (`update`) or used (its port), whatever name `daemon.json` records or th
 removed, nothing is (the daemon goes on serving, unflushed, and `flush.log` says the flush was refused). A start
 whose daemon does not come up (it fails, does not answer within its wait, or its store cannot be marked) removes
 the container it created, and `daemon.json` is written only for a daemon that answers. The first time a cockpit
-finds a running daemon an older cockpit started (its lock does not say `restart: no`), the other containers on
-its store go: while that daemon holds the store's lock none of them can serve (cockpit-runtime a3acfc71: a
+finds a running daemon an older cockpit started (its `daemon.json` does not say `"restart": "no"`), the other
+containers on its store go: while that daemon holds the store's lock none of them can serve (cockpit-runtime a3acfc71: a
 v0.5.24 daemon named after one spelling of the directory kept serving while a flush under another spelling,
 which removed only the name it computed, failed on `/data/LOCK` and left a second container, `unless-stopped`,
 in a restart loop beside it; 5187594d: the same build, in another window whose spelling of its own directory was
@@ -3451,7 +3449,7 @@ start and was killed at the same point, with the same 1.47 GB of log (cockpit-ru
 > `TestOxigraph_ADaemonKilledInAFirstBuildIsStartedAgainAndTheBuildCompletes` (`-tags docker`).
 
 A running daemon never flushes its write-ahead log, and its memory grows with the log, not with what the store
-holds (1.6-2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So every build (whole or patch), before it
+holds (1.6–2.0 GB after a join of ~93 lanes, 0.1 GB after a restart). So every build (whole or patch), before it
 writes, whether or not the sweep's eviction is due or another build runs, when the log was over the threshold already as
 its ask opened the index (what the asks before it left), and `cockpit index sweep`, when it is now, restart the daemon the cockpit started; the threshold is a write-ahead log of
 512 MiB at a memory limit of 2 GB or less, and as much more as the limit is larger (1 GiB at 4g: the daemon's
@@ -3460,8 +3458,8 @@ loads again; a flush takes about as long as the writing it flushes), and a query
 the daemon starts again on the same store, port, image and memory limit. Nothing in the store changes, so no view,
 mark or epoch moves. It is not done for `index.url`, for a daemon that does not answer, or while another cockpit
 holds the daemon lock. A request the daemon drops meanwhile (the connection fails, not its own deadline) MUST wait
-for the daemon lock and be sent once more, to where the lock says the daemon answers, when it cannot have changed the
-store: it never reached the daemon (the connection was refused), or it is a query. An answer cut off while it is
+for the daemon lock and be sent once more, to where `daemon.json` says the daemon answers, when it cannot have
+changed the store: it never reached the daemon (the connection was refused), or it is a query. An answer cut off while it is
 read (the daemon killed between a query's first and last rows) is a dropped request too. A write dropped after it was sent
 MUST NOT be sent again (it may have been applied, and a second `MOVE` or `DROP ALL` does something else): it fails
 once the daemon lock is free, so the restart is done, and the build it was part of, which leaves no mark until it is whole, is done again from the start, as a build the
@@ -3491,7 +3489,7 @@ count that wait, §9.9), and one the daemon
 dropped waits for the daemon lock (the restart) out of flight, without `busy.lock`, so a restart waiting for the
 requests in flight to end never waits for it. Restarting under the asks it served cut their answers off and dropped their writes, whose builds were done
 again, and four asks at once each built the same view (cockpit-runtime, 15.12., ai1: the log past 1 GB within
-minutes, a restart with a 1-2 minute `optimize` in each round, 7 minutes per ask).
+minutes, a restart with a 1–2 minute `optimize` in each round, 7 minutes per ask).
 
 > **Checked by:** `TestEnsure_AMemoryRaiseNeverRestartsADaemonInUse`, `TestFlush_NeverRestartsUnderARequestInFlight`,
 > `TestLockViewBuild_OneBuildOfAViewAtATime`, `TestBusy_ARequestWaitsForARestartOnlyWhileItsContextLasts`,
@@ -3583,7 +3581,7 @@ the calling configuration into the view's reader graph (`urn:kton:view:<slot>:la
 default graph beside the records and the union of the claims, and only for the keys that sign a claim node of
 the view; they are in no other graph of the view and not in what decides whether it is current (ADR-025 D1).
 A renamed key file or a key moved to another tier MUST change the next answer and MUST NOT build or patch
-the view: the label graph is replaced in one update. A query in a container (§9.9, ADR-020) writes the same
+the view: the reader graph is replaced in one update. A query in a container (§9.9, ADR-020) writes the same
 triples into its default graph, so both answer alike.
 
 > **Checked by:** `TestClaimView_NamesAndTiersAreNotInTheFingerprint`, `TestClaimView_LabelsOnlyForSignersOfAClaimNode`,
@@ -3604,8 +3602,8 @@ again whole; a view that still differs fails the query (`ErrPartialView`, naming
 `cockpit index rebuild`) rather than answer partially. The same check MUST hold the view's records graph against
 itself: a plankton record it attributes (`prov:wasAttributedTo`) without the record's own triples (its
 `prov:Activity` node) is a record graph the view lost or never took beside its attribution, and is handled as a
-difference in the counts; it is one query over the records graph's attribution, run with the counts (kton-review on
-#466). The check holds the union against the view's own graphs, and the records graph against itself,
+difference in the counts; it is one query over the records graph's attribution, run with the counts (kton-review
+on #466). The check holds the union against the view's own graphs, and the records graph against itself,
 only: it cannot see records the store lacks (a registry marked current without what it holds), since both
 counts then come out short alike, nor a record whose attribution the view lacks too; only the epoch below closes that.
 
@@ -3689,7 +3687,7 @@ user's repository roots to whoever runs it.
 > **Checked by:** `TestOxigraph_ListsItsRegistriesAndWhoReadsThem` (`-tags docker`),
 > `TestServe_ListingsAreTheCommandLinesJSON`.
 
-The index is a cache ([PRINCIPLES.md](PRINCIPLES.md), principle 6), so it MAY forget a registry no view reads any
+The index is a cache ([`PRINCIPLES.md`](../PRINCIPLES.md), principle 6), so it MAY forget a registry no view reads any
 more. A registry is evicted when it is not among the registries of the build or configuration that sweeps and
 no repository read it within `evictAfter` (seven days; a read is the note above). A registry with no read
 note, one read before notes were kept, is first marked `urn:kton:unreadSince` and kept; it is evicted once
@@ -3796,7 +3794,7 @@ optionally the identity every `say` signs as (`as`, as `mcp --as`) and a timeout
 it MUST be answered with error `-32002`. `initialize` MUST refuse a folder the configuration does not bind
 (`binding`; `binding.branch-mismatch` with `branch: {written, checkout}` in the error's data when another
 branch than `repo.branch` is checked out, §5.2), an identity this checkout cannot sign as (`identity.as`), a second `initialize` on one
-connection, and a folder that `COCKPIT_REPO_DIR` would redirect elsewhere (SPEC §5.1). A request sent after `initialize`, before its
+connection, and a folder that `COCKPIT_REPO_DIR` would redirect elsewhere (§5.1). A request sent after `initialize`, before its
 answer, runs in the folder `initialize` named. The binding guard runs again on every request.
 
 The methods reach the same implementation as the command line:
@@ -3811,7 +3809,7 @@ The methods reach the same implementation as the command line:
   for a frontend that draws the repository's setup;
 - `ui/cat` (`{package, hashes}`) answers what `ui cat … --json` prints, with the bytes base64;
 - `show/snapshot` answers what `show --json` prints;
-- `identity` (`{as?}`) answers what `identity --json` prints (§12.8), an empty `as` being the connection's.
+- `identity` (`{as?}`) answers what `identity --json` prints (§12.8), an empty `as` being the connection's;
 - `federation/pull` (`{source?}`) pulls one federation source, or every one that can be pulled, and answers what
   `federation pull --json` prints, by the same Go function (`PullFederation`, §9.8): one entry per source, a failed
   one with its error; the pull takes the same lock as the command line's and is recorded as `serve`'s; git never
@@ -3860,7 +3858,7 @@ notifications (no id), of what changed in the registries this repository reads, 
   changed (`{seed, label, graph?}`; in an event without `graphs`, an empty list means everything; in one
   with `graphs`, `graphs`, `removed` and `all` say what changed and `scopes` only names). With the index it also names the
   view's dataset `key` as it now stands, and `graphs` and `removed`: the view's graphs (its record graph
-  `urn:kton:view:<slot>`, its rest `…:rest` (what claims assert about something else and the claim graphs' metadata, which a query over a scope's claims also reads), its label graph `…:labels` (the signers' names and tiers, §12.4), its claim graphs `…:scope:<hex>` and `…:unscoped`, which a
+  `urn:kton:view:<slot>`, its rest `…:rest` (what claims assert about something else and the claim graphs' metadata, which a query over a scope's claims also reads), its reader graph `…:labels` (the signers' names and tiers, §12.4), its claim graphs `…:scope:<hex>` and `…:unscoped`, which a
   scope's `graph` names) whose content changed or that came, and that went, since the connection's last
   `indexMoved`, compared by the hash the view keeps of each graph, whoever built it (ADR-022: a view patched by what
   arrived keeps, for a graph the patch changed, the hash of its state before and of the triples the patch deleted and
@@ -3955,7 +3953,7 @@ operator command, not a verb: it signs nothing and writes no record.
 
 - It MUST be refused unless `index.kind` is `oxigraph` and `index.derived.enabled` is true.
 - The graph's name MUST be the file's own IRI, `https://kton.dev/o/<sha256 of the bytes loaded>`. A path is
-  read inside the repository, judged where it leads after symlinks (never a signing key or `.kton/local/`);
+  read inside the repository, judged where it leads after symbolic links (never a signing key or `.kton/local/`);
   a `sha256:` is read from the content store (`.kton/blobs`), judged where it leads too (never outside the
   repository), and its bytes MUST hash to it. One request loads
   one file, so no two files' blank nodes meet.
@@ -3996,7 +3994,7 @@ operator command, not a verb: it signs nothing and writes no record.
   say `"loads": false`, a query and `--list` MUST read the source's load list as the source is here (a
   directory in place, a git source's clone as last pulled; never the network), read each file it names from
   the source (a path inside the source's tree, never its `.kton/local/` or a key; a `sha256:` from its
-  `.kton/blobs`; either judged where it leads after symlinks, never outside the source), and load it into the source's catalogue only when its bytes hash to the hash listed and it
+  `.kton/blobs`; either judged where it leads after symbolic links, never outside the source), and load it into the source's catalogue only when its bytes hash to the hash listed and it
   passes this repository's checks and limits (`index.derived.maxBytes`, and `maxTriples` over all the
   repository's catalogues together), as its own load would. One that does not is not loaded, and is counted
   (`loadMissing`) and named. A hash the repository's own catalogue, or an earlier source's, holds is loaded once,
@@ -4103,8 +4101,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   in the journal and MUST NOT be retried.
 - `listen run --as NAME` MUST sign the listener's own claims (`listen-ran`, a workflow's declared result) with
   that key of `identity.keyring`, under the rules of `say --as` (§8.7), and MUST open that key before the first
-  pass: a name it cannot sign as is refused `identity.as`, a key it cannot open `identity.locked` (ADR-021 §4), so
-  no run is made whose `listen-ran` the key could not sign. `listen run` is not a one-shot command (ADR-021 §2.4):
+  pass: a name it cannot sign as is refused `identity.as`, a key it cannot open `identity.locked` (ADR-021 section 4), so
+  no run is made whose `listen-ran` the key could not sign. `listen run` is not a one-shot command (ADR-021 section 2.4):
   it takes no passphrase, so its `--as` key is a plain agent key. Without `--as` the listener's claims are signed
   with the checkout's nekton key. A checkout whose identity is a person runs its listener under an agent's key,
   so a run record never says the person acted (cockpit-runtime e5cf1f64). Checked by
@@ -4589,7 +4587,7 @@ the trust tiers MUST NOT reach the proposal (`ray.empty` when none does).
 > `TestRecords_ResolveTakesAnIdAPrefixAHashOrAFile`, `TestReadExecution_ARecordNoReaderTakesIsRayForm`,
 > `TestRay_AnEndRecordThatDoesNotVerifyIsNotRead`.
 
-#### Proposing a ray (formerly §9.7)
+#### Proposing a ray (moved from §9.7)
 
 `ray propose` returns what `ktonpkg.Propose` observes in the executions behind one or more end points: runs,
 steps, wiring, file candidates and parameter candidates. It decides nothing.
@@ -4606,7 +4604,7 @@ steps, wiring, file candidates and parameter candidates. It decides nothing.
 - The lineage links an input to an earlier output by its bytes alone, and cannot tell a fixed file that
   happens to carry those bytes from one that came out of that step. `cut` (`ray propose|extract --cut
   EXECUTION`, a foton id or unique prefix) leaves the named executions out of the ray, with every execution
-  that reaches the endpoints only through them; their outputs then reach the rest as plain inputs, fixed or
+  that reaches the end points only through them; their outputs then reach the rest as plain inputs, fixed or
   holes. A cut that names no execution of the ray, or several, is refused; `cut` beside another query is
   refused; extract must be given the cuts propose was given.
 - A pick by number names a candidate of one proposal. propose prints that proposal's fingerprint (its
@@ -4625,18 +4623,18 @@ steps, wiring, file candidates and parameter candidates. It decides nothing.
 > `TestAsk_CutBesideAnotherQueryIsRefused`, `TestPicks_NeedTheFingerprintOfTheProposalTheyWereReadFrom`,
 > `TestWorkflowPropose_ShowsAnInputOfAmbiguousOrigin`, `TestWorkflowPropose_TheTextFormNamesASourceItCouldNotRead`, `TestWorkflowPropose_AnUnambiguousProposalSaysNoAmbiguity`.
 
-#### Extracting a ray (formerly §7.6)
+#### Extracting a ray (moved from §7.6)
 
 `ray extract` (formerly `publish` with `kind: "ray"`) writes a potential extracted from executions that already ran
 as a package in the scope format, sealed, and records where it came from (ADR-006).
 
-- The cockpit MUST compute the proposal again from the endpoints it is given, and MUST NOT take one
+- The cockpit MUST compute the proposal again from the end points it is given, and MUST NOT take one
   from the caller. A proposal passed in could name candidates that do not exist.
 - A hole or a parameter MUST be one the proposal offers; anything else is refused, and nothing is
   written. Whatever is not chosen stays fixed.
 - The target directory MUST NOT exist. An extracted package is written new, never over an old one.
 - The package MUST be recorded by a signed claim from the ray to the executions of the reference
-  run (`prov:wasDerivedFrom`), under a template the configuration admits (SPEC §8.1).
+  run (`prov:wasDerivedFrom`), under a template the configuration admits (§8.1).
 
 > **Checked by:** `TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom`,
 > `TestRay_PublishRefusesWhatWasNotOffered`, `TestRay_PublishNeedsTheTemplateAdmitted`.
@@ -4686,7 +4684,7 @@ token and exchanging it at Fulcio for a certificate. Nothing below that is block
 Fulcio certificate today; the hex-ed25519 narrowing sits only in `kton anchor`'s argument parsing,
 and a cockpit is not obliged to reach the library through another cockpit's CLI. That is a
 dependency decision to make when there is a token to exchange, and `kton anchor` moves into a
-cockpit anyway (kton #103), which is the moment to make it — not a protocol request, and it was
+cockpit anyway (kton#103), which is the moment to make it — not a protocol request, and it was
 raised as one in error.
 
 Re-verifying a *stored* transparency-log entry is a separate matter and is deliberately not done.
