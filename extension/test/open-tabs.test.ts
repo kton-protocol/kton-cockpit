@@ -1144,3 +1144,25 @@ test("KR: an open on a session the list says is taken, while this window refresh
   assert.equal(f.tabs.length, 1);
   assert.deepEqual(f.warned, []);
 });
+
+test("KR: two clicks that wait for the sweep's look at the same conversation: it is ended once, handed back once and released once", async () => {
+  let go!: (v: unknown) => void;
+  const gate = new Promise((r) => (go = r));
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const idle = (): ActivitySample => ({ pids: new Set([6225]), ticks: 100 });
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, samples: [idle(), idle(), idle(), idle(), idle(), idle()], waitGate: gate });
+  // the start ends with the sweep's look, held between its two samples of s-left
+  const start = f.ct.releaseStale(new Map());
+  for (let i = 0; i < 20; i++) await settle();
+  assert.deepEqual(f.calls.slice(0, 1), ["sample 6225"], "the sweep looks at it, held between its two samples");
+  const one = f.ct.freeLeft("s-left", "lane-x");
+  const two = f.ct.freeLeft("s-left", "lane-x");
+  for (let i = 0; i < 20; i++) await settle();
+  go(undefined);
+  await start;
+  const answers = await Promise.all([one, two]);
+  assert.deepEqual(f.ended, ["6225 c0ffee"], f.calls.join(" | "));
+  assert.equal(f.calls.filter((c) => c.startsWith("handover")).length, 1, f.calls.join(" | "));
+  assert.equal(f.calls.filter((c) => c.startsWith("release")).length, 1, f.calls.join(" | "));
+  assert.deepEqual([...answers].sort(), [false, true]);
+});

@@ -663,6 +663,8 @@ export class OpenTabs {
     // the sweep is still at it (ending it, or handing it back, which waits for a slow process or cockpit): this click leaves it
     // to the sweep, so the conversation is never ended or handed back twice (kton-review on #836)
     if (this.lookingAt === session) return tell(`${lane} is being handed back from a closed window's conversation; open it again in a moment`);
+    // another click took it while this one waited: that one opens it, or says why not
+    if (this.asked.has(session)) return { is: "stop" };
     if (this.open.has(session)) {
       this.focus(session);
       return { is: "stop" };
