@@ -11,7 +11,7 @@
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
 import type { ChatWindow } from "./chat-handoff.js";
-import { windowLeft } from "./record-file.js";
+import { windowGone, windowLeft } from "./record-file.js";
 import { activityBetween, SAMPLE_GAP_MS, type ActivitySample } from "./activity.js";
 
 /** The session module calls this needs (a Transport's optional session-tab calls). */
@@ -196,8 +196,29 @@ export class OpenTabs {
    * click, so that window opens first when the folder is known (`dir`: the row's, else the one remembered from an earlier open),
    * and the hand-off follows the take and open; a refusal is handed off too, so the new window stops waiting and says why.
    */
-  async openTab(session: string, lane: string, dir?: string, surface?: string): Promise<void> {
-    if (this.open.has(session)) return;
+  async openTab(session: string, lane: string, dir?: string, surface?: string, heldAs?: string): Promise<void> {
+    // this window's own tab of it: shown, never a second process
+    if (this.open.has(session)) {
+      this.focus(session);
+      return;
+    }
+    // an open of it is under way (between its take and its tab): a second one starts nothing
+    if (this.opening.has(session)) {
+      this.host.log(`session ${session}: ${lane} is opening already: this open starts nothing`);
+      this.host.status(`${lane} is opening already`);
+      return;
+    }
+    this.opening.add(session);
+    try {
+      await this.openTabNow(session, lane, dir, surface, heldAs);
+    } finally {
+      this.opening.delete(session);
+    }
+  }
+  /** the sessions an open is under way for */
+  private readonly opening = new Set<string>();
+
+  private async openTabNow(session: string, lane: string, dir?: string, surface?: string, heldAs?: string): Promise<void> {
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
     // in a browser a new window is a new browser tab: never; the conversation opens in this window (its chat when the window is on the
@@ -218,6 +239,24 @@ export class OpenTabs {
     const refused = (why: string): void => {
       if (cw && early) cw.handOff({ session, dir: early, refused: why });
     };
+    // a conversation process of this session an earlier window left still runs: never a second one beside it. Idle and its window
+    // closed, it is ended and handed back first; busy, or its window still alive, nothing starts
+    const left = await this.settleLeft(session, lane, " (asked to open its conversation)");
+    if (left.is === "stop") return refused(left.say ?? "it is open here already");
+    if (left.is === "alive") {
+      const say = `Can't open ${lane} now: its conversation already runs in another window (process ${left.pid}); open it there, or hand it back first`;
+      this.host.log(`session ${session}: ${say}`);
+      refused(`its conversation already runs in another window (process ${left.pid})`);
+      return this.host.warn(say);
+    }
+    // the list says a take holds it, and this window neither has its tab nor refreshes that take: another live window, or a
+    // conversation process with no record here, holds the conversation (a take lives only while refreshed): nothing starts
+    if (left.is === "none" && heldAs !== undefined && !this.refreshing.has(session) && !this.refreshWanted.has(session)) {
+      const say = `Can't open ${lane} now: it is open as a conversation (${heldAs}) in another window; open it there, or hand it back first`;
+      this.host.log(`session ${session}: ${say}`);
+      refused(`it is open as a conversation (${heldAs}) in another window`);
+      return this.host.warn(say);
+    }
     const taken = await c.sessionTake(session, this.identity()).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
     if (!taken.ok) {
       this.host.log(`session ${session}: take refused (${taken.refusal.code}): ${taken.refusal.reason}`);
@@ -395,7 +434,10 @@ export class OpenTabs {
     // (a reload) is this window's again; one still running elsewhere is left (another window may hold it); one that is gone is
     // handed back and its take released (a dying window may not have finished its hand back)
     const all = rec?.earlier ? rec.earlier() : Object.entries(rec?.get() ?? {}).filter(([, r]) => !(r.window !== undefined && r.window === this.host.window)).map(([key, value]) => ({ from: value.window ?? "", key, value }));
-    const earlier = all.filter((e) => !this.open.has(e.key));
+    // a session a click looks at now (its left conversation) is left to that click: never adopted or released under it
+    const earlier = all.filter((e) => !this.open.has(e.key) && !this.asked.has(e.key));
+    // until this look is done, a click on one of these sessions opens nothing (a reload may still adopt it here)
+    for (const e of earlier) this.adopting.add(e.key);
     // a record of an earlier activation leaves its file: the process is gone, or this window took it over into its own
     const drop = (from: string, session: string): void => {
       if (rec?.dropEarlier) rec.dropEarlier(from, session);
@@ -448,7 +490,7 @@ export class OpenTabs {
     }
     for (const [session, h] of held) {
       // a take whose conversation still runs elsewhere is not released under it
-      if (h.state !== "held" || h.by !== me || this.open.has(session) || running.has(session)) continue;
+      if (h.state !== "held" || h.by !== me || this.open.has(session) || running.has(session) || this.asked.has(session)) continue;
       await this.release(session);
       this.host.log(`session ${session}: a take this window left was released`);
       moved = true;
@@ -456,11 +498,14 @@ export class OpenTabs {
     if (moved) this.changed();
     // the adoption window has passed: what a closed window left and nobody adopted is ended now
     this.adoptionOver = true;
+    this.adopting.clear();
     await this.sweepClosed(held, true);
   }
 
   /** the recorded conversations have each been adopted or not (their adoption window passed) */
   private adoptionOver = false;
+  /** the sessions whose earlier windows' records the start is still looking at (a reload may adopt them here) */
+  private readonly adopting = new Set<string>();
   /** when the closed windows' conversations were last looked at */
   private sweptAt: number | undefined;
   private sweeping = false;
@@ -525,7 +570,7 @@ export class OpenTabs {
           }
           this.idleLooks.delete(lk);
           this.host.log(`session ${session}: idle ${idle} of ${IDLE_LOOKS}: ending (process ${r.pid})`);
-          await this.endLeft(session, r);
+          await this.endLeft(session, [r]);
         } else {
           this.host.log(`session ${session}: conversation, process ${r.pid} (closed window ${from}): ${state === "gone" ? "gone" : "the pid runs something else now"}: handed back`);
           const h = held.get(session);
@@ -557,56 +602,95 @@ export class OpenTabs {
   /** the session the sweep looks at now: a click on it waits for that look */
   private lookingAt: string | undefined;
 
-  /** Whether a conversation a closed window left still runs and holds the session (as of the last look at them). */
-  heldByLeft(session: string): boolean {
-    return this.leftHeld.has(session) && !this.open.has(session);
+  /**
+   * Whether a conversation a closed window left still runs and holds the session: as of the last look at them, or, on a session the
+   * module's list says is taken (`taken`), its records now (before any look).
+   */
+  heldByLeft(session: string, taken = false): boolean {
+    if (this.open.has(session)) return false;
+    return this.leftHeld.has(session) || (taken && this.runningOf(session).some((x) => x.gone));
+  }
+
+  /** The conversation processes of a session earlier windows recorded that still run (checked now), and whether each one's window is gone. */
+  private runningOf(session: string): Array<{ from: string; value: TabRecords[string]; gone: boolean }> {
+    const rec = this.host.records;
+    if (!rec?.earlier) return [];
+    const t = this.now();
+    return rec
+      .earlier()
+      .filter((e) => e.key === session && (this.host.processState?.(e.value.pid, e.value.mark, e.value.start) ?? "gone") === "runs")
+      .map((e) => ({ from: e.from, value: e.value, gone: windowGone(e, t) }));
   }
 
   /**
    * Before a session is shown in a terminal: a conversation a closed window left that still runs holds it, and an attach would find no
-   * session. That one conversation is looked at now, by the sweep's rules but for the idle count: busy, nothing opens and the person is
-   * told (false); idle, it is ended, handed back and released, and the terminal opens (true). No such conversation, its window still
-   * alive, or a state that cannot be read here (no /proc): true, the attach goes on as it would.
+   * session. That conversation is looked at now, by the sweep's rules but for the idle count: busy, nothing opens and the person is
+   * told (false); idle, it is ended, handed back and released, and the terminal opens (true). A session the module's list says is
+   * taken (`taken`: its take's words, "taken by you") has no tmux session either: with no such conversation (none recorded, its window
+   * still alive, or a state that cannot be read here) nothing attaches and the person is told (false). Not taken and none: true.
    */
-  async freeLeft(session: string, lane: string): Promise<boolean> {
+  async freeLeft(session: string, lane: string, taken?: string): Promise<boolean> {
+    if (this.open.has(session)) return true;
+    const left = await this.settleLeft(session, lane, " (asked to open)");
+    if (left.is === "stop") return false;
+    if (left.is === "ended" || taken === undefined) return true;
+    const say = `${lane} is open as a conversation (${taken}); open that, or hand it back first`;
+    this.host.log(`session ${session}: nothing attached: ${say}`);
+    this.host.warn(say);
+    return false;
+  }
+
+  /**
+   * The conversation processes of a session earlier windows left that still run, before this window shows or starts it: none
+   * ("none"); one whose window is still alive, never ended ("alive"); all of closed windows and idle: ended, the session handed back
+   * and released ("ended"); otherwise nothing is done ("stop", the person told when `say` is set): a turn runs in one, the sweep or
+   * another click is at it, the start still looks for it among this window's terminals, or it became this window's tab (shown).
+   */
+  private async settleLeft(session: string, lane: string, why: string): Promise<{ is: "none" | "ended" } | { is: "alive"; pid: number } | { is: "stop"; say?: string }> {
     const rec = this.host.records;
-    if (!rec?.earlier || !this.adoptionOver || this.open.has(session)) return true;
+    if (!rec?.earlier) return { is: "none" };
     // a second click while the first one looks: that one opens it, or says why not
-    if (this.asked.has(session)) return false;
+    if (this.asked.has(session)) return { is: "stop" };
+    const tell = (say: string): { is: "stop"; say: string } => {
+      this.host.log(`session ${session}: ${say}`);
+      this.host.warn(say);
+      return { is: "stop", say };
+    };
+    // the start still looks for its conversation among this window's terminals (a reload adopts it): nothing is ended under that look
+    if (!this.adoptionOver && this.adopting.has(session)) return tell(`${lane}'s conversation from an earlier window may still reconnect here; open it again in a moment`);
     const wait = this.host.wait ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
     for (let w = 0; this.lookingAt === session && w < SAMPLE_GAP_MS + END_WAIT_MS + 5000; w += 200) await wait(200);
     // the sweep is still at it (ending it, or handing it back, which waits for a slow process or cockpit): this click leaves it
     // to the sweep, so the conversation is never ended or handed back twice (kton-review on #836)
-    if (this.lookingAt === session) {
-      const say = `${lane} is being handed back from a closed window's conversation; open it again in a moment`;
-      this.host.log(`session ${session}: ${say}`);
-      this.host.warn(say);
-      return false;
+    if (this.lookingAt === session) return tell(`${lane} is being handed back from a closed window's conversation; open it again in a moment`);
+    // another click took it while this one waited: that one opens it, or says why not
+    if (this.asked.has(session)) return { is: "stop" };
+    if (this.open.has(session)) {
+      this.focus(session);
+      return { is: "stop" };
     }
-    const t = this.now();
-    const e = rec.earlier().find((x) => x.key === session && windowLeft(x, t));
-    if (!e) return true;
-    const { from, value: r } = e;
-    if ((this.host.processState?.(r.pid, r.mark, r.start) ?? "gone") !== "runs") return true;
+    const runs = this.runningOf(session);
+    if (runs.length === 0) return { is: "none" };
+    const live = runs.find((x) => !x.gone);
+    if (live) return { is: "alive", pid: live.value.pid };
     this.asked.add(session);
     try {
-      if (await this.looksBusy(session, r.pid, " (asked to open)")) {
-        const say = `${lane} is finishing a turn in a conversation a closed window left; open it again when the turn ends`;
-        this.host.log(`session ${session}: ${say}`);
-        this.host.warn(say);
-        if (!this.leftHeld.has(session)) {
-          this.leftHeld.add(session);
-          this.changed();
+      for (const x of runs) {
+        if (await this.looksBusy(session, x.value.pid, why)) {
+          if (!this.leftHeld.has(session)) {
+            this.leftHeld.add(session);
+            this.changed();
+          }
+          return tell(`${lane} is finishing a turn in a conversation a closed window left; open it again when the turn ends`);
         }
-        return false;
       }
-      this.host.log(`session ${session}: idle: ending (process ${r.pid}) (asked to open)`);
-      await this.endLeft(session, r, " (asked to open)");
+      this.host.log(`session ${session}: idle: ending (process ${runs.map((x) => x.value.pid).join(", ")})${why}`);
+      await this.endLeft(session, runs.map((x) => x.value), why);
       this.leftRunning.delete(session);
       this.leftHeld.delete(session);
-      rec.dropEarlier?.(from, session);
+      for (const x of runs) rec.dropEarlier?.(x.from, session);
       this.changed();
-      return true;
+      return { is: "ended" };
     } finally {
       this.asked.delete(session);
     }
@@ -633,13 +717,17 @@ export class OpenTabs {
     return false;
   }
 
-  /** End a closed window's idle conversation (only while its process runs it), wait for it, hand the session back and release the take. */
-  private async endLeft(session: string, r: { pid: number; mark: string; start?: string }, why = ""): Promise<void> {
-    const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
-    if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
-    await this.handover(session, ended === "other" ? undefined : r.pid);
+  /** End a closed window's idle conversation processes (each only while it runs it), wait for them, then hand the session back once and release the take. */
+  private async endLeft(session: string, rs: ReadonlyArray<{ pid: number; mark: string; start?: string }>, why = ""): Promise<void> {
+    let waitPid: number | undefined;
+    for (const r of rs) {
+      const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
+      if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
+      if (ended !== "other") waitPid = r.pid;
+    }
+    await this.handover(session, waitPid);
     await this.release(session);
-    this.host.log(`session ${session}: ended a conversation left by a closed window (process ${r.pid}), handed back${why}`);
+    this.host.log(`session ${session}: ended a conversation left by a closed window (process ${rs.map((r) => r.pid).join(", ")}), handed back${why}`);
   }
 
   /** Wait until an ended process no longer runs its conversation, at most END_WAIT_MS: false when it still does. */

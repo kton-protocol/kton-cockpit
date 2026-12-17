@@ -14,7 +14,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number; reconnectGate: Promise<unknown>; waitGate: Promise<unknown> }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -42,7 +42,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
       let onClosed: ((e: TabExit) => void) | undefined;
       const t = { o, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
       tabs.push(t);
-      return { pid: Promise.resolve(4242), close: () => t.close(), onClosed: (f) => (onClosed = f) };
+      return { pid: Promise.resolve(4242), close: () => t.close(), onClosed: (f) => (onClosed = f), show: () => void calls.push(`show ${o.title}`) };
     },
     warn: (s) => warned.push(s),
     status: (s) => status.push(s),
@@ -69,12 +69,16 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
       } : {}),
     },
     ...(over.busy ? { busy: (session: string) => (calls.push(`busy? ${session}`), (over.busy as string[]).includes(session)) } : {}),
-    wait: async (ms: number) => void calls.push(`wait ${ms}`),
+    wait: async (ms: number) => {
+      calls.push(`wait ${ms}`);
+      await over.waitGate;
+    },
     ...(over.lookMs !== undefined ? { lookMs: () => over.lookMs as number } : {}),
     ...(over.samples ? { sampleActivity: (pid: number) => (calls.push(`sample ${pid}`), (over.samples as Array<ActivitySample | undefined>).shift()) } : {}),
     ...(over.window !== undefined ? { window: over.window } : {}),
     processState: (pid, mark, start) => (checked.push(`${pid} ${mark}${start !== undefined ? ` @${start}` : ""}`), over.states?.[pid] ?? "gone"),
     reconnected: async (pid) => {
+      await over.reconnectGate;
       if (!over.reconnect?.includes(pid)) return undefined;
       let onClosed: ((e: TabExit) => void) | undefined;
       const t = { o: { title: `reconnected ${pid}`, tooltip: "", cwd: "", program: "(reconnected)", args: [] as string[] }, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
@@ -1017,4 +1021,148 @@ test("kton-review 836: a click while the sweep is still handing back the same co
   assert.equal(await click, false, "the click opens nothing while the sweep hands it back");
   assert.deepEqual(ended, ["6225 c0ffee"], `the click ended it a second time while the sweep was handing it back; calls: ${calls.join(", ")}`);
   assert.ok(f.warned.some((w) => w.includes("is being handed back")), f.warned.join(" | "));
+});
+
+test("Open in terminal on a taken lane a closed window's idle conversation holds, before the start's look at earlier windows ran: it is ended and handed back first, never a blind attach", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD } });
+  // no releaseStale yet: the adoption window has not passed
+  assert.equal(f.ct.heldByLeft("s-left", true), true, "the row says it before any look");
+  assert.equal(await f.ct.freeLeft("s-left", "lane-x", "taken by you"), true);
+  assert.deepEqual(f.ended, ["6225 c0ffee"]);
+  assert.deepEqual(f.calls, ["handover s-left --wait-pid 6225", "release s-left"]);
+  assert.deepEqual(files, {});
+  assert.deepEqual(f.warned, []);
+});
+
+test("Open in terminal on a taken lane while the start still looks for its conversation among this window's terminals: nothing is ended or attached, the person is told", async () => {
+  let go!: (v: unknown) => void;
+  const gate = new Promise((r) => (go = r));
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, reconnectGate: gate });
+  const start = f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  await settle();
+  assert.equal(await f.ct.freeLeft("s-left", "lane-x", "taken by you"), false, "no attach during the adoption window");
+  assert.deepEqual(f.warned, ["lane-x's conversation from an earlier window may still reconnect here; open it again in a moment"]);
+  assert.deepEqual(f.ended, []);
+  go(undefined);
+  await start;
+  // after it: the closed window's busy conversation is never cut, and nothing attaches
+  const busy = fake({ window: "now", files: { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } }, states: { 6225: "runs" }, alive: { gone: OLD }, busy: ["s-left"] });
+  await busy.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  assert.equal(await busy.ct.freeLeft("s-left", "lane-x", "taken by you"), false);
+  assert.deepEqual(busy.warned, ["lane-x is finishing a turn in a conversation a closed window left; open it again when the turn ends"]);
+  assert.deepEqual(busy.ended, []);
+});
+
+test("Open in terminal on a taken lane with no record of its conversation, or whose conversation's window is still alive: nothing attaches, the person is told", async () => {
+  const files: Record<string, TabRecords> = { live: { "s-live": { pid: 6831, mark: "f00d" } } };
+  const f = fake({ window: "now", files, states: { 6831: "runs" }, alive: { live: NOW } });
+  await f.ct.releaseStale(new Map());
+  assert.equal(await f.ct.freeLeft("s-none", "lane-n", "taken by you"), false);
+  assert.equal(await f.ct.freeLeft("s-live", "lane-l", "taken by robin"), false);
+  assert.deepEqual(f.warned, ["lane-n is open as a conversation (taken by you); open that, or hand it back first", "lane-l is open as a conversation (taken by robin); open that, or hand it back first"]);
+  assert.deepEqual(f.ended, []);
+  assert.deepEqual(f.calls, []);
+  assert.equal(await f.ct.freeLeft("s-none", "lane-n"), true, "not taken: the attach goes on as before");
+});
+
+test("Open conversation while a closed window's idle conversation process of the session runs: it is ended and handed back once, then exactly one take, open and tab", async () => {
+  const files: Record<string, TabRecords> = { gone: { "s-a": { pid: 6225, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD } });
+  await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.ended, ["6225 c0ffee"]);
+  assert.deepEqual(f.calls, ["handover s-a --wait-pid 6225", "release s-a", "take s-a --as window-a", "open s-a"]);
+  assert.equal(f.tabs.length, 1);
+  assert.deepEqual(files, {});
+  assert.deepEqual(f.warned, []);
+});
+
+test("Open conversation while a closed window's busy conversation process, or a live window's, of the session runs: nothing starts and the person is told", async () => {
+  const busy = fake({ window: "now", files: { gone: { "s-a": { pid: 6225, mark: "c0ffee" } } }, states: { 6225: "runs" }, alive: { gone: OLD }, busy: ["s-a"] });
+  await busy.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(busy.calls.filter((c) => !c.startsWith("busy?")), []);
+  assert.deepEqual(busy.ended, []);
+  assert.equal(busy.tabs.length, 0);
+  assert.deepEqual(busy.warned, ["lane-a is finishing a turn in a conversation a closed window left; open it again when the turn ends"]);
+  const live = fake({ window: "now", files: { other: { "s-a": { pid: 6831, mark: "c0ffee" } } }, states: { 6831: "runs" }, alive: { other: NOW } });
+  await live.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(live.calls, []);
+  assert.deepEqual(live.ended, []);
+  assert.equal(live.tabs.length, 0);
+  assert.deepEqual(live.warned, ["Can't open lane-a now: its conversation already runs in another window (process 6831); open it there, or hand it back first"]);
+});
+
+test("Open conversation on a session open in this window's own tab: the tab is shown, nothing starts", async () => {
+  const f = fake();
+  await f.ct.openTab("s-a", "lane-a");
+  await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "show lane-a"], "one take and one open only; the tab is shown");
+  assert.equal(f.tabs.length, 1);
+});
+
+test("Open conversation on a session the list says is taken, with no record of its conversation and no tab or take of this window: no take, no open, the person is told", async () => {
+  const f = fake({ window: "now", files: {} });
+  await f.ct.openTab("s-a", "lane-a", undefined, undefined, "taken by you");
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.tabs.length, 0);
+  assert.deepEqual(f.warned, ["Can't open lane-a now: it is open as a conversation (taken by you) in another window; open it there, or hand it back first"]);
+});
+
+test("KR: two opens of one session at once start one process", async () => {
+  const f = fake();
+  await Promise.all([f.ct.openTab("s-a", "lane-a"), f.ct.openTab("s-a", "lane-a")]);
+  assert.equal(f.calls.filter((x) => x.startsWith("open ")).length, 1, f.calls.join(" | "));
+  assert.equal(f.tabs.length, 1);
+  assert.deepEqual(f.status, ["lane-a is opening already"]);
+});
+
+test("KR: a click that looks at a closed window's conversation while the start runs: the start neither adopts nor drops its record, and does not release its take under the click", async () => {
+  let go!: (v: unknown) => void;
+  const gate = new Promise((r) => (go = r));
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  // the process reconnected here: without the click the start would adopt it
+  const idle = (): ActivitySample => ({ pids: new Set([6225]), ticks: 100 });
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, samples: [idle(), idle()], waitGate: gate, reconnect: [6225] });
+  const click = f.ct.freeLeft("s-left", "lane-x", "taken by you");
+  for (let i = 0; i < 20; i++) await settle();
+  assert.ok(f.calls.includes("sample 6225"), "the click samples it (held between its two samples)");
+  await f.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
+  assert.equal(f.ct.isOpen("s-left"), false, "not adopted under the click");
+  assert.deepEqual(files, { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } }, "its record stays for the click");
+  assert.ok(!f.calls.some((c) => c.startsWith("release") || c.startsWith("handover")), f.calls.join(" | "));
+  go(undefined);
+  assert.equal(await click, true);
+  assert.deepEqual(f.ended, ["6225 c0ffee"]);
+});
+
+test("KR: an open on a session the list says is taken, while this window refreshes that take: it goes on to take and open", async () => {
+  const f = fake({ window: "now", files: {} });
+  (f.ct as unknown as { refreshWanted: Map<string, object> }).refreshWanted.set("s-a", {});
+  await f.ct.openTab("s-a", "lane-a", undefined, undefined, "taken by you");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a"]);
+  assert.equal(f.tabs.length, 1);
+  assert.deepEqual(f.warned, []);
+});
+
+test("KR: two clicks that wait for the sweep's look at the same conversation: it is ended once, handed back once and released once", async () => {
+  let go!: (v: unknown) => void;
+  const gate = new Promise((r) => (go = r));
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const idle = (): ActivitySample => ({ pids: new Set([6225]), ticks: 100 });
+  const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, samples: [idle(), idle(), idle(), idle(), idle(), idle()], waitGate: gate });
+  // the start ends with the sweep's look, held between its two samples of s-left
+  const start = f.ct.releaseStale(new Map());
+  for (let i = 0; i < 20; i++) await settle();
+  assert.deepEqual(f.calls.slice(0, 1), ["sample 6225"], "the sweep looks at it, held between its two samples");
+  const one = f.ct.freeLeft("s-left", "lane-x");
+  const two = f.ct.freeLeft("s-left", "lane-x");
+  for (let i = 0; i < 20; i++) await settle();
+  go(undefined);
+  await start;
+  const answers = await Promise.all([one, two]);
+  assert.deepEqual(f.ended, ["6225 c0ffee"], f.calls.join(" | "));
+  assert.equal(f.calls.filter((c) => c.startsWith("handover")).length, 1, f.calls.join(" | "));
+  assert.equal(f.calls.filter((c) => c.startsWith("release")).length, 1, f.calls.join(" | "));
+  assert.deepEqual([...answers].sort(), [false, true]);
 });

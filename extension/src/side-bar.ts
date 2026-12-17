@@ -202,10 +202,12 @@ export function sessionButtons(offered: readonly Offered[], o: { readonly sessio
   return out;
 }
 /** What a click on a session row does, as its tooltip's last line says; a not-started row has no click (undefined). */
-export function clickLine(session: string, o: { readonly tabHere: boolean; readonly attach: boolean; readonly stopped: boolean }): string | undefined {
+export function clickLine(session: string, o: { readonly tabHere: boolean; readonly attach: boolean; readonly stopped: boolean; readonly taken?: string | undefined }): string | undefined {
   if (o.tabHere) return "Click: show its conversation tab";
   if (o.stopped) return undefined;
   if (!o.attach) return "Click: selects the row (this cockpit has no session attach)";
+  // a session a take holds is open as a conversation: no tmux session to attach to (a closed window's is ended first when idle)
+  if (o.taken !== undefined) return `Click: it is open as a conversation (${o.taken}): a closed window's idle one is ended, then the terminal opens; else no terminal opens`;
   return `Click: open in terminal · CLI: ${attachCli(session)}`;
 }
 /** The lane's state in the workgroup's words: running, or not started (a window without the agent has no state of the module yet). */
@@ -382,14 +384,15 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, who: ctx.me });
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
-      const lane = ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session) ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
+      // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
+      const lane = ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session, hold?.state === "held") ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
       const others = joined(row, (Array.isArray(p.tree.description) ? p.tree.description : p.tree.description !== undefined ? [p.tree.description] : []).filter((c) => c !== "state"));
       const host = otherHost(row, ctx.scope?.machineOf?.get(session), ctx.here);
       const open = ctx.openFor?.(session, label) ?? [];
       const said = [lane ?? joined(row, "state"), host ? `@${host}` : "", open.length ? `${open.length} open` : "", others ?? ""].filter(Boolean).join(" · ") || undefined;
       const cols = attached && !/(^| · )(● running · )?attached( · |$)/.test(said ?? "") ? [said, "attached"].filter(Boolean).join(" · ") : said;
       const desc = state?.text ?? (tabHere ? [cols, OPEN_HERE].filter(Boolean).join(" · ") : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);
-      const click = clickLine(session, { tabHere, attach: clickAttaches, stopped: isStopped(row) });
+      const click = clickLine(session, { tabHere, attach: clickAttaches, stopped: isStopped(row), taken: hold?.state === "held" ? holdText(hold, ctx.scope?.isMe) : undefined });
       const lines = [
         ...fields,
         ...(lane && (row["state"] ?? "") !== "" ? [`state: ${row["state"]}`] : []),
@@ -521,14 +524,19 @@ export interface SessionTabs {
   /** bring its tab to the front; false when it cannot be shown from here */
   focus(session: string): boolean;
   /** `dir`: the session's folder when the row has it (a second window opens on it at once); `surface`: its surface's label (a terminal tab's name) */
-  open(session: string, lane: string, dir?: string, surface?: string): Promise<void>;
+  /** `taken`: the take's words when the list says a take holds it ("taken by you"): with no tab or take of this window, nothing starts */
+  open(session: string, lane: string, dir?: string, surface?: string, taken?: string): Promise<void>;
   sendBack(session: string): void;
   /** a conversation process an earlier window recorded that still runs, not in this window (its pid); undefined when none */
   orphan?(session: string): number | undefined;
-  /** whether a conversation a closed window left still runs and holds the session */
-  heldByLeft?(session: string): boolean;
-  /** before an attach: a closed window's conversation that holds the session is ended when idle (true: attach); busy, the person is told (false) */
-  freeLeft?(session: string, lane: string): Promise<boolean>;
+  /** whether a conversation a closed window left still runs and holds the session; `taken`: the list says a take holds it (its records are read now) */
+  heldByLeft?(session: string, taken?: boolean): boolean;
+  /**
+   * before an attach: a closed window's conversation that holds the session is ended when idle (true: attach); busy, the person is
+   * told (false). `taken`: the take's words when the list says a take holds it ("taken by you"): then with no such conversation
+   * nothing attaches and the person is told (false)
+   */
+  freeLeft?(session: string, lane: string, taken?: string): Promise<boolean>;
 }
 
 /** A session's folder on its row, when the tree's columns carry it (a `dir`, `cwd` or `folder` column with an absolute path). */
@@ -841,7 +849,9 @@ export class SideBar {
         return;
       }
     }
-    await tabs.open(session, label, sessionDir(row), this.surfaceFor(session, row));
+    const scope = this.d.surface?.();
+    const hold = scope?.held.get(session);
+    await tabs.open(session, label, sessionDir(row), this.surfaceFor(session, row), hold?.state === "held" ? holdText(hold, scope?.isMe) : undefined);
     this.render();
   }
 
@@ -943,8 +953,12 @@ export class SideBar {
       this.d.status?.(`${label} is not started: nothing to open`);
       return;
     }
-    // a conversation a closed window left holds the session (its tmux session is gone): ended first when idle, else nothing opens
-    if (!attach.isAttached(session) && this.d.tabs?.freeLeft && !(await this.d.tabs.freeLeft(session, label))) {
+    // a conversation a closed window left holds the session (its tmux session is gone): ended first when idle, else nothing opens.
+    // A session the list says is taken is open as a conversation (no tmux session): never attached blindly
+    const scope = this.d.surface?.();
+    const hold = scope?.held.get(session);
+    const taken = hold?.state === "held" ? holdText(hold, scope?.isMe) : undefined;
+    if (!attach.isAttached(session) && this.d.tabs?.freeLeft && !(await this.d.tabs.freeLeft(session, label, taken))) {
       this.render();
       return;
     }
