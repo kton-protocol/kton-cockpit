@@ -8,7 +8,9 @@
 // tool: R and Quarto in the R image, NONMEM in the NONMEM image. No network, the invoking user,
 // no capabilities. The stand-ins (kton-call) are in every container, ahead on PATH: a call
 // whose key is known and whose outputs are kept is put in place instead of computed, except the
-// call the reproduction is about. The result goes to <out>/<stamp>-<name>/kton-repro.json, the
+// call the reproduction is about. kton names no image of its own (ADR-024): the images come from the
+// flags, else from KTON_REPRO_IMAGE_R and KTON_REPRO_IMAGE_NONMEM; a planned call whose image nobody
+// named is not run, and the result says so. The result goes to <out>/<stamp>-<name>/kton-repro.json, the
 // file ktonwatch's story reads (watch/reproductions.go).
 package containerrepro
 
@@ -26,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,19 +62,25 @@ type Report struct {
 	Plan       watch.ReproPlan   `json:"plan"`
 }
 
-// Options are the flags of `recorder reproduce --unpublished`, with kton-repro's defaults.
+// The variables the images come from when no flag names them. There is no built-in image.
+const (
+	EnvImageR      = "KTON_REPRO_IMAGE_R"
+	EnvImageNonmem = "KTON_REPRO_IMAGE_NONMEM"
+)
+
+// Options are the flags of `recorder reproduce --unpublished`, with kton-repro's defaults (but no image).
 type Options struct {
 	Project, Path, SHA string
 	Watch              string  // ktonwatch
 	CAS                string  // the recorder's CAS
 	Out                string  // where reproductions go
-	ImageR             string  // image for Rscript, R, quarto
-	ImageNonmem        string  // image for nmfe
+	ImageR             string  // image for Rscript, R, quarto and any other tool; "" means EnvImageR
+	ImageNonmem        string  // image for nmfe; "" means EnvImageNonmem
 	RTol               float64 // relative tolerance for numbers when the bytes differ
 	License            string  // NONMEM licence, mounted read-only
 }
 
-// Flags puts the options on fs with kton-repro's names and defaults.
+// Flags puts the options on fs with kton-repro's names and defaults; the images have none.
 func Flags(fs *flag.FlagSet) *Options {
 	home, _ := os.UserHomeDir()
 	cache := filepath.Join(home, ".cache", "kton-cockpit")
@@ -82,11 +91,24 @@ func Flags(fs *flag.FlagSet) *Options {
 	fs.StringVar(&o.Watch, "watch", "http://127.0.0.1:8378", "ktonwatch")
 	fs.StringVar(&o.CAS, "cas", filepath.Join(cache, "cas"), "the CAS")
 	fs.StringVar(&o.Out, "out", filepath.Join(cache, "repro"), "where reproductions go")
-	fs.StringVar(&o.ImageR, "image-r", "sha256:dee2a8cfb95adf7eb63213da617a1ac538e0e328477ece0f07920bd9e513294a", "image for Rscript, R, quarto (scinteco/jam-r)")
-	fs.StringVar(&o.ImageNonmem, "image-nonmem", "scinteco/improve-docker-tool:nonmem751", "image for nmfe")
+	fs.StringVar(&o.ImageR, "image-r", "", "image for Rscript, R, quarto and any other tool (else $"+EnvImageR+"; no default)")
+	fs.StringVar(&o.ImageNonmem, "image-nonmem", "", "image for nmfe (else $"+EnvImageNonmem+"; no default)")
 	fs.Float64Var(&o.RTol, "rtol", 1e-3, "relative tolerance for numbers when the bytes differ (provisional, until a spectrum brings its own)")
 	fs.StringVar(&o.License, "nonmem-license", filepath.Join(home, ".local", "opt", "nm751", "license", "nonmem.lic"), "NONMEM licence, mounted read-only")
 	return o
+}
+
+// image: the image a planned call runs in, chosen by its tool, from the flag, else from the variable; with the
+// flag and the variable to name when it is "".
+func (o *Options) image(argv []string) (img, flagName, env string) {
+	img, flagName, env = o.ImageR, "image-r", EnvImageR
+	if len(argv) > 0 && strings.HasPrefix(argv[0], "nmfe") {
+		img, flagName, env = o.ImageNonmem, "image-nonmem", EnvImageNonmem
+	}
+	if img == "" {
+		img = os.Getenv(env)
+	}
+	return img, flagName, env
 }
 
 // ErrNotSame: the file was not made again with the recorded bytes, nor within the tolerance (or it could
@@ -155,6 +177,25 @@ func Run(o *Options, out io.Writer) (*Report, error) {
 	fmt.Fprintf(out, "recorder reproduce: %s (sha256 %s) in %s\n  %d files from the store, %d calls\n", plan.Target.Rel, plan.Target.SHA256[:12], dir, len(plan.Put), len(plan.Run))
 
 	rep := &Report{Target: plan.Target.Rel, Recorded: plan.Target.SHA256, Dir: dir, Plan: plan}
+	// a call whose image nobody named is not run, and then none is: the file cannot be made
+	var need []string
+	for _, r := range plan.Run {
+		if img, fl, env := o.image(r.Argv); img == "" {
+			rep.Runs = append(rep.Runs, runResult{Tool: r.Tool, Cwd: r.Cwd, Exit: -1, Target: r.Target})
+			fmt.Fprintf(out, "  → %-40s not run: no image named (-%s or %s)\n", r.Tool, fl, env)
+			if say := "-" + fl + " or " + env; !slices.Contains(need, say) {
+				need = append(need, say)
+			}
+		}
+	}
+	if len(need) > 0 {
+		jb, _ := json.MarshalIndent(rep, "", " ")
+		if err := os.WriteFile(filepath.Join(dir, ResultFile), jb, 0o644); err != nil {
+			return rep, err
+		}
+		fmt.Fprintf(out, "= %s: not produced, no image named: give %s\n", plan.Target.Rel, strings.Join(need, "; "))
+		return rep, fmt.Errorf("%w: %s: no image named: give %s", ErrNotSame, plan.Target.Rel, strings.Join(need, "; "))
+	}
 	targetKey := ""
 	for _, r := range plan.Run {
 		if r.Target {
@@ -168,7 +209,7 @@ func Run(o *Options, out io.Writer) (*Report, error) {
 				return nil, err
 			}
 		}
-		img := o.ImageR
+		img, _, _ := o.image(r.Argv)
 		args := []string{"run", "--rm", "--network", "none", "--user", uid, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 			"-e", "HOME=/tmp", "-e", "KTON_CAS=/kton/cas", "-e", "KTON_CALLS=/kton/calls.json", "-e", "KTON_NO_REUSE=" + targetKey,
 			"-e", "KTON_WATCH=http://unreachable.invalid",
@@ -177,7 +218,6 @@ func Run(o *Options, out io.Writer) (*Report, error) {
 			"-v", filepath.Join(kton, "stubs") + ":/kton/stubs:ro", "-v", filepath.Join(kton, "calls.json") + ":/kton/calls.json:ro"}
 		switch {
 		case strings.HasPrefix(r.Argv[0], "nmfe"):
-			img = o.ImageNonmem
 			if _, err := os.Stat(o.License); err == nil {
 				args = append(args, "-v", o.License+":/opt/nm/license/nonmem.lic:ro")
 			}

@@ -452,6 +452,11 @@ async function reproduceInContainers(project, target, sum) {
   // the configured ktonwatch, not the verb's default
   const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)} in containers` },
     () => verbs.reproduceUnpublished(cockpit, { watch: viewerUrl().replace(/\/+$/, ''), project, target, sha: sum, env: process.env }, (t) => out.append(t)));
+  // no image named for a call (kton names none of its own): as when docker is down, the recipe instead
+  if (r.code !== 0 && r.noImage) {
+    out.appendLine(`kton: ${r.verdict}; reproducing it from its recipe instead`);
+    return false;
+  }
   const show = r.code === 0 ? vscode.window.showInformationMessage : vscode.window.showWarningMessage;
   show(`kton: ${r.verdict}`, ...(r.dir ? ['Open folder'] : []), 'Log').then((pick) => {
     if (pick === 'Open folder') vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(r.dir));

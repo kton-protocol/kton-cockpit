@@ -70,14 +70,71 @@ exit 1`);
   const u = await v.reproduceUnpublished(unpub, { watch: 'http://127.0.0.1:8397', project: '/p', target: '/p/res/out.txt', sha: 'sha256:2ed26', env: process.env }, (t) => { streamed += t; });
   assert.deepStrictEqual(fs.readFileSync(argsFile, 'utf8').trim().split('\n'),
     ['recorder', 'reproduce', '--unpublished', '-watch', 'http://127.0.0.1:8397', '-project', '/p', '-path', '/p/res/out.txt', '-sha', 'sha256:2ed26']);
-  assert.deepStrictEqual(u, { code: 1, dir: '/tmp/repro/20261216-210214-out.txt', verdict: 'res/out.txt: different, e8f253209d30 instead of sha256:2ed26' });
+  assert.deepStrictEqual(u, { code: 1, dir: '/tmp/repro/20261216-210214-out.txt', verdict: 'res/out.txt: different, e8f253209d30 instead of sha256:2ed26', noImage: false });
   assert.match(streamed, /1 files from the store/, 'what it says goes to the log as it comes');
   const same = fake('same', `echo "recorder reproduce: a.csv (sha256 sha256:aa) in /tmp/r1"; echo "= a.csv: reproduziert, dieselben Bytes ✓"`);
   assert.deepStrictEqual(await v.reproduceUnpublished(same, { watch: 'w', project: '/p', target: '/p/a.csv', sha: 's', env: process.env }),
-    { code: 0, dir: '/tmp/r1', verdict: 'a.csv: reproduziert, dieselben Bytes ✓' });
+    { code: 0, dir: '/tmp/r1', verdict: 'a.csv: reproduziert, dieselben Bytes ✓', noImage: false });
   // a plan with lost inputs prints no folder and no verdict line: the last line said is the verdict
   assert.deepStrictEqual(v.unpublishedSaid(['cockpit: recorder reproduce --unpublished: not reproduced: x cannot be made, missing: in.txt', '']),
-    { dir: '', verdict: 'cockpit: recorder reproduce --unpublished: not reproduced: x cannot be made, missing: in.txt' });
+    { dir: '', verdict: 'cockpit: recorder reproduce --unpublished: not reproduced: x cannot be made, missing: in.txt', noImage: false });
+  // no image named for a call (kton names none of its own): the verb runs nothing and says which flag or variable
+  const noImageSaid = ['recorder reproduce: res/out.txt (sha256 sha256:2ed26) in /tmp/r2', '  1 files from the store, 2 calls',
+    '  → sh up                                    not run: no image named (-image-r or KTON_REPRO_IMAGE_R)',
+    '= res/out.txt: not produced, no image named: give -image-r or KTON_REPRO_IMAGE_R',
+    'cockpit: recorder reproduce --unpublished: not reproduced: res/out.txt: no image named: give -image-r or KTON_REPRO_IMAGE_R', ''];
+  assert.deepStrictEqual(v.unpublishedSaid(noImageSaid),
+    { dir: '/tmp/r2', verdict: 'res/out.txt: not produced, no image named: give -image-r or KTON_REPRO_IMAGE_R', noImage: true });
+  assert.strictEqual(v.unpublishedSaid(['= res/out.txt: not produced', '']).noImage, false, 'not produced for another reason is no "no image"');
+
+  // the extension: with no image named it reproduces from the recipe, as when docker is down; any other failure of
+  // the container replay is shown, not covered by the recipe
+  const { shown, config } = require('./testvscode').install();
+  const ext = require('./extension')._test;
+  const said = [];
+  ext.setOut({ appendLine: (l) => said.push(l), append: () => {}, show: () => {} });
+  const asked = [];
+  const http = require('http');
+  const server = http.createServer((req, res) => {
+    asked.push(req.url.split('?')[0]);
+    if (req.url.startsWith('/api/reproplan')) { res.end('{}'); return; }
+    res.statusCode = 404; res.end('{}'); // no recipe: the recipe path ends in "no recipe for", which is what is checked
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  config.viewerUrl = `http://127.0.0.1:${server.address().port}/`;
+  const verdictFile = path.join(dir, 'verdict');
+  config.cockpitPath = fake('cockpit', `case "$1 $2" in
+  "version --json") echo '{"cockpit":"test","features":["recorder.reproduce.unpublished"]}';;
+  *) echo "recorder reproduce: res/out.txt (sha256 sha256:2ed26) in /tmp/r2"; cat '${verdictFile}'; exit 1;;
+esac`);
+  const dockerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'recorderverbs-docker-'));
+  const dockerState = path.join(dir, 'docker-down');
+  fs.writeFileSync(path.join(dockerDir, 'docker'), `#!/bin/sh
+[ -e '${dockerState}' ] && exit 1
+echo 27.0
+`, { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = dockerDir + path.delimiter + oldPath;
+  const tryOnce = async (verdict, dockerDown) => {
+    asked.length = 0; shown.errors.length = 0; shown.warnings.length = 0; said.length = 0;
+    fs.writeFileSync(verdictFile, verdict + '\n');
+    if (dockerDown) fs.writeFileSync(dockerState, ''); else fs.rmSync(dockerState, { force: true });
+    await ext.reproduce('/p', '/p/res/out.txt', 'sha256:2ed26');
+    await new Promise((ok) => setTimeout(ok, 10));
+    return { recipe: asked.includes('/api/recipe'), errors: shown.errors.slice(), warnings: shown.warnings.slice() };
+  };
+  const down = await tryOnce('= res/out.txt: same', true);
+  assert.ok(down.recipe && down.errors.includes('kton: no recipe for /p/res/out.txt'), 'docker down: the recipe ' + JSON.stringify(down));
+  const none = await tryOnce('= res/out.txt: not produced, no image named: give -image-r or KTON_REPRO_IMAGE_R', false);
+  assert.ok(none.recipe && none.errors.includes('kton: no recipe for /p/res/out.txt'), 'no image named: the recipe, as when docker is down ' + JSON.stringify(none));
+  assert.ok(said.some((l) => /no image named: give -image-r or KTON_REPRO_IMAGE_R; reproducing it from its recipe instead/.test(l)), said.join('\n'));
+  assert.deepStrictEqual(none.warnings, [], 'no warning about the container replay when the recipe takes over');
+  const differs = await tryOnce('= res/out.txt: different, e8f253209d30 instead of sha256:2ed26', false);
+  assert.ok(!differs.recipe, 'a replay that ran and differs is not covered by the recipe ' + JSON.stringify(differs));
+  assert.deepStrictEqual(differs.warnings, ['kton: res/out.txt: different, e8f253209d30 instead of sha256:2ed26']);
+  process.env.PATH = oldPath;
+  server.close();
+  fs.rmSync(dockerDir, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('recorderverbs: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
