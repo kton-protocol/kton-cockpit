@@ -114,6 +114,7 @@ func TestTheCoreGainsNoOptionalModule(t *testing.T) {
 var coreMayReach = map[string]bool{
 	"cockpit":             true,
 	"cockpit/backend":     true,
+	"cockpit/buildgen":    true, // the embedded catalog: which module owns a section, and the presets that hold it (ADR-033 section 1.2); imports no unit and nothing of the core
 	"cockpit/executor":    true,
 	"cockpit/module":      true,
 	"cockpit/source":      true,

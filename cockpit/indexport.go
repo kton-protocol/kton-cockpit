@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/buildgen"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
 
@@ -69,13 +70,17 @@ func RegisterIndex(ix Index) { linkedIdx.register(ix) }
 // LinkedIndex is the index module this binary links, or the module.absent refusal naming what asked.
 func LinkedIndex(what string) (Index, error) { return linkedIdx.get(what) }
 
-// moduleDirs name the package and the ADR clause of the modules a binary may leave out.
-var moduleDirs = map[string][2]string{"index": {"indexmod", "ADR-012"}, "packages": {"workflowmod", "ADR-015"}}
+// moduleClauses name the ADR clause of the modules a binary may leave out.
+var moduleClauses = map[string]string{"index": "ADR-012", "packages": "ADR-015"}
 
-// ModuleAbsent refuses what needs a module (index, packages) in a binary that does not link it.
+// ModuleAbsent refuses what needs a module in a binary that does not link it: module.absent, its reason
+// "module X is not in this build" with the presets that hold X and `cockpit build --with X` (ADR-033 section 7).
 func ModuleAbsent(module, what string) error {
-	d := moduleDirs[module]
-	return &Refusal{Code: "module.absent", Clause: d[1], Reason: fmt.Sprintf("%s needs the %s module, which this binary does not link: import github.com/kton-protocol/kton-cockpit/cockpit/defaults (or cockpit/%s) in the binary that embeds the cockpit", what, module, d[0])}
+	clause := moduleClauses[module]
+	if clause == "" {
+		clause = "ADR-033"
+	}
+	return &Refusal{Code: "module.absent", Clause: clause, Reason: fmt.Sprintf("%s needs the %s module: %s", what, module, buildgen.NotInThisBuild(module))}
 }
 
 // Config is the configuration of the repository c serves, for a module. A module also gets Refuse, Persist,

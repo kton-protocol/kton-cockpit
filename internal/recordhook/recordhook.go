@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/cockpit/buildgen"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 )
@@ -117,8 +118,7 @@ func preflightRecords(cfg *config.Config) error {
 func Register(name string, h Hook) (prev Hook) { prev, hooks[name] = hooks[name], h; return }
 
 func absent(module, asks string) error {
-	return &Failure{"module.absent", "SPEC §11", fmt.Errorf("%s, but this binary does not link the %s module: import "+
-		"github.com/kton-protocol/kton-cockpit/cockpit/defaults (or cockpit/%smod) in the binary that embeds the cockpit", asks, module, module)}
+	return &Failure{"module.absent", "SPEC §11", fmt.Errorf("%s, but %s", asks, buildgen.NotInThisBuild(module))}
 }
 
 // Preflight refuses, before anything is written, a configuration that asks for evidence or an anchor whose

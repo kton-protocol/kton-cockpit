@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "description": "The listener module (ADR-026, SPEC §12.7): when a trusted claim matches a rule, it runs an installed workflow with one hole filled from the claim. Rules are claims of the template listen-rule, which an installed package brings (claims.allowedPackages), with listen-ran; only rules in these scopes count. Absent or empty: the listener is off.",
+  "additionalProperties": false,
+  "properties": {
+    "rules": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The scopes whose rule claims count, each a name in claims.scopes or a scope id (sha256:<64 hex>)."
+    }
+  }
+}

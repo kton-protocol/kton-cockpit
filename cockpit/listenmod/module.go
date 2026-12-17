@@ -10,7 +10,8 @@ import (
 func init() {
 	// The module brings no words: listen-rule and listen-ran come from an installed package (MH 03.12.).
 	module.Register(module.Module{
-		Name: "listen",
+		Name:   "listen",
+		Config: moduleConfig,
 		Commands: []module.Command{
 			{Name: "run", Usage: "[--since CURSOR] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]   run installed workflows on claims that match a rule, from the beginning unless --since; pulls git sources every 30 s unless --pull-every; one JSON line per pass", Run: runListen},
 			{Name: "rules", Usage: "[--json]   the rules the listener follows, and the ones it does not with why", Run: runRules,

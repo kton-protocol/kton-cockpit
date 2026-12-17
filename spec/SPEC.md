@@ -367,6 +367,38 @@ kernel's loader and decides where a passphrase comes from; it parses no key of i
 > `TestKeys_WrongPassphraseInstallWritesNothing`, `TestKeys_WrongPassphraseScopeSeedAndSealWriteNothing`,
 > `TestReproduce_AWrongPassphraseWritesNothing`.
 
+### 5.8 Each module's configuration section ([ADR-033](../docs/decisions/adr-033-modules-chosen-at-build-time.md) section 1.2)
+
+The core's schema (`internal/config/core.schema.json`) MUST hold only the core's sections. A module owns its
+top-level sections of `cockpit.config.json` and their JSON schema fragments, and the verbs it brings under the
+`verbs` ceiling (`"<module>.<word>"`, off unless `true`, as the core's verbs are; ADR-036 section 2): it declares
+them when it registers (`module.Config`). One key MUST have one owner: a section or verb two units declare, or one
+the core has, MUST be refused. The schema of a build MUST be the core's plus the fragments and verbs of the units
+it links; `cockpit config schema` prints it and needs no repository. `cockpit.config.schema.json` in this
+repository MUST be the full build's.
+
+> **Checked by:** `TestSchema_IsTheCoresPlusTheLinkedUnits`, `TestSchema_RefusesAUnitTakingACoreKey`,
+> `TestConfig_RefusesWhatWouldBeAmbiguous`, `TestConfigs_ListsTheLinkedUnits`, `TestVerbs_ModuleVerbsAreOffUnlessTrue`,
+> `TestFragments_AreSchemasTheirSectionsMeet`, `TestRootSchema_IsTheFullBuilds`,
+> `TestConfigSections_ConfigSchemaPrintsTheBuildsSchema`.
+
+The build catalog (`cockpit/buildgen/catalog.json`) MUST name each unit's sections and verbs as the unit
+declares them, so a binary tells a section of a module it does not link from a typo. Loading the configuration
+MUST refuse neither of the two (a cockpit without a module still reads and writes records where the module is
+configured, `PRINCIPLES.md` principle 6):
+
+- a section or verb of a module the binary does not link MUST be refused at use as `module.absent`, its reason
+  "module X is not in this build" followed by the presets that hold X and `cockpit build --with X` (also for
+  `cockpit X …`), and `doctor` MUST list it with the same reason;
+- a key that neither the core nor any unit of the catalog nor a linked unit declares MUST be refused by `doctor`
+  (not ready), naming the key and the nearest known key; every other command MUST warn of it once on stderr and run.
+
+> **Checked by:** `TestCatalog_SectionsAreWhatTheUnitsRegister`, `TestCatalog_SectionsAndVerbsHaveOneOwner`,
+> `TestCheckKeys_SectionOfAModuleNotInTheBuildIsAbsent`, `TestCheckKeys_AKeyNothingDeclaresIsUnknown`,
+> `TestWarnUnknown_OncePerKey`, `TestNotInThisBuild_NamesThePresetsAndTheBuild`,
+> `TestConfigSections_DoctorRefusesUnknownKeysAndListsAbsentModules`,
+> `TestConfigSections_ACatalogModuleNotLinkedIsModuleAbsent`.
+
 ## 6 The surface
 
 A cockpit MUST expose the verbs `publish`, `say`, `ask`. A further verb MAY be added as
@@ -700,8 +732,8 @@ modules with the checkout's folders), builds, and runs the binary. It MUST refus
 
 ### 6.4 Module tools, and a module that is off
 
-A linked module is off in a repository until its configuration turns it on (ADR-033 section 7): by its name in
-`claims.allowedModules`. A module's word that needs it on MUST then be refused `module.off`, its reason naming the
+A linked module is off in a repository until its configuration turns it on (ADR-033 section 7): by its own section
+where it has one (§5.8; the section named in the file), otherwise by its name in `claims.allowedModules`. A module's word that needs it on MUST then be refused `module.off`, its reason naming the
 configuration line that turns the module on.
 
 A module MAY bring MCP tools (`module.Module`'s `Tools`, ADR-033 section 8). `cockpit mcp` MUST serve each as
@@ -717,14 +749,14 @@ A module tool signs nothing, unless it declares that it signs (`Signs`). Such a 
 (ADR-036 section 2): it signs through the core with the repository's identity, and it MUST be served only where the
 module is on and the configuration's `verbs` names it as `<module>.<name>`; a call once `verbs` no longer names it
 MUST be refused `verb.disabled`. A session cannot turn it on: `verbs` is the configuration's. A module's words enter
-`verbs` through its own configuration section (ADR-033 section 1.2); until a module has one, none is named, so every
-signing tool is off.
+`verbs` through its own configuration (ADR-033 section 1.2, §5.8): `"<module>.<name>": true`, off otherwise.
 
 A module that turns a verified record into something of its own reads it as `cockpit.Record` (ADR-036 section 3):
 the record's id, command, environment and files by path and hash, as the core read them, nothing added.
 
 > **Checked by:** `TestModuleToolOff_OffUntilConfiguredAndASigningToolIsAVerb`,
-> `TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn`, `TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling`,
+> `TestModuleToolOff_ItsOwnSectionTurnsAModuleOnAndVerbsTurnsItsSigningToolOn`,
+> `TestMCP_AModuleToolIsServedOnlyWhereTheModuleIsOn`, `TestMCP_AModuleToolThatSignsIsAVerbUnderTheCeiling`, `TestMCP_AModulesOwnSectionTurnsItOn`,
 > `TestMCP_AModuleToolCannotTakeACoreToolsName`, `TestMCP_NoTwoToolsOfOneNameAcrossVocabularyAndModules`,
 > `TestOneToolPerName_RefusesTheCoresNamesAndAnyNameTwice`,
 > `TestRegister_ToolsAreNamedAndChecked`,
@@ -1235,10 +1267,10 @@ refused by name. A name that a module and an admitted package both bring MUST be
 packages bringing it are.
 
 The templates of installed packages (and of linked modules) come to the core from the packages module,
-when the binary links it (`cockpit/defaults` does, `cockpit/packagesmod` is the module); the core itself
+when the binary links it (`cockpit/defaults` does, `cockpit/packagesmod` is the module, catalog name `vocab`); the core itself
 reads only the repository's own templates (`PRINCIPLES.md`, principles 1 and 4). A configuration that
 admits packages or modules (`claims.allowedPackages`, `claims.allowedModules`) in a binary that links no
-such module MUST be refused as `module.absent`, naming the module and how a binary gets it; a
+such module MUST be refused as `module.absent`, naming the module and how a binary gets it (§5.8); a
 configuration that admits none needs no module.
 
 > **Checked by:** `TestSay_ModuleWordsAreAdmittedByName`, `TestWords_ByKindAndName`,

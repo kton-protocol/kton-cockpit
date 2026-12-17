@@ -15,13 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The modules whose tools the MCP door serves, and the ceiling it asks of each: the linked modules and the
-// configuration's answer (cockpit.ModuleToolOff). Variables only so a test can link a module of its own and
-// stand in for a configuration that names a module's signing word.
-var (
-	mcpModules    = module.All
-	moduleToolOff = cockpit.ModuleToolOff
-)
+// mcpModules are the modules whose tools the MCP door serves: the linked ones. A variable only so a test can link
+// a module of its own; the ceiling each tool is held to is the configuration's (cockpit.ModuleToolOff).
+var mcpModules = module.All
 
 // moduleTools are the MCP tools of the linked modules that are on in the repository of cfg, each served as
 // <module>_<name> (ADR-033 section 8, SPEC §6.4): a module that is off brings none, and a tool that signs is
@@ -31,7 +27,7 @@ func moduleTools(cfg *config.Config) ([]vocabTool, error) {
 	var out []vocabTool
 	for _, m := range mcpModules() {
 		for _, t := range m.Tools {
-			if moduleToolOff(cfg, m, t) != nil {
+			if cockpit.ModuleToolOff(cfg, m, t) != nil {
 				continue
 			}
 			name := module.ToolName(m, t)
@@ -70,7 +66,7 @@ func moduleToolCall(m module.Module, t module.Tool) func(ctx context.Context, ar
 		if err != nil {
 			return nil, err
 		}
-		if err := moduleToolOff(cfg, m, t); err != nil {
+		if err := cockpit.ModuleToolOff(cfg, m, t); err != nil {
 			return nil, err
 		}
 		var in any

@@ -76,7 +76,7 @@ func TestTemplates_AdmittedPackagesWithNoProviderIsModuleAbsent(t *testing.T) {
 		if !errors.As(err, &absent) || absent.Module != "packages" {
 			t.Fatalf("%s: want ModuleAbsentError naming the packages module, got %v", name, err)
 		}
-		for _, want := range []string{"packages module", "cockpit/defaults"} {
+		for _, want := range []string{"packages module", "module vocab is not in this build", "cockpit build --with vocab"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: the message does not say %q: %v", name, want, err)
 			}

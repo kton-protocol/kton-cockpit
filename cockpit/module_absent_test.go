@@ -23,7 +23,7 @@ func TestRefuse_AMissingModuleIsModuleAbsent(t *testing.T) {
 		if !errors.As(err, &r) || r.Code != "module.absent" || r.Clause != "SPEC §8.1" {
 			t.Fatalf("%s: want module.absent, got %#v", name, err)
 		}
-		if !strings.Contains(r.Reason, "packages module") || !strings.Contains(r.Reason, "cockpit/defaults") {
+		if !strings.Contains(r.Reason, "packages module") || !strings.Contains(r.Reason, "cockpit build --with vocab") {
 			t.Errorf("%s: the reason names neither the module nor how a binary gets it: %s", name, r.Reason)
 		}
 	}
