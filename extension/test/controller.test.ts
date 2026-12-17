@@ -4727,15 +4727,19 @@ test("an empty Inbox says so: one line 'Nothing open for <name>', never a blank 
   assert.ok((h.trees["inbox"] ?? []).length >= 1 && !(h.trees["inbox"] ?? []).some((n) => n.id === "empty-inbox"), "with an open message, no empty line");
 });
 
-test("before the first answer, Home and Inbox say 'Reading the cockpit…' (never blank); the first answer replaces it", async () => {
+test("before the first answer, Home, Inbox and Decisions say 'Reading the cockpit…' (never blank); the first answer replaces it", async () => {
   const h = new FakeHost();
   const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, surfaceSource: { surfaces: async () => SURFACES }, lockRetry: { attempts: 3, delayMs: 1 } }, new Scheduler(manualClock));
   await wb.start();
   assert.equal(h.trees["home"]?.[0]?.label, "Reading the cockpit…");
   assert.match(h.trees["home"]?.[0]?.description ?? "", /^since \S+/);
   assert.equal(h.trees["inbox"]?.[0]?.label, "Reading the cockpit…");
+  // an empty Decisions view would read as "nothing waiting" while the first read is still pending
+  assert.equal(h.trees["decisions"]?.[0]?.label, "Reading the cockpit…");
+  assert.equal(h.trees["decisions"]?.length, 1);
   await wb.refresh();
   assert.ok(!(h.trees["home"] ?? []).some((n) => n.id === "reading") && !(h.trees["inbox"] ?? []).some((n) => n.id === "reading-inbox"), "the answer replaces the reading line");
+  assert.ok(!(h.trees["decisions"] ?? []).some((n) => n.id === "reading-decisions"), "the answer replaces the Decisions reading line");
 });
 
 // kton-review on #682 (6a5e65e2): the controller hands OpenTabs the session tree's folder first, then the remembered one.
