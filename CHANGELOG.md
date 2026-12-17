@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **`cockpit anchor <record id>` and `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]`, moved here
+  from kton** (kton #103/#104, MH 17.12.): the kernel repository imports no network package any more and keeps
+  only the verification halves. `cockpit anchor` is a command of the anchor module (`cockpit/anchormod`, now a
+  module with the record hook in `cockpit/anchormod/anchorhook`): it anchors a record this repository already
+  holds, by id, submits the envelope the store holds, attaches the verified entry as the hook does and persists
+  it; off until `claims.allowedModules` names `anchor` or `anchor.enabled` (SPEC §11.3). `cockpit fetch` is the new
+  fetch module (`cockpit/fetchmod`, in `cockpit/defaults` and the preset `full`), with kton's guards unchanged: a
+  120 s timeout, the destination check on the URL, every redirect and again in the dialer, a 512 MiB cap,
+  `--trust-keys` before anything is dereferenced and `file://` only with `--allow-local`; off until
+  `claims.allowedModules` names `fetch` (SPEC §12.12). Unlike kton's, it builds in no location term: which claims
+  are locations comes from the installed templates (each with a `url` field, such as located-at), and without one
+  it refuses. Rekor submission is `internal/sigstore`; the checks stay
+  the kernel's (`kton.dev/kton/sigstore`). Both are CLI and Go, not MCP, and sign nothing.
+
 ### Fixed
 
 - **`run new --from`: run.sh makes its outputs' parent folders** (SPEC §12.3). The run.sh written for a record ran

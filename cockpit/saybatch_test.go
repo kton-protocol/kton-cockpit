@@ -11,7 +11,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
-	"kton.dev/kton/sigstore"
+	"github.com/kton-protocol/kton-cockpit/internal/sigstore"
 	"slices"
 	"strings"
 	"testing"

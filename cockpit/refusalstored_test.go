@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"kton.dev/kton/sigstore"
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/sigstore"
 )
 
 func asRefusal(t *testing.T, err error) *Refusal {

@@ -4,9 +4,10 @@
 // The kernel assigns this here in as many words: `kton anchor`'s own source says it "is not part of
 // the kernel — plankton records fotons and never needs the network — it is a cockpit-invoked
 // capability", and that the verified Rekor coordinates "are meant to be stored as a sidecar on the
-// claim/foton". So this package drives `kton.dev/kton/sigstore` and attaches what comes back; it
-// implements no transparency-log logic of its own. Every cryptographic step below — the submission,
-// the Signed Entry Timestamp, the inclusion proof, the binding — is a call into that package.
+// claim/foton". kton #103/#104 then moved `kton anchor` itself here (`cockpit anchor`, the anchor module).
+// So this package drives the submission (internal/sigstore, the network half the kernel gave up) and the
+// kernel's checks (`kton.dev/kton/sigstore`: the verifier PEM, the Signed Entry Timestamp, the inclusion proof,
+// the binding), and attaches what comes back; it implements no transparency-log cryptography of its own.
 //
 // What an anchor adds, precisely: a signature says WHO signed, not WHEN, and a signer who later
 // produces a different record can claim that one was the original. Rekor attests that this exact
@@ -19,20 +20,23 @@ package anchor
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"kton.dev/kton/sigstore"
+	ksigstore "kton.dev/kton/sigstore"
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/recordhook"
+	"github.com/kton-protocol/kton-cockpit/internal/sigstore"
 )
 
 // Entry is what Rekor answered, as far as this cockpit reports it. The full entry is stored beside
@@ -80,9 +84,17 @@ func Record(ctx context.Context, cfg *config.Config, recordID string, kind recor
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, fmt.Errorf("reading the envelope of %s: %w", recordID, err)
 	}
+	pub, err := signingKey(cfg, kind)
+	if err != nil {
+		return nil, err
+	}
+	return anchorEnvelope(ctx, cfg, r, recordID, kind, env, pub)
+}
 
-	// The signing key's own public half: the anchor is submitted under the identity that signed the
-	// record, so Rekor's entry binds to that verifier and not to some other key this repo holds.
+// signingKey is the public half of the key this repository signs records of this kind with: the anchor is
+// submitted under the identity that signed the record, so Rekor's entry binds to that verifier and not to
+// some other key this repo holds.
+func signingKey(cfg *config.Config, kind recordhook.Kind) (ed25519.PublicKey, error) {
 	keyPath := cfg.PlanktonKey + ".pub"
 	if kind == recordhook.Claim {
 		keyPath = cfg.NektonKey + ".pub"
@@ -91,11 +103,13 @@ func Record(ctx context.Context, cfg *config.Config, recordID string, kind recor
 	if err != nil {
 		return nil, err
 	}
-	pub, err := core.ParsePublicKeyHex(strings.TrimSpace(string(hexKey)))
-	if err != nil {
-		return nil, err
-	}
-	verifierPEM, err := sigstore.Ed25519VerifierPEM(pub)
+	return core.ParsePublicKeyHex(strings.TrimSpace(string(hexKey)))
+}
+
+// anchorEnvelope submits env, which pub signed, and attaches the verified entry to the record recordID.
+func anchorEnvelope(ctx context.Context, cfg *config.Config, r *binaries.Runner, recordID string, kind recordhook.Kind,
+	env core.Envelope, pub ed25519.PublicKey) (*Entry, error) {
+	verifierPEM, err := ksigstore.Ed25519VerifierPEM(pub)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +144,85 @@ func Record(ctx context.Context, cfg *config.Config, recordID string, kind recor
 	}
 	return &Entry{LogIndex: entry.LogIndex, UUID: entry.UUID}, nil
 }
+
+// Anchored is what anchoring a record already written did (`cockpit anchor`): the record, its kind, where the
+// entry is, and, for a claim held deferred, the scope its chain waits in.
+type Anchored struct {
+	ID   string
+	Kind recordhook.Kind
+	Entry
+	// DeferredScope is the scope a deferred claim waits in: held, offered to peers, in no index yet because its
+	// prev or seed has not arrived (kton §11: incomplete, not invalid). "" for every other record.
+	DeferredScope string
+}
+
+// Held finds the record id names in this repository's own registries, as the kernel's `kton anchor --store`
+// routed it before the command moved here (kton #103/#104): a claim the nekton registry holds, in its index or
+// deferred, and otherwise a foton the plankton registry holds. A record that is in neither is refused: a proof
+// stored against it would have no record to bind to.
+//
+// The envelope handed back is the one the store holds, byte for byte. That is what kton's refusals guarded by
+// comparing bytes: a claim id is sha256(canon(Statement)) and a foton id covers a projection that leaves `uri`
+// out, so two signed envelopes can share an id and differ in bytes, and a Rekor entry binds the bytes it was
+// handed. Anchoring what the store holds, rather than an envelope brought from elsewhere, leaves no other bytes
+// to anchor.
+func Held(cfg *config.Config, id string) (env core.Envelope, kind recordhook.Kind, deferredScope string, err error) {
+	if n, nerr := binaries.OpenNektonSource(cfg.NektonDir); nerr == nil {
+		if rec, ok := n.Claim(id); ok {
+			return rec.Envelope, recordhook.Claim, "", nil
+		}
+		// A DEFERRED claim is held too, kept out of every index because its prev/seed has not arrived. Claim
+		// answers from the index, so such a claim would fall through to the foton branch and fail there while
+		// being read as a foton (kton's TestStoreAnchorRoutesADeferredClaim). Route it as what it is.
+		if rec, scope, ok := n.DeferredClaim(id); ok {
+			return rec.Envelope, recordhook.Claim, scope, nil
+		}
+	} else if !errors.Is(nerr, os.ErrNotExist) {
+		return env, 0, "", nerr
+	}
+	if p, perr := binaries.OpenPlanktonSource(cfg.PlanktonDir); perr == nil {
+		if e, ok := p.Envelope(id); ok {
+			return e, recordhook.Foton, "", nil
+		}
+	} else if !errors.Is(perr, os.ErrNotExist) {
+		return env, 0, "", perr
+	}
+	return env, 0, "", fmt.Errorf("no record %s in this repository's own registries, so a proof stored against it would "+
+		"have no record to bind to (a federation source's record is anchored where it is held)", id)
+}
+
+// Stored anchors a record this repository already holds and attaches the verified entry to it, as the record
+// hook does for a record it has just written. It finds the record with Held, and refuses before anything goes to
+// the log when this repository's key for that kind of record did not sign it: Rekor re-verifies the signature
+// against the verifier it is handed, and the entry would bind to a key that is not the signer's.
+func Stored(ctx context.Context, cfg *config.Config, id string) (*Anchored, error) {
+	env, kind, deferredScope, err := Held(cfg, id)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := signingKey(cfg, kind)
+	if err != nil {
+		return nil, err
+	}
+	if core.VerifiedSignerKeyID(env, []ed25519.PublicKey{pub}) == "" {
+		return nil, fmt.Errorf("%s is not signed by this repository's %s key (%s), so it cannot be anchored under it; "+
+			"the signer's own repository anchors it", id, kindNoun[kind], core.KeyIDHex(pub))
+	}
+	r := binaries.New(cfg)
+	unlock, err := r.LockClaims()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	e, err := anchorEnvelope(ctx, cfg, r, id, kind, env, pub)
+	if err != nil {
+		return nil, err
+	}
+	return &Anchored{ID: id, Kind: kind, Entry: *e, DeferredScope: deferredScope}, nil
+}
+
+// kindNoun names a kind of record in a sentence.
+var kindNoun = map[recordhook.Kind]string{recordhook.Foton: "foton", recordhook.Claim: "claim"}
 
 // live is the real submitter: POST to Rekor, then refuse unless all three checks pass.
 func live(ctx context.Context, cfg *config.Config, env core.Envelope, verifierPEM []byte) (*sigstore.Entry, error) {
@@ -209,8 +302,7 @@ func Hook(ctx context.Context, cfg *config.Config, _ *binaries.Runner, id string
 	}
 	e, err := Record(ctx, cfg, id, kind)
 	if err != nil {
-		noun := map[recordhook.Kind]string{recordhook.Foton: "foton", recordhook.Claim: "claim"}[kind]
-		return nil, &recordhook.Failure{Code: "anchor", Err: fmt.Errorf("the %s was registered but anchoring it failed: %w", noun, err)}
+		return nil, &recordhook.Failure{Code: "anchor", Err: fmt.Errorf("the %s was registered but anchoring it failed: %w", kindNoun[kind], err)}
 	}
 	return &recordhook.Result{RekorLogIndex: e.LogIndex, RekorUUID: e.UUID}, nil
 }

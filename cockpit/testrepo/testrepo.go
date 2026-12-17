@@ -23,10 +23,10 @@ import (
 	"strings"
 	"testing"
 
-	"kton.dev/kton/sigstore"
 	"kton.dev/plankton/core"
 
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
+	"github.com/kton-protocol/kton-cockpit/internal/sigstore"
 	// Test support only: tests load git and local configurations, so they get the reference modules,
 	// but not the index module, which imports the cockpit: a test that wants it imports it itself.
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/backend/git"

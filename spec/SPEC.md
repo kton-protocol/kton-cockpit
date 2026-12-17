@@ -2967,6 +2967,23 @@ checked against its own key verifies nothing.
 > `TestAnchor_AFailedAnchorFailsThePublish`, `TestAnchor_RefusesACustomLogWithNoPinnedKey`,
 > `TestAnchorLive_TheEntryTheCockpitReportsIsInThePublicLog` (against the public log).
 
+**A record already written.** `cockpit anchor <record id> [--json]`, the anchor module's command (moved from
+`kton anchor --store`, kton #103/#104; a Go function `anchormod.Anchor`, CLI only, not on MCP), anchors a record
+this repository's own registries hold and stores the proof beside it as the hook does, then persists the registry
+it wrote. It finds a claim the nekton registry holds, in its index or deferred (kton §11), and otherwise a foton the
+plankton registry holds; a record in neither MUST be refused before anything is submitted. What is submitted MUST be
+the envelope the store holds, byte for byte: two signed envelopes can share an id and differ in bytes (a claim id is
+the canonical hash; a foton id leaves `uri` out), and the entry binds the bytes it was handed. A record this
+repository's key for its kind did not sign MUST be refused before anything is submitted. The command signs nothing,
+so it is no verb; anchoring publishes, so the module is off until `anchor.enabled` or `claims.allowedModules` naming
+`anchor` turns it on, and the command MUST be refused `module.off` before that (§6.4). The submission is the
+cockpit's (`internal/sigstore`); the checks are the kernel's (`kton.dev/kton/sigstore`).
+
+> **Checked by:** `TestAnchor_OffUntilConfigured`, `TestAnchor_StoresWhatTheProofNeeds`,
+> `TestAnchor_RoutesADeferredClaim`, `TestAnchor_AClaimIsAnchoredWithTheBytesTheStoreHolds`,
+> `TestAnchor_RefusesARecordThisRepositoryDidNotSign`, `TestTrustedRekorPubRefusesUnpinnedCustom`, `TestVerifyBinds`,
+> `TestAnchor_SubmitsTheWholeEnvelopeAsADSSEEntry`, `TestRekorLiveAnchor` (against the public log, `-tags live`).
+
 **Disclosure.** Anchoring submits the whole envelope, not a digest of it. The log receives the
 command, every input and output path and hash, the environment, and the locators — which name the
 repository. For a private repository its name, file layout and commands become public and stay
@@ -4700,6 +4717,43 @@ as a package in the scope format, sealed, and records where it came from (ADR-00
 > **Checked by:** `TestRay_PublishWritesThePackageAndRecordsWhereItCameFrom`,
 > `TestRay_PublishRefusesWhatWasNotOffered`, `TestRay_PublishNeedsTheTemplateAdmitted`.
 
+### 12.12 Fetching content by its location claims *(optional)*
+
+The module `fetch` (`cockpit/fetchmod`, in `cockpit/defaults` and the preset `full`; moved from `kton fetch`, kton
+#103/#104) resolves a content hash to its bytes: `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]
+[--json]`, a Go function `fetchmod.Fetch`, CLI only, not on MCP. It reads the location claims about the hash in
+this repository's own claim registry, dereferences the locations a trusted key signed, and pins in the blob store
+(`.kton/blobs`) the first whose bytes hash to the hash asked for. It signs nothing, so it is no verb; it is off until `claims.allowedModules`
+names `fetch`, and MUST be refused `module.off` before that (§6.4).
+
+- Which claims are locations MUST come from the installed claim templates, never from a term built into the
+  cockpit (PRINCIPLES.md 4): every installed template that declares a field `url` describes a location, under its
+  own predicate (resolved as `say` signs it), and a claim's `url` value is the location; a `url` field of type
+  `file` (bytes, not a place) and a seed template do not count. The located-at template
+  (`https://kton.dev/v/located-at`) is one; several such templates are each read. Where no installed template
+  declares one, the command MUST refuse, naming what is missing. A claim whose predicate no installed template
+  describes is not a location — `kton fetch`'s `dcat:downloadURL` claims among them, unless a template brings it.
+- A location is dereferenced only when a key in `--trust-keys` (a directory of `*.pub` keys) verifies the claim
+  that names it; the signer reported is the verifying key, never the envelope's declared keyid. Without
+  `--trust-keys` the claims are listed and nothing is dereferenced; a directory holding no key MUST be refused.
+- The hash is read as it is spelled: surrounding whitespace is trimmed, bare hex gets `sha256:`, hex is lowercased.
+- Bytes that do not hash to the hash asked for MUST NOT be pinned; the next location is tried.
+- An http(s) location MUST be refused when its host, or the host of any redirect, resolves to a loopback,
+  link-local, private or unspecified address, unless `--allow-local`; the check MUST be made again by the dialer on
+  the addresses it connects to, so a name that resolves differently the second time (DNS rebinding) is refused.
+  A request MUST time out after 120 s, follow at most 5 redirects and read at most 512 MiB.
+- A `file://` location MUST be refused without `--allow-local`: a signature about content cannot vouch for a path
+  on this host. Any other scheme is refused.
+
+> **Checked by:** `TestFetch_OffUntilConfigured`, `TestFetch_TheLocationPredicateComesFromTheInstalledTemplates`,
+> `TestFetch_AURLFieldOfTypeFileIsNoLocation`, `TestFetch_ASeedTemplateIsNoLocation`,
+> `TestFetch_AHashWithAStrayNewlineIsTheSameHash`,
+> `TestFetch_OnlyATrustedSignersLocationIsOpenedAndOnlyMatchingBytesArePinned`,
+> `TestDerefRefusesWhatASignatureCannotVouchFor`, `TestFetchDoesNotFollowADNSRebind`, `TestGuardedDialPolicy`.
+
+The cockpit's other fetching, of a foton's kton-locator/v1 locations (§12.3, `run new --from`), is separate and
+unchanged by this module.
+
 ## 13 What a cockpit does not do
 
 From the governing design, restated normatively:
@@ -4744,14 +4798,14 @@ token and exchanging it at Fulcio for a certificate. Nothing below that is block
 `sigstore.Anchor(url, env, verifierPEM)` takes an arbitrary verifier PEM, so the log would accept a
 Fulcio certificate today; the hex-ed25519 narrowing sits only in `kton anchor`'s argument parsing,
 and a cockpit is not obliged to reach the library through another cockpit's CLI. That is a
-dependency decision to make when there is a token to exchange, and `kton anchor` moves into a
-cockpit anyway (kton#103), which is the moment to make it — not a protocol request, and it was
-raised as one in error.
+dependency decision to make when there is a token to exchange, and `kton anchor` has moved into
+this cockpit (`cockpit anchor`, kton #103/#104), which is the moment to make it — not a protocol
+request, and it was raised as one in error.
 
 Re-verifying a *stored* transparency-log entry is a separate matter and is deliberately not done.
 Nothing re-checks one, and kton §8.1 now states that as a property rather than leaving it to be
 discovered: a kernel verifies material neither when it stores it nor when it hands it back, and
-"presence is not a check". `kton anchor` verifies before attaching and never again. Doing that check on the read path would be this cockpit
+"presence is not a check". `cockpit anchor` verifies before attaching and never again. Doing that check on the read path would be this cockpit
 growing its own transparency-log cryptography, which §13 forbids. So a stored entry reports as
 *carried*, with a detail saying it was verified when attached and is not re-checked now — the
 presence of an entry is not evidence that anyone ever checked it.
