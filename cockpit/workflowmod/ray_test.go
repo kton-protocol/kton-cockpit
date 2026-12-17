@@ -193,13 +193,13 @@ func TestRay_PublishNeedsTheTemplateAdmitted(t *testing.T) {
 // the entrypoint dropped. A line that does not start with it is refused, not rewritten.
 func TestRay_TheAdapterTranslatesOnlyTheNamedEntrypoint(t *testing.T) {
 	rec := &binaries.FotonDetail{ID: "sha256:x", Cmd: "cd work/s && Rscript s.R 3",
-		EnvRef: "oci://docker.io/scinteco/jam-r@sha256:00",
+		EnvRef: "oci://docker.io/example/r@sha256:00",
 		Inputs: []binaries.FotonFile{{Path: "work/s/s.R", Hash: "sha256:1"}}}
 	e, err := executionOf(cockpit.RecordOf(rec), "Rscript")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(e.Command, "|"); got != "scinteco/jam-r@sha256:00|s.R|3" || e.CommandFile != "s.R" {
+	if got := strings.Join(e.Command, "|"); got != "example/r@sha256:00|s.R|3" || e.CommandFile != "s.R" {
 		t.Fatalf("the package form expected, got %q (command file %q)", got, e.CommandFile)
 	}
 	if _, err := executionOf(cockpit.RecordOf(rec), "python"); err == nil {
