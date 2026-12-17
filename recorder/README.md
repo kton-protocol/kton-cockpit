@@ -37,13 +37,22 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 ## Install and use
 
 ```sh
-sh recorder/install.sh        # builds; installs into ~/.local (lib/kton, bin/ktonwatch, share/kton)
-                              # then `cockpit recorder install --profile` with the shim it built: share/kton/recorder.sh,
+sh recorder/install.sh        # builds the shim, ktonwatch and kton-call; installs into ~/.local (lib/kton, bin, share/kton)
+                              # with the released cockpit (below); then `cockpit recorder install --profile` with the
+                              # shim it built: share/kton/recorder.sh,
                               # positron-settings.json and a line in ~/.bashrc (~/.zshrc; also in a ~/.bash_profile
                               # that sources neither ~/.bashrc nor ~/.profile), so a new shell records;
                               # KTON_PROFILE=no leaves the rc file alone
 ktonwatch serve &             # follows ~/.cache/kton-cockpit/trace, viewer at http://127.0.0.1:8378/
 ```
+
+**Which cockpit install.sh installs:** the release's `cockpit-<preset>-<os>-<arch>` (the recorder preset, or full
+over a fuller cockpit; `KTON_PRESET`), downloaded from the release tag `KTON_VERSION` (e.g. `v0.5.39`), else the
+newest `v*` tag in the checkout's history, and checked against that release's `SHA256SUMS` by `fetch-release.sh`:
+a sha256 that differs, or no line for the asset, is refused before anything is installed. `KTON_BUILD=1` builds the
+preset from this tree instead (`go build ./presets/<preset>/cockpit`): for a checkout with changes of its own, and
+what the tests use. `KTON_RELEASE_URL` points the download at another copy of the releases
+(`<url>/<tag>/<asset>`, a `file://` folder too). The shim, ktonwatch and kton-call are built from the tree either way.
 
 **Without a source checkout** (a released cockpit, Linux): `cockpit recorder install [--shim libktontrace-linux-<arch>.so]`
 places the shim (the release asset given or lying beside the binary, else built with `cc` from the C source the
@@ -81,7 +90,7 @@ settings (`~/.positron-server/data/Machine/settings.json`, the "Remote [WSL: …
 and install the extension (the recorder's UI: recording on/off, the story editor, publish, reproduce) into the
 WSL server, either the one `install.sh` built or `kton-recorder-<v>.vsix` from a release:
 `~/.positron-server/bin/<commit>/bin/positron-server --install-extension ~/.local/share/kton/kton-recorder-<v>.vsix`.
-With a cockpit that has the recorder verbs (`install.sh` builds it; `cockpit version --json` lists
+With a cockpit that has the recorder verbs (`install.sh` installs it; `cockpit version --json` lists
 `recorder.reproduce` and `recorder.record`), recording a folder also runs `cockpit recorder record on` there,
 and reproducing a published file runs `cockpit recorder reproduce`; with an older or the stock cockpit the
 extension keeps its own ways.
