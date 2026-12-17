@@ -7,6 +7,7 @@ import { Workbench, DEFAULT_CONFIG, SINCE_DAYS, claimSubject } from "../src/ui/c
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
+import { waitingAnswers as kr_wa, waitingSince as kr_ws } from "../src/ui/waiting.js";
 import { decisionPage, esc, signDialogPage } from "../src/ui/pages.js";
 import { noSurfaces, TreeSurfaces, type Surface } from "../src/ui/surfaces.js";
 import type { ActPick, EvidenceItem, EvidencePick } from "../src/ui/evidence.js";
@@ -4973,4 +4974,31 @@ test("threads/open: the Claim page of a thread root takes its closes from the th
   await wb.openById("aaaaaaaa");
   assert.deepEqual(threadAsks.map((q) => q.bindTerms?.["THREAD"]), [{ type: "iri", value: iri("a") }]);
   assert.match(h.panels.at(-1)?.html ?? "", /data-testid="closed">Closed by closer-claims · 09\.12\./);
+});
+
+test("kton-review R1: your later reply (a question, not an answer) on the thread ends the waiting answer, on the new path as on the old", async () => {
+  const rows = [
+    POST("g", "a", PKID, { title: "Thanks, but what about X?", postKind: "question", when: ago(H) }),
+    POST("b", "a", HELPER, { title: "Here is how", postKind: "answer", answers: iri("a"), when: ago(2 * H) }),
+    OPENS("a", PKID, { title: "My question", when: ago(3 * H) }),
+  ];
+  const old = new FakeTransport(); old.answers["N messages"] = rows;
+  const o = await setup({}, old, PERSON_ONLY);
+  const oldNode = (o.h.trees["home"] ?? []).find((n) => n.id === "answers");
+  const t = openThreadsTransport(); t.answers["N threads/open"] = rows; t.answers["N answers-since"] = [SINCE_ROW("b", "a", HELPER)];
+  const { h } = await setup({}, t, PERSON_ONLY);
+  const newNode = (h.trees["home"] ?? []).find((n) => n.id === "answers");
+  assert.deepEqual(newNode?.children?.map((c) => c.label) ?? [], oldNode?.children?.map((c) => c.label) ?? [], "old and new path disagree");
+});
+
+test("kton-review R2: a Noted by your person key on the answer ends its wait, on the new path as on the old", () => {
+  const k = { person: { keyId: PKID, keyName: "p" }, agent: { keyId: "", keyName: "" }, hintName: "" } as unknown as Parameters<typeof kr_wa>[1];
+  const open = [
+    { msg: iri("n"), kind: "https://kton.dev/v/lab/announces", answers: iri("b"), text: "noted", s: agentIri(PKID), when: ago(H), area: "qa" },
+    POST("b", "a", HELPER, { title: "Here is how", postKind: "answer", answers: iri("a"), when: ago(2 * H) }),
+    OPENS("a", PKID, { title: "My question", when: ago(3 * H) }),
+  ];
+  const oldW = kr_wa(open, k).map((w) => w.answer["title"]);
+  const newW = kr_ws([SINCE_ROW("b", "a", HELPER)], "person", k, open).map((w) => w.answer["title"]);
+  assert.deepEqual(newW, oldW, "old and new path disagree");
 });

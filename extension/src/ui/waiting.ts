@@ -160,7 +160,9 @@ const kindEnds = (kind: string | undefined): string => (kind ?? "").replace(/[#/
  * An answer waits unless:
  *  - this window's own keys signed it;
  *  - a closes row is about it, its request or its thread;
- *  - a later row on its thread was signed by the requesting key or by the window's person key (as waitingAnswers).
+ *  - a row of the requesting key or the window's person key refers to it (a Noted) or comes later on its thread (as
+ *    waitingAnswers); such a row is an answers-since row or any message the window has (`open`: the open threads and the
+ *    other packages' messages).
  * The answer row is the open message of the same claim where there is one (its title, its provider), else the row itself with
  * `msg` its claim; the request likewise, else just its id. Oldest first.
  */
@@ -181,10 +183,14 @@ export function waitingSince(rows: readonly Row[], by: "person" | "agent", k: Wi
     const aid = idOf(r["d"]);
     const thread = threadOf(r);
     if (closed.has(aid) || closed.has(thread) || closed.has(idOf(r["answers"]))) continue;
-    const ended = rows.some((c) => {
-      if (c === r) return false;
+    // as waitingAnswers: a row of the requesting key or the person key that refers to the answer (a Noted) or comes later on
+    // its thread ends it; such a row may be an answers-since row or any message the window has (a question post, a Noted of another package)
+    const ended = [...rows, ...open].some((c) => {
+      if (c === r || (c["msg"] !== undefined && idOf(c["msg"]) === aid)) return false;
       const ck = signerKeyId(c["s"]);
-      return ck !== undefined && enders.has(ck) && threadOf(c) === thread && at(c) > at(r);
+      if (ck === undefined || !enders.has(ck)) return false;
+      if (refsOf(c).has(aid)) return true;
+      return (c["thread"] || c["answers"]) !== undefined && threadOf(c) === thread && at(c) > at(r);
     });
     if (ended) continue;
     const { d: _d, closes: _c, ...cols } = r;
