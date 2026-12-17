@@ -73,6 +73,14 @@ code. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9
   objects are unchanged, byte for byte: same package, revisions and seals (`scope inspect` before and after).
   `examples/13-listen` installs it from there; `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`
   now checks listen@1 too. Install it with `cockpit install packages/listen@1 --allow`.
+- **The workbench takes decision words from the package** (ui-shell, #820, ADR-035): a field's `oneOf`/`anyOf`
+  entries `{const, title}` give its values' labels and a string `default` is kept; a decision's option outcome is the
+  decide control's `default` if the template lists it, else the first allowed value (AcceptAction today); the note
+  field is the template's one prose field the act does not fill. The reject and own-answer acts are offered only
+  where the template lists their values; until the package format can label them, "accepted" and "rejected" stay
+  the words for the two schema.org outcomes.
+- **A workbench problem is logged** (ui-shell, #809): `workbench problem (<kind>, <where>): <message>` in the
+  extension log when a problem appears or its message changes; a repeat is not logged again, an end is silent.
 
 ### Fixed
 
