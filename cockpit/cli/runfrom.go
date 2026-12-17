@@ -54,6 +54,14 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 		return fmt.Errorf("reading the locators of %s: %w", id, err)
 	}
 	addLocators(rec, locs)
+	// A record made by `cockpit run` is a run folder already: `cd <dir> && <entry>` over files
+	// under <dir>. It is laid out again as one, so the clone runs the same command.
+	files, script, body := layoutOf(rec)
+	// A record's paths are whatever its signer wrote; the run folder is made from them, so one that would
+	// place a file, or make a folder, outside it is refused before anything is written.
+	if err := staysInside(rec, files); err != nil {
+		return err
+	}
 	dst := filepath.Join(cfg.RepoRoot, runsRel(cfg), slug)
 	if _, serr := os.Stat(dst); serr == nil {
 		return fmt.Errorf("%s/%s already exists", runsRel(cfg), slug)
@@ -64,10 +72,6 @@ func runNewFromFoton(ctx context.Context, slug, id string) error {
 			os.RemoveAll(dst)
 		}
 	}()
-
-	// A record made by `cockpit run` is a run folder already: `cd <dir> && <entry>` over files
-	// under <dir>. It is laid out again as one, so the clone runs the same command.
-	files, script, body := layoutOf(rec)
 
 	for _, in := range files {
 		b, from, err := cockpit.FetchVerified(ctx, in.Hash, in.URI)
@@ -139,9 +143,9 @@ type placed struct {
 var cdPrefix = regexp.MustCompile(`^cd (\S+) && (.+)$`)
 
 // layoutOf decides where a record's inputs go in a run folder and what runs them. A run-folder
-// record keeps its shape; any other record keeps its paths under inputs/ and gets a run.sh that runs
-// its command there and moves its outputs into out/ — moved, so a second run does not take them for
-// inputs.
+// record keeps its shape; any other record keeps its paths under inputs/ and gets a run.sh that makes
+// the folders its outputs go in (the command may write one no input is in), runs its command there and
+// moves its outputs into out/ — moved, so a second run does not take them for inputs.
 func layoutOf(rec *binaries.FotonDetail) (files []placed, script, body string) {
 	if m := cdPrefix.FindStringSubmatch(rec.Cmd); m != nil {
 		dir, rest := m[1]+"/", m[2]
@@ -163,11 +167,39 @@ func layoutOf(rec *binaries.FotonDetail) (files []placed, script, body string) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# The command %s recorded, run where its inputs are; its outputs then go to out/.\n", cliargs.ID(rec.ID))
-	fmt.Fprintf(&b, "set -e\ncd inputs\n%s\n", rec.Cmd)
+	b.WriteString("set -e\ncd inputs\n")
+	made := map[string]bool{".": true}
+	for _, o := range rec.Outputs {
+		if d := path.Dir(path.Clean(o.Path)); !made[d] && !path.IsAbs(d) {
+			made[d] = true
+			fmt.Fprintf(&b, "mkdir -p %q\n", d)
+		}
+	}
+	fmt.Fprintf(&b, "%s\n", rec.Cmd)
 	for _, o := range rec.Outputs {
 		fmt.Fprintf(&b, "mv %q ../out/\n", o.Path)
 	}
 	return files, "run.sh", b.String()
+}
+
+// staysInside refuses a record whose files would be placed outside the run folder, or whose outputs
+// name a path outside the folder run.sh runs in: a path that is absolute or climbs above it.
+func staysInside(rec *binaries.FotonDetail, files []placed) error {
+	leaves := func(p string) bool {
+		c := path.Clean(p)
+		return path.IsAbs(p) || c == "." || c == ".." || strings.HasPrefix(c, "../")
+	}
+	for _, f := range files {
+		if leaves(f.to) {
+			return fmt.Errorf("input %s: a path outside the run folder — refusing", graphicOnly(f.Path))
+		}
+	}
+	for _, o := range rec.Outputs {
+		if leaves(o.Path) {
+			return fmt.Errorf("output %s: a path outside the run folder — refusing", graphicOnly(o.Path))
+		}
+	}
+	return nil
 }
 
 // reproductionReport runs after `cockpit run <slug>` of a folder made from a record: same bytes,

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`run new --from`: run.sh makes its outputs' parent folders** (SPEC §12.3). The run.sh written for a record ran
+  its command in inputs/ without making the folders its outputs go in, so a step writing into a folder none of its
+  inputs are in (`out/penguins.csv`, `figures/….svg`) failed. It now runs `mkdir -p` for each output's folder
+  first; a record whose input or output path leaves the run folder is refused before anything is written.
+
 ## v0.5.39 — 2026-12-17
 
 Relative locators (#815), the one exception to the feature freeze (MH 16.12.), and the cleanup rows since v0.5.38:
