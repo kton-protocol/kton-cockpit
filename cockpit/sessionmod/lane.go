@@ -50,18 +50,45 @@ type LaneClaim struct {
 	When    string   `json:"when"`
 }
 
-// LaneReader asks one of lane@1's named queries in the repository dir with plain bindings and gives its rows.
+// LaneReader asks one of lane@1's named queries in the repository dir with plain bindings and gives its rows. The
+// query is named qualified by its package, <package>/<name> (laneQuery), never by its plain name alone.
 type LaneReader func(ctx context.Context, dir, query string, bind map[string]string) ([]map[string]string, error)
 
-// askLanes is the LaneReader of the command line: the cockpit's ask, query sparql by name.
+// lanePackage is lane@1's package name, which qualifies its queries: another admitted package may bring a query of
+// the same plain name (lanes-vocabulary@9 brings a lanes), and the plain name then means neither of them
+// (query.collision) or, with lane@1 not admitted, the other package's.
+const lanePackage = "lane"
+
+// laneQuery is lane@1's query name qualified by its package, the cockpit's qualified form <package>/<name>.
+func laneQuery(name string) string { return lanePackage + "/" + name }
+
+// askLanes is the LaneReader of the command line: the cockpit's ask, query sparql by name. The cockpit offers a
+// package's query as <package>/<name> where another admitted source brings the same name, and by the plain name
+// only where none does; so a qualified name it does not know (query.unknown) is asked once more by its plain
+// name, and that answer is read only when it says it came from the package the qualified name names.
 func askLanes(ctx context.Context, dir, query string, bind map[string]string) ([]map[string]string, error) {
 	// COCKPIT_REPO_DIR replaces the folder the cockpit starts from (SPEC §5.1): another repository's claims
 	// would be read as this instance's lanes (as serve refuses it, cockpit/cli/serve.go)
 	if env := os.Getenv("COCKPIT_REPO_DIR"); env != "" && !samePath(env, dir) {
 		return nil, fmt.Errorf("COCKPIT_REPO_DIR is %s, but config.json's lanes names %s: unset it for the session module", env, dir)
 	}
-	res, err := cockpit.New(cockpit.Start{Dir: dir}).Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: query, Bind: bind})
+	pkg, plain, qualified := strings.Cut(query, "/")
+	if !qualified {
+		return nil, fmt.Errorf("query %s is not qualified by its package: lane@1's queries are asked as %s", query, laneQuery(query))
+	}
+	c := cockpit.New(cockpit.Start{Dir: dir})
+	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: query, Bind: bind})
 	var ref *cockpit.Refusal
+	if errors.As(err, &ref) && ref.Code == "query.unknown" {
+		res, err = c.Ask(ctx, cockpit.AskRequest{Query: "sparql", Name: plain, Bind: bind})
+		if err == nil && (res.Sparql == nil || !strings.HasPrefix(res.Sparql.From, pkg+" (")) {
+			from := "no package's"
+			if res.Sparql != nil && res.Sparql.From != "" {
+				from = res.Sparql.From + "'s"
+			}
+			return nil, fmt.Errorf("query.unknown: no admitted package %s brings the query %s; the query %s is %s", pkg, query, plain, from)
+		}
+	}
 	if errors.As(err, &ref) && ref.Code != "" {
 		return nil, fmt.Errorf("%s: %w", ref.Code, err) // the code says why (module.absent, query.unknown, …)
 	}
@@ -139,7 +166,7 @@ func (h *Host) laneOf(name string) (*LaneClaim, error) {
 	if h.Config.Lanes == "" {
 		return nil, nil
 	}
-	l, err := h.readLanes("lane", map[string]string{"SESSION": name, "TIER": h.Config.LanesTier})
+	l, err := h.readLanes(laneQuery("lane"), map[string]string{"SESSION": name, "TIER": h.Config.LanesTier})
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +312,7 @@ func (h *Host) Lanes() (*LaneReport, error) {
 		}
 		return r, nil
 	}
-	all, err := h.readLanes("lanes", nil)
+	all, err := h.readLanes(laneQuery("lanes"), nil)
 	if err != nil {
 		r.Problems = append(r.Problems, Problem{Reason: err.Error()})
 		for _, n := range names {

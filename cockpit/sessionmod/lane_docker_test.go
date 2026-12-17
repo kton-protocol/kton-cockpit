@@ -14,6 +14,8 @@ import (
 
 	"kton.dev/plankton/core"
 
+	"github.com/gitmick/ktonpkg/scope"
+
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	_ "github.com/kton-protocol/kton-cockpit/cockpit/indexmod" // ask sparql
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
@@ -173,4 +175,131 @@ func TestLane_SignedClaimsInARepository(t *testing.T) {
 	if _, err := h.Wake("a", "look"); err == nil || !strings.HasPrefix(err.Error(), "session.closed:") {
 		t.Fatalf("wake of a closed lane: %v", err)
 	}
+}
+
+// otherLanesPackage installs and allows a package named name that also brings queries lane and lanes (as
+// lanes-vocabulary@9 brings a lanes): each answers one made-up claim for session a on branch elsewhere, so a reader
+// that read them instead of lane@1's would see it.
+func otherLanesPackage(t *testing.T, c *cockpit.Cockpit, name string) {
+	t.Helper()
+	src, queries := t.TempDir(), t.TempDir()
+	files := map[string]string{
+		filepath.Join(src, "note.json"): `{"name": "note", "target": "either", "predicate": "https://example.org/other/note", "fields": {"note": {"type": "string"}}}`,
+	}
+	for _, q := range []string{"lane", "lanes"} {
+		files[filepath.Join(queries, q+".rq")] = `SELECT ?lane ?session ?key ?branch ?areas ?state ?c ?s ?byTier ?when WHERE {
+  BIND ("urn:other:lane:a" AS ?lane) BIND ("a" AS ?session) BIND ("0123456789abcdef" AS ?key) BIND ("elsewhere" AS ?branch)
+  BIND ("ops" AS ?areas) BIND ("open" AS ?state) BIND ("urn:other:claim" AS ?c) BIND ("urn:other:signer" AS ?s)
+  BIND ("leads" AS ?byTier) BIND ("2026-12-17T00:00:00Z" AS ?when)
+}
+`
+	}
+	for f, body := range files {
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(t.TempDir(), name)
+	if _, _, err := scope.BuildTemplates(pkg, name, "v1", src, queries, key, scope.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if inst, err := workflowmod.Install(context.Background(), c, workflowmod.InstallRequest{Path: pkg, Allow: true}); err != nil || !inst.Allowed {
+		t.Fatalf("install %s --allow: %+v %v", name, inst, err)
+	}
+}
+
+// leadRepo is a repository whose trust tier leads holds the key lead, with the oxigraph image pinned; c asks in it.
+func leadRepo(t *testing.T) (*testrepo.Repo, *cockpit.Cockpit) {
+	t.Helper()
+	r := testrepo.New(t)
+	ring := t.TempDir()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, v := range map[string]string{"lead-claims.key": hex.EncodeToString(priv.Seed()), "lead-claims.pub": hex.EncodeToString(pub)} {
+		if err := os.WriteFile(filepath.Join(ring, file), []byte(v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Write(t, filepath.Join(".kton", "keys", "leads", "lead-claims.pub"), hex.EncodeToString(pub)+"\n")
+	raw := testrepo.DefaultConfig()
+	raw.Trust.Tiers = append(raw.Trust.Tiers, "leads")
+	raw.Query.Image = oxigraphImage
+	r.SetKeyring(t, ring)
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	return r, cockpit.New(cockpit.Start{})
+}
+
+// lane@1's queries are asked by package (lane/lane, lane/lanes): another admitted package that also brings a lane
+// and a lanes query makes their plain names ambiguous (query.collision), and session lanes and start still read
+// lane@1's claims, never the other package's. Where lane@1 is not admitted, the other package's lanes query is not
+// read as lane@1's: session lanes reports the claims refused, and start refuses.
+func TestLane_QueriesAskedByPackage(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	ctx := context.Background()
+	r, c := leadRepo(t)
+	lane, err := filepath.Abs(filepath.Join("..", "..", "packages", "lane@1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst, err := workflowmod.Install(ctx, c, workflowmod.InstallRequest{Path: lane, Allow: true}); err != nil || !inst.Allowed {
+		t.Fatalf("install lane@1 --allow: %+v %v", inst, err)
+	}
+	otherLanesPackage(t, c, "lanes-vocabulary")
+	res, err := c.Say(ctx, cockpit.SayRequest{Subject: "urn:kton:lane:a", Template: "lane", As: "lead",
+		Fields: map[string]string{"session": "a", "key": "0123456789abcdef", "branch": "lane/a", "areas": "review"}})
+	if err != nil {
+		t.Fatalf("say lane a: %v", err)
+	}
+
+	h := host(t, fake{})
+	if err := h.Adopt("a", gitDir(t, "lane/a"), ""); err != nil {
+		t.Fatal(err)
+	}
+	h.Config.Lanes, h.Config.LanesTier = r.Root, "leads"
+	rep, err := h.Lanes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Sessions) != 1 {
+		t.Fatalf("sessions %+v", rep.Sessions)
+	}
+	a := rep.Sessions[0]
+	if a.From != "claim" || a.Lane == nil || a.Lane.Lane != "urn:kton:lane:a" || a.Lane.Branch != "lane/a" ||
+		!strings.HasSuffix(a.Lane.Claim, strings.TrimPrefix(res.ClaimID, "sha256:")) {
+		t.Fatalf("a, read from lane@1's lanes beside another package's: %+v %+v %+v", a, a.Lane, rep.Problems)
+	}
+	// start asks lane@1's lane: a starts on its lane's branch (the other package's claim names branch elsewhere)
+	if err := h.Start("a", false); err != nil {
+		t.Fatalf("start a: %v", err)
+	}
+
+	t.Run("lane@1 not admitted", func(t *testing.T) {
+		t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+		r, c := leadRepo(t)
+		otherLanesPackage(t, c, "lanes-vocabulary")
+		h := host(t, fake{})
+		if err := h.Adopt("a", gitDir(t, "elsewhere"), ""); err != nil {
+			t.Fatal(err)
+		}
+		h.Config.Lanes, h.Config.LanesTier = r.Root, "leads"
+		rep, err := h.Lanes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Sessions) != 1 || rep.Sessions[0].From != "refused" || len(rep.Problems) != 1 ||
+			!strings.Contains(rep.Problems[0].Reason, "query.unknown: no admitted package lane brings the query lane/lanes; the query lanes is lanes-vocabulary (") {
+			t.Fatalf("lanes from another package's query: %+v %+v", rep.Sessions, rep.Problems)
+		}
+		if err := h.Start("a", false); err == nil || !strings.HasPrefix(err.Error(), "session.lane:") ||
+			!strings.Contains(err.Error(), "no admitted package lane brings the query lane/lane") {
+			t.Fatalf("start from another package's lane query: %v", err)
+		}
+	})
 }

@@ -3,6 +3,7 @@ package sessionmod
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -10,7 +11,9 @@ import (
 )
 
 // lanesFake answers lane@1's lane and lanes queries from rows, as the query would: lane filters by SESSION, and
-// both by TIER when it is bound.
+// both by TIER when it is bound. It knows them only qualified by lane@1's package, lane/lane and lane/lanes, as a
+// repository where another admitted package brings a query of the same plain name offers them: a plain name is
+// refused as that cockpit refuses it (query.collision), and the test asking it fails.
 type lanesFake struct {
 	rows  []map[string]string
 	err   error
@@ -22,9 +25,12 @@ func (f *lanesFake) read(_ context.Context, dir, query string, bind map[string]s
 	if f.err != nil {
 		return nil, f.err
 	}
+	if query != "lane/lane" && query != "lane/lanes" {
+		return nil, fmt.Errorf("query.collision: the query %q is brought by lane and lanes-vocabulary: use <package>/%s", query, query)
+	}
 	var out []map[string]string
 	for _, r := range f.rows {
-		if query == "lane" && r["session"] != bind["SESSION"] {
+		if query == "lane/lane" && r["session"] != bind["SESSION"] {
 			continue
 		}
 		if t, ok := bind["TIER"]; ok && r["byTier"] != t {
@@ -173,7 +179,7 @@ func TestLane_NoClaimRunsFromConfig(t *testing.T) {
 	if err := h.Start("a", false); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if len(f.calls) != 1 || f.calls[0] != "lane a tier=leads in "+h.Home+"/repo" {
+	if len(f.calls) != 1 || f.calls[0] != "lane/lane a tier=leads in "+h.Home+"/repo" {
 		t.Fatalf("start asks lane by session in the home's repo: %v", f.calls)
 	}
 	r, err := h.Lanes()
@@ -363,7 +369,7 @@ func TestLane_OnlyTheLeadTierCounts(t *testing.T) {
 			t.Fatalf("start %s: %v", n, err)
 		}
 	}
-	if strings.Join(f.calls, "|") != "lane a tier=leads in "+h.Home+"/repo|lane b tier=leads in "+h.Home+"/repo" {
+	if strings.Join(f.calls, "|") != "lane/lane a tier=leads in "+h.Home+"/repo|lane/lane b tier=leads in "+h.Home+"/repo" {
 		t.Fatalf("start asks lane with the lead tier bound: %v", f.calls)
 	}
 	if _, err := h.Wake("b", "look"); err != nil {
@@ -374,7 +380,7 @@ func TestLane_OnlyTheLeadTierCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 1 || f.calls[0] != "lanes  tier= in "+h.Home+"/repo" {
+	if len(f.calls) != 1 || f.calls[0] != "lane/lanes  tier= in "+h.Home+"/repo" {
 		t.Fatalf("session lanes asks lanes for every tier: %v", f.calls)
 	}
 	if r.Tier != "leads" || len(r.Sessions) != 2 {
