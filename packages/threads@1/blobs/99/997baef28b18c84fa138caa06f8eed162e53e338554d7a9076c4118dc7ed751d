@@ -1,0 +1,38 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX th:   <https://kton.dev/v/threads/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The answers to one reader's requests made after a time, newest first. $ME (plain --bind, required) is the reader's
+# key: its agent IRI or its key id, case-insensitive. $SINCE (required) is an xsd:dateTime (--bind-typed
+# SINCE=2026-12-17T09:00:00Z^^http://www.w3.org/2001/XMLSchema#dateTime, or plain): only rows signed after it.
+# A request is a message $ME signed: a thread's root (opens), a post or a wait. A row is
+#  - a post of kind answer on a thread whose root $ME signed: ?answers is that root, ?closes empty;
+#  - a closes about a message $ME signed: ?answers and ?closes are that message.
+# ?kind is the row's predicate (posts or closes), ?thread the thread, ?area its area, ?text the row's text; ?s is the
+# signer's IRI, ?from its label, ?fromTier its tier. Every such row is listed, $ME's own included: which keys count
+# as the reader is the reader's call.
+SELECT ?d ?answers ?closes ?from ?fromTier ?s ?when ?text ?area ?thread ?kind WHERE {
+  FILTER (BOUND(?ME) && BOUND(?SINCE))
+  BIND (LCASE(STR(?ME)) AS ?me)
+  {
+    ?d nk:predicate th:posts ; lab:kind ?pk ; nk:about ?answers .
+    FILTER (STR(?pk) = "answer")
+    ?answers nk:predicate th:opens .
+    BIND (?answers AS ?thread)
+  } UNION {
+    ?d nk:predicate th:closes ; nk:about ?answers .
+    BIND (?answers AS ?closes)
+    { ?answers nk:predicate th:opens . BIND (?answers AS ?thread) }
+    UNION { VALUES ?k { th:posts th:waits } ?answers nk:predicate ?k ; nk:about ?thread . ?thread nk:predicate th:opens . }
+  }
+  ?answers nk:signer ?rs .
+  FILTER (LCASE(STR(?rs)) = ?me || LCASE(STR(?rs)) = CONCAT("https://kton.dev/agent/", ?me))
+  ?d nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  FILTER (?when > xsd:dateTime(STR(?SINCE)))
+  OPTIONAL { ?thread lab:area ?area }
+  OPTIONAL { ?d lab:text ?text }
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?s nk:tier ?fromTier }
+} ORDER BY DESC(?when) ?d

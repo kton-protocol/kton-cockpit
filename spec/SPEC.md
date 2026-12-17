@@ -1835,7 +1835,8 @@ workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
 allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 1; threads@1's revision 4 is
-`sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; decisions@1's revision 5 is
+`sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; threads@1's revision 5 is
+`sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key alone and carrying only its public

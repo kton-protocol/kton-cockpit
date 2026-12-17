@@ -34,8 +34,8 @@
   `closes` about messages `ME` signed, made after `SINCE`, newest first: d, answers, closes, from, fromTier, s,
   when, text, area, thread, kind. A window can read these instead of every message and every closing claim. With
   decisions@1 admitted too, the two `open` queries are asked as `threads/open` and `decisions/open` (SPEC §8.1).
-  threads@1 revision 5, built with `scope verticle` onto `packages/threads@1` and sealed with the package key
-  `f0e3240cff7089ab`. Checked by `TestNeutralPackages_ThreadsOpen` and `TestNeutralPackages_ThreadsAnswersSince`.
+  threads@1 revision 5 (`sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`), built with
+  `scope verticle` onto `packages/threads@1` and sealed with the package key `f0e3240cff7089ab`. Checked by `TestNeutralPackages_ThreadsOpen` and `TestNeutralPackages_ThreadsAnswersSince`.
 
 ### Fixed
 
