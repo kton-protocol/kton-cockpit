@@ -262,12 +262,13 @@ flow() {
   fi
   local install_cmd
   case $V in
-    A) install_cmd="cd $(q "$SRC/recorder") && sh install.sh" ;;
+    # KTON_BUILD=1: variant A tests this tree, so install.sh builds it rather than installing the released preset.
+    A) install_cmd="cd $(q "$SRC/recorder") && KTON_BUILD=1 sh install.sh" ;;
     B) install_cmd="mkdir -p ~/.local/bin && install -m 0755 $(q "$DOWNLOAD/cockpit-linux-amd64") ~/.local/bin/cockpit && ~/.local/bin/cockpit recorder install --profile" ;;
   esac
 
   # 1 install
-  begin "$V.1 install" "T36 (doctor), BETA.md 1" "install the recorder as a person ($( [ "$V" = A ] && echo 'recorder/install.sh from the source tree' || echo 'the beta cockpit + cockpit recorder install --profile'))"
+  begin "$V.1 install" "T36 (doctor), BETA.md 1" "install the recorder as a person ($( [ "$V" = A ] && echo 'KTON_BUILD=1 recorder/install.sh from the source tree' || echo 'the beta cockpit + cockpit recorder install --profile'))"
   if [ "$V" = B ]; then then_ "kton-cockpit (buildgen)" "the beta cockpit builds (buildgen, recorder preset$( [ "$BACKEND" = improve ] && echo ' + improve module'))" sh -c "test -x '$DOWNLOAD/cockpit-linux-amd64' || { cat '$DOWNLOAD/build.out'; exit 1; }"
     then_ "cockpit-runtime (PR #771)" "the beta cockpit has the verb: cockpit recorder install" sh -c "'$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | grep -q -- '-profile' || { '$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | head -5; exit 1; }"
   fi
