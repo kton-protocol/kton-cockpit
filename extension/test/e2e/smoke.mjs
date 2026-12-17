@@ -1092,6 +1092,78 @@ await step("S4", 1, "every decision path (Decision panel, Home card, palette say
   await clearToasts();
 });
 
+const P5_TITLE = "Which archive format?";
+/** The decides claims about a proposal with their outcome and text (the note Reject signs). */
+const decidesWithOutcome = (pid) => sparql(`SELECT ?d ?s ?outcome ?choice ?text WHERE { ?d nk:predicate dc:decides ; nk:about <${iriOf(pid)}> ; nk:signer ?s . OPTIONAL { ?d lab:outcome ?outcome } OPTIONAL { ?d lab:choice ?choice } OPTIONAL { ?d lab:text ?text } }`);
+
+await step("S3", 8, "a decision is rejected through Actions…: the dialog signs RejectAction with the note, the row leaves Decisions", async () => {
+  // A proposal of its own, made now (as S7.8 does): seeded at the start it would add rows to Home and Decisions and push
+  // the rows earlier steps read (S5.3's packages) out of the rendered part of the tree. P4 stays open: 2 open, then 1.
+  const made = await cockpit(["say", "proposes", seed.thread, `title=${P5_TITLE}`, "text=Both formats are supported.", "why=e2e S3.8", `options=${JSON.stringify([{ id: "a", label: "Zip archive" }, { id: "b", label: "Tar archive" }])}`, "--as", "qa-requestor", "--scope", "team", "--json"]);
+  check(made.code === 0, "the proposal is made", 0, made.code);
+  const P5 = JSON.parse(made.stdout).claimId;
+  await closeEditors();
+  await views();
+  const head = pane("Decisions").locator(".pane-header").first();
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  const decisionRow = () => pane("Decisions").locator(".monaco-list-row", { hasText: P5_TITLE }).first();
+  const actionsOf = (r) => r.locator('.actions .action-label[aria-label="Actions…"], .actions a[aria-label="Actions…"]').first();
+  // 1. the row has Actions… once the window has read the decision template (its acts come from it): bounded, polling
+  const t0 = Date.now();
+  await until("the decision row has Actions…", async () => {
+    const r = decisionRow();
+    if (!(await r.count())) return false;
+    await r.hover();
+    return (await actionsOf(r).count()) > 0;
+  }, PT(90000)); // the outside claim arrives (by event, or within two polls) and the template is read
+  current.checks.push({ ok: true, message: `the row offered Actions… after ${((Date.now() - t0) / 1000).toFixed(1)} s` });
+  check((await decidesAbout(P5)).length === 0, "the proposal has no decides yet", 0, (await decidesAbout(P5)).length);
+  // 2. the pick and the dialog: Actions… lists Reject…; Reject opens the one sign dialog with RejectAction (a redraw of the
+  // tree may take the hover away: the button is looked up again, and the pick must name this decision)
+  const items = page.locator(".quick-input-list .monaco-list-row");
+  for (let i = 1; ; i++) {
+    await settledRows();
+    const r = decisionRow();
+    await r.hover();
+    await actionsOf(r).click();
+    const opened = await items.first().waitFor({ timeout: PT(10000) }).then(() => true, () => false);
+    const widget = opened ? ((await page.locator(".quick-input-widget").first().textContent()) ?? "") : "";
+    if (opened && widget.includes(P5_TITLE)) break;
+    if (opened) await page.keyboard.press("Escape");
+    if (i >= 3) throw new Error(`Actions… on ${P5_TITLE} opened no pick of its acts (pick text ${JSON.stringify(widget.replace(/\s+/g, " ").slice(0, 200))})`);
+    current.checks.push({ ok: true, message: "the tree moved under the click on Actions…; clicked again" });
+  }
+  const labels = (await items.allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+  check(labels.some((t) => /^Reject…/.test(t)), "the pick lists Reject…", "Reject…", labels);
+  check((await decidesAbout(P5)).length === 0, "opening the pick signed nothing", 0, (await decidesAbout(P5)).length);
+  await pickQuick("Reject…");
+  const d = await dialog();
+  for (const t of [`Sign: Reject on ${P5_TITLE}`, "Template: decides", `About: ${P5}`, "outcome = https://schema.org/RejectAction", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor({ timeout: PT(15000) });
+  const outcomeLine = ((await d.locator('[data-field="outcome"]').first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+  check(outcomeLine === "outcome = https://schema.org/RejectAction", "the dialog lists the outcome RejectAction", "outcome = https://schema.org/RejectAction", outcomeLine);
+  check((await d.locator('[data-field="choice"]').count()) === 0, "the dialog lists no choice", 0, await d.locator('[data-field="choice"]').count());
+  await d.locator('[data-testid="sign-note-field"]').getByText("Note (optional)").waitFor({ timeout: PT(5000) });
+  const note = "Neither format: wait for the next release.";
+  await d.locator('[data-testid="sign-note-input"]').fill(note);
+  await shot("s3-reject-dialog");
+  // 3. signing: the row leaves Decisions and the count drops by one (P4 stays open: 2 before, 1 after)
+  await signInDialog(d);
+  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  // 4. the signed claim: one decides by the person key, outcome RejectAction, no choice, text = the note
+  const dec = await decidesWithOutcome(P5);
+  check(dec.length === 1, "one decides about the proposal", 1, dec.length);
+  check(dec[0].s === PERSON, "by the person key id", PERSON, dec[0].s);
+  check(dec[0].outcome === "https://schema.org/RejectAction", "its outcome is RejectAction", "https://schema.org/RejectAction", dec[0].outcome);
+  check(dec[0].choice === undefined, "it has no choice", undefined, dec[0].choice);
+  check(dec[0].text === note, "its text is the note", note, dec[0].text);
+  await until("the rejected decision leaves the Decisions view", async () => (await pane("Decisions").locator(".monaco-list-row", { hasText: P5_TITLE }).count()) === 0, PT(30000));
+  await status().getByText("1 unread decision", { exact: true }).waitFor({ timeout: PT(30000) });
+  await row("Decisions waiting").getByText("1 unread decision").waitFor({ timeout: PT(15000) });
+  check((await rowCount(P5_TITLE)) === 0, "the rejected proposal is no longer listed on Home");
+  await shot("s3-rejected");
+  await clearToasts();
+});
+
 await step("S4", 5, "decides by agent keys do not count, nor does one by a key with the person's label in tier agent; a tampered decides.rq in the checkout changes nothing", async () => {
   const dec = await decidesAbout(P.P4);
   const seen = dec.map(({ s, by }) => ({ s, by })).sort((a, b) => a.by.localeCompare(b.by));
