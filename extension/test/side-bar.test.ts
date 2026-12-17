@@ -1043,3 +1043,45 @@ test("a running lane a closed window's conversation holds: its row says so in pl
   assert.equal(ot.heldByLeft("a"), false);
   assert.equal(sessionTree({ attach: attachOf().a, tabs, rows }).nodes[0]?.description, "● running");
 });
+
+test("a taken running lane: before any look, its row says a closed window's conversation holds it; with no record the click attaches nothing and says it is open as a conversation", async () => {
+  const { OpenTabs } = await import("../src/sessions/open-tabs.js");
+  const order: string[] = [];
+  const warned: string[] = [];
+  const files: Record<string, Record<string, { pid: number; mark: string }>> = { gone: { a: { pid: 6225, mark: "c0ffee" } } };
+  const ot = new OpenTabs(() => ({
+    sessionHandover: async (n: string, pid?: number) => (order.push(`handover ${n} ${pid}`), { ok: true as const, value: {} }),
+    sessionRelease: async (n: string) => (order.push(`release ${n}`), { ok: true as const, value: [] }),
+  }), {
+    openTab: () => assert.fail("no tab"),
+    warn: (x) => void warned.push(x),
+    status: () => undefined,
+    log: () => undefined,
+    wait: async () => undefined,
+    processState: (pid) => (pid === 6225 ? "runs" : "gone"),
+    endProcess: (pid) => (order.push(`end ${pid}`), "ended"),
+    records: {
+      get: () => ({}),
+      set: () => undefined,
+      earlier: () => Object.entries(files).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: new Date(0).toISOString() }))),
+      dropEarlier: (from: string, key: string) => void delete files[from]?.[key],
+    },
+  }, () => "me", () => undefined);
+  // no start look (releaseStale) and no sweep yet: the records alone say it
+  const tabs: SessionTabs = { ...tabsOf([]), heldByLeft: (s: string, t?: boolean) => ot.heldByLeft(s, t), freeLeft: (s: string, l: string, t?: string) => ot.freeLeft(s, l, t) };
+  const scope: SurfaceScope = { sessions: undefined, held: new Map([["a", { by: "me", state: "held" as const }], ["n", { by: "me", state: "held" as const }]]), isMe: (x) => x === "me" };
+  const rows = [SESSION_ROWS[0], { name: "n", state: "idle", surface: "s1", owner: "me", up: "", n: "" }];
+  const tree = sessionTree({ attach: attachOf().a, tabs, rows, scope });
+  assert.equal(tree.nodes[0]?.description, "● running · held by a closed window's conversation · taken by you");
+  assert.equal(tree.nodes[1]?.description, "● running · taken by you");
+  assert.match(tree.nodes[1]?.tooltip ?? "", /Click: it is open as a conversation \(taken by you\)/);
+  const at = attachOf();
+  const sb = bar({ rows: () => rows, bySurface: "name", attach: { ...at.a, attach: async (s, l, t) => (order.push(`attach ${s}`), at.a.attach(s, l, t)) }, tabs, acts: SESSION_ACTS, mapped: MAPPED, scope });
+  await sb.sb.sync();
+  await tick();
+  await sb.sb.click(0, sb.last()?.nodes[1]?.id as string);
+  assert.deepEqual(order, [], "no record of its conversation: nothing ended, nothing attached");
+  assert.deepEqual(warned, ["n is open as a conversation (taken by you); open that, or hand it back first"]);
+  await sb.sb.click(0, sb.last()?.nodes[0]?.id as string);
+  assert.deepEqual(order, ["end 6225", "handover a 6225", "release a", "attach a"], "the closed window's idle conversation first, then the attach");
+});
