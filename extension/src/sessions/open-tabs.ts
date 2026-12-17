@@ -575,6 +575,14 @@ export class OpenTabs {
     if (this.asked.has(session)) return false;
     const wait = this.host.wait ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
     for (let w = 0; this.lookingAt === session && w < SAMPLE_GAP_MS + END_WAIT_MS + 5000; w += 200) await wait(200);
+    // the sweep is still at it (ending it, or handing it back, which waits for a slow process or cockpit): this click leaves it
+    // to the sweep, so the conversation is never ended or handed back twice (kton-review on #836)
+    if (this.lookingAt === session) {
+      const say = `${lane} is being handed back from a closed window's conversation; open it again in a moment`;
+      this.host.log(`session ${session}: ${say}`);
+      this.host.warn(say);
+      return false;
+    }
     const t = this.now();
     const e = rec.earlier().find((x) => x.key === session && windowLeft(x, t));
     if (!e) return true;

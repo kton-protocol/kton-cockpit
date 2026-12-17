@@ -993,3 +993,28 @@ test("Open in terminal on a session whose conversation's window is still alive, 
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.warned, []);
 });
+
+test("kton-review 836: a click while the sweep is still handing back the same conversation ends nothing more", async () => {
+  let done!: (v: unknown) => void;
+  const slow = new Promise((r) => (done = r));
+  // SIGTERM is sent, but the process keeps running it (the sweep's hand back then waits for it: slow)
+  const states: Record<number, ProcessState> = {};
+  Object.defineProperty(states, 6225, { get: () => "runs", set: () => undefined, enumerable: true });
+  const files: Record<string, TabRecords> = { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } };
+  const f = fake({ window: "now", files, states, alive: { gone: OLD }, handover: slow as never });
+  const held = new Map([["s-left", { by: "window-a", state: "held" }]]);
+  await f.ct.releaseStale(held); // the first idle look
+  const sweep = f.ct.sweepClosed(held, true); // the second: ends it, then hands back (still waiting)
+  for (let i = 0; i < 200; i++) await settle();
+  assert.deepEqual(f.ended, ["6225 c0ffee"], "the sweep ended it");
+  assert.ok(f.calls.some((c) => c.startsWith("handover")), f.calls.join(", "));
+  const click = f.ct.freeLeft("s-left", "lane-x");
+  for (let i = 0; i < 2000; i++) await settle();
+  const ended = [...f.ended];
+  const calls = [...f.calls];
+  done({ ok: true, value: {} });
+  await sweep;
+  assert.equal(await click, false, "the click opens nothing while the sweep hands it back");
+  assert.deepEqual(ended, ["6225 c0ffee"], `the click ended it a second time while the sweep was handing it back; calls: ${calls.join(", ")}`);
+  assert.ok(f.warned.some((w) => w.includes("is being handed back")), f.warned.join(" | "));
+});
