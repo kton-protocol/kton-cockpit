@@ -12,7 +12,8 @@ import (
 // install.sh gives a person the same shell setup as `cockpit recorder install --profile` (it calls the cockpit it
 // built): share/kton/recorder.sh, positron-settings.json and one line in ~/.bashrc, so that a new login shell has
 // the shim preloaded and records into the folder ktonwatch follows. KTON_PROFILE=no leaves the rc file alone; a
-// second run adds no second line. Runs install.sh into a fresh HOME (it builds into .build/ of this tree).
+// second run adds no second line. Runs install.sh into a fresh HOME (it builds into .build/ of this tree; KTON_BUILD=1
+// builds the cockpit too, so nothing is downloaded).
 func TestInstallShShellSetup(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("install.sh installs the LD_PRELOAD shim: Linux only")
@@ -62,7 +63,7 @@ func TestInstallShShellSetup(t *testing.T) {
 	}
 	env := []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "SHELL=/bin/bash", "LANG=C.UTF-8",
 		"GOCACHE=" + g[0], "GOMODCACHE=" + g[1], "GOPATH=" + g[2], "GOFLAGS=" + g[3], "GOTOOLCHAIN=" + g[4], "GOPRIVATE=" + g[5],
-		"KTON_WEB=" + filepath.Join(home, "no-kton-web")}
+		"KTON_WEB=" + filepath.Join(home, "no-kton-web"), "KTON_BUILD=1"}
 	install := func(extra ...string) {
 		t.Helper()
 		cmd := exec.Command("sh", filepath.Join(root, "install.sh"))
