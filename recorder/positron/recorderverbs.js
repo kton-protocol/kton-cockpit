@@ -53,7 +53,9 @@ async function reproduce(cockpit, o) {
 // reproduceUnpublished: `cockpit recorder reproduce --unpublished` for one version (sha) of a file (target) a
 // recording of project never published: each recorded call again in a container of its own, the plan from the
 // ktonwatch at watch, the inputs from the recorder's CAS (ADR-033 section 10; what kton-repro did). What it says
-// goes to onText as it comes; the answer is its exit code, the folder it ran in and its verdict line.
+// goes to onText as it comes; the answer is its exit code, the folder it ran in, its verdict line, and noImage
+// when it ran nothing because no image was named for a call (kton names none of its own: -image-r/-image-nonmem
+// or KTON_REPRO_IMAGE_R/KTON_REPRO_IMAGE_NONMEM).
 function reproduceUnpublished(cockpit, o, onText) {
   const args = ['recorder', 'reproduce', '--unpublished', '-watch', o.watch, '-project', o.project, '-path', o.target, '-sha', o.sha];
   return new Promise((resolve) => {
@@ -67,11 +69,11 @@ function reproduceUnpublished(cockpit, o, onText) {
 }
 
 // unpublishedSaid: the folder (`recorder reproduce: <file> (sha256 …) in <dir>`) and the verdict (the last `= ` line,
-// else the last line said) of what reproduce --unpublished printed.
+// else the last line said) of what reproduce --unpublished printed, and whether that verdict is "no image named".
 function unpublishedSaid(lines) {
   const dir = (lines.find((l) => l.startsWith('recorder reproduce: ') && l.includes(' in ')) || '').split(' in ').pop().trim();
   const verdict = (lines.filter((l) => l.startsWith('= ')).pop() || lines.filter((l) => l.trim()).pop() || '').replace(/^= /, '');
-  return { dir, verdict };
+  return { dir, verdict, noImage: /: not produced, no image named/.test(verdict) };
 }
 
 // asResult turns the recorder's answer ({foton, into, answer, steps:[{id, cmd, result, differs, tool, reason}]})

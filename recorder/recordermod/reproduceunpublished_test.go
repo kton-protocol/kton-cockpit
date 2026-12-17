@@ -25,7 +25,7 @@ import (
 // the replay is tested without docker, in CI too. The goldens in testdata/unpublished/ are what kton-repro
 // (recorder/cmd/kton-repro, retired by ADR-033 section 10) wrote and ran on these same inputs: the result
 // file and the docker command lines, with the temporary paths, the time stamp, the uid and the seconds
-// taken out.
+// taken out, and the image named on the command line (kton names no image of its own, ADR-024).
 
 const fakeDocker = `#!/bin/sh
 printf '%s\037' "$@" >> "$DOCKER_LOG"; printf '\n' >> "$DOCKER_LOG"
@@ -108,7 +108,7 @@ func unpubScenario(t *testing.T, recorded, twice string) *unpubFixture {
 
 func (f *unpubFixture) args() []string {
 	return []string{"-project", f.project, "-path", filepath.Join(f.project, "res/out.txt"), "-sha", f.plan.Target.SHA256,
-		"-watch", f.watchURL, "-cas", f.cas, "-out", f.out}
+		"-watch", f.watchURL, "-cas", f.cas, "-out", f.out, "-image-r", "example.invalid/r:1"}
 }
 
 var (
@@ -214,5 +214,104 @@ func TestReproduceUnpublished_LostRunsNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.root, "docker.log")); err == nil {
 		t.Fatal("docker ran for a plan with lost inputs")
+	}
+}
+
+// dockerRuns: the images the docker runs used, in order.
+func (f *unpubFixture) dockerRuns() []string {
+	d, _ := os.ReadFile(filepath.Join(f.root, "docker.log"))
+	var imgs []string
+	for _, l := range strings.Split(string(d), "\n") {
+		a := strings.Split(l, "\x1f")
+		if a[0] != "run" {
+			continue
+		}
+		for i := range a {
+			if a[i] == "--entrypoint" && i+2 < len(a) {
+				imgs = append(imgs, a[i+2])
+			}
+		}
+	}
+	return imgs
+}
+
+// withoutImageFlag: the fixture's arguments with no -image-r.
+func (f *unpubFixture) withoutImageFlag() []string {
+	a := f.args()
+	return a[:len(a)-2]
+}
+
+// No image named, by flag or variable: no call runs, the result says which calls were not run, and the error
+// names the flag and the variable. A NONMEM call asks for its own.
+func TestReproduceUnpublished_NoImageRunsNothing(t *testing.T) {
+	f := unpubScenario(t, "ABC 1.0\nABC 1.0\n", "cat mid.txt mid.txt > res/out.txt")
+	t.Setenv(containerrepro.EnvImageR, "")
+	t.Setenv(containerrepro.EnvImageNonmem, "")
+	f.plan.Run[0].Argv = []string{"nmfe75", "run1.mod", "run1.lst"}
+	var out bytes.Buffer
+	err := cmdReproduceUnpublished(append([]string{"--unpublished"}, f.withoutImageFlag()...), &out)
+	if !errors.Is(err, containerrepro.ErrNotSame) {
+		t.Fatalf("err %v\n%s", err, out.String())
+	}
+	for _, say := range []string{"-image-r or KTON_REPRO_IMAGE_R", "-image-nonmem or KTON_REPRO_IMAGE_NONMEM"} {
+		if !strings.Contains(err.Error(), say) || !strings.Contains(out.String(), say) {
+			t.Errorf("%q not said:\nerr %v\n%s", say, err, out.String())
+		}
+	}
+	if !regexp.MustCompile(`(?m)^= res/out.txt: not produced, no image named`).MatchString(out.String()) {
+		t.Errorf("no verdict line:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "docker.log")); err == nil {
+		t.Fatal("docker ran without an image")
+	}
+	m, _ := filepath.Glob(filepath.Join(f.out, "*", containerrepro.ResultFile))
+	if len(m) != 1 {
+		t.Fatalf("result files: %v", m)
+	}
+	var rep containerrepro.Report
+	b, _ := os.ReadFile(m[0])
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Same || rep.Reproduced != "" || len(rep.Runs) != 2 || rep.Runs[0].Tool != "sh up" || rep.Runs[0].Exit != -1 || rep.Runs[0].Image != "" || !rep.Runs[1].Target {
+		t.Errorf("result: %s", b)
+	}
+	// with only the R image named, the NONMEM call is still not run, and nothing else either
+	f2 := unpubScenario(t, "ABC 1.0\nABC 1.0\n", "cat mid.txt mid.txt > res/out.txt")
+	f2.plan.Run[0].Argv = []string{"nmfe75", "run1.mod", "run1.lst"}
+	out.Reset()
+	err = cmdReproduceUnpublished(append([]string{"--unpublished"}, f2.args()...), &out)
+	if !errors.Is(err, containerrepro.ErrNotSame) || !strings.Contains(err.Error(), "-image-nonmem or KTON_REPRO_IMAGE_NONMEM") || strings.Contains(err.Error(), "KTON_REPRO_IMAGE_R") {
+		t.Fatalf("err %v\n%s", err, out.String())
+	}
+	if runs := f2.dockerRuns(); len(runs) != 0 {
+		t.Fatalf("ran %v without the NONMEM image", runs)
+	}
+}
+
+// The variables name the images when no flag does; a flag wins over its variable. The first call is a NONMEM
+// one (a stand-in nmfe75 on PATH does its work), so both images are chosen.
+func TestReproduceUnpublished_ImageFromVariableFlagWins(t *testing.T) {
+	nonmemFirst := func() *unpubFixture {
+		f := unpubScenario(t, "ABC 1.0\nABC 1.0\n", "cat mid.txt mid.txt > res/out.txt")
+		os.WriteFile(filepath.Join(f.root, "bin", "nmfe75"), []byte("#!/bin/sh\ntr a-z A-Z < in.txt > mid.txt\n"), 0o755)
+		f.plan.Run[0].Argv = []string{"nmfe75", "run1.mod", "run1.lst"}
+		return f
+	}
+	f := nonmemFirst()
+	t.Setenv(containerrepro.EnvImageR, "example.invalid/r-from-env:2")
+	t.Setenv(containerrepro.EnvImageNonmem, "example.invalid/nonmem-from-env:3")
+	if err := cmdReproduceUnpublished(append([]string{"--unpublished"}, f.withoutImageFlag()...), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.dockerRuns(), " "); got != "example.invalid/nonmem-from-env:3 example.invalid/r-from-env:2" {
+		t.Fatalf("images from the variables: %s", got)
+	}
+	f2 := nonmemFirst()
+	if err := cmdReproduceUnpublished(append([]string{"--unpublished", "-image-nonmem", "example.invalid/nonmem:1"}, f2.args()...), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f2.dockerRuns(), " "); got != "example.invalid/nonmem:1 example.invalid/r:1" {
+		t.Fatalf("the flags did not win over the variables: %s", got)
 	}
 }

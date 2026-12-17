@@ -15,6 +15,7 @@ function install() {
       showErrorMessage: async (m) => { shown.errors.push(m); },
       showWarningMessage: async (m) => { shown.warnings.push(m); return 'Run'; },
       showInformationMessage: async (m) => { shown.infos.push(m); },
+      withProgress: (o, f) => f({ report() {} }),
       terminals,
       createTerminal: (o) => {
         const t = { name: o.name, creationOptions: o, sent: [], written: '', show() {}, sendText(x) { this.sent.push(x); }, dispose() {} };

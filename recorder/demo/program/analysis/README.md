@@ -15,7 +15,7 @@ data/thp101_pk.csv  (checked out from study THP-101)
       └ py/06_covariates.py (fit_individual + subjects) → covariate_weight_cl.csv   (R → Python)
           └ R/07_simulate.R (+ population fit) → sim_100mg / sim_200mg / sim_400mg.csv   (a fan-out)
               └ R/08_exposure.R → exposure_vs_tpp.csv, figures/exposure.png            (a fan-in)
-report/report.qmd: labelled R chunks over derived/ and figures/ (rendered with knitr, e.g. in jam-r)
+report/report.qmd: labelled R chunks over derived/ and figures/ (rendered with knitr, e.g. in an R image with Quarto)
 ```
 
 ## In Positron (WSL window, this folder open, recording on)
@@ -51,4 +51,4 @@ them beside yours, and "Copy into my project" takes one of their files over.
 
 - **Study THP-102** (fed vs fasted) can run through the same steps: the place where a workflow
   (a ray extracted from these steps, with the dataset as its hole) pays off.
-- **The report** needs knitr: render it in the jam-r image.
+- **The report** needs knitr: render it in an image with R, Quarto and knitr.

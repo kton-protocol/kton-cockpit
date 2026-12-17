@@ -9,7 +9,7 @@ execute:
 ---
 
 Every chunk reads what the analysis steps left in `derived/` and `figures/`, and computes only what
-the report shows. Rendered in the jam-r image (Quarto with knitr).
+the report shows. Rendered in an image with R, Quarto and knitr.
 
 ```{r}
 #| label: setup

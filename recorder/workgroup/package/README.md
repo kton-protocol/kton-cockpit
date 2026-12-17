@@ -5,7 +5,7 @@ words (control tree, host actions) come in later revisions. No gates (MH 03.12.)
 
 **The listener's words are kton-cockpit's `listen@1`** (`examples/13-listen/listen@1`, #366: `listen-rule` and
 `listen-ran` under `https://kton.dev/v/listen/`, listen-ran either target with `action` and `joined`). They were
-workgroup@1's two templates (#363, under scinteco names); kton-review P1: kton must not depend on scinteco things,
+workgroup@1's two templates (#363, under a company's names); kton-review P1: kton must not depend on a company's things,
 so workgroup@1 is superseded and **must not be installed beside listen@1** (two allowed packages with the same
 template name offer neither under the plain name). A templates package can't declare `requires`, so this is the
 setup line: install `listen@1 --allow`.
