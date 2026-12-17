@@ -95,3 +95,24 @@ func TestTrimKeySuffix_FindsThePublicHalfBesideThePrivateOne(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// TestTrustedRekorPubRefusesUnpinnedCustom is kton's anchor_test.go, carried with `kton anchor` (kton #103/#104):
+// a custom Rekor endpoint with NO pinned key must be refused - otherwise a fabricated entry, signed by the
+// endpoint's own key and checked against that same self-served key, would "verify". A PINNED key is always
+// honored, for any URL.
+func TestTrustedRekorPubRefusesUnpinnedCustom(t *testing.T) {
+	if _, err := trustedRekorPub(cfgWith(config.Anchor{Enabled: true, RekorURL: "http://attacker.example"})); err == nil {
+		t.Fatal("a custom Rekor endpoint without a pinned key must be refused")
+	}
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := trustedRekorPub(cfgWith(config.Anchor{Enabled: true, RekorURL: "http://attacker.example", RekorPubkey: pemOf(t, &k.PublicKey)}))
+	if err != nil || got == nil {
+		t.Fatalf("a pinned key must be accepted even for a custom URL: %v", err)
+	}
+	if !got.Equal(&k.PublicKey) {
+		t.Fatal("the pinned key must be the one used")
+	}
+}

@@ -21,7 +21,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/anchor"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/frontrpc"
-	"kton.dev/kton/sigstore"
+	"github.com/kton-protocol/kton-cockpit/internal/sigstore"
 	"kton.dev/plankton/core"
 )
 

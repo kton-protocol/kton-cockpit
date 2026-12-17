@@ -11,6 +11,8 @@ import (
 //go:embed anchor.schema.json
 var anchorSchema []byte
 
-func init() {
-	module.RegisterConfig("anchor", module.Config{Sections: []module.Section{{Name: "anchor", Schema: anchorSchema}}})
-}
+var moduleConfig = module.Config{Sections: []module.Section{{Name: "anchor", Schema: anchorSchema}}}
+
+// onLine is the configuration line module.off names: allowedModules, which turns on the command alone, and
+// anchor.enabled, which also anchors every record written from then on.
+const onLine = `"claims": {"allowedModules": ["anchor"]} (or "anchor": {"enabled": true}, which also anchors every record written)`
