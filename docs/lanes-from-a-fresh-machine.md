@@ -19,7 +19,7 @@ each. The PR that fixes a fault changes this page too.
 | 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2) |
 | 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`) |
 | 3.4 | `workgroup@1` installs only from an unreleased source checkout | the next release's package assets (#866) |
-| 3.5 | The window's `.kton/local/host.json` (Sessions pane) has no cockpit command | #875 (`cockpit session host-config`) |
+| 3.5 | The window's `.kton/local/host.json` (Sessions pane) has no cockpit command | #875 (`cockpit session host-config`, merged; in the next release) |
 
 ## 1 The machine
 
@@ -247,8 +247,11 @@ too: its branch does not get the lead's packages.
 ### 3.5 The Sessions pane — FAULT: no cockpit command (fixed by #875)
 The Sessions pane appears only when `.kton/local/host.json` maps the host source `workgroup/sessions`. Without
 it, the window offers no pane and says once in its log (from #869): `side bar: workgroup/sessions is not
-offered: its host source workgroup/sessions is not mapped in .kton/local/host.json ("sources")`. From #875,
-`cockpit session host-config` writes the file.
+offered: its host source workgroup/sessions is not mapped in .kton/local/host.json ("sources")`. From the
+release after v0.5.39 (#875), the cockpit writes it, in `~/lanes`:
+```sh
+cockpit session host-config     # writes .kton/local/host.json (keeps other entries); --print shows it
+```
 
 ## 4 The workflow to check
 
