@@ -58,11 +58,12 @@
   #875, #876);
   a fix to a fault changes this page in the same PR. Linked from the README.
 - **tools@1, the words for tools** (ADR-038 section 6, build step B1; SPEC §8.13): a neutral package in
-  `packages/tools/`, sealed into `packages/tools@1/` with the package key `f0e3240cff7089ab` (package `sha256:c2266f0c6c243a87332730f865d6b459483f06517e78769515f7f2c650301e54`,
-  revision 1 `sha256:b4e6d19faf87e8d7ab22afa940961ba3d82b3f9dc79c6faaa3f1e73e7b186ca2`). Templates `tool` (name; version, type, description, the tool-wide `normaliser`),
+  `packages/tools/`, sealed into `packages/tools@1/` with the package key `f0e3240cff7089ab` (package `sha256:b40c22d9971db54ac4dc8575debb0065b2ae330a4edd1fdbb8fb4131c8deb54f`,
+  revision 1 `sha256:ef2941cc19bb3c7d9490ae4b4e79ab8475e7187a90967d9a302c8cc9a2e09178`). Templates `tool` (name; version, type, description, the tool-wide `normaliser`),
   `used-for`, `normaliser` (description, rationale, `scope` tool-wide or test), `comparator` (description,
   rationale, verdicts), `installed`, `qualifies-as` (kton's `https://kton.dev/v/qualifies-as`, with the
-  qualified-environments example's fields `spectrum`, `check`, `verdict`, `value`), `objects-to`, `composed-of`;
+  qualified-environments example's fields `spectrum`, `check`, `verdict`, `value`; `verdict` is an enum of
+  `qualified` and `withdrawn`, and only `qualified` counts, as kton-review asked on #65), `objects-to`, `composed-of`;
   every other predicate under `https://kton.dev/v/tools/`; no `level` and no tolerance anywhere. Queries
   `tool-of-run` (the tool from the record's `envRef`, the class from its `environment`, and whether a key of `TIER`
   qualifies it: trusted, untrusted, not-qualified), `qualification` (with the check foton's report and each
@@ -72,8 +73,8 @@
   in a producer's `kton-env/v1` statement, the report's rows, parts of parts) is listed in the package README as
   later steps. Checked by `TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate`,
   `TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ToolsToolOfRun`,
-  `TestNeutralPackages_ToolsQualification`, `TestNeutralPackages_ToolsClassStepsDescribedParts`, and the sealed-bytes
-  test.
+  `TestNeutralPackages_ToolsQualification`, `TestNeutralPackages_ToolsClassStepsDescribedParts`,
+  `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`, and the sealed-bytes test.
 - **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
   release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
   `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of
