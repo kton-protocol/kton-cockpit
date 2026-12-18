@@ -1085,3 +1085,28 @@ test("a taken running lane: before any look, its row says a closed window's conv
   await sb.sb.click(0, sb.last()?.nodes[0]?.id as string);
   assert.deepEqual(order, ["end 6225", "handover a 6225", "release a", "attach a"], "the closed window's idle conversation first, then the attach");
 });
+
+test("a lane open in a tab here whose row the module says stopped (it may while the tab holds it): never 'not started', never Start", () => {
+  // d is stopped in the module's list; its conversation is open in a tab here
+  const b = sessionTree({ attach: attachOf().a, tabs: tabsOf(["d"]) });
+  const d = b.nodes[2];
+  assert.ok(!/not started/.test(d?.description ?? ""), d?.description);
+  assert.match(d?.description ?? "", /open in a tab here/);
+  assert.ok(!/(^| )start( |$)/.test(d?.contextValue ?? ""), `no Start beside the open tab: ${d?.contextValue}`);
+  assert.deepEqual(d?.command, { id: ATTACH_CMD, args: [d?.id] }, "the click shows the tab");
+  // without the tab the stopped row is as before: not started, Start offered
+  const plain = sessionTree({ attach: attachOf().a });
+  assert.match(plain.nodes[2]?.description ?? "", /— not started/);
+  assert.match(plain.nodes[2]?.contextValue ?? "", /(^| )start( |$)/);
+});
+
+test("kton-review 858: a lane open in a tab here that the module lists stopped is not 'not-started' to a message's toast, and its Start runs nothing", async () => {
+  const at = attachOf();
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, acts: SESSION_ACTS, mapped: MAPPED, tabs: tabsOf(["d"]), result: async () => ({ ok: true, line: "started d" }) });
+  await b.sb.sync();
+  await tick();
+  assert.notEqual(b.sb.stateOfLane("d"), "not-started", "the toast would say 'd is not started'");
+  assert.equal(b.sb.canStartLane("d"), false, "the toast would offer Start beside the open tab");
+  await b.sb.startLane("d");
+  assert.deepEqual(b.runs, [], "Start ran a second process of the lane");
+});

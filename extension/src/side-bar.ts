@@ -196,7 +196,9 @@ export function sessionButtons(offered: readonly Offered[], o: { readonly sessio
   if (!stopped && o.clickAttaches) out.push({ token: "open-terminal", title: ROW_BUTTONS["open-terminal"].title, cli: attachCli(o.session) });
   if (o.ours) out.push({ token: "background", title: ROW_BUTTONS.background.title, does: "closes this window's terminal: the lane keeps running" });
   const start = offered.find((x) => x.act.id === "start");
-  if (stopped && start) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
+  // never beside a conversation open in a tab here: a start would run a second process of the lane (the module may say stopped
+  // while the tab holds it)
+  if (stopped && start && !o.tabHere) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
   // only on a lane that is up (a not-started one has nothing to hand over)
   if (o.tabs && !o.tabHere && !stopped && hasConversation(o.row)) out.push({ token: "conversation", title: ROW_BUTTONS.conversation.title, cli: tabCli(o.session, false, o.who) });
   return out;
@@ -385,7 +387,8 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
       // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
-      const lane = ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session, hold?.state === "held") ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
+      // a conversation open in a tab here runs, whatever the module's word (it may say stopped while the tab holds the lane)
+      const lane = tabHere && isStopped(row) ? undefined : ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session, hold?.state === "held") ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
       const others = joined(row, (Array.isArray(p.tree.description) ? p.tree.description : p.tree.description !== undefined ? [p.tree.description] : []).filter((c) => c !== "state"));
       const host = otherHost(row, ctx.scope?.machineOf?.get(session), ctx.here);
       const open = ctx.openFor?.(session, label) ?? [];
@@ -827,6 +830,8 @@ export class SideBar {
       return;
     }
     if (token === "start") {
+      // never beside a conversation open in a tab here: a start would run a second process of the lane
+      if (this.d.tabs?.isOpen(session)) return;
       const start = offeredActs(s.placed, row, this.d.host).find((x) => x.act.id === "start");
       if (start) await this.confirmAndRun(slot, nodeId, start, label, row);
       return;
@@ -885,6 +890,8 @@ export class SideBar {
     const at = this.laneRow(lane);
     const row = at ? this.slots[at.slot]?.built?.rows.get(at.id) : undefined;
     const st = row ? stateOf(row) : "";
+    // a conversation open in a tab here runs, whatever the module's word (as its row says)
+    if (at && this.tabHereOf(at.slot, at.id)) return "running";
     return st === "" ? undefined : st === "stopped" ? "not-started" : "running";
   }
 
@@ -893,7 +900,7 @@ export class SideBar {
     const at = this.laneRow(lane);
     const s = at ? this.slots[at.slot] : undefined;
     const row = at ? s?.built?.rows.get(at.id) : undefined;
-    if (!s || !row || !isStopped(row)) return false;
+    if (!s || !row || !isStopped(row) || (at && this.tabHereOf(at.slot, at.id))) return false;
     return offeredActs(s.placed, row, this.d.host).some((x) => x.act.id === "start");
   }
 
@@ -903,6 +910,12 @@ export class SideBar {
     if (!at) return false;
     await this.button(at.slot, at.id, "start");
     return true;
+  }
+
+  /** Whether this row's conversation is open in a tab here. */
+  private tabHereOf(slot: number, nodeId: string): boolean {
+    const r = this.rowOf(slot, nodeId);
+    return !!r && r.session !== "" && (this.d.tabs?.isOpen(r.session) ?? false);
   }
 
   /** Whether a Sessions row names this lane (its session or its label): what openLane would click. */
