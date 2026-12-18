@@ -175,7 +175,7 @@ class FakeHost implements UiHost {
   async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer; beside: boolean }): Promise<string> { this.signedOpened.push({ title: a.title, name: a.name, hex: a.hex, text: a.bytes.toString(), beside: a.beside }); return "opened"; }
   async compareSigned(a: { title: string; working: string; hex: string; bytes: Buffer; beside: boolean }): Promise<string> { this.compared.push({ title: a.title, working: a.working, hex: a.hex, text: a.bytes.toString(), beside: a.beside }); return "compared"; }
   dialogs: Array<{ id: string; title: string; detail: string }> = [];
-  outcomes: Array<{ id?: string; ok: boolean; text: string }> = [];
+  outcomes: Array<{ id?: string; ok: boolean; text: string; close?: true }> = [];
   confirmAnswer = false;
   picks: string[] = [];
   inputs: string[] = [];
@@ -207,7 +207,7 @@ class FakeHost implements UiHost {
   signGate?: Promise<void>;
   views: unknown[] = [];
   async signDialog(id: string, title: string, detail: string, _person?: string, view?: unknown): Promise<boolean> { this.dialogs.push({ id, title, detail }); this.views.push(view); if (this.signGate) await this.signGate; return this.confirmAnswer; }
-  signOutcome(id: string, ok: boolean, text: string): void { this.outcomes.push({ id, ok, text }); }
+  signOutcome(id: string, ok: boolean, text: string, _note?: unknown, opts?: { close?: boolean }): void { this.outcomes.push({ id, ok, text, ...(opts?.close ? { close: true as const } : {}) }); }
   externalFails?: string;
   async runExternal(ext: string, cmd: string): Promise<boolean> { if (!this.installed.has(ext)) return false; if (this.externalFails) throw new Error(this.externalFails); this.external.push(cmd); return true; }
   preselects: Array<string | undefined> = [];
@@ -528,7 +528,7 @@ test("S3.4/S3.5/S4.1: a decision is signed only after the dialog, with the perso
   assert.equal(await wb.onDecisionIntent(row, decisionIntent("b")), "signed");
   assert.equal(t.says[0]?.as, "qa-decider");
   assert.deepEqual(t.says[0]?.fields, { answers: sha("1"), outcome: "https://schema.org/AcceptAction", choice: "b" });
-  assert.deepEqual({ ...h.outcomes.at(-1), id: undefined }, { id: undefined, ok: true, text: `Signed ${sha("9")}` });
+  assert.deepEqual({ ...h.outcomes.at(-1), id: undefined }, { id: undefined, ok: true, text: `Signed ${sha("9")}`, close: true });
 });
 
 test("S3.7/S4.1: a/b on the Home card open the same dialog (never one click) and sign with the person key", async () => {
@@ -3818,8 +3818,10 @@ test("batch retry: the same statements signed again after an unknown outcome ask
   assert.equal(retry.result, "signed");
   assert.deepEqual(seen, [undefined, { unlessSaid: true }], "the first try asks for nothing; the retry of the same statements asks to skip repeats");
   assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed 3 claims; 2 of them were already signed and were not signed again/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "kton-review: repeats are said, so the dialog stays open");
   mode = "plain";
   await wb.signBatchAct(rankControl, items, "Rank 3");
+  assert.equal(h.outcomes.at(-1)?.close, true, "kton-review: a plain batch closes");
   assert.equal(seen.at(-1), undefined, "the unknown outcome was settled: a later batch is an ordinary one");
   // another batch after an unknown one is no retry
   mode = "timeout";
@@ -4653,13 +4655,15 @@ test("serve pulls: without it (no federation.pull, or pullSeconds 0) the window'
 test("a say that chained onto another key's head says so with the result: the window's own key muted in the toast, another person's as a warning", async () => {
   const { t, h, wb } = await setup();
   const notes: Array<{ text: string; tone: string } | undefined> = [];
-  h.signOutcome = (id: string, ok: boolean, text: string, note?: { text: string; tone: string }) => { h.outcomes.push({ id, ok, text }); notes.push(note); };
+  const closes: Array<boolean | undefined> = [];
+  h.signOutcome = (id: string, ok: boolean, text: string, note?: { text: string; tone: string }, opts?: { close?: boolean }) => { h.outcomes.push({ id, ok, text }); notes.push(note); closes.push(opts?.close); };
   const warns: string[] = [];
   const chain = { scope: "branch/master", prev: sha("7"), headSigner: AKID, branch: "master", warning: "scope branch/master: its head was signed by another key" };
   h.confirmAnswer = true;
   t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain } });
   assert.equal(await wb.onDecisionIntent({ msg: P1, title: "Which build?" }, decisionIntent("a")), "signed");
   assert.deepEqual(notes.at(-1), { text: "Signed into branch master, started by your agent key", tone: "muted" });
+  assert.equal(closes.at(-1), true, "kton-review: a muted note is still a clean success: the dialog closes");
   assert.equal(h.infos.at(-1), `Signed ${sha("9")}. Signed into branch master, started by your agent key.`);
   // another person's key: named from the trust ring, a warning of its own (no warn on the host: said with info)
   (h as unknown as { warn: (s: string) => void }).warn = (s) => void warns.push(s);
@@ -4667,6 +4671,7 @@ test("a say that chained onto another key's head says so with the result: the wi
   t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain: { ...chain, headSigner: "9999888877776666" } } });
   assert.equal(await wb.onDecisionIntent({ msg: P1, title: "Which build?" }, decisionIntent("b")), "signed");
   assert.deepEqual(notes.at(-1), { text: "Signed into branch master, which user-a started: a branch has one writer", tone: "warning" });
+  assert.equal(closes.at(-1), undefined, "kton-review: a warning note stays to be read: the dialog does not close");
   assert.equal(h.infos.at(-1), `Signed ${sha("9")}`);
   assert.deepEqual(warns, ["Signed into branch master, which user-a started: a branch has one writer."]);
   // no headSigner: the result as before
@@ -5001,4 +5006,60 @@ test("kton-review R2: a Noted by your person key on the answer ends its wait, on
   const oldW = kr_wa(open, k).map((w) => w.answer["title"]);
   const newW = kr_ws([SINCE_ROW("b", "a", HELPER)], "person", k, open).map((w) => w.answer["title"]);
   assert.deepEqual(newW, oldW, "old and new path disagree");
+});
+
+// DESIGN §6.10: only a clean success closes the sign dialog by itself; everything else stays until the person closes it
+test("sign closes: a plain 'Signed …' asks the dialog to close; pending, stored but refused, unknown and failed never do", async () => {
+  const { t, h, wb } = await setup();
+  h.confirmAnswer = true;
+  t.sayOutcomes = [{ ok: true, value: { claimId: sha("9"), confirmation: "registered" } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.deepEqual([h.outcomes.at(-1)?.text, h.outcomes.at(-1)?.close], [`Signed ${sha("9")}`, true], "clean success: close");
+  t.sayOutcomes = [{ ok: true, value: { claimId: sha("8"), confirmation: "registered", pending: { code: "store.busy", reason: "the next write commits it" } } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /not yet committed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "pending: stays open");
+  t.sayOutcomes = [{ ok: false, refusal: { code: "store", reason: "push to origin failed", stored: [sha("7")] } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /stored although the cockpit then refused/);
+  assert.equal(h.outcomes.at(-1)?.ok, true);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "stored but refused after: stays open");
+  t.sayOutcomes = [{ ok: false, refusal: { code: "store", reason: "refused: store" } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "failed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Unknown whether signed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "unknown: stays open");
+  t.sayOutcomes = [{ ok: false, refusal: { code: "argument", reason: "bad subject" } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "failed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Not signed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "failed: stays open");
+  assert.equal(h.outcomes.filter((o) => o.close).length, 1, "close was asked once, for the clean success");
+});
+
+test("sign closes: a batch fully signed asks the dialog to close; one stored but refused after, pending or stopped does not", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  let mode: "plain" | "pending" | "stored" | "stopped" = "plain";
+  (t as unknown as { sayBatch: Transport["sayBatch"] }).sayBatch = (async (reqs: readonly unknown[]) => {
+    if (mode === "stored") return { ok: false, refusal: { code: "store", reason: "push to origin failed: no route", stored: reqs.map((_, i) => sha(String(i + 1))) } };
+    if (mode === "stopped") return { ok: false, refusal: { code: "argument", reason: "claim 2 is wrong", refused: [1] } };
+    return { ok: true, value: { claims: reqs.map((_, i) => ({ claimId: sha(String(i + 1)), confirmation: "x", ...(mode === "pending" && i === 0 ? { pending: { code: "store.busy", reason: "busy" } } : {}) })) } };
+  }) as unknown as Transport["sayBatch"];
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  const items = [rankItem(1, "a"), rankItem(2, "b")];
+  assert.equal((await wb.signBatchAct(rankControl, items, "Rank 2")).result, "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed 2 claims: /);
+  assert.equal(h.outcomes.at(-1)?.close, true, "fully signed: close");
+  mode = "pending";
+  assert.equal((await wb.signBatchAct(rankControl, items, "Rank 2")).result, "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /not yet committed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "pending: stays open");
+  mode = "stored";
+  assert.equal((await wb.signBatchAct(rankControl, items, "Rank 2")).result, "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /stored although the cockpit then refused/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "stored but refused after: stays open");
+  mode = "stopped";
+  await wb.signBatchAct(rankControl, items, "Rank 2");
+  assert.equal(h.outcomes.at(-1)?.ok, false);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "stopped: stays open");
 });

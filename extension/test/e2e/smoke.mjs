@@ -413,6 +413,18 @@ async function signInDialog(d) {
   await d.locator("#sign").click();
 }
 /**
+ * The dialog's clean success ("Signed …"), then Keep open. A clean success closes the dialog by itself after 2 s and gives
+ * the Decisions view the focus; a step that goes on in the window (a palette command, a click, typing) keeps it open, so
+ * that close never lands in the middle of its next action. If the close won the race, the step waits until it is over.
+ */
+async function signedKeepOpen(d, timeout = PT(30000)) {
+  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout });
+  const kept = await d.locator('[data-testid="sign-keep-open"]').click({ timeout: 1500 }).then(() => true, () => false);
+  if (kept) return void (await d.locator('[data-testid="sign-closing"]').waitFor({ state: "hidden", timeout: 5000 }));
+  await until("the sign dialog to close itself (Keep open came too late)", async () => d.isDetached(), 10000);
+  current?.checks?.push({ ok: true, message: "the sign dialog closed itself before Keep open was pressed; waited for the close" });
+}
+/**
  * Click a tree row whose command opens a webview, and return the frame that shows `text`. A redraw of the tree
  * between mouse-down and mouse-up (a poll that changed the rows: a signature just before, an age that turned a
  * minute) loses the click: the row stays selected, so clickRow's check passes, but its command never runs. The row
@@ -523,7 +535,7 @@ await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer
   check(((await d.locator("#sign").textContent()) ?? "").trim() === "Sign and reply", "the button reads Sign and reply", "Sign and reply", await d.locator("#sign").textContent());
   check(await d.locator("#cancel").evaluate((b) => b === document.activeElement), "Cancel has the focus when the dialog opens");
   await signInDialog(d);
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await signedKeepOpen(d);
   await toast(/^Reply signed with your key/).waitFor({ timeout: PT(10000) });
   await shot("s2-replied");
   const posts = await sparql(`SELECT ?p ?s ?text ?kind WHERE { ?p nk:predicate th:posts ; nk:about <${iriOf(R1)}> ; lab:text ?text ; nk:signer ?s . OPTIONAL { ?p lab:kind ?kind } }`);
@@ -543,7 +555,7 @@ await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer
   check(((await e.locator('[data-testid="sign-statement"] .statement').textContent()) ?? "") === "Checked, the notes are fine.", "the statement is the outcome as written", "Checked, the notes are fine.", await e.locator('[data-testid="sign-statement"] .statement').textContent());
   check(((await e.locator("#sign").textContent()) ?? "").trim() === "Sign and end thread", "the button reads Sign and end thread", "Sign and end thread", await e.locator("#sign").textContent());
   await signInDialog(e);
-  await e.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await signedKeepOpen(e);
   await toast(/^Thread ended · signed with your key/).waitFor({ timeout: PT(10000) });
   await shot("s2-answered");
   const closes = await sparql(`SELECT ?d ?s ?outcome WHERE { ?d nk:predicate th:closes ; nk:about <${iriOf(R1)}> ; lab:outcome ?outcome ; nk:signer ?s }`);
@@ -584,7 +596,9 @@ await step("S2", 6, "compose: Cancel in the dialog keeps the draft and makes no 
   await shot("s2-compose-cancelled");
   await clearToasts();
   await g.locator('[data-testid="compose-send"]').click();
-  await signInDialog(await dialog());
+  const s = await dialog();
+  await signInDialog(s);
+  await signedKeepOpen(s);
   await toast(/Signed sha256:[0-9a-f]{64}/).waitFor({ timeout: PT(30000) });
   const c = await claimsWithTitle("th:opens", "Composed request");
   check(c.length === 1 && c[0].area === "qa" && c[0].s === PERSON, "the composed thread exists with its area and title, by the person key", [{ area: "qa", s: PERSON }], c.map(({ area, s }) => ({ area, s })));
@@ -652,7 +666,7 @@ await step("S4", 2, "a decision act goes through the one sign dialog and signs w
   await d.getByText("Template: test-note", { exact: false }).first().waitFor();
   await d.getByText('person key "qa-decider"', { exact: false }).first().waitFor();
   await signInDialog(d);
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await signedKeepOpen(d);
   await shot("s4-act-sign-dialog");
   const c = await templateClaims("test-note", P.P1);
   check(c.length === 1 && c[0].s === PERSON, "one test-note about P1, by the person key id", [{ s: PERSON }], c.map(({ s }) => ({ s })));
@@ -1026,7 +1040,7 @@ await step("S3", 5, "choose b and sign: the dialog showed the plan; the registry
   for (const t of ["Template: decides", `About: ${P.P1}`, "choice = b", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor();
   check((await d.getByText("answers =", { exact: false }).count()) === 0, "the decides has no answers field (its subject is the proposal)", 0, await d.getByText("answers =", { exact: false }).count());
   await d.locator("#sign").click();
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await signedKeepOpen(d);
   const dec = await decidesAbout(P.P1);
   check(dec.length === 1 && dec[0].s === PERSON && dec[0].choice === "b", "one decides about P1, by the person key id", [{ s: PERSON, choice: "b" }], dec.map(({ s, choice }) => ({ s, choice })));
   check(dec[0]?.thread === iriOf(seed.thread), "its thread is the proposal's thread, filled from the proposal", iriOf(seed.thread), dec[0]?.thread);
@@ -1051,6 +1065,14 @@ await step("S3", 7, "a/b on the Home card open the same dialog (never one click)
   await shot("s3-home-card-dialog");
   await signInDialog(d);
   await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  // DESIGN §6.10: a clean success says it closes, the tab closes by itself after 2 s, and the Decisions view takes the focus
+  const closing = (((await d.locator('[data-testid="sign-closing"]:visible').innerText({ timeout: 1500 }).catch(() => "")) ?? "")).replace(/\s+/g, " ").trim();
+  check(closing === "Closing… · Keep open", "after Sign the dialog says Closing… · Keep open", "Closing… · Keep open", closing);
+  const t0 = Date.now();
+  await until("the sign dialog to close itself", async () => d.isDetached() && page.frames().filter((x) => x.url().includes("ktonWorkbench.sign")).length === 0, 5000);
+  current.checks.push({ ok: true, message: `the sign tab closed itself ${((Date.now() - t0) / 1000).toFixed(1)} s after the outcome was seen` });
+  await until("the Decisions view to have the focus", async () => pane("Decisions").evaluate((el) => el.contains(document.activeElement), undefined, { timeout: 1000 }), 5000);
+  check(true, "the Decisions view has the focus after the close");
   await clearToasts();
 });
 
@@ -1084,7 +1106,7 @@ await step("S4", 1, "every decision path (Decision panel, Home card, palette say
   const d = await dialog();
   await d.getByText(`About: ${P.P3}`).first().waitFor();
   await signInDialog(d);
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await signedKeepOpen(d);
   const by = {};
   for (const [k, pid] of [["panel", P.P1], ["home card", P.P2], ["palette", P.P3]]) by[k] = (await decidesAbout(pid)).map((x) => x.s);
   const want = { panel: [PERSON], "home card": [PERSON], palette: [PERSON] };
@@ -1148,7 +1170,7 @@ await step("S3", 8, "a decision is rejected through Actions…: the dialog signs
   await shot("s3-reject-dialog");
   // 3. signing: the row leaves Decisions and the count drops by one (P4 stays open: 2 before, 1 after)
   await signInDialog(d);
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await signedKeepOpen(d);
   // 4. the signed claim: one decides by the person key, outcome RejectAction, no choice, text = the note
   const dec = await decidesWithOutcome(P5);
   check(dec.length === 1, "one decides about the proposal", 1, dec.length);
@@ -1451,7 +1473,7 @@ await step("S7", 4, "the registry is locked: the retry is shown in the status ba
   await status().getByText(/registry locked: retrying say/).waitFor({ timeout: PT(15000) });
   await shot("s7-locked");
   renameSync(`${WORK}/faults/registry.lock`, `${WORK}/faults/registry.lock.released`);
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(30000) });
+  await signedKeepOpen(d);
   const dec = await p4Person();
   check(dec.length === 1 && dec[0].choice === "b", "the say completed: one decides by the person key", [{ choice: "b" }], dec.map(({ choice }) => ({ choice })));
   faults("normal");
@@ -1680,7 +1702,7 @@ await step("S6", 5, "actions: approves through the dialog with the person key; a
   const d = await dialog();
   for (const s of ["Meaning: approved (signed as outcome = approved)", "Into scope: qa.deviations", "outcome = approved", 'person key "qa-decider"']) await d.getByText(s, { exact: false }).first().waitFor({ timeout: PT(15000) });
   await signInDialog(d);
-  await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: PT(60000) });
+  await signedKeepOpen(d, PT(60000));
   await shot("s6-approve-dialog");
   const about = iriOf(D["D-002"]);
   const notes = await sparqlS6(`SELECT ?c ?s ?sc WHERE { ?c nk:predicate <${QA}/note> ; nk:about <${about}> ; nk:signer ?s ; nk:scope ?scope . ?scope rdfs:label ?sc . ?c <${QA}/text> "e2e note on D-002" }`);
@@ -1890,7 +1912,7 @@ if (seed.w?.proposal && selected("W")) {
     const d = await dialog();
     for (const s of ["verdict = second-right", "Act: reviewed (the control's meaning, not a field of the claim)", "Into scope: w.records", 'person key "qa-decider"']) await d.getByText(s, { exact: false }).first().waitFor({ timeout: 15000 });
     await signInDialog(d);
-    await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: 60000 });
+    await signedKeepOpen(d, 60000);
     const toastText = (await toast(/Signed sha256:[0-9a-f]{64}/).textContent({ timeout: 30000 })) ?? "";
     const rows = await sparql(`SELECT ?c ?s ?v ?p ?scope WHERE { ?c nk:predicate <${WN}spotcheck> ; nk:about <${item}> ; nk:signer ?s ; lab:verdict ?v ; lab:proposal ?p ; nk:scope ?sc . ?sc rdfs:label ?scope }`, "repo-w");
     check(item === `${WN}element/item-1-e2`, "the verdict is about the card's element", `${WN}element/item-1-e2`, item);
@@ -1967,7 +1989,7 @@ if (seed.w?.proposal && selected("W")) {
     const d = await dialog();
     await d.getByText("Into scope: w.records", { exact: false }).first().waitFor({ timeout: 15000 });
     await signInDialog(d);
-    await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: 60000 });
+    await signedKeepOpen(d, 60000);
     const caps = await sparql(`SELECT ?r ?s WHERE { ?sc rdfs:label "w.records" . ?r nk:scope ?sc ; nk:predicate <${WN}capture> ; nk:signer ?s ; lab:test ${JSON.stringify(W.test1)} }`, "repo-w");
     check(caps.length === 1 && caps[0].s === PERSON, "one capture request in w.records, by the person key", 1, caps);
     const line = await outputHas(new RegExp(`\\./send lane-a requests area=area-b title="capture now: (?:[^"\\\\]|\\\\.)*" text="request claim ${sha(caps[0]?.r ?? "x")}; test (?:[^"\\\\]|\\\\.)*" why="the decision view"`));
@@ -2050,7 +2072,7 @@ if (seed.w?.proposal && selected("W")) {
     for (const b of await page.locator(".notification-toast .codicon-notifications-clear, .notification-toast [aria-label^='Clear Notification']").all()) await b.click().catch(() => {});
     await shot("w-decides-dialog");
     await signInDialog(d);
-    await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: 60000 });
+    await signedKeepOpen(d, 60000);
     const rows = await sparql(`SELECT ?l ?scope ?s WHERE { ?c nk:predicate <${WN}decides> ; nk:about <${iriOf(W.proposal)}> ; lab:lookedAt ?l ; nk:signer ?s ; nk:scope ?sc . ?sc rdfs:label ?scope }`, "repo-w");
     check(rows.length === 1 && /kton-src:\/app\//.test(rows[0].l) && /run-artifact:/.test(rows[0].l) && rows[0].scope === "w.records" && rows[0].s === PERSON, "the signed decision's lookedAt names the opens, in w.records, by the person key", "kton-src:… run-artifact:… (w.records)", rows);
     await shot("w-decides");
@@ -2593,7 +2615,7 @@ if (seed.w?.proposal && selected("W")) {
     check((await d.locator('[data-testid="picked-label"]').count()) === 2, "once for the string field and once for the ref field");
     await shot("w-evidence-dialog");
     await signInDialog(d);
-    await d.locator('[data-testid="sign-outcome"][data-state="signed"]').waitFor({ timeout: 60000 });
+    await signedKeepOpen(d, 60000);
     const rows = await sparql(`SELECT ?c ?shot ?ev WHERE { ?c nk:predicate <${WN}proof> ; lab:shot ?shot ; lab:evidence ?ev }`, "repo-w");
     check(rows.length === 1, "one proof claim was signed", 1, rows.length);
     check(normal(rows[0]?.shot ?? "") === traceSha, "its string field is exactly the artifact's sha256", traceSha, rows[0]?.shot);

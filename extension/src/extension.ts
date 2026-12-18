@@ -495,8 +495,14 @@ class VsHost implements UiHost {
       const panel = vscode.window.createWebviewPanel("ktonWorkbench.sign", title, vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [] });
       let done = false;
       panel.webview.onDidReceiveMessage((m: unknown) => {
-        if (done) return;
         const o = m as { type?: unknown; confirmed?: unknown; note?: unknown };
+        // a clean success closes itself (the page asks after its 2 s, unless kept open): back to the Decisions view
+        if (done && o?.type === "close" && this.signing.get(dialogId) === panel && this.closing.has(dialogId)) {
+          panel.dispose();
+          void vscode.commands.executeCommand("ktonWorkbench.decisions.focus");
+          return;
+        }
+        if (done) return;
         done = true;
         if (o?.type === "sign" && o.confirmed === true) {
           // Signed only after this: the panel stays to show the outcome (S7.3).
@@ -509,7 +515,10 @@ class VsHost implements UiHost {
         }
       });
       panel.onDidDispose(() => {
-        if (this.signing.get(dialogId) === panel) this.signing.delete(dialogId);
+        if (this.signing.get(dialogId) === panel) {
+          this.signing.delete(dialogId);
+          this.closing.delete(dialogId);
+        }
         if (!done) {
           done = true;
           resolve(false);
@@ -518,8 +527,14 @@ class VsHost implements UiHost {
       panel.webview.html = signDialogPage(title, detail, person, randomBytes(16).toString("base64url"), view);
     });
   }
-  signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }): void {
-    void this.signing.get(dialogId)?.webview.postMessage({ type: "outcome", ok, text, ...(note ? { note } : {}) });
+  /** The sign dialogs told a clean success: only these may ask to close themselves. */
+  private readonly closing = new Set<string>();
+  signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }, opts?: { readonly close?: boolean }): void {
+    const panel = this.signing.get(dialogId);
+    if (!panel) return;
+    const close = ok && opts?.close === true;
+    if (close) this.closing.add(dialogId);
+    void panel.webview.postMessage({ type: "outcome", ok, text, ...(note ? { note } : {}), ...(close ? { close: true } : {}) });
   }
   closePanel(key: string): void {
     this.panels.get(key)?.dispose();

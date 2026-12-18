@@ -496,6 +496,20 @@ ${p.expect.revision ? ln("Package revision", `<span class="mono" title="${esc(p.
  * With `view` (the plan and the shown signer) the dialog is structured; without it, the text detail.
  * Cancel takes the focus when the page opens (a script, not autofocus); Sign is the primary, Cancel secondary.
  */
+/** How long a clean success stays before the sign dialog closes itself (DESIGN §6.10). */
+export const SIGN_CLOSE_MS = 2000;
+/**
+ * A clean success closes the sign dialog: "Closing… · Keep open" shows, and after SIGN_CLOSE_MS the page asks the host to
+ * close it ({type:'close'}). Keep open, any click in the tab, or a non-empty selection (someone copying the id) stops
+ * it, and the line goes.
+ */
+const SIGN_CLOSE_JS = `let closeTimer=null;const closing=document.getElementById('closing');
+const keepOpen=()=>{if(closeTimer===null)return;clearTimeout(closeTimer);closeTimer=null;closing.hidden=true;};
+function closeSoon(){closing.hidden=false;closeTimer=setTimeout(()=>{closeTimer=null;vscode.postMessage({type:'close'});},${SIGN_CLOSE_MS});}
+document.getElementById('keep-open').addEventListener('click',keepOpen);
+document.addEventListener('click',keepOpen,true);
+document.addEventListener('selectionchange',()=>{const sel=document.getSelection();if(sel&&String(sel)!=='')keepOpen();});`;
+const SIGN_CLOSE_STYLE = ` button.keep,button.keep:hover{background:none;border:0;padding:0;margin:0;color:var(--vscode-textLink-foreground);text-decoration:underline;cursor:pointer;font:inherit}`;
 export function signDialogPage(title: string, detail: string, person: string, nonce: string, view?: SignView): string {
   const top = view ? ("batch" in view ? signBatchBody(view.batch, view.signer, title) : signDialogBody(view.plan, view.signer, title, view.wording)) : `<h1>${esc(title)}</h1>
 <pre class="box" data-testid="sign-detail">${esc(detail)}</pre>`;
@@ -511,7 +525,8 @@ export function signDialogPage(title: string, detail: string, person: string, no
 <label class="confirm"><input type="checkbox" id="iknow" data-testid="sign-confirm"> I know I sign this now as ${esc(person)}</label>
 <div class="actions"><button id="sign" type="button" data-testid="sign-button" disabled>${esc((view && "plan" in view && view.wording?.signLabel) || "Sign")}</button><button id="cancel" type="button" data-testid="sign-cancel">Cancel</button></div>
 <div class="muted">Enter does not sign. Escape or Cancel closes without signing.</div>
-<div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div><div id="outcome-note" data-testid="sign-note" hidden></div></div>`;
+<div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div><div id="outcome-note" data-testid="sign-note" hidden></div>
+<div id="closing" class="muted" data-testid="sign-closing" hidden>Closing… · <button id="keep-open" type="button" class="keep" data-testid="sign-keep-open">Keep open</button></div></div>`;
   const script = `const vscode=acquireVsCodeApi();${COPY_JS}const box=document.getElementById('iknow');const signBtn=document.getElementById('sign');const cancelBtn=document.getElementById('cancel');const out=document.getElementById('outcome');
 box.checked=false;signBtn.disabled=true;cancelBtn.focus();
 box.addEventListener('change',()=>{signBtn.disabled=!box.checked;});
@@ -519,8 +534,9 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault()
 ${note ? `const note=document.getElementById('note-text');const ready=()=>box.checked&&(!${note.required ? "true" : "false"}||note.value.trim()!=='');box.addEventListener('change',()=>{signBtn.disabled=!ready();});note.addEventListener('input',()=>{signBtn.disabled=!ready();});
 signBtn.addEventListener('click',()=>{if(ready()&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;note.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true,note:note.value});}});` : `signBtn.addEventListener('click',()=>{if(box.checked&&!signBtn.disabled){signBtn.disabled=true;box.disabled=true;cancelBtn.disabled=true;out.textContent='Signing…';out.dataset.state='signing';vscode.postMessage({type:'sign',confirmed:true});}});`}
 cancelBtn.addEventListener('click',()=>vscode.postMessage({type:'cancel'}));
-window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome'){out.textContent='';String(m.text).split(/((?:https:\\/\\/kton\\.dev\\/o\\/|sha256:)[0-9a-f]{64})/).forEach((t,i)=>{if(i%2===0){out.append(t);return;}const h=document.createElement('span');h.className='hash';h.tabIndex=0;h.setAttribute('role','button');h.title=t;h.dataset.copy=t;h.append('sha256:'+t.slice(-64,-56)+'…');const f=document.createElement('span');f.className='hide';f.textContent=' '+t;h.append(f);out.append(h);});out.dataset.state=m.ok?'signed':'failed';const n=document.getElementById('outcome-note');if(m.note&&m.note.text){n.textContent=m.note.text;n.className=m.note.tone==='warning'?'warn':'muted';n.hidden=false;}else{n.hidden=true;}}});`;
-  return page(title, body, nonce, script, (view ? DIALOG_STYLE : "") + HASH_STYLE);
+window.addEventListener('message',(e)=>{const m=e.data;if(m&&m.type==='outcome'){out.textContent='';String(m.text).split(/((?:https:\\/\\/kton\\.dev\\/o\\/|sha256:)[0-9a-f]{64})/).forEach((t,i)=>{if(i%2===0){out.append(t);return;}const h=document.createElement('span');h.className='hash';h.tabIndex=0;h.setAttribute('role','button');h.title=t;h.dataset.copy=t;h.append('sha256:'+t.slice(-64,-56)+'…');const f=document.createElement('span');f.className='hide';f.textContent=' '+t;h.append(f);out.append(h);});out.dataset.state=m.ok?'signed':'failed';const n=document.getElementById('outcome-note');if(m.note&&m.note.text){n.textContent=m.note.text;n.className=m.note.tone==='warning'?'warn':'muted';n.hidden=false;}else{n.hidden=true;}if(m.ok&&m.close)closeSoon();}});
+${SIGN_CLOSE_JS}`;
+  return page(title, body, nonce, script, (view ? DIALOG_STYLE : "") + HASH_STYLE + SIGN_CLOSE_STYLE);
 }
 
 /**
