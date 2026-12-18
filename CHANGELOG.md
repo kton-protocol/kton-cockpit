@@ -13,7 +13,7 @@
   accepted without the binary (a cockpit without an index still reads and writes); a query is then refused
   `query.not-configured` naming `cockpit index install`, and `cockpit doctor` says so. `index status` shows the
   process and binary. No memory ceiling for a process (`index.memory` recorded, not enforced). `query.image` works as
-  before, and a query run still needs it. SPEC §9.9, §12.4; ADR-012 §4 amendment; docs/sparql.md; README, Install.
+  before, and a query run still needs it. SPEC §9.9 and SPEC §12.4; ADR-012 amendment to section 4; docs/sparql.md; README, Install.
 - **The pinned Oxigraph binaries are release assets** (MH 18.12.: "pinned Oxigraph from the release asset"):
   release.yml attaches `oxigraph-0.5.11-<os>-<arch>[.exe]` for every release platform and upstream's
   `oxigraph-0.5.11-LICENSE-MIT` and `-LICENSE-APACHE`, listed in the same `SHA256SUMS`. The new `cmd/oxipins`
