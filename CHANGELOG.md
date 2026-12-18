@@ -139,6 +139,12 @@
   leaves out the predicate `https://kton.dev/v/listen/listen-ran`. The sources are changed; revision 2 is built with
   `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab`: revision `sha256:c0912849e65cf7692e616e526d3bbfaa5a92d29c9b7809a2935ea162719b7670`.
   Checked by `TestNeutralPackages_LaneNewForLeavesOutListenRan`.
+- **lane@1 revision 3: a `listen-ran` by the lane's own key is no answer in `new-for`** (SPEC §8.11). `new-for`
+  took any claim the lane's key signed on a thread as the lane answering, so a listener signing as the lane
+  (`say --as`) hid the message that woke it with its own `listen-ran` (kton-review's N1 on #867). The lookup of
+  what the lane's key said now leaves out `listen-ran`; a real answer by the lane's key still hides the message.
+  Built with `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab`: revision
+  `sha256:73418ffdf3b96ff6e3c8c490fe47e51e544cdcc2c8e7412db442dad8ac6a8ca4`. Checked by `TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer`.
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
   them was accepted and then shadowed by the core's command. The list now holds exactly the words the core
