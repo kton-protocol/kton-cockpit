@@ -78,6 +78,14 @@
 
 ### Changed
 
+- **docs/lanes-from-a-fresh-machine.md is for v0.5.40** (MH 18.12.): every step is a released command of v0.5.40.
+  The cockpit, the package tarballs (`package-<name>-<n>.tar.gz`) and the workbench VSIX are downloaded from the
+  release and checked against its `SHA256SUMS`; the packages are installed from the extracted tarballs (#866);
+  `cockpit index install` fetches Oxigraph (#896, #897); the listener's and the window's keys are `keygen --agent`
+  (#868); the session home is `cockpit session config` (#876); `new-for` leaves out `listen-ran` (lane@1
+  revisions 2 and 3, #867, #887); the Sessions pane's host config is `cockpit session host-config` (#875). The
+  open faults table is empty, and the v0.5.39 ways are gone. One command per line.
+
 - **The recorder VSIX is packed in Go, and `recorder/build.sh` and `recorder/positron/pack.py` are gone**
   (cockpit-runtime; MH 18.12.: no scripts, step 4). `go run ./cmd/packvsix` in `recorder/` (or
   `go run ../cmd/packvsix .` in `recorder/positron/`) writes `.build/kton-recorder-<version>.vsix` and prints its
