@@ -7,11 +7,12 @@ export R_PROFILE_USER="${R_PROFILE_USER:-$(dirname "$0")/Rprofile-kton.R}"
 export KTON_R_HOME="${KTON_R_HOME:-$(cd "$(dirname "$0")" && pwd)}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 # installed (cockpit recorder install): <prefix>/share/kton/r/kton-R next to <prefix>/lib/kton; in the repo: recorder/.build
+# (the demos build it there); KTON_SHIM names another
 SHIM=${KTON_SHIM:-}
 for c in "$HERE/../../lib/kton/libktontrace.so" "$HERE/.build/libktontrace.so"; do
   [ -z "$SHIM" ] && [ -f "$c" ] && SHIM=$(cd "$(dirname "$c")" && pwd)/libktontrace.so
 done
-[ -n "$SHIM" ] || { sh "$HERE/build.sh" && SHIM="$HERE/.build/libktontrace.so"; }
+[ -n "$SHIM" ] || { echo "kton: no shim (libktontrace.so): run 'cockpit recorder install', or set KTON_SHIM" >&2; exit 1; }
 TRACE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/kton-cockpit/trace"
 mkdir -p "$TRACE_DIR"
 export KTON_TRACE_LOG="${KTON_TRACE_LOG:-$TRACE_DIR/$(date +%Y%m%d-%H%M%S)-$$.tsv}"

@@ -62,7 +62,7 @@ by hand-written `main` packages:
 |---|---|---|
 | `cmd/cockpit` | `cockpit/defaults` (git, github, local, container, host, anchor, material, packages, workflow, index, listen, push) + `cockpit/tool` | `cockpit-<os>-<arch>` for 5 platforms, release.yml |
 | `recorder/cmd/cockpit` ("the session build") | the same + `recorder/recordermod` + `recorder/sessionmod` | built by `recorder/install.sh` (since removed MH 18.12., #877); `cockpit-session` on ai1 |
-| `recorder/cmd/ktonwatch` | `cockpit/defaults`, its own HTTP server (`/api/*`, `/web/`, `/v1/watch`, `/mcp` with a token) | built by `recorder/build.sh` |
+| `recorder/cmd/ktonwatch` | `cockpit/defaults`, its own HTTP server (`/api/*`, `/web/`, `/v1/watch`, `/mcp` with a token) | built by `go build ./cmd/ktonwatch` in `recorder/` |
 | `recorder/cmd/kton-call` | its own program (kton-repro, listed here at first, is retired: #807) | `recorder/install.sh` (since removed MH 18.12., #877: `go build ./cmd/kton-call`) |
 
 release.yml attaches the five `cockpit` binaries, two VSIX (workbench, recorder) and `SHA256SUMS`. A frontend

@@ -30,8 +30,9 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 | `r/ktonrec/` | R package: writes `TASK` after each top-level command (status `err` when `geterrmessage()` changed — Ark reports `ok` even after errors), `SOURCE` for `source()`/`sys.source()`, `ENV` (R home, library paths, the working directory as the project), `VARS` (global variables a command created or changed: name, class, shape). |
 | `r/kton-trace.R`, `r/Rprofile-kton.R` | Load `ktonrec` without installing it; the profile is what Positron's `R_PROFILE_USER` points to. |
 | `r/kton-R` | Starts R or radian under the recorder. |
-| `positron/` | Positron extension (kton-recorder), the recorder's UI: writes where each executed piece of code came from (`onDidExecuteCode`: file, lines; Quarto cells only name the file) into `positron-exec.jsonl`; recording on/off, the story editor, publish, reproduce; calls the recorder verbs when `version --json` lists them (`recorderverbs.js`). `pack.py` builds the `.vsix`; CI installs it in code-server 4.96.4; a release carries it. |
+| `positron/` | Positron extension (kton-recorder), the recorder's UI: writes where each executed piece of code came from (`onDidExecuteCode`: file, lines; Quarto cells only name the file) into `positron-exec.jsonl`; recording on/off, the story editor, publish, reproduce; calls the recorder verbs when `version --json` lists them (`recorderverbs.js`). `go run ./cmd/packvsix` (in `recorder/`) builds the `.vsix` into `.build/`, byte-reproducibly; CI installs it in code-server 4.96.4; a release carries it. |
 | `shimtest/` | Tests of the shim (build with gcc, run scenarios, check the log). |
+| `cmd/packvsix/` | Packs `positron/` into `.build/kton-recorder-<v>.vsix` and prints its path; CI and the release run it. |
 | `demo/` | `run_demo.sh` (Python stand-in session), `run_r_demo.sh` (real R). |
 
 ## Install and use

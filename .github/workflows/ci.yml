@@ -125,8 +125,9 @@ jobs:
           # workflow over an older tag, whose tree may not have a test main has since added
           n=0; for t in *.test.js; do [ -e "$t" ] || continue; node "$t"; n=$((n+1)); done
           [ "$n" -gt 0 ] || { echo "::error::no *.test.js in recorder/positron"; exit 1; }
-          vsix=$(python3 pack.py)
-          v=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          # packed in Go (cmd/packvsix); a tag from before it still has pack.py
+          if [ -d ../cmd/packvsix ]; then vsix=$(go run ../cmd/packvsix .); else vsix=$(python3 pack.py); fi
+          v=$(node -p 'require("./package.json").version')
           unzip -p "$vsix" extension/package.json | grep -F "\"version\": \"$v\""
           cd "$RUNNER_TEMP"
           curl -fsSL -o cs.tgz https://github.com/coder/code-server/releases/download/v4.96.4/code-server-4.96.4-linux-amd64.tar.gz

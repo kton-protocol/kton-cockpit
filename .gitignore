@@ -5,7 +5,7 @@
 examples/*/.work/
 uat/.work/
 
-# recorder build output (recorder/build.sh)
+# recorder build output (go run ./cmd/packvsix, the demos' shim and ktonwatch)
 recorder/.build/
 
 # test binaries and profiles (go test -c, -cpuprofile): never committed (kton-review B0 on #238)

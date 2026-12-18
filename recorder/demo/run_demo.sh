@@ -12,7 +12,9 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
-sh "$ROOT/build.sh"
+mkdir -p "$ROOT/.build"
+gcc -shared -fPIC -O2 -Wall -Wno-format-truncation -o "$ROOT/.build/libktontrace.so" "$ROOT/shim/ktontrace.c" -ldl
+(cd "$ROOT" && go build -o "$ROOT/.build/ktonwatch" ./cmd/ktonwatch)
 BIN="$ROOT/.build"
 
 P="$WORK/project"
