@@ -58,8 +58,8 @@
   #875, #876);
   a fix to a fault changes this page in the same PR. Linked from the README.
 - **tools@1, the words for tools** (ADR-038 section 6, build step B1; SPEC §8.13): a neutral package in
-  `packages/tools/`, sealed into `packages/tools@1/` with the package key `f0e3240cff7089ab` (package `sha256:b40c22d9971db54ac4dc8575debb0065b2ae330a4edd1fdbb8fb4131c8deb54f`,
-  revision 1 `sha256:ef2941cc19bb3c7d9490ae4b4e79ab8475e7187a90967d9a302c8cc9a2e09178`). Templates `tool` (name; version, type, description, the tool-wide `normaliser`),
+  `packages/tools/`, sealed into `packages/tools@1/` with the package key `f0e3240cff7089ab` (package `sha256:911e1764d676b4b8003a9aeea4d14a194fed035ac34c2c543a1b59cf2a132b05`,
+  revision 1 `sha256:01a4c0700cf1466404e4d2b5753291430a0e58aa3f2d578808b7dd5e03101a02`). Templates `tool` (name; version, type, description, the tool-wide `normaliser`),
   `used-for`, `normaliser` (description, rationale, `scope` tool-wide or test), `comparator` (description,
   rationale, verdicts), `installed`, `qualifies-as` (kton's `https://kton.dev/v/qualifies-as`, with the
   qualified-environments example's fields `spectrum`, `check`, `verdict`, `value`; `verdict` is an enum of

@@ -1992,7 +1992,7 @@ kton-cockpit ships `tools@1`, the words for tools (ADR-038 section 6): templates
 (`scope` `tool-wide` or `test`), `comparator`, `installed`, `qualifies-as`, `objects-to`, `composed-of`; queries
 `tool-of-run`, `qualification`, `class`, `steps-described`, `parts`; no controls. Its sources are in
 `packages/tools/` and its README is normative for its fields and columns; its build sealed with the package key
-`f0e3240cff7089ab` is in `packages/tools@1/` (package `sha256:b40c22d9971db54ac4dc8575debb0065b2ae330a4edd1fdbb8fb4131c8deb54f`, revision 1 `sha256:ef2941cc19bb3c7d9490ae4b4e79ab8475e7187a90967d9a302c8cc9a2e09178`), admitted with
+`f0e3240cff7089ab` is in `packages/tools@1/` (package `sha256:911e1764d676b4b8003a9aeea4d14a194fed035ac34c2c543a1b59cf2a132b05`, revision 1 `sha256:01a4c0700cf1466404e4d2b5753291430a0e58aa3f2d578808b7dd5e03101a02`), admitted with
 `claims.allowedPackages` (§8.1) and never built in. Its sealed build MUST be its sources byte for byte, sealed by that
 key alone and carrying only its public key, and MUST pass ktonpkg's check, as §8.11's are. Each template MUST sign,
 and a missing required field or a value outside an enum MUST be refused. Its predicates MUST be under
