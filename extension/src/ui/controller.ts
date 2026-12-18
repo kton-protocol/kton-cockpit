@@ -50,6 +50,7 @@ import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
 import { SideBar, isYes, stateOf } from "../side-bar.js";
 import { DECIDE_OPTION_CMD, DECISION_ACTIONS_CMD, actLabel, decisionsBadgeTooltip, decisionsViewNodes, type DecisionAct } from "./decisions-view.js";
+import { sessionCockpitOf } from "../host-actions.js";
 
 export interface WorkbenchConfig {
   /**
@@ -500,7 +501,7 @@ export class Workbench {
       const hb = host.hostActions;
       void this.t.sessionAttachAvailable().then(
         (ok) => {
-          if (!this.stopped) hb.setSessionCockpit?.(ok ? { executable: cockpit.executable, env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd } : undefined);
+          if (!this.stopped) hb.setSessionCockpit?.(sessionCockpitOf(cockpit, ok));
         },
         () => undefined,
       );
