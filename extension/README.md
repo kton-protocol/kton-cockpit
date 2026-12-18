@@ -7,8 +7,8 @@ makes goes through the cockpit's own guards.
 
 This is the shell (contract C1). Further surfaces arrive later as kton packages, not as more
 extensions. The recorder (`kton.kton-recorder`) stays a separate extension: the workbench hands over to it
-and checks that it is installed. The workgroup extension (`kton.kton-workgroup`) folds into the
-workbench later; the workbench itself has no Lanes view, and sessions come from the session module.
+and checks that it is installed. The old workgroup extension (`kton.kton-workgroup`) is retired: the
+workbench shows the session module's sessions in the workgroup package's Sessions tree, with no separate view of its own for them.
 
 ## What it does
 
