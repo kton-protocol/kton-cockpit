@@ -14,7 +14,7 @@ each. The PR that fixes a fault changes this page too.
 
 | Step | Fault | Fixed by |
 |---|---|---|
-| 2.3 | The index needs a separate Oxigraph program without Docker | open |
+| 2.3 | The index needs a separate Oxigraph program without Docker | #PR2 (`cockpit index install`, the daemon as a process; in the next release) |
 | 2.12 | The listener's key needs a throwaway checkout and a hand edit of `.kton/local/identity.json` (`keyring`) | #868 (`cockpit keygen --agent`; in the next release) |
 | 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2, merged; in the next release) |
 | 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`, merged; in the next release) |
@@ -70,16 +70,21 @@ git add -A && git commit -q -m "cockpit set up" && git push -q -u origin main
 The remote must exist before `init` (a clone gives it). From #865 on, `init` without an origin refuses and
 names `git remote add origin`; v0.5.39 wrote local mode, and `keygen` then failed.
 
-### 2.3 The index — FAULT: a separate program
-The session module, `listen` and `session lanes` need a SPARQL index. Without Docker, run Oxigraph 0.5.11
-natively in a tmux server, here `services`:
+### 2.3 The index
+The session module, `listen` and `session lanes` need a SPARQL index. The cockpit runs the pinned Oxigraph
+binary as a process; install it once per machine:
 ```sh
-mkdir -p ~/dl && cd ~/dl && curl -fsSLO https://github.com/oxigraph/oxigraph/releases/download/v0.5.11/oxigraph_v0.5.11_x86_64_linux_gnu
-install -m 0755 oxigraph_v0.5.11_x86_64_linux_gnu ~/.local/bin/oxigraph && mkdir -p ~/.local/state/oxigraph
-tmux -L services new-session -d -s oxigraph "oxigraph serve --location $HOME/.local/state/oxigraph --bind 127.0.0.1:7878"
+cockpit index install
 ```
-Upstream publishes no checksums. Nothing restarts the program if it ends. With Docker available,
-`query.image` replaces this step.
+It takes the release's asset `oxigraph-0.5.11-linux-amd64` (else upstream's binary), checks it against the
+sha256 compiled into the cockpit, and places it in `~/.cache/kton-cockpit/oxigraph/0.5.11/`. Bytes that are
+not the pinned ones are refused. Offline, download the asset beside the cockpit, check it against the
+release's `SHA256SUMS`, and give it:
+```sh
+cockpit index install --from oxigraph-0.5.11-linux-amd64
+```
+Nothing else runs it: the first query starts the daemon, and the next query after it ended starts it again.
+With Docker available, `query.image` works as before.
 
 ### 2.4 The neutral packages
 In v0.5.39, `lane@1`, `threads@1`, `listen@1`, `decisions@1`, `member@1` and `workgroup@1` are not release
@@ -91,13 +96,14 @@ cd ~/lanes && for p in lane@1 threads@1 listen@1; do cockpit install ~/kton-cock
 cockpit ui list     # lane, listen, threads: all "allowed"
 ```
 
-### 2.5 Point the index at the engine
+### 2.5 Turn the index on
 ```sh
-cockpit config index.url http://127.0.0.1:7878
-cockpit config index.kind oxigraph     # in this order: kind first is refused
+cockpit config index.kind oxigraph
+cockpit index status
 cockpit ask sparql --name lanes --bind TIER=self
 ```
-`index.url` is local to the machine, but it is in the committed `cockpit.config.json`.
+No `index.url` and no `query.image`: the cockpit starts the installed binary (`index status` names it and its
+pin). The configuration stays the same on every machine; one without the binary says `cockpit index install`.
 
 ### 2.6 Rules scope, listen rules, session module
 ```sh
@@ -215,9 +221,10 @@ cockpit session lanes    # both "from": "claim", problems []
 ```sh
 cockpit session start lane-a; cockpit session start lane-b
 cockpit session list       # both "● running"
-tmux -L services new-window -d -n listener -c ~/lanes "cockpit listen run --interval 5s --pull-every 5s --as lanes-listener >> ~/listen.log 2>> ~/listen.err"
+tmux -L services new-session -d -s services -n listener -c ~/lanes "cockpit listen run --interval 5s --pull-every 5s --as lanes-listener >> ~/listen.log 2>> ~/listen.err"
 ```
-Without systemd, nothing restarts the listener if it ends. The listener pulls the persona and lane branches
+The listener's window starts the tmux server `services` (3.3 adds the window's server to it). Without systemd,
+nothing restarts the listener if it ends. The listener pulls the persona and lane branches
 every `--pull-every`.
 
 ### 2.16 A persona sends; a lane wakes
