@@ -100,6 +100,23 @@
   the reproduction say ran; the claim's own field is signed as given and not echoed as measured.
   `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`, `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
 - `cockpit config` no longer tells you to commit `.kton/cockpit.config.json` in local mode, where there is no git (SPEC §5.3; a reader test found it, 18.12.). Checked by `TestConfig_LocalModeDoesNotSayCommit`.
+- **`cockpit index rebuild` no longer makes another configuration's query in flight answer 0 rows** (MH 18.12., audit
+  of the shared index, weak point 1). The rebuild's `DROP ALL` takes no lock a query takes, so a query whose view
+  was prepared could be evaluated over the emptied store and answer nothing, or part of its view, with exit 0. A
+  query now reads the store's epoch with its view and keeps its answer only if that epoch still stands after the
+  engine answered; one the store was emptied under is asked once more (the view is built again), and refused
+  `index.busy` ("the index was rebuilt ... while this query read it; ask again") if that one is emptied under too
+  (SPEC §12.4, SPEC §9.9). Checked by `TestShared_AQueryInFlightWhileAnotherConfigurationRebuildsGetsItsRowsOrARefusal`.
+- **Two configurations of one view no longer read each other's names and tiers** (MH 18.12., audit of the shared
+  index, weak point 2). The signers' names and tiers live in the view's reader graph, which a changed configuration
+  rewrote in place on its next ask; two processes on one repository root with different tiers or key names (an
+  edited `cockpit.config.json`, a renamed key file) could make a query run with the other's tiers (decisions@1
+  `$TIER`/`?byTier`, lane@1 `new-for` and `?from`). A changed digest now writes a new generation of the reader
+  graph and never relabels one in place, so a query reads the labels of the configuration it prepared under; the
+  replaced generation is emptied once no query of the view reads it, or by the sweep (SPEC §12.4, ADR-025 D1
+  amended). SPEC §12.4 and ADR-012 section 1 no longer say the index stores no trust tier: it stores none as a fact
+  about a record, and the asking configuration's tiers as labels of its view. Checked by
+  `TestShared_TwoConfigurationsOfOneViewReadTheirOwnNamesAndTiers`.
 - **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
   container). The README's Install names tmux, which the session module runs each session in, and the index's
   SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,

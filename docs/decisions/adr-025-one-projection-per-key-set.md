@@ -155,6 +155,15 @@ triples, with no rebuild and no patch of any claim. A renamed key file or a chan
 small update instead of a full build. This also gets closer to SPEC §12.4's "Tiers come from the calling
 repository's configuration at answer time".
 
+*Amended 18.12. (audit of the shared index, weak point 2):* replaced in place, the label graph of one view could be
+rewritten by a configuration with other names or tiers between another query's prepare and its answer (two
+processes on one repository root), and that query answered with the other's tiers. A changed digest now writes a
+**new generation of the reader graph** (D2's generations, `urn:kton:view:<slot>:labels:<gen>`) with the new labels,
+the mark names it with the digest, and the generation it replaces is released as a build's is: emptied once no query
+of the view is in flight, or by the sweep. A generation is never relabelled in place, so a query reads the labels of
+the configuration it prepared under. A patch whose configuration gives other labels than the mark's writes a new
+generation too; a patch under the mark's own labels still adds the labels of a new signer in place.
+
 **The queries that read names or tiers** (they keep their rows, and the tests below run them):
 
 | where | reads |
@@ -594,7 +603,7 @@ D2.1–D2.5 and D2.7 as decided, with store schema 3. Where the build had to cho
   names, so a build that moves a scope to another graph writes a new generation (`urn:kton:view:<slot>:labels:<gen>`,
   named by the mark's `urn:kton:reader`), and a query that prepared before finds the graphs its dataset lists by their
   metadata, as ADR-018 section 3 has queries do. The old generation is pending like a released graph. A derive in
-  place and a rename edit the current generation, as before D2.
+  place edits the current generation, as before D2; a rename writes a new one (D1, amended 18.12.).
 - **D2.3 step 4's "never a mix" holds for the graphs a query lists and their metadata, not for the union:** the union
   of the claims stays the reader's own and is edited in place, so a query that prepared before its reader's next
   build may read the newer union beside the graphs it listed. That is the mix a query could meet before D2 whenever a

@@ -37,14 +37,15 @@ func TestSparql_ChecksTheQueryAndNeedsAnEngine(t *testing.T) {
 	}
 }
 
-// A free query the index did not run because it was busy restarting or flushing is refused as index.busy, not as a
-// query that ran too long (query.timeout stays the engine's overrun): a frontend can say "index restarting".
+// A free query the index did not run because it was busy restarting or flushing, or one `cockpit index rebuild`
+// emptied the store under (SPEC §12.4), is refused as index.busy, not as a query that ran too long (query.timeout stays the engine's overrun): a frontend can say "index restarting".
 func TestSparql_AnIndexBusyIsNotAQueryTimeout(t *testing.T) {
 	for _, c := range []struct {
 		err  error
 		code string
 	}{
 		{fmt.Errorf("%w: waited 30s", oxigraph.ErrBusy), "index.busy"},
+		{oxigraph.ErrRebuilt, "index.busy"},
 		{fmt.Errorf("%w (30s)", oxigraph.ErrTimeout), "query.timeout"},
 		{errors.New("something else"), "query.failed"},
 	} {

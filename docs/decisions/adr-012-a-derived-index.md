@@ -37,10 +37,14 @@ The signed registries stay the only source of truth. The index:
 
 - is **rebuildable from the registries alone**: deleting it loses nothing, and the next call re-ingests;
 - is **never consulted for the binding guard** (SPEC §5 stays: re-checked on every call, never cached);
-- **stores no trust tier**. It keeps each record's signer key ids and whether the substrate verified the
-  signature. The tier comes from the *calling* repository's `cockpit.config.json` at answer time. The same
-  record can be trusted in one repository and unknown in another, and a configuration change needs no
-  rebuild;
+- **stores no trust tier as a fact about a record**. It keeps each record's signer key ids and whether the
+  substrate verified the signature. The tier comes from the *calling* repository's `cockpit.config.json` at
+  answer time. The same record can be trusted in one repository and unknown in another, and a configuration
+  change needs no rebuild. *(Amended 18.12., audit of the shared index:)* since ADR-025 D1 the daemon does write
+  the names and tiers a configuration gives its signers, as labels in the reader graph of the view that
+  configuration reads (`urn:kton:view:<slot>:labels:<gen>`, SPEC §12.4). They are written from the asking
+  configuration, a configuration with other names or tiers gets a generation of its own, and no record, view
+  key or decision depends on them;
 - **says where an answer came from**: index or direct read, and at which heads per registry. A registry the
   index could not catch up on is reported, so a partial union never passes for a whole one (SPEC §9.8);
 - **ingests through the substrate**: the kernel's registry API and its RDF projections, never the files
@@ -163,8 +167,9 @@ attribution separately would be a second mapping of what a record says in RDF, w
 leave to the kernel. So the daemon stores **views**:
 
 - A view is the projection of one repository's union (own registries and sources) under one set of trusted
-  keys, named by a hash of the repository, its sources and the key ids. A tier is still never stored; a
-  configuration that trusts other keys simply reads another view.
+  keys, named by a hash of the repository, its sources and the key ids. A tier is still never stored as a fact about a
+  record (the labels of ADR-025 D1 are the asking configuration's, section 1); a configuration that trusts other
+  keys simply reads another view.
 - Its graphs share the prefix `urn:kton:view:<id>:`. The plankton projection is `…:plankton`. The claims
   are rendered with the base `…:np:<claim id>.` instead of `https://kton.dev/np/<claim id>.`, so two views
   of one claim never write into the same graph.

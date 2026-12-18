@@ -81,7 +81,7 @@ func (d *Daemon) rekeyView(ctx context.Context, in patchIn, unchanged bool) (ds 
 	}
 	// A rename or a changed tier is one small update of the label graph, as for a kept view (ADR-025 D1).
 	if labels != in.built.labels {
-		if err := d.relabel(ctx, slot, in.vc); err != nil {
+		if err := d.relabel(ctx, ds, in.vc); err != nil {
 			return nil, false, err
 		}
 	}

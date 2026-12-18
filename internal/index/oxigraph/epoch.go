@@ -17,7 +17,9 @@ import (
 // that lands in the middle of a read or a build (cockpit-runtime on ai1, 02.12.: an index rebuild while lanes
 // asked left registries current with nothing held, and views a fifth full) then leaves no position and no
 // mark behind; the registry is read again in full and the view built again whole. A rebuild takes no lock any
-// query takes, so it never waits for one and no query waits for it.
+// query takes, so it never waits for one and no query waits for it. A query's answer stands only while the epoch
+// its view was found or built in still stands after it (free.go, FreeIn): a query a rebuild emptied the store under
+// is asked again, or refused, never answered from what the rebuild left.
 
 const epochPred = kNS + "epoch"
 
