@@ -4497,7 +4497,10 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   busy, running, held and not started, each kind by name, every line within 80 columns and no control character of a
   name reaching the terminal; `--json` MUST be the list byte for byte as before the table, and `[]` for none (checked
   by `TestListTableShapeAndOrder`, `TestListTableOrderIsByKindFirst`, `TestListTableFits80Columns`,
-  `TestListTableEmpty`, `TestListJSONUnchanged`, `TestCmdListTableByDefaultJSONWithFlag`).
+  `TestListTableEmpty`, `TestListJSONUnchanged`, `TestCmdListTableByDefaultJSONWithFlag`). The table MUST show a
+  running session a take holds (**Takes**, below), itself or through a node above it, as held, and as before once
+  released; its state word in `--json` and `who` stays what the program does, and `session tree` names the take
+  (checked by `TestListTableShowsATakenSessionAsHeld`).
 - **A reader that cannot write the instance** (a window mounting it read-only) MUST answer `list` and `who` from
   the host's `state/list.json`, with `seen`, and without folder, conversation id, owner or pid; it MUST NOT write the
   list, and refuses with `session.listing` when the host has written none. The host MUST write the list after every
@@ -4585,7 +4588,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestLane_SignedClaimsInARepository`). `TestLane_SignedClaimsInARepository` runs with `-tags docker`, over the
   shipped lane@1 and real signed claims.
 
-The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
+What a machine needs to run sessions, and the settings of `config.json` no command sets, are in
+[`cockpit/sessionmod/README.md`](../cockpit/sessionmod/README.md). The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
 adapter; `TestClaudeAdapter`, `TestClaudeWorkingIdle` and `TestClaudeDialog` check what Claude Code's adapter reads
 from a pane and writes to its settings.
 
@@ -4607,7 +4611,7 @@ from a pane and writes to its settings.
 > `TestMarkerRecordsTheContainerID`, `TestContainerIDFromMountinfo`, `TestRuleWakeJoinsAndQueues`,
 > `TestWakeActionRegistered`, `TestWakesTraceContext`, `TestWakesTraceTyped`, `TestWakesKeepIDWhenNotArrived`,
 > `TestListState`, `TestListTableShapeAndOrder`, `TestListTableOrderIsByKindFirst`, `TestListTableFits80Columns`,
-> `TestListTableEmpty`, `TestListJSONUnchanged`, `TestCmdListTableByDefaultJSONWithFlag`,
+> `TestListTableEmpty`, `TestListJSONUnchanged`, `TestCmdListTableByDefaultJSONWithFlag`, `TestListTableShowsATakenSessionAsHeld`,
 > `TestReadOnlyReaderShowsTheHostsList`, `TestWritableInstance`, `TestTwoWritersOneReader`, `TestServeMethods`,
 > `TestTreeShape`, `TestTreeWithoutConfigIsRootAndSessions`, `TestTreeProblems`, `TestTreeSessionNodesCarryTheirFolder`,
 > `TestTakeHoldsBelowAndRelease`, `TestTakeOfAGoneNode`, `TestRefreshSetsRefreshedAtAndTTL`,

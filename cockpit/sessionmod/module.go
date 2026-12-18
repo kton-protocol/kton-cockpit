@@ -122,6 +122,7 @@ func cmdList(_ context.Context, args []string) error {
 		return err
 	}
 	h.markKeys(l)
+	h.markTakes(l)
 	return writeList(os.Stdout, l, o.json, time.Now())
 }
 

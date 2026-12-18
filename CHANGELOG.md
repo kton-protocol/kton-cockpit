@@ -39,6 +39,13 @@
 
 ### Fixed
 
+- **`session list` shows a session a take holds as held** (SPEC §12.9, cockpit-runtime): after `session take`, the
+  table still said `● running` for the sessions below the taken node, while their wakes were kept. A running one
+  now reads `● running · held` and sorts with the held ones until released; `--json`, `who` and the host's list
+  are unchanged (`session tree` names the take). `TestListTableShowsATakenSessionAsHeld`.
+- **The session module's setup is written down** (`cockpit/sessionmod/README.md`): tmux, the program it runs
+  (`claude --session-id` for a new conversation, `--resume` for one that exists), its hook, transcript and folder
+  trust, and the `config.json` settings set by hand: `look`, `lanes`, `lanesTier`.
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
   them was accepted and then shadowed by the core's command. The list now holds exactly the words the core
