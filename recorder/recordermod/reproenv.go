@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 )
@@ -68,15 +69,22 @@ func copyTree(src, dst string) error {
 
 // normalizeOutputs splits the outputs that differ into those that still differ and those that are the same
 // once the project's normaliser ran over the recorded bytes and the rerun's. Without the normaliser in the
-// folder, or for any other output, nothing changes.
-func normalizeOutputs(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, differs []string, into string) (still, same []string) {
+// folder, or for any other output, nothing changes. A normaliser that cannot run as a program (no #! line)
+// changes nothing either, and why says so; the extension's local reproduction (reprolocal.js) says the same.
+func normalizeOutputs(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, differs []string, into string) (still, same []string, why string) {
 	norm := filepath.Join(into, normalizer)
 	if _, err := os.Stat(norm); err != nil {
-		return differs, nil
+		return differs, nil, ""
+	}
+	if !slices.ContainsFunc(differs, nonmemText.MatchString) {
+		return differs, nil, ""
+	}
+	if why := normalizerRunnable(norm); why != "" {
+		return differs, nil, why
 	}
 	tmp, err := os.MkdirTemp("", "kton-recorded-")
 	if err != nil {
-		return differs, nil
+		return differs, nil, ""
 	}
 	defer os.RemoveAll(tmp)
 	for _, p := range differs {
@@ -98,10 +106,26 @@ func normalizeOutputs(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton,
 		}
 		same = append(same, p)
 	}
-	return still, same
+	return still, same, ""
 }
 
-// runNormalizer runs `sh <normaliser> <in> <out>` and gives what it wrote.
+// normalizerRunnable: "" when the normaliser can run as the program it is (its #! line names what runs it), else
+// why not. No sh in front (MH 18.12., no scripts): the copy in the folder is made executable and run itself.
+func normalizerRunnable(norm string) string {
+	b, err := os.ReadFile(norm)
+	if err != nil {
+		return "the normaliser " + normalizer + " cannot be read: " + err.Error()
+	}
+	if !bytes.HasPrefix(b, []byte("#!")) {
+		return "the normaliser " + normalizer + " has no #! line, so it cannot run as a program: start it with one (e.g. #!/bin/sh)"
+	}
+	if st, err := os.Stat(norm); err == nil && st.Mode()&0o111 != 0o111 {
+		os.Chmod(norm, st.Mode()|0o755) // the folder's copy; the project's file keeps its mode
+	}
+	return ""
+}
+
+// runNormalizer runs `<normaliser> <in> <out>` (the folder's copy, as the program it is) and gives what it wrote.
 func runNormalizer(ctx context.Context, norm, in, dir string) ([]byte, error) {
 	out, err := os.CreateTemp("", "kton-normalized-")
 	if err != nil {
@@ -109,7 +133,7 @@ func runNormalizer(ctx context.Context, norm, in, dir string) ([]byte, error) {
 	}
 	out.Close()
 	defer os.Remove(out.Name())
-	cmd := exec.CommandContext(ctx, "sh", norm, in, out.Name())
+	cmd := exec.CommandContext(ctx, norm, in, out.Name())
 	cmd.Dir = dir
 	if err := cmd.Run(); err != nil {
 		return nil, err

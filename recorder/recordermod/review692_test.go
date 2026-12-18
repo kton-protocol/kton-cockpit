@@ -13,7 +13,7 @@ import (
 func TestReview692_AListingThatDiffersAfterTheNormaliserStillDiffers(t *testing.T) {
 	r, _, _, step := reproRepo(t)
 	r.Write(t, "tools/nonmem/nmfe", "mkdir -p out && { echo \"started $(date +%s%N)\"; echo \"OFV $(date +%N)\"; } > out/run.lst\n")
-	r.Write(t, "tools/nonmem/normalize-nonmem.sh", "grep -v '^started' \"$1\" > \"$2\"\n")
+	r.Write(t, "tools/nonmem/normalize-nonmem.sh", "#!/bin/sh\ngrep -v '^started' \"$1\" > \"$2\"\n")
 	id := step("sh tools/nonmem/nmfe data/raw.csv", []string{"data/raw.csv"}, []string{"out/run.lst"})
 	a := reproJSON(t, id, "--into", filepath.Join(t.TempDir(), "repro"))
 	s := a.Steps[0]
@@ -33,7 +33,7 @@ func TestReview692_SignLeavesAStepTheSameOnlyAfterTheNormaliser(t *testing.T) {
 	raw.Execution.Network = true
 	r.WriteConfig(t, raw)
 	r.Write(t, "tools/nonmem/nmfe", "mkdir -p out && { echo \"started $(date +%s%N)\"; echo 'OFV 104.561'; } > out/run.lst\n")
-	r.Write(t, "tools/nonmem/normalize-nonmem.sh", "grep -v '^started' \"$1\" > \"$2\"\n")
+	r.Write(t, "tools/nonmem/normalize-nonmem.sh", "#!/bin/sh\ngrep -v '^started' \"$1\" > \"$2\"\n")
 	id := step("sh tools/nonmem/nmfe data/raw.csv", []string{"data/raw.csv"}, []string{"out/run.lst"})
 	was := cockpitBinary
 	cockpitBinary = func() (string, error) { return bin, nil }

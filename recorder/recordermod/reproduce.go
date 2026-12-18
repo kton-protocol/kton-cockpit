@@ -122,6 +122,9 @@ func cmdReproduce(ctx context.Context, args []string) error {
 		switch {
 		case len(s.Differs) > 0:
 			line += "  · differs: " + strings.Join(s.Differs, ", ")
+			if s.Reason != "" {
+				line += "  · " + s.Reason
+			}
 		case len(s.Normalized) > 0:
 			line += "  · the same after " + s.Normalizer + ": " + strings.Join(s.Normalized, ", ")
 		case s.Reason != "":
@@ -237,7 +240,11 @@ func reproduce(ctx context.Context, c *cockpit.Cockpit, p *plan, into string) []
 		s := reproStep{ID: id, Cmd: f.Cmd, RestsOn: append([]string{}, deps[id]...)}
 		s.Result, s.Differs, s.Tool, s.Reason = reproduceStep(ctx, c, f, deps[id], result, madeBy, into)
 		if s.Result == "differs" {
-			s.Differs, s.Normalized = normalizeOutputs(ctx, c, f, s.Differs, into)
+			var why string
+			s.Differs, s.Normalized, why = normalizeOutputs(ctx, c, f, s.Differs, into)
+			if why != "" {
+				s.Reason = why
+			}
 			if len(s.Normalized) > 0 {
 				s.Normalizer = normalizer
 			}
