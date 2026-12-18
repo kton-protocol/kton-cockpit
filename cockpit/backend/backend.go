@@ -297,6 +297,9 @@ type Proposal struct {
 	Fallback bool
 	// Describe says in a few words what was found, for init to print.
 	Describe string
+	// Refused, when set, says why the backend recognises the folder but cannot bind it yet, and what to do
+	// first (git: a working tree without an origin). init writes nothing and returns it.
+	Refused string
 }
 
 // Proposer suggests how to bind a folder. ok is false when the folder is not one this backend can

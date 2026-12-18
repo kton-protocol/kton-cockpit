@@ -50,6 +50,21 @@
   and by addressee (`on=posts on-field=to=<label>`). `packages/lane/README.md` says that a lane claim's `key` is
   the claims key (`<name>-claims.pub`, as `cockpit trust list` prints it), not the records key, and what `new-for`
   and the session module do otherwise; SPEC §12.9 names the claims key where it said "the key the folder signs as".
+- **`cockpit init` in a git repository without an origin refuses and writes nothing** (SPEC §5.2, ADR-027 amended).
+  It wrote git mode with an empty `repo.remote`, which no later call loads: `keygen`, `doctor` and `cockpit config`
+  all refused, and adding the origin afterwards did not repair it. init now names the remote to add
+  (`git remote add origin <url>`). Local mode is not proposed instead, since it is refused once the origin is added
+  (SPEC §5.3). Found by cockpit-runtime in a fresh ubuntu:24.04 container (18.12.). Checked by
+  `TestInit_AGitRepositoryWithoutAnOriginIsRefusedAndWritesNothing`.
+- **`cockpit install` says whether a verticle is allowed** (SPEC §8.1). The `allowed` line, and the note that an
+  unallowed package's templates are not in use, were printed for a templates package only, so threads@1 (a verticle)
+  printed none although `--allow` had added it. Checked by `TestFormatInstall_SaysAllowedForEveryPackageThatBringsVocabulary`.
+- **A free SPARQL query with `index.url` but not `index.kind: "oxigraph"` is refused `query.not-configured`**
+  (SPEC §9.9), naming `index.kind`. It counted the URL as an engine, then started a container with no image.
+  Checked by `TestSparql_AnIndexURLWithoutTheOxigraphKindIsNoEngine`.
+- **Not a fault: `cockpit scope seed` exits 0 when it seeded** (SPEC §8.5 now says so). The exit 1 in the fresh
+  container was the `grep` for `"scopes"` after it, which finds nothing because the seed prints the
+  `claims.scopes` line and leaves the configuration to the person. Checked by `TestScopeSeed_ANameIsOpenedOnce`.
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
   them was accepted and then shadowed by the core's command. The list now holds exactly the words the core

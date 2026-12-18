@@ -22,3 +22,30 @@ func TestFormatInstall_EscapesTextFromThePackage(t *testing.T) {
 		}
 	}
 }
+
+// A verticle brings templates and queries as a templates package does, and claims.allowedPackages admits it the same
+// way, so its install report says whether it is allowed too (threads@1 printed no allowed line, cockpit-runtime's
+// fresh container, 18.12.). A workflow package brings no vocabulary of its own and says nothing about it.
+func TestFormatInstall_SaysAllowedForEveryPackageThatBringsVocabulary(t *testing.T) {
+	id := "sha256:" + strings.Repeat("a", 64)
+	for _, c := range []struct {
+		profile          string
+		allowed, now     bool
+		want, wantAbsent string
+	}{
+		{"https://kton.dev/profile/templates", true, true, "allowed   yes, added to claims.allowedPackages", ""},
+		{"https://kton.dev/profile/verticle", true, true, "allowed   yes, added to claims.allowedPackages", ""},
+		{"https://kton.dev/profile/verticle", true, false, "allowed   yes — its templates", ""},
+		{"https://kton.dev/profile/verticle", false, false, "allowed   no — its templates and queries are not in use", ""},
+		{"https://kton.dev/profile/workflow", false, false, "", "allowed"},
+	} {
+		out := FormatInstall(&InstallResult{Name: "p", Label: "1", Dir: ".kton/packages/p@1", Package: id, Profile: c.profile,
+			Seal: id, Head: id, Scope: id, Allowed: c.allowed, AllowedNow: c.now})
+		if c.want != "" && !strings.Contains(out, c.want) {
+			t.Errorf("%s allowed=%v now=%v: want %q in\n%s", c.profile, c.allowed, c.now, c.want, out)
+		}
+		if c.wantAbsent != "" && strings.Contains(out, c.wantAbsent) {
+			t.Errorf("%s: want no %q in\n%s", c.profile, c.wantAbsent, out)
+		}
+	}
+}

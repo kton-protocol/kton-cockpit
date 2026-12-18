@@ -461,6 +461,9 @@ func runInit(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("no backend in this build can bind %s", cwd)
 	}
+	if prop.Refused != "" {
+		return errors.New(prop.Refused)
+	}
 	root := prop.Root
 	cfgPath := config.ConfigPath(root)
 	if _, err := os.Stat(cfgPath); err == nil {

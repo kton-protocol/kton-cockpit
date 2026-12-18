@@ -220,7 +220,7 @@ func Install(ctx context.Context, c *cockpit.Cockpit, in InstallRequest) (*Insta
 		out.Note = fmt.Sprintf("installed. No %q claim was written, which is fine: no allowed package brings that template. "+
 			"Allow a vocabulary package that has it, and later installs are also recorded as claims", installedTemplate)
 	}
-	if !out.Allowed && out.Profile == scope.ProfileTemplates {
+	if !out.Allowed && bringsVocabulary(out.Profile) {
 		out.Note = fmt.Sprintf("a vocabulary package: its templates and queries are used only once it is allowed — "+
 			"run install again with --allow, or add %s to claims.allowedPackages", out.Package)
 	}
@@ -258,6 +258,13 @@ func rayOrPackage(in *InstallResult) string {
 	return in.Package
 }
 
+// bringsVocabulary says whether a package of this profile brings templates and queries that
+// claims.allowedPackages admits: a templates package and a verticle, which brings them besides its
+// viewers, controls and tools. The install report says whether such a package is allowed.
+func bringsVocabulary(profile string) bool {
+	return profile == scope.ProfileTemplates || profile == scope.ProfileVerticle
+}
+
 // FormatInstall is the human-readable report of an installation, the same for `cockpit install` and
 // a module's install command.
 func FormatInstall(out *InstallResult) string {
@@ -281,7 +288,7 @@ func FormatInstall(out *InstallResult) string {
 	if out.ClaimID != "" {
 		fmt.Fprintf(&b, "  recorded  installed, claim %s\n", whole(out.ClaimID))
 	}
-	if strings.HasSuffix(out.Profile, "/templates") {
+	if bringsVocabulary(out.Profile) {
 		allowed := "no — its templates and queries are not in use"
 		if out.AllowedNow {
 			allowed = "yes, added to claims.allowedPackages — its templates and queries are in use"
