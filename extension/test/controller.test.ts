@@ -14,7 +14,7 @@ import type { ActPick, EvidenceItem, EvidencePick } from "../src/ui/evidence.js"
 import { REMOVED_NOTE } from "../src/ui/evidence.js";
 import { parseSessionTree } from "../src/transport/setup.js";
 import { CliTransport } from "../src/transport/cli.js";
-import { mkdtempSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AskRequest, AskResult, Outcome, SayRequest, SayResult, TemplateInfo, Transport } from "../src/transport/port.js";
@@ -2565,16 +2565,33 @@ test("W7: Decisions waiting: oldest first; each row says area · age · from <si
   assert.deepEqual(d?.children?.map((c) => c.description), ["ops · 3 d · from qa-requestor-claims (self)", "qa · 5 h · from qa-requestor-claims (self)", "qa · 2 h · from qa-requestor-claims (self)", "qa · 30 min · from qa-requestor-claims (self)"]);
 });
 
-test("W7: Decisions waiting: a proposal whose decider is another key of this person (kton.identity.alsoMine) is listed and counted, in Home and in the status item; one for a key of someone else is not", async () => {
+test("W7: Decisions waiting: a proposal whose decider is another key of this person (member@1's keys query links it) is listed and counted, in Home and in the status item; one for a key of someone else is not", async () => {
   const lead = "eeee111122223333";
   const t = new FakeTransport();
   const mk = (n: string, over: Record<string, string>) => ({ msg: iri(n), area: "qa", title: `P${n}`, text: "t", why: "w", options: OPTIONS, from: "qa-requestor-claims", fromTier: "self", when: ago(5 * H), ...over });
   t.answers["N proposals"] = [mk("7", { decider: lead, when: ago(3 * H) }), mk("8", { decider: "ffff444455556666", when: ago(2 * H) }), mk("9", { decider: AKID, when: ago(H) })];
-  const { h } = await setup({ alsoMine: [lead] }, t);
+  // member@1 revision 2: its keys query answers the person's own key and the linked lead key
+  const mdir = mkdtempSync(join(tmpdir(), "member-"));
+  mkdirSync(join(mdir, "queries"));
+  writeFileSync(join(mdir, "queries", "keys.rq"), "SELECT ?person ?key ?keyid ?via ?tier ?by ?note ?when ?link ?back WHERE { }");
+  t.packageFixtures = [DECISIONS(), listed(mdir, "member")];
+  t.queryList = [...t.queryList, { name: "keys", parameters: ["PERSON"], package: "member" }];
+  const base = t.ask.bind(t);
+  const lit = (value: string) => ({ type: "literal", value });
+  t.ask = async (req: AskRequest): Promise<Outcome<AskResult>> => {
+    if (req.name !== "keys") return base(req);
+    t.asked.push(req);
+    const bindings = [{ keyid: lit(PKID), via: lit("self") }, { keyid: lit(lead), via: lit("link") }];
+    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars: ["keyid", "via"] }, results: { bindings } } } } as unknown as AskResult };
+  };
+  const { h, wb } = await setup({}, t);
+  await new Promise((r) => setTimeout(r, 10));
+  await wb.refresh();
   const d = (h.trees["home"] ?? [])[0];
   assert.deepEqual(d?.children?.map((c) => c.label), ["P7", "P9"], "P8 names a key of someone else");
   assert.equal(h.status.get("decisions"), "2 unread decisions");
-  // without the setting: only the window's own keys
+  assert.ok(t.asked.some((a) => a.name === "keys"), "the keys query was asked");
+  // without the keys query: only the window's own keys
   const t2 = new FakeTransport();
   t2.answers["N proposals"] = t.answers["N proposals"];
   const before = await setup({}, t2);

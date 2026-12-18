@@ -425,9 +425,17 @@ test("Reject and Answer differently only when the decide template takes that out
 });
 
 // All of a person's keys are that person for what waits for them: a proposal naming another key of the same person as its
-// decider (kton.identity.alsoMine, or this window's agent key) waits here; a key of someone else does not. Signing is unchanged.
+// decider (a key member@1's keys query links to the person, or this window's agent key) waits here; a key of someone else
+// does not. Signing is unchanged.
 const LEAD = "eeee111122223333"; // another key of this window's person
 const OTHER = "ffff444455556666"; // a key of someone else
+const AGENT = (k: string) => `https://kton.dev/agent/${k}`;
+const keysAnswer = (): Record<string, Array<Record<string, string>>> => ({
+  [PKID]: [
+    { person: AGENT(PKID), key: AGENT(PKID), keyid: PKID, via: "self", tier: "self", by: "qa-decider-claims" },
+    { person: AGENT(PKID), key: AGENT(LEAD), keyid: LEAD, via: "link", tier: "self", by: "qa-lead-claims", link: iri("b"), back: iri("c"), when: "2026-12-15T09:00:00Z" },
+  ],
+});
 const forKeys = () => [
   { ...PROPOSALS[0], decider: LEAD } as Record<string, string>,
   { ...PROPOSALS[1], decider: OTHER } as Record<string, string>,
@@ -436,21 +444,21 @@ const forKeys = () => [
 ];
 const homeDecisions = (h: { trees: Record<string, readonly TreeNode[]> }) => (h.trees["home"] ?? []).find((n) => n.id === "decisions");
 
-test("Decisions for all of a person's keys: a decider that is another key of this person (alsoMine) or the window's agent key waits for you in the view, on Home and in the badge; a key of someone else does not", async () => {
-  const { h } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+test("Decisions for all of a person's keys: a decider that is another key of this person (linked by member's keys query) or the window's agent key waits for you in the view, on Home and in the badge; a key of someone else does not", async () => {
+  const { h } = await window({ proposals: forKeys(), personKeys: keysAnswer() });
   assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"], "the other person's proposal is not listed");
   assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 3, tooltip: "3 decisions waiting for you" });
   assert.deepEqual(homeDecisions(h)?.children?.map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
   assert.equal(homeDecisions(h)?.description, "3 unread decisions");
   // the key may be written in capitals or as its signer IRI
-  const iriForm = await window({ proposals: [{ ...PROPOSALS[0], decider: `https://kton.dev/agent/${LEAD}` }] }, [], { alsoMine: [LEAD] });
+  const iriForm = await window({ proposals: [{ ...PROPOSALS[0], decider: `https://kton.dev/agent/${LEAD}` }], personKeys: keysAnswer() });
   assert.deepEqual(decisionsTree(iriForm.h).map((n) => n.label), ["Which build?"]);
-  const upper = await window({ proposals: [{ ...PROPOSALS[0], decider: LEAD.toUpperCase() }] }, [], { alsoMine: [LEAD] });
+  const upper = await window({ proposals: [{ ...PROPOSALS[0], decider: LEAD.toUpperCase() }], personKeys: keysAnswer() });
   assert.deepEqual(decisionsTree(upper.h).map((n) => n.label), ["Which build?"]);
 });
 
 test("Decisions for all of a person's keys: a proposal named for another key of this person is signed with the window's person key through the sign dialog", async () => {
-  const { c, h, wb } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+  const { c, h, wb } = await window({ proposals: forKeys(), personKeys: keysAnswer() });
   h.answer = true;
   assert.equal(await wb.decideOption(P1, "a"), "signed");
   assert.equal(h.dialogs.length, 1, "the person dialog");
@@ -460,7 +468,7 @@ test("Decisions for all of a person's keys: a proposal named for another key of 
   assert.equal(c.state.says[0]?.as, "qa-decider", "the person key, never the decider's key");
 });
 
-test("Decisions for all of a person's keys: with no further keys configured, a proposal for another key is not for this window, as before", async () => {
+test("Decisions for all of a person's keys: with no linked keys, a proposal for another key is not for this window, as before", async () => {
   const { h } = await window({ proposals: forKeys() });
   assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"], "only the window's own keys");
   assert.deepEqual(h.badges.at(-1), { view: "decisions", count: 2, tooltip: "2 decisions waiting for you" });
@@ -469,16 +477,16 @@ test("Decisions for all of a person's keys: with no further keys configured, a p
   assert.deepEqual(decisionsTree(plain.h).map((n) => n.label), ["Which build?", "What next?"]);
 });
 
-// member@1 revision 2: the keys query bound PERSON to the window's person key id answers the person's own key (via self) and
-// each mutually linked key (via link). Every key in the answer is this person's for what waits here; kton.identity.alsoMine
-// is added to it (needed until the member package offers keys). Not offered or failing: the setting alone, logged once.
-const AGENT = (k: string) => `https://kton.dev/agent/${k}`;
-const keysAnswer = (): Record<string, Array<Record<string, string>>> => ({
-  [PKID]: [
-    { person: AGENT(PKID), key: AGENT(PKID), keyid: PKID, via: "self", tier: "self", by: "qa-decider-claims" },
-    { person: AGENT(PKID), key: AGENT(LEAD), keyid: LEAD, via: "link", tier: "self", by: "qa-lead-claims", link: iri("b"), back: iri("c"), when: "2026-12-15T09:00:00Z" },
-  ],
+test("Keys of this person: the old stand-in setting kton.identity.alsoMine is gone; the linked keys come only from member's keys query", () => {
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { configuration: { properties: Record<string, unknown> } } };
+  assert.ok(!("kton.identity.alsoMine" in pkg.contributes.configuration.properties), "no such setting in package.json");
+  const ext = readFileSync(join(process.cwd(), "src", "extension.ts"), "utf8");
+  assert.ok(!/identity\.alsoMine/.test(ext), "the extension reads no such setting");
 });
+
+// member@1 revision 2: the keys query bound PERSON to the window's person key id answers the person's own key (via self) and
+// each mutually linked key (via link). Every key in the answer is this person's for what waits here. Not offered or
+// failing: only the person key and the agent key, logged once.
 
 test("Keys of this person: with member's keys query, a proposal for a linked key waits for you; a key not in the answer does not; the query is bound to the person key id", async () => {
   const { c, h } = await window({ proposals: forKeys(), personKeys: keysAnswer() });
@@ -490,24 +498,19 @@ test("Keys of this person: with member's keys query, a proposal for a linked key
   // only self in the answer: the lead key is not this person's
   const self = await window({ proposals: forKeys(), personKeys: { [PKID]: keysAnswer()[PKID]!.slice(0, 1) } });
   assert.deepEqual(decisionsTree(self.h).map((n) => n.label), ["Agent key asked", "Person key asked"]);
-  // the setting is a union with the answer
-  const union = await window({ proposals: forKeys(), personKeys: { [PKID]: keysAnswer()[PKID]!.slice(0, 1) } }, [], { alsoMine: [LEAD] });
-  assert.deepEqual(decisionsTree(union.h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
 });
 
-test("Keys of this person: without member's keys query the setting still works, nothing is asked, it is logged once and nothing is shown", async () => {
-  const { c, h, wb } = await window({ proposals: forKeys() }, [], { alsoMine: [LEAD] });
+test("Keys of this person: without member's keys query only the person key and the agent key count, nothing is asked, it is logged once and nothing is shown", async () => {
+  const { c, h, wb } = await window({ proposals: forKeys() });
   assert.deepEqual(c.state.keysBound, [], "the query is not asked");
-  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"]);
+  assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"]);
   await wb.refresh();
   await settle();
-  assert.equal(h.logs.filter((l) => /offers no keys query/.test(l)).length, 1, "logged once");
+  assert.equal(h.logs.filter((l) => /offers no keys query; only the person key and the agent key count/.test(l)).length, 1, "logged once");
   assert.deepEqual([h.errors, h.infos], [[], []], "no toast");
-  const none = await window({ proposals: forKeys() });
-  assert.deepEqual(decisionsTree(none.h).map((n) => n.label), ["Agent key asked", "Person key asked"]);
 });
 
-test("Keys of this person: a failing read is logged once and falls back to the person key, the agent key and the setting; no toast", async () => {
+test("Keys of this person: a failing read is logged once and falls back to the person key and the agent key; no toast", async () => {
   const { c, h, wb } = await window({ proposals: forKeys(), personKeys: "fail" });
   assert.ok(c.state.keysBound.length >= 1, "the query was asked");
   assert.deepEqual(decisionsTree(h).map((n) => n.label), ["Agent key asked", "Person key asked"], "no linked key without an answer");
@@ -516,8 +519,6 @@ test("Keys of this person: a failing read is logged once and falls back to the p
   await wb.refresh();
   await settle();
   assert.equal(h.logs.filter((l) => /could not be read/.test(l)).length, 1, "logged once");
-  const withSetting = await window({ proposals: forKeys(), personKeys: "fail" }, [], { alsoMine: [LEAD] });
-  assert.deepEqual(decisionsTree(withSetting.h).map((n) => n.label), ["Which build?", "Agent key asked", "Person key asked"], "the setting still counts");
 });
 
 // decisions@1 revision 3: its decided query's ?byDecider is true when the proposal names a decider and the decides is that

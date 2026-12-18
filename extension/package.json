@@ -335,15 +335,6 @@
           "default": "",
           "description": "Key name of the agent/home key (records, no dialog)."
         },
-        "kton.identity.alsoMine": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{16}$"
-          },
-          "default": [],
-          "description": "Only until the member package offers keys (member@1 revision 2): further key ids (16 hex) of this window's person, for example a lead key or a key of the same person used elsewhere. When the installed member package offers the keys query, the window reads the person's linked keys from it and adds them to these. A proposal whose decider names one of them waits for you here (Decisions view, Home, badge, status item), as one naming this window's person or agent key does. Never used to sign: decisions are signed with the person key through the sign dialog. Never used to count a decision as a person's."
-        },
         "kton.identity.personName": {
           "type": "string",
           "default": "",
