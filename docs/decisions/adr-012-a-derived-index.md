@@ -103,6 +103,17 @@ marked as deferred and excluded from answers until their dependency resolves, as
 - The container runs with a memory limit (`index.memory`, default 2g) and every request with a timeout
   (2 minutes), so one unbounded vocabulary query cannot take the machine down.
 
+**Amendment (MH 18.12.): a container or a process from a pinned binary.** "Pinned Oxigraph from the release asset,
+else upstream, one compiled-in sha256 list; daemon as a process." Where a configuration names neither
+`query.image` nor `index.url`, the daemon is `oxigraph serve` run as a process from the binary `cockpit index
+install` placed in the machine's cache (the cockpit release's asset `oxigraph-<version>-<os>-<arch>`, else
+upstream's release, each checked against the sha256 compiled into the cockpit). Everything else in this section
+holds as for the container: one daemon per machine, on loopback, the lock (which records the binary's id, version
+and sha256, where it records an image's digest, and the process id), the store and its schema, and the operator
+commands. What a process does not have is the container's memory limit: `index.memory` is recorded but not
+enforced, and the request timeout and the engine's own `--timeout-s` stay. `query.image` keeps working as before,
+and a query run (ADR-020) still needs it. SPEC §12.4; [docs/sparql.md](../sparql.md#where-it-runs-and-without-docker).
+
 ### 5 The port
 
 ```go

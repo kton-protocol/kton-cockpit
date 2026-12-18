@@ -197,6 +197,18 @@ jobs:
       # Its own job so a registry hiccup pulling an image cannot be mistaken for the default suite
       # failing. These tests drive a real engine on purpose (ADR-003): asking for them without one
       # is a failure and not a skip, because you asked.
+      # The pinned Oxigraph binary the process daemon's tests run (SPEC §12.4), downloaded from upstream and checked
+      # against the pins the cockpit compiles in. Those tests are tagged docker too and fail without it, not skip.
+      - name: the pinned Oxigraph binary
+        working-directory: cockpit
+        run: |
+          set -eu
+          go run ./cmd/oxipins fetch -o "$RUNNER_TEMP/oxigraph"
+          asset=$(go run ./cmd/oxipins print | awk -F'\t' '$1 == "linux" && $2 == "amd64" { print $3 }')
+          test -n "$asset"
+          chmod +x "$RUNNER_TEMP/oxigraph/$asset"
+          echo "KTON_TEST_OXIGRAPH=$RUNNER_TEMP/oxigraph/$asset" >> "$GITHUB_ENV"
+
       - name: go test -tags docker
         working-directory: cockpit
         run: go test -tags docker -timeout 30m ./...

@@ -102,9 +102,19 @@ The `lanes` preset needs two more things on the machine:
   `session start` and a wake cannot start one.
 - **A SPARQL engine for the index.** Where the session home names `lanes`, each session's lane is read from
   signed lane@1 claims through a package's named query, as `new-for` and threads@1's queries are read. Oxigraph
-  evaluates them: in Docker from `query.image`, or, with no container engine at all, an Oxigraph you run
-  yourself and name in `index.url`, set before `index.kind oxigraph`
-  ([docs/sparql.md](docs/sparql.md#where-it-runs-and-without-docker)).
+  evaluates them. With no container engine, the cockpit runs the pinned Oxigraph binary as a process; install it
+  once per machine, then turn the index on in the repository:
+
+  ```sh
+  cockpit index install
+  cockpit config index.kind oxigraph
+  cockpit index status
+  ```
+
+  `cockpit index install` takes the release's asset `oxigraph-0.5.11-<os>-<arch>` (else upstream's binary), checked
+  against the sha256 compiled into the cockpit; offline, `cockpit index install --from FILE` with the asset you
+  downloaded and checked against `SHA256SUMS`. Docker (`query.image`) and a server of your own (`index.url`) work as
+  before ([docs/sparql.md](docs/sparql.md#where-it-runs-and-without-docker)).
 
 The build uses only published modules: kton v0.3.0 and ktonpkg v0.2.0, which brings package
 installation, workflows, ray extraction and the vocabulary queries.

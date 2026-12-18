@@ -25,6 +25,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/cliargs"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/index/oxibin"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/packages"
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
@@ -130,8 +131,11 @@ type IndexStatus struct {
 // IndexDaemon is the daemon this machine runs. Answering is false when it was started but does
 // not answer; the next query starts it again.
 type IndexDaemon struct {
-	URL        string `json:"url"`
-	Container  string `json:"container"`
+	URL       string `json:"url"`
+	Container string `json:"container"`
+	// PID and Binary are the process and binary of a daemon run as a process from the pinned binary (no container).
+	PID        int    `json:"pid,omitempty"`
+	Binary     string `json:"binary,omitempty"`
 	Answering  bool   `json:"answering"`
 	Image      string `json:"image,omitempty"`
 	Schema     int    `json:"schema,omitempty"`
@@ -151,7 +155,7 @@ func indexStatus(ctx context.Context, cfg *config.Config) (IndexStatus, error) {
 		return st, err
 	}
 	if l != nil {
-		st.Daemon = &IndexDaemon{URL: l.URL, Container: l.Container}
+		st.Daemon = &IndexDaemon{URL: l.URL, Container: l.Container, PID: l.PID, Binary: l.Binary}
 	}
 	if d != nil {
 		n, err := d.Registries(ctx)
@@ -232,7 +236,10 @@ func runIndex(ctx context.Context, args []string) error {
 		case d == nil:
 			fmt.Println("daemon: not started")
 		case !d.Answering:
-			fmt.Printf("daemon: not answering at %s (container %s) — the next query starts it again\n", termsafe.Graphic(d.URL), termsafe.Graphic(d.Container))
+			fmt.Printf("daemon: not answering at %s (%s) — the next query starts it again\n", termsafe.Graphic(d.URL), runsAs(d))
+		case d.PID > 0:
+			fmt.Printf("daemon: %s, %s\n  binary %s\n  pinned %s\n  schema %d\n  memory %s recorded, not enforced (a process has no ceiling)\n  registries %d\n",
+				termsafe.Graphic(d.URL), runsAs(d), termsafe.Graphic(d.Binary), termsafe.Graphic(d.Image), d.Schema, termsafe.Graphic(d.Memory), d.Registries)
 		default:
 			fmt.Printf("daemon: %s, container %s\n  image  %s\n  schema %d\n  memory %s\n  registries %d\n", termsafe.Graphic(d.URL), termsafe.Graphic(d.Container), termsafe.Graphic(d.Image), d.Schema, termsafe.Graphic(d.Memory), d.Registries)
 		}
@@ -270,6 +277,14 @@ func runIndex(ctx context.Context, args []string) error {
 		return nil
 	}
 	return fmt.Errorf("usage: cockpit index status|registries|start|stop|rebuild")
+}
+
+// runsAs is what runs the daemon: its container, or its process.
+func runsAs(d *IndexDaemon) string {
+	if d.PID > 0 {
+		return fmt.Sprintf("process %d", d.PID)
+	}
+	return "container " + termsafe.Graphic(d.Container)
 }
 
 func printIndexRegistries(l IndexRegistries) {
@@ -340,6 +355,10 @@ func notes(ctx context.Context, dir string) []string {
 		return nil
 	}
 	var out []string
+	if cfg.Raw.Index.URL == "" && cfg.Raw.Query.Image == "" && !oxibin.Present() {
+		out = append(out, "index.kind oxigraph with neither query.image nor index.url runs the pinned Oxigraph binary as a process, "+
+			"and it is not installed on this machine: cockpit index install")
+	}
 	if p, limit, ok := oxigraph.MemoryInUse(ctx, cfg); ok && p >= 85 {
 		out = append(out, fmt.Sprintf("the index daemon uses %.0f%% of its %s of memory: raise index.memory (or the machine's index memory file), then cockpit index stop; the next query starts it with more", p, limit))
 	}

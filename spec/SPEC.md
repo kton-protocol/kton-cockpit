@@ -2414,7 +2414,10 @@ reaches no record outside that dataset, so it is under the same ceiling as every
 - With neither `query.image` nor an index daemon there is no engine, and the query MUST be refused
   `query.not-configured`. `index.url` is a daemon only under `index.kind: "oxigraph"`: under another kind and
   without `query.image` the refusal names `index.kind`, and nothing is started
-  (`TestSparql_AnIndexURLWithoutTheOxigraphKindIsNoEngine`).
+  (`TestSparql_AnIndexURLWithoutTheOxigraphKindIsNoEngine`). Under `index.kind: "oxigraph"` with neither
+  `index.url` nor `query.image` the daemon is the pinned Oxigraph binary run as a process (§12.4); on a machine
+  where it is not installed the query MUST be refused `query.not-configured`, naming `cockpit index install`, and
+  nothing is downloaded (`TestSparql_TheProcessDaemonWithoutItsBinaryNamesInstall`).
 - The answer MUST carry the variables in the query's order, the rows or the ASK's boolean, and where
   it was evaluated (`via`). Rows beyond the limit (default 1000, at most 10000) MUST be cut, and the
   answer MUST say so (`truncated`). Evaluation is bounded by a timeout (default 30 s, at most 120 s).
@@ -3731,6 +3734,32 @@ own (Go's HTTP client); a binary already there with the pinned bytes is kept.
 > **Checked by:** `TestPins_EveryReleasedPlatformIsPinned`, `TestInstall_TheReleaseAssetFirst`,
 > `TestInstall_FallsBackToUpstream`, `TestInstall_AMismatchIsRefused`, `TestInstall_FromAFile`,
 > `TestInstalled_ChecksTheBytes`, `TestInstall_AnUnknownPlatformIsRefused`, `TestIndexInstall_AWrongFileIsRefused`.
+
+**The daemon as a process** (MH 18.12.). Under `index.kind: "oxigraph"` with neither `index.url` nor `query.image`,
+the daemon MUST be the installed pinned binary run as a process: `serve --location <store> --bind
+127.0.0.1:<port> --timeout-s 120`, in a session of its own so it outlives the command that started it. It is the
+same daemon as a container: one per machine, the same index directory, store, lock and schema, and the same life
+cycle (started by the first query that needs it, `index stop` and `start`, a flush's restart on its store and port
+with the binary's `optimize` first, `sweep`, `rebuild`). Its lock names the engine `process`, the process id and the
+binary, and as its image the binary's id (`oxigraph-<version>@sha256:<pin>`): two configurations share the daemon
+exactly when they run the same bytes, and one that names `query.image` meets it as a daemon from another image
+(refused as above until `cockpit index stop`). The binary MUST be checked against its pin at each start; one that is
+not installed, or is other bytes, MUST be refused naming `cockpit index install`, and nothing is downloaded at a
+start. A process the lock names MUST be stopped only while it serves that store: its command line is `serve` with
+`--location <store>`, or, where the platform cannot read a command line (Windows), the lock's daemon answers, so a
+pid that is another process's after a reboot or reuse is left alone. The configuration is accepted on every machine, the binary or not (a cockpit without an index still
+reads and writes, PRINCIPLES.md 6); `cockpit doctor` says where it is missing. What a process does not have: the
+container's memory ceiling. `index.memory` is recorded and scales the flush thresholds, but nothing holds the
+process to it, and a raised `index.memory` restarts nothing; the engine's `--timeout-s` still bounds each query. A
+query run (`--reproducible`, ADR-020) still runs in a container from `query.image`.
+
+> **Checked by:** `TestProcessDaemon_ServeArgsCarryTheQueryTimeout`, `TestProcessDaemon_TheBinaryIsTheDaemonsImage`,
+> `TestProcessDaemon_AMissingBinaryIsRefusedNamingInstall`, `TestConfig_OxigraphNeedsNeitherImageNorURL`,
+> `TestSparql_TheProcessDaemonWithoutItsBinaryNamesInstall`, `TestProcessDaemon_AReusedPidIsNotStopped`,
+> `TestProcessDaemon_WhichPidServesTheStore`; with the binary (`-tags docker`, `KTON_TEST_OXIGRAPH` or
+> an installed one; CI fetches it with `cmd/oxipins`), `TestProcessDaemon_StartsStopsAndStartsAgainOnItsStore`,
+> `TestProcessDaemon_OneDaemonForTwoConfigurations`, `TestProcessDaemon_AFlushRestartsItOnItsStore`,
+> `TestSparql_TheProcessDaemonAnswersAPackageQuery`, `TestProcessDaemon_AnotherPlatformsPinIsRefused`.
 
 In `oxigraph`, the names and tiers a claims query reads (`rdfs:label` and `nk:tier` of a signer, §9.11) are written from
 the calling configuration into the view's reader graph (`urn:kton:view:<slot>:labels`), listed as one more

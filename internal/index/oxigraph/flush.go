@@ -164,7 +164,7 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 		judge = judged
 	}
 	limit := above(l.MemoryOrDefault())
-	if !ok || l.Container == "" || judge <= limit || d.ping(ctx) != nil {
+	if !ok || (l.Container == "" && !l.process()) || judge <= limit || d.ping(ctx) != nil {
 		return nil
 	}
 	// Never under other queries: a restart cut their answers off and dropped their writes, whose builds were then
@@ -211,7 +211,7 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 	// daemon daemon.json names, and any other container on the store, before the optimize, and refuses when one
 	// cannot be removed (errNotStopped): the daemon then goes on serving, unflushed.
 	optimizeAbove := min(limit, flushThreshold)
-	_, err = run(ctx, engine, d.Dir, l.Image, l.MemoryOrDefault(), l.MemoryFrom, u.Port(), optimizeAbove)
+	_, err = restartOn(ctx, engine, d.Dir, l, u.Port(), optimizeAbove)
 	if errors.Is(err, errNotStopped) {
 		fmt.Fprintf(os.Stderr, "cockpit: not flushing the index store: %v\n", err)
 		appendFlushLog(d.Dir, fmt.Sprintf("%s flush refused (pid %d): %v\n", time.Now().UTC().Format(time.RFC3339), os.Getpid(), err))
@@ -220,7 +220,7 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 	if err != nil && u.Port() != "" {
 		// The port was taken meanwhile: one the engine picks. The lock names it, and a request sent again
 		// after the restart goes there (afterRestart).
-		_, err = run(ctx, engine, d.Dir, l.Image, l.MemoryOrDefault(), l.MemoryFrom, "", optimizeAbove)
+		_, err = restartOn(ctx, engine, d.Dir, l, "", optimizeAbove)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cockpit: restarting the index daemon failed (%v); the next query starts it\n", err)
