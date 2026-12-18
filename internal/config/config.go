@@ -1053,9 +1053,10 @@ func validate(raw *Raw) error {
 	if err := validateQueryImage(raw.Query.Image); err != nil {
 		return err
 	}
-	if raw.Index.Kind == "oxigraph" && raw.Index.URL == "" && raw.Query.Image == "" {
-		return fmt.Errorf("index.kind \"oxigraph\" needs query.image (the Oxigraph image to start, pinned by digest) or index.url (one to connect to)")
-	}
+	// index.kind "oxigraph" with neither query.image nor index.url runs the daemon as a process from the pinned binary
+	// (`cockpit index install`, MH 18.12.). Whether that binary is on this machine is not the configuration's to
+	// decide: a repository's configuration is the same everywhere, and a cockpit without an index still reads and
+	// writes (PRINCIPLES.md 6). A query says so where it is missing, and so does doctor.
 	if d := raw.Claims.DefaultScope; d != "" && d != DefaultScopeBranch {
 		return fmt.Errorf("claims.defaultScope is %q; the one rule there is is %q (a claim that names no scope goes into its branch's scope), "+
 			"and absent keeps such a claim unscoped", d, DefaultScopeBranch)

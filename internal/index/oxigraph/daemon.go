@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/index/oxibin"
 )
 
 // Schema is the layout of what the cockpit writes into the store (graph names, what urn:kton:index
@@ -68,6 +69,10 @@ type lock struct {
 	// (cockpit-runtime 058fffc9). Empty in a lock written before, whose container may run unless-stopped:
 	// Ensure changes it to "no" in place (migrateRestart).
 	Restart string `json:"restart,omitempty"`
+	// PID and Binary are the process and the binary of a daemon run as a process (Engine "process", process.go);
+	// empty for a container.
+	PID    int    `json:"pid,omitempty"`
+	Binary string `json:"binary,omitempty"`
 	// A lock written by v0.5.17 also has "token" and "guarded"; they are ignored. Its daemon runs store
 	// schema 2 and is refused like any other of another schema (ErrMismatch).
 }
@@ -444,7 +449,7 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 	}
 	defer unlock()
 
-	image := strings.TrimPrefix(cfg.Raw.Query.Image, "oci://")
+	image := wantedImage(cfg)
 	if l, ok := readLock(dir); ok {
 		d := &Daemon{URL: l.URL, Dir: dir, walBefore: walSize(filepath.Join(dir, "store"))}
 		up := d.ping(ctx) == nil
@@ -458,13 +463,21 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 			if l.Engine != "" {
 				engine = l.Engine
 			}
-			answered, running := awaitRunning(ctx, engine, dir, &l)
+			var answered, running bool
+			if l.process() {
+				answered, running = awaitProcess(ctx, dir, &l)
+			} else {
+				answered, running = awaitRunning(ctx, engine, dir, &l)
+			}
 			if err := ctx.Err(); err != nil {
 				return nil, err // a caller that gave up never stops the daemon it waited for
 			}
-			if answered {
+			switch {
+			case answered:
 				d.URL, up = l.URL, true
-			} else if running {
+			case running && l.process():
+				stopProcessGracefully(dir, &l)
+			case running:
 				stopGracefully(engine, dir, l.Container)
 			}
 		}
@@ -479,8 +492,9 @@ func Ensure(ctx context.Context, cfg *config.Config) (*Daemon, error) {
 			// Only while nothing uses it (claimIdle, held through the restart): a daemon serving other queries is
 			// kept, and the raise waits for a start when it is unused (cockpit-runtime, 15.12.: no daemon that
 			// answers is replaced under the asks it serves).
+			// A process has no memory ceiling to raise (process.go): it is never restarted for one.
 			want, from, _ := Wanted(cfg, dir)
-			if !config.MemoryAbove(want, l.MemoryOrDefault()) {
+			if l.process() || !config.MemoryAbove(want, l.MemoryOrDefault()) {
 				migrateRestart(ctx, cfg.Raw.Execution.EngineOrDefault(), dir, &l)
 				return d, d.schema(ctx, true)
 			}
@@ -645,7 +659,7 @@ func Up(ctx context.Context, cfg *config.Config) *Daemon {
 	if err != nil || d == nil || l == nil {
 		return nil
 	}
-	if l.Image != strings.TrimPrefix(cfg.Raw.Query.Image, "oci://") || l.Schema != Schema {
+	if l.Image != wantedImage(cfg) || l.Schema != Schema {
 		return nil
 	}
 	return d
@@ -659,11 +673,21 @@ const (
 	TestLabel     = "kton.test=1"
 )
 
+// start starts the daemon of dir: from query.image in a container, or, without one, as a process from the pinned
+// binary (process.go), which must be installed.
 func start(ctx context.Context, cfg *config.Config, dir, image string) (*Daemon, error) {
 	if image == "" {
-		return nil, fmt.Errorf("no Oxigraph image to start (query.image), and no index.url")
+		_, err := oxibin.Here()
+		return nil, fmt.Errorf("%w: no query.image, no index.url, and %v", errNoEngine, err)
 	}
 	memory, memoryFrom, _ := Wanted(cfg, dir)
+	if binaryImage(image) {
+		bin, err := installedBinary(image)
+		if err != nil {
+			return nil, err
+		}
+		return runProcess(ctx, cfg.Raw.Execution.EngineOrDefault(), dir, bin, image, memory, memoryFrom, "", walThreshold)
+	}
 	return run(ctx, cfg.Raw.Execution.EngineOrDefault(), dir, image, memory, memoryFrom, "", walThreshold)
 }
 
@@ -856,7 +880,17 @@ func Stop(ctx context.Context, cfg *config.Config) error {
 	}
 	defer unlock()
 	engine := cfg.Raw.Execution.EngineOrDefault()
-	if l, ok := readLock(dir); ok && l.Engine != "" {
+	if l, ok := readLock(dir); ok && l.process() {
+		// A process daemon: its process goes (process.go). No container serves the store while it runs.
+		if err := clearProcess(dir); err != nil {
+			return fmt.Errorf("stopping the index daemon: %w", err)
+		}
+		clearSlotDeadlines(dir)
+		if err := os.Remove(filepath.Join(dir, "daemon.json")); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	} else if ok && l.Engine != "" {
 		engine = l.Engine
 	}
 	// Every container on the store, the one daemon.json names first: not a name computed from how this cockpit

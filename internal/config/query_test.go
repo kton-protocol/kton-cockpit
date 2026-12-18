@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // The SPARQL image is pinned by digest, like the image a run executes in: the index daemon started
 // from it is told from another by that digest alone.
@@ -14,5 +17,17 @@ func TestConfig_QueryImageIsPinnedByDigest(t *testing.T) {
 		if err := validateQueryImage(img); err != nil {
 			t.Errorf("refused %q: %v", img, err)
 		}
+	}
+}
+
+// index.kind oxigraph needs neither query.image nor index.url: without them the daemon runs as a process from the
+// pinned binary (`cockpit index install`). Whether that binary is on a machine is no matter of the configuration,
+// which loads the same everywhere.
+func TestConfig_OxigraphNeedsNeitherImageNorURL(t *testing.T) {
+	raw := Raw{}
+	before := validate(&raw)
+	raw.Index.Kind = "oxigraph"
+	if after := validate(&raw); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("index.kind oxigraph alone changed the verdict: %v (without it: %v)", after, before)
 	}
 }

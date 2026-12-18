@@ -18,43 +18,66 @@ answer as a SPARQL 1.1 Query Results JSON document, where every value keeps its 
 `bnode`), datatype and language. `cockpit ask sparql query.rq --results-json` prints that document
 alone, for a tool that reads it.
 
-It needs a SPARQL engine (below). The projection below is kton's K8, released in kton 0.3.0.
+It needs a SPARQL engine (below): with no container engine, `cockpit index install` once per machine. The projection below is kton's K8, released in kton 0.3.0.
 
 ## Where it runs, and without Docker
 
 Every SPARQL answer, a query you wrote and a package's named query alike (the lanes' `lane`, `routes` and
-`new-for` among them), is evaluated by Oxigraph, in one of three places:
+`new-for` among them), is evaluated by Oxigraph, in one of four places:
 
 | configuration | where it runs | needs |
 |---|---|---|
 | `query.image` (pinned by digest), `index.kind` not `oxigraph` | a container started for this query alone | Docker (or another engine, `execution.engine`) |
+| `index.kind: oxigraph`, neither `query.image` nor `index.url` | one long-running daemon per machine, which the cockpit starts as a process from the pinned Oxigraph binary | `cockpit index install`, once per machine |
 | `index.kind: oxigraph` and `query.image` | one long-running daemon per machine, which the cockpit starts from that image | Docker (or another engine) |
 | `index.kind: oxigraph` and `index.url` | the Oxigraph server at that URL, which you run; the cockpit starts nothing | no container engine |
 
-With neither `query.image` nor `index.url`, a query is refused with `query.not-configured`. `index.url` is read
-only where `index.kind` is `oxigraph`. A query run (`--reproducible`, ADR-020) always runs in a container of
-its own from `query.image`, whatever the index is.
+With none of them, a query is refused with `query.not-configured`. `index.url` is read only where `index.kind` is
+`oxigraph`. A query run (`--reproducible`, ADR-020) always runs in a container of its own from `query.image`,
+whatever the index is.
 
-**Without Docker** run Oxigraph yourself and point the cockpit at it. Oxigraph's own release binary will do;
-the daemon the cockpit starts runs 0.5.11, and `--timeout-s` needs at least that version. Run `serve`, not
-`serve-read-only`, since the cockpit writes the view it reads into the store:
+**Without Docker** install the pinned binary and let the cockpit run it (MH 18.12.). The cockpit compiles in one
+list of pins: Oxigraph 0.5.11 and, for each platform it is released for, the sha256 of upstream's binary.
+`cockpit index install` places that binary in `<user cache>/kton-cockpit/oxigraph/0.5.11/`, checked against the pin:
+
+```sh
+cockpit index install
+cockpit config index.kind oxigraph
+cockpit index status
+```
+
+Without `--from` it fetches the asset `oxigraph-0.5.11-<os>-<arch>` of the running cockpit's release, and, where
+that is not there (a cockpit that is no release, a release before the assets), upstream's release. Offline, download
+the asset beside the cockpit and give it:
+
+```sh
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/<tag>/oxigraph-0.5.11-linux-amd64
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/<tag>/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+cockpit index install --from oxigraph-0.5.11-linux-amd64
+```
+
+Bytes that are not the pinned ones are refused from any source. The pin is for traceability: it says which bytes the
+daemon runs, however they arrived, and `cockpit index status` names the binary and its pin. The daemon is the same
+as from an image (one per machine, its store under the index directory, `index start`, `stop`, `flush`, `sweep`,
+`rebuild`), with two differences. It has no memory ceiling: `index.memory` is recorded, but a process is not held
+to it (Oxigraph's own `--timeout-s 120` still bounds each query). And its lock names the binary instead of an image,
+so a repository that names `query.image` on the same machine does not share it: one of the two is refused with
+"started from another image" until `cockpit index stop`. A machine without the binary still loads the
+configuration, and `say` and `publish` work; a query says `cockpit index install`, and so does `cockpit doctor`.
+
+**Your own server** works as before: run Oxigraph 0.5.11 or later (`--timeout-s` needs it) with `serve`, not
+`serve-read-only`, since the cockpit writes the view it reads into the store, and name it in `index.url`:
 
 ```sh
 oxigraph serve --location ~/.cache/kton-oxigraph --bind 127.0.0.1:7878 --timeout-s 120
 ```
-
-Then, in the repository, set `index.url` first and `index.kind` after it:
 
 ```sh
 cockpit config index.url http://127.0.0.1:7878
 cockpit config index.kind oxigraph
 cockpit index status
 ```
-
-The order matters. `cockpit config` sets one key at a time and loads the whole configuration after each, and
-a configuration with `index.kind` `oxigraph` and neither `query.image` nor `index.url` is refused ("index.kind
-\"oxigraph\" needs query.image … or index.url …"; the file stays unchanged). `index.kind` first is therefore
-refused until one of the two is there.
 
 A server the cockpit did not start is not its to stop: `index stop` and `index sweep` refuse for `index.url` and
 say to do it where the server runs, and `index flush` leaves it alone; `index rebuild` still empties it. With

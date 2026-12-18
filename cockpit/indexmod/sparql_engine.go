@@ -15,6 +15,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/index"
+	"github.com/kton-protocol/kton-cockpit/internal/index/oxibin"
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxigraph"
 	"github.com/kton-protocol/kton-cockpit/internal/trace"
 )
@@ -26,13 +27,15 @@ import (
 // graphs narrow it as a query run's (ADR-020 section 1): scopes by name or seed, loaded files by hash; the
 // steps and the unscoped claims stay in. The answer names what it was narrowed to (SPEC §9.9).
 func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, graphs []string, timeout time.Duration) (*answer, error) {
-	// index.url is a daemon for index.kind oxigraph only; under another kind it is no engine (SPEC §9.9).
-	if cfg.Raw.Query.Image == "" && (cfg.Raw.Index.URL == "" || cfg.Raw.Index.Kind != "oxigraph") {
+	// index.url is a daemon for index.kind oxigraph only; under another kind it is no engine (SPEC §9.9). Under
+	// index.kind oxigraph with neither, the daemon runs as a process from the pinned binary (`cockpit index install`).
+	if cfg.Raw.Query.Image == "" && cfg.Raw.Index.Kind != "oxigraph" {
 		if cfg.Raw.Index.URL != "" {
 			return nil, refuse("query.not-configured", "SPEC §9.9", "no SPARQL engine configured: index.url is used only with "+
 				"index.kind \"oxigraph\" (it is %q), and there is no query.image", cfg.Raw.Index.KindOrDefault())
 		}
-		return nil, refuse("query.not-configured", "SPEC §9.9", "no SPARQL engine configured (query.image in cockpit.config.json)")
+		return nil, refuse("query.not-configured", "SPEC §9.9", "no SPARQL engine configured: index.kind \"oxigraph\" (the daemon, "+
+			"from the pinned binary after `cockpit index install`, or from query.image), or query.image in cockpit.config.json")
 	}
 	form, err := index.CheckFreeQuery(q)
 	if err != nil {
@@ -107,6 +110,10 @@ func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, graph
 			return ans, nil
 		}
 		if cfg.Raw.Query.Image == "" {
+			if !oxibin.Present() && cfg.Raw.Index.URL == "" {
+				// The process daemon has no binary to run: not configured on this machine yet (SPEC §12.4).
+				return nil, refuse("query.not-configured", "SPEC §12.4", "%v", err)
+			}
 			return nil, refuse("query.failed", "", "%v", err)
 		}
 		via += "; not the index: " + err.Error()
