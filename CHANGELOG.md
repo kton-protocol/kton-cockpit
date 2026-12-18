@@ -53,6 +53,14 @@
 
 ### Changed
 
+- **`~/.local/bin/ktonwatch` is a link to the cockpit, no longer a script** (cockpit-runtime; MH 18.12.: no scripts
+  on the install or run path). A cockpit started under the name `ktonwatch` (argv[0]'s base name exactly that) runs
+  its `ktonwatch` verb, so `ktonwatch serve …` is `cockpit ktonwatch serve …`; under every other name nothing
+  changes, and a build without the ktonwatch module refuses it as `module.absent`, as `cockpit ktonwatch` would be.
+  `cockpit recorder install` places `<prefix>/bin/ktonwatch` as a link to its own path (resolved), replacing the
+  two-line script an earlier install wrote and an earlier link; any other file there is refused, named, and left as
+  it is. The shim no longer records an `sh` exec each time the watcher starts. SPEC §12.10, `recorder/README.md`.
+
 - **The cockpit writes the window's host config: `cockpit session host-config`** (cockpit-runtime; MH 18.12.: no
   scripts in the lane system). It writes `.kton/local/host.json` of the kton checkout it runs in, mapping the
   workgroup package's `workgroup/sessions` source and `workgroup/start`, `workgroup/stop`, `workgroup/attach` acts

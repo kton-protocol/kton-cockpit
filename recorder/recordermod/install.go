@@ -25,8 +25,8 @@ import (
 //	<prefix>/lib/kton/libktontrace.so    the shim (L1): --shim FILE, else libktontrace-linux-<arch>.so beside
 //	                                     this program or in the current folder (the release assets), else
 //	                                     built from the C source this program carries, with cc or gcc
-//	<prefix>/bin/ktonwatch               a two-line script: exec <this program> ktonwatch "$@" (the watcher
-//	                                     is a verb of this program); never over a ktonwatch program
+//	<prefix>/bin/ktonwatch               a link to this program: started under that name it runs its
+//	                                     ktonwatch verb (no script); never over a file that is not ours
 //	<prefix>/share/kton/r/               ktonrec, kton-trace.R, Rprofile-kton.R, kton-R (L2, R)
 //	<prefix>/share/kton/python/          ktonrec.py, ktonpharmpy.py (L2, Python)
 //	$IPYTHONDIR or ~/.ipython/profile_default/startup/50-kton.py   loads ktonrec.py in IPython kernels
@@ -209,17 +209,19 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 	src, _ := recorder.Sources.ReadFile("python/50-kton.py")
 	place(startup, bytes.Replace(src, []byte(`"@KTON_PY@"`), []byte(pyString(pyDir)), 1), 0o644)
 
-	// the watcher: this program's verb, behind the name the extension starts
+	// the watcher: this program's verb, behind the name the extension starts (a link: started as ktonwatch, the
+	// cockpit runs its ktonwatch verb)
 	kw := filepath.Join(in.prefix, "bin", "ktonwatch")
 	switch {
 	case in.self == "":
 		step(kw, "skipped", "this program's path cannot be told")
 	default:
-		script := []byte(watchScriptMark + "\nexec " + shQuote(in.self) + " ktonwatch \"$@\"\n")
-		if old, err := os.ReadFile(kw); err == nil && !bytes.HasPrefix(old, []byte(watchScriptMark)) {
-			step(kw, "kept", "a ktonwatch program is there (built from a checkout); it is left as it is")
+		did, err := linkIfOurs(kw, in.self)
+		if err != nil {
+			step(kw, "skipped", err.Error())
+			fail(err)
 		} else {
-			place(kw, script, 0o755)
+			step(kw, did, "")
 		}
 	}
 
@@ -272,9 +274,52 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 }
 
 const (
-	watchScriptMark = "#!/bin/sh\n# ktonwatch is a verb of the cockpit: written by cockpit recorder install"
+	watchScriptMark = "#!/bin/sh\n# ktonwatch is a verb of the cockpit: written by cockpit recorder install" // the old script's start
 	profileMark     = "# kton recorder (cockpit recorder install)"
 )
+
+// oldWatchScript is the two-line script install placed as ktonwatch before the link, for any cockpit path.
+var oldWatchScript = regexp.MustCompile(`\A` + regexp.QuoteMeta(watchScriptMark) + `\nexec '(?:[^']|'\\'')*' ktonwatch "\$@"\n\z`)
+
+// linkIfOurs makes p a link to target, by rename: placed, or unchanged when it is that link already. It replaces
+// only what is ours, a link (an earlier install's, to another cockpit) or the script an earlier install wrote;
+// anything else at p is refused, named, and left as it is.
+func linkIfOurs(p, target string) (string, error) {
+	st, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return "", err
+	case st.Mode()&fs.ModeSymlink != 0:
+		t, err := os.Readlink(p)
+		if err == nil && t == target {
+			return "unchanged", nil
+		}
+		// ours: an earlier install's link, to a cockpit; a link to a ktonwatch program is the person's (built from a
+		// checkout, say) and is left
+		if err != nil || filepath.Base(t) == "ktonwatch" {
+			return "", fmt.Errorf("%s links to %s, which is not a cockpit; it is left as it is: move it away and run install again", p, t)
+		}
+	default:
+		old, err := os.ReadFile(p)
+		if err != nil || !st.Mode().IsRegular() || !oldWatchScript.Match(old) {
+			return "", fmt.Errorf("%s is there and is not ours (neither a link nor the script cockpit recorder install wrote); it is left as it is: move it away and run install again", p)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", err
+	}
+	tmp := fmt.Sprintf("%s.new.%d", p, os.Getpid())
+	os.Remove(tmp)
+	if err := os.Symlink(target, tmp); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return "placed", nil
+}
 
 // shimBytes finds the shim: the file given, a release asset beside this program or in the current folder, the
 // shim already installed when it is for this machine, else one built from the carried source.

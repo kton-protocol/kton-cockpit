@@ -4745,6 +4745,17 @@ from a pane and writes to its settings.
 This number is reserved for the recorder module ([ADR-033](../docs/decisions/adr-033-modules-chosen-at-build-time.md)),
 which is not specified here yet.
 
+Its one clause so far is the watcher's name. The watcher is the verb `cockpit ktonwatch serve|prune` of the module
+`ktonwatch` (`recorder/ktonwatch`, which the recorder needs). A cockpit started under the name `ktonwatch` (the base
+name of argv[0] exactly that) MUST run as `cockpit ktonwatch` with the same arguments; under every other name its
+arguments MUST be read as they came. A build without the module MUST refuse it as `module.absent`, as it refuses
+`cockpit ktonwatch`. `cockpit recorder install` MUST place `<prefix>/bin/ktonwatch` as a link to the running cockpit's
+own path (links resolved), not a script, replacing only a link or the script an earlier install wrote; any other file
+there MUST be refused, named, and left as it is.
+
+> **Checked by:** `TestStartedAs_KtonwatchIsTheKtonwatchVerb`, `TestStartedAs_KtonwatchWithoutTheModuleIsModuleAbsent`,
+> `TestInstallLinksKtonwatchReplacingOnlyOurs`, `TestInstallKtonwatchLinkRunsTheVerbWithoutAShell`.
+
 ### 12.11 Rays *(optional)* ([ADR-036](../docs/decisions/adr-036-rays-are-a-backend-neutral-module.md))
 
 The module `ray` (`cockpit/raymod`, in the presets `recorder` and `full` with `packages` and `vocab`, which it needs)

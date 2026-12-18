@@ -60,8 +60,9 @@ checkout the flow view draws with (`KTON_WEB=…` or `ktonwatch serve -web …`)
 **Without a source checkout** (a released cockpit, Linux): `cockpit recorder install [--shim libktontrace-linux-<arch>.so]`
 places the shim (the release asset given or lying beside the binary, else built with `cc` from the C source the
 cockpit carries), the R and Python hooks, `share/kton/recorder.sh` and
-`share/kton/positron-settings.json` (the variables below, with this machine's paths), and `bin/ktonwatch` as two
-lines that run `cockpit ktonwatch` (the watcher is a module of the cockpit, package `ktonwatch/`). It then runs
+`share/kton/positron-settings.json` (the variables below, with this machine's paths), and `bin/ktonwatch` as a
+link to the cockpit, which started under that name runs `cockpit ktonwatch` (the watcher is a module of the cockpit,
+package `ktonwatch/`; no script; a file there that is not an earlier install's is refused). It then runs
 the doctor's L1 probe on the placed shim. `cockpit recorder doctor` proves L1 the same way on every run.
 A person's recorded flow in a terminal, nothing set by hand:
 
