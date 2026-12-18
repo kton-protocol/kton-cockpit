@@ -579,3 +579,21 @@ test("model: a key reported with two messages in one read logs each once, not on
   p.report({ key: "package:member", kind: "package", where: "member", message: "Package member not loaded: a.json: bad" });
   assert.equal(lines.length, 3);
 });
+
+test("source: a side-bar tree over a host source the window does not map is left out, said once in the log (no problem), and said again only after it was mapped and unmapped", async () => {
+  const fx = listed(join(PKGS, "views", "qa.nbs"), "qa.nbs", "1");
+  const w = world(() => [fx]);
+  await w.area.refresh();
+  assert.deepEqual(await w.area.placedTrees(), [], "no host.json: the Sessions tree is not offered");
+  await w.area.placedTrees();
+  const said = () => w.logs.filter((l) => l.startsWith("side bar: qa.nbs/surface-tree is not offered: its host source qa.nbs/sessions is not mapped in .kton/local/host.json"));
+  assert.equal(said().length, 1, `once, not on every pass: ${w.logs.join(" | ")}`);
+  assert.equal(w.problems.size, 0, "an unmapped source is never a problem");
+  // mapped: placed, and the note is over; unmapped again: said again
+  const path = (w.area as unknown as { path: { host?: unknown } }).path;
+  path.host = { sources: { mapped: () => true } };
+  assert.equal((await w.area.placedTrees()).length >= 1, true, "mapped: offered");
+  path.host = undefined;
+  await w.area.placedTrees();
+  assert.equal(said().length, 2, "said again after it was mapped and then unmapped");
+});
