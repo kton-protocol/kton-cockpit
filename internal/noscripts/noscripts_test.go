@@ -54,9 +54,6 @@ var allowed = map[string]string{
 	// (B) maintainer tooling outside .github
 	"extension/scripts/vendor-kton-web.mjs": "vendors kton-web into the extension; maintainer only",
 	"recorder/shim/probe.sh":                "the L1 probe for ci.yml; moves under .github or into a Go test",
-	"recorder/workgroup/pack.py":            "packs the retired workgroup extension; delete with it",
-	// (C) a walkthrough in a package folder
-	"recorder/workgroup/package/walkthrough.sh": "owner-wake walkthrough; moves to examples/ or acceptance/",
 }
 
 // Rule 1: a file run as a script by its name. .js and .ts are not counted: editor and webview code is run by

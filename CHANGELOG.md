@@ -247,6 +247,13 @@
   goes with fetch-release.sh, until a Go release fetch exists. Their tests go too; the shell-setup test is now
   `TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords` (recordermod: no shim given, built with cc, a new
   login shell of a fresh account has the shim preloaded and the trace variables set, one rc line after two runs).
+- **`recorder/workgroup/`, the retired workgroup window** (cockpit-runtime; MH 18.12., 0a8007d7: no scripts, step
+  2; rows 2, 3 and 23 of kton-cockpit's scripts inventory). Gone with it: the `kton-workgroup` extension
+  (`extension.js`, `model.js` and its test, `package.json`), `pack.py` that packed it, the owner-wake
+  `package/walkthrough.sh`, and the unsealed workgroup@2 and @3 package sources. The window was no longer installed
+  (since #877) nor built in CI; its Sessions view is the workbench's, from the sealed `packages/workgroup@1`
+  (sources in `packages/workgroup`), with `.kton/local/host.json` written by `cockpit session host-config`. Its two
+  lines in the `internal/noscripts` allowlist go too.
 
 ### Docs
 
