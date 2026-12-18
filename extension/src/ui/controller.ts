@@ -1789,7 +1789,7 @@ export class Workbench {
         ? waiting.map((w) => ({
             id: `ans:${w.answer["msg"]}`,
             // with both keys the row says whose request it answers
-            label: `${w.answer["title"] ?? "(no title)"}${both ? ` (${w.by === "person" ? this.identity.person.keyName : this.identity.agent.keyName})` : ""}`,
+            label: `${messageLabel(w.answer)}${both ? ` (${w.by === "person" ? this.identity.person.keyName : this.identity.agent.keyName})` : ""}`,
             description: [w.answer["area"] ?? "", ageText(w.answer["when"], now), `from ${signerLabel(w.answer["from"], w.answer["fromTier"])}`].filter(Boolean).join(" · "),
             tooltip: `An answer to your request "${w.request["title"] ?? ""}". Click opens the thread${noted ? "; Actions… has Noted" : ""}.`,
             command: { id: CMD.openThread, args: [w.answer["msg"]] },
@@ -1859,7 +1859,7 @@ export class Workbench {
       .sort((a, b) => (b["when"] ?? "").localeCompare(a["when"] ?? ""))
       .map((m) => ({
         id: `m:${m["msg"]}`,
-        label: m["title"] ?? "(no title)",
+        label: messageLabel(m),
         description: `${kindOf(m["kind"] ?? "")} · ${m["area"] ?? ""} · ${signerLabel(m["from"], m["fromTier"])}${this.notedNote(m["msg"])}${this.stale ? " · stale" : ""}`,
         command: { id: CMD.openThread, args: [m["msg"]] },
       }));
@@ -3652,6 +3652,15 @@ export function describe(e: unknown): string {
 
 function firstLine(s: string): string {
   return s.trim().split("\n")[0] ?? "";
+}
+
+/** The words a message row shows: its title; a message without one (a reply post) by its text's first line, cut at 80 characters. */
+export function messageLabel(m: Readonly<Record<string, string | undefined>>): string {
+  const title = (m["title"] ?? "").trim();
+  if (title) return title;
+  const line = firstLine(m["text"] ?? "");
+  if (!line) return "(no title)";
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
 function time(d: Date | undefined): string {

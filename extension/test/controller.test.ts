@@ -3,7 +3,7 @@
 import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Workbench, DEFAULT_CONFIG, SINCE_DAYS, claimSubject } from "../src/ui/controller.js";
+import { Workbench, DEFAULT_CONFIG, SINCE_DAYS, claimSubject, messageLabel } from "../src/ui/controller.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
@@ -5001,4 +5001,23 @@ test("kton-review R2: a Noted by your person key on the answer ends its wait, on
   const oldW = kr_wa(open, k).map((w) => w.answer["title"]);
   const newW = kr_ws([SINCE_ROW("b", "a", HELPER)], "person", k, open).map((w) => w.answer["title"]);
   assert.deepEqual(newW, oldW, "old and new path disagree");
+});
+
+test("a message without a title (a reply post) is listed by its text's first line, cut at 80 characters; with neither, (no title)", () => {
+  assert.equal(messageLabel({ title: "Release notes", text: "body" }), "Release notes");
+  assert.equal(messageLabel({ title: "", text: "Agreed, merged it.\nDetails below" }), "Agreed, merged it.");
+  assert.equal(messageLabel({ text: "  leading space\n" }), "leading space");
+  const long = "x".repeat(100);
+  assert.equal(messageLabel({ text: long }), `${"x".repeat(79)}…`);
+  assert.equal(messageLabel({ text: long }).length, 80);
+  assert.equal(messageLabel({ title: "  ", text: "" }), "(no title)");
+  assert.equal(messageLabel({}), "(no title)");
+});
+
+test("the Inbox lists a reply post without a title by its text's first line, never as (no title)", async () => {
+  const t = new FakeTransport();
+  t.answers["N messages"] = [{ msg: M1, kind: "https://kton.dev/v/threads/posts", area: "qa", text: "Agreed, merged it.\nDetails below", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T09:30:00Z" }];
+  const { h } = await setup({}, t);
+  const row = (h.trees["inbox"] ?? []).find((n) => n.id === `m:${M1}`);
+  assert.equal(row?.label, "Agreed, merged it.", JSON.stringify(h.trees["inbox"]));
 });
