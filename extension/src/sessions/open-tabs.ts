@@ -439,7 +439,7 @@ export class OpenTabs {
     return kept;
   }
 
-  /** On window start: release the takes this identity still holds with no tab here (a window that closed with tabs open). */
+  /** On window start: release the takes this identity still holds with no tab here that a window record shows (a window that closed with tabs open); a take made outside a window is left alone. */
   async releaseStale(held: ReadonlyMap<string, { by?: string; state: string }>): Promise<void> {
     const me = this.identity();
     const rec = this.host.records;
@@ -502,9 +502,19 @@ export class OpenTabs {
       drop(from, session);
       moved = true;
     }
+    // the sessions a window of this person recorded: an earlier activation's or a closed window's record, or this activation's own
+    const recorded = new Set<string>([...all.map((e) => e.key), ...Object.keys(rec?.get() ?? {})]);
     for (const [session, h] of held) {
       // a take whose conversation still runs elsewhere is not released under it
       if (h.state !== "held" || h.by !== me || this.open.has(session) || running.has(session) || this.asked.has(session)) continue;
+      // a take no window record shows was made outside a window (the command line, another tool): it is the person's own, left alone
+      if (!recorded.has(session)) {
+        if (!this.leftAlone.has(session)) {
+          this.leftAlone.add(session);
+          this.host.log(`session ${session}: held by ${h.by} outside this window (no window record): left as it is`);
+        }
+        continue;
+      }
       await this.release(session);
       this.host.log(`session ${session}: a take this window left was released`);
       moved = true;
@@ -516,6 +526,8 @@ export class OpenTabs {
     await this.sweepClosed(held, true);
   }
 
+  /** the takes the start left alone because no window record shows them (logged once each) */
+  private readonly leftAlone = new Set<string>();
   /** the recorded conversations have each been adopted or not (their adoption window passed) */
   private adoptionOver = false;
   /** the sessions whose earlier windows' records the start is still looking at (a reload may adopt them here) */
