@@ -4450,6 +4450,19 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   adapter MUST look for the program's transcript under it (checked by `TestReview655_AHomesHOMEIsWhereTheAdapterLooks`).
   `session fresh` MUST start it over with a new program session id and keep the old one in `previous` (checked by
   `TestFreshKeepsOldID`).
+- **Config.** `session config [<key> [<value>|--unset]]` MUST read and set `config.json`'s settings, so that no
+  setup step edits the file by hand (MH 18.12.): without a key it prints every setting, with a key its value as JSON,
+  with a value it sets it. A key is a path of the JSON names the module reads (`tmux`, `look`, `lanes`, `lanesTier`,
+  `protected`, `env`, `env.<name>`, `tree`, `tree.<field>`), and of a session only `sessions.<name>.args`, of a
+  session the home has (`session.unknown` otherwise); its folder and ids stay adopt's, start's and fresh's and MUST
+  be refused. A key the module does not read MUST be refused naming the keys there are, and a value that does not
+  decode into the setting's type MUST be refused, both before anything is written; a text setting takes the value
+  as written (checked by `TestSessionConfigSetsAndPrintsEachTextKey`, `TestSessionConfigTakesListsAndObjectsAsJSON`,
+  `TestSessionConfigRefusesAnUnknownKey`, `TestSessionConfigRefusesAWrongType`,
+  `TestSessionConfigKeepsSessionsToTheModule`). It MUST write the file atomically and keep the other keys, their
+  order and keys the build does not know as they were, and MUST create the file in a fresh home (checked by
+  `TestSessionConfigKeepsTheOtherKeys`, `TestSessionConfigInAFreshHome`); what it sets MUST be what the module then
+  reads (checked by `TestSessionConfigRoundTripsThroughTheLoader`).
 - **Wake.** When the session's program does not run, `session wake <name> <text>` MUST start it first, also a
   session a person stopped, and type the wake once its `SessionStart` hook has written the marker (checked by
   `TestAWakeStartsAStoppedSession`); when that start is refused, the wake MUST be kept and answered
@@ -4636,7 +4649,7 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestLane_SignedClaimsInARepository`). `TestLane_SignedClaimsInARepository` runs with `-tags docker`, over the
   shipped lane@1 and real signed claims.
 
-What a machine needs to run sessions, and the settings of `config.json` no command sets, are in
+What a machine needs to run sessions, and the settings of `config.json` that `session config` sets, are in
 [`cockpit/sessionmod/README.md`](../cockpit/sessionmod/README.md). The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
 adapter; `TestClaudeAdapter`, `TestClaudeWorkingIdle` and `TestClaudeDialog` check what Claude Code's adapter reads
 from a pane and writes to its settings.
@@ -4679,7 +4692,11 @@ from a pane and writes to its settings.
 > `TestLane_NoClaimRunsFromConfig`, `TestLane_OnlyTheLeadTierCounts`, `TestLane_ClaimCounts`, `TestLane_SplitAreas`,
 > `TestLane_BranchDisagrees`, `TestLane_Closed`, `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
 > `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`, `TestLane_KeyMismatchReported`,
-> `TestLane_ConfigDisagrees`, `TestLane_SignedClaimsInARepository` (`-tags docker`).
+> `TestLane_ConfigDisagrees`, `TestLane_SignedClaimsInARepository` (`-tags docker`),
+> `TestSessionConfigSetsAndPrintsEachTextKey`, `TestSessionConfigTakesListsAndObjectsAsJSON`,
+> `TestSessionConfigRefusesAnUnknownKey`, `TestSessionConfigRefusesAWrongType`,
+> `TestSessionConfigKeepsSessionsToTheModule`, `TestSessionConfigKeepsTheOtherKeys`, `TestSessionConfigInAFreshHome`,
+> `TestSessionConfigRoundTripsThroughTheLoader`.
 
 ### 12.10 The recorder *(reserved)*
 
