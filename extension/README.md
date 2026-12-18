@@ -145,7 +145,7 @@ environment carries over). The Output channel says so once. `.kton/local/host.js
 session host-config` writes its entries there, keeping the file's other entries): a key it maps is used as written, and a
 file that maps `workgroup/sessions` owns the package's mapping, so nothing is added (a read-only window maps the source to
 a file and no acts, and stays read-only). An entry in `.kton/local/host.json` (a source or an act) whose line runs a shell
-or interpreter (`sh`, `bash`, `python3`, `node` and the like, directly, through `env`, or a `.sh`/`.py` file) is refused:
+or interpreter (`sh`, `bash`, `python3`, `node` and the like, directly or through a wrapper such as `env`, `sudo`, `nice` or `timeout`, or a `.sh`/`.py` file in any case) is refused:
 it is not mapped, and a workbench problem names it; a refused key still counts as present, so nothing is built in for it.
 Without the session module and without a mapping the Sessions tree is not offered. The window has no Sessions tree without
 an installed composition whose `tree.bySurface` names the session column.

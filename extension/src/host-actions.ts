@@ -67,35 +67,42 @@ function mappedLine(v: unknown): HostAction | undefined {
 
 // ---- no scripts: a host line runs a program, never a shell or interpreter
 
-const INTERPRETERS = new Set(["sh", "bash", "dash", "zsh", "ksh", "fish", "python", "python3", "perl", "ruby", "node"]);
-const isInterpreter = (name: string): boolean => INTERPRETERS.has(name) || /^python3\.\d+$/.test(name);
-const isScriptFile = (path: string): boolean => /\.(sh|py)$/.test(path);
-/** env's options that take the next argument as their value */
-const ENV_VALUE_OPTS = new Set(["-u", "--unset", "-C", "--chdir"]);
+const INTERPRETERS = new Set([
+  "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "csh", "tcsh", "fish",
+  "python", "python2", "python3", "perl", "ruby", "node", "Rscript", "R", "pwsh", "powershell", "cmd", "cmd.exe",
+]);
+const isInterpreter = (name: string): boolean => INTERPRETERS.has(name) || /^python[23]\.\d+$/.test(name);
+const isScriptFile = (path: string): boolean => /\.(sh|py)$/i.test(path);
+/** programs that run the program named after them (the repository's no-scripts rule has the same wrappers), and busybox, which runs its applet */
+const WRAPPERS = new Set(["env", "sudo", "doas", "nice", "ionice", "nohup", "setsid", "stdbuf", "exec", "command", "time", "timeout", "busybox"]);
+/** wrapper options that take the next argument as their value */
+const VALUE_OPTS = new Set(["-u", "--unset", "-C", "--chdir", "-g", "--group", "--user", "-n", "--adjustment", "-s", "--signal", "-k", "--kill-after", "-c", "--class"]);
 
 /**
- * What a mapped line runs when it is a shell or interpreter (its name), or undefined for a plain program. Refused: argv[0]
- * named sh, bash, dash, zsh, ksh, fish, python, python3, python3.N, perl, ruby or node (any folder); argv[0] ending in .sh or
- * .py; and `env` whose program (after NAME=value items and options) is one of those.
+ * What a mapped line runs when it is a shell or interpreter (its name), or undefined for a plain program. Refused: the program
+ * named sh, bash, ..., python3.N, perl, ruby, node, Rscript, pwsh, cmd (any folder) or ending in .sh or .py (any case), whether
+ * it is argv[0] or comes after wrappers (env, sudo, nice, nohup, time, timeout, exec, command, busybox, ...), their options,
+ * NAME=value items and a wrapper's number or duration (nice -n 5, timeout 5s); env -S's string is read as its own line.
  */
 export function runsScript(argv: readonly string[]): string | undefined {
-  const first = argv[0] ?? "";
-  const name = basename(first);
-  if (isInterpreter(name) || isScriptFile(first)) return name;
-  if (name !== "env") return undefined;
-  for (let i = 1; i < argv.length; i++) {
+  let wrapped = false;
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) continue;
-    if (a === "--") continue;
+    const name = basename(a);
+    if (isInterpreter(name) || isScriptFile(a)) return name;
+    if (WRAPPERS.has(name)) {
+      wrapped = true;
+      continue;
+    }
+    if (!wrapped) return undefined;
     if (a === "-S" || a === "--split-string") return runsScript(["env", ...(argv[i + 1] ?? "").split(/\s+/).filter(Boolean)]);
     if (a.startsWith("-S") && !a.startsWith("--")) return runsScript(["env", ...a.slice(2).split(/\s+/).filter(Boolean)]);
-    if (ENV_VALUE_OPTS.has(a)) {
+    if (VALUE_OPTS.has(a)) {
       i++;
       continue;
     }
-    if (a.startsWith("-")) continue;
-    const prog = basename(a);
-    return isInterpreter(prog) || isScriptFile(a) ? prog : undefined;
+    if (a === "--" || a.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(a) || /^\d+(\.\d+)?[smhd]?$/.test(a)) continue;
+    return undefined;
   }
   return undefined;
 }

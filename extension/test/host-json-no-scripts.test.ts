@@ -17,12 +17,38 @@ const REFUSED: ReadonlyArray<{ argv: string[]; runs: string }> = [
   { argv: ["env", "FOO=1", "python3", "x.py"], runs: "python3" },
   { argv: ["./setup.sh"], runs: "setup.sh" },
   { argv: ["sh", "-c", "echo hi"], runs: "sh" },
+  // through wrappers, as the repository's no-scripts rule reads them, and busybox
+  { argv: ["sudo", "bash", "-c", "x"], runs: "bash" },
+  { argv: ["nohup", "sh", "-c", "x"], runs: "sh" },
+  { argv: ["nice", "-n", "5", "python3", "x"], runs: "python3" },
+  { argv: ["/usr/bin/time", "perl", "-e", "x"], runs: "perl" },
+  { argv: ["exec", "sh", "-c", "x"], runs: "sh" },
+  { argv: ["command", "bash", "x"], runs: "bash" },
+  { argv: ["timeout", "5", "sh", "-c", "x"], runs: "sh" },
+  { argv: ["busybox", "sh", "-c", "x"], runs: "sh" },
+  { argv: ["env", "nice", "bash"], runs: "bash" },
+  // interpreters beyond the shells and python
+  { argv: ["Rscript", "x.R"], runs: "Rscript" },
+  { argv: ["R", "-f", "x.R"], runs: "R" },
+  { argv: ["pwsh", "-c", "x"], runs: "pwsh" },
+  { argv: ["powershell", "-c", "x"], runs: "powershell" },
+  { argv: ["cmd", "/c", "x"], runs: "cmd" },
+  { argv: ["python2", "x"], runs: "python2" },
+  { argv: ["tcsh", "-c", "x"], runs: "tcsh" },
+  { argv: ["csh", "-c", "x"], runs: "csh" },
+  { argv: ["ash", "-c", "x"], runs: "ash" },
+  { argv: ["mksh", "-c", "x"], runs: "mksh" },
+  // a script name in any case
+  { argv: ["./tool.SH"], runs: "tool.SH" },
 ];
 const ALLOWED: ReadonlyArray<string[]> = [
   ["cockpit", "session", "list", "--json"],
   ["git", "-C", "d", "push", "origin", "${sha}:refs/heads/${branch}"],
   ["cat", "/m/list.json"],
   ["env", "FOO=1", "cockpit", "session", "list", "--json"],
+  ["echo", "x"],
+  ["cat", "x.sh"],
+  ["nice", "-n", "5", "cockpit", "session", "list"],
 ];
 const MSG_TAIL = "(no scripts: a host action runs a program, not a shell or interpreter)";
 
@@ -33,7 +59,7 @@ function both(lines: ReadonlyArray<readonly string[]>): string {
   return JSON.stringify({ sources, actions });
 }
 
-test("each refused form (bash x.sh, /usr/bin/python3 -c, env FOO=1 python3, ./setup.sh, sh -c): no mapping, one problem per key with the message, named in the log", () => {
+test("each refused form (bash x.sh, /usr/bin/python3 -c, env FOO=1 python3, ./setup.sh, sh -c, through wrappers, more interpreters, .SH): no mapping, one problem per key with the message, named in the log", () => {
   const r = parseHostConfig(both(REFUSED.map((x) => x.argv)));
   assert.equal(r.config.actions.size, 0, "no act mapped");
   assert.equal(r.config.sources?.size, 0, "no source mapped");
