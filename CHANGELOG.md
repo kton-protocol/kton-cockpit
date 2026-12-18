@@ -4,6 +4,16 @@
 
 ### Added
 
+- **`cockpit session config`** (cockpit-runtime; MH 18.12.: a setup step that needs a hand-edited file is a fault of
+  the cockpit): the session home's `config.json` read and set one setting at a time, as `cockpit config` does for
+  `cockpit.config.json`. `session config` prints every setting, `session config <key>` one as JSON, `session config
+  <key> <value>` sets it, `--unset` removes it; `--home H` as the other session commands. Keys: `tmux`, `look`,
+  `lanes`, `lanesTier`, `protected`, `env` (and `env.<name>`), `tree` (and its fields), and `sessions.<name>.args` for
+  a session the home has; a session's folder and ids stay adopt's, start's and fresh's. A key the module does not
+  read is refused naming the ones it has, a value of the wrong type is refused, both before anything is written;
+  the file is changed atomically, keeping the other keys, their order and unknown keys, and is created in a fresh
+  home. `cockpit/sessionmod/README.md` and SPEC §12.9 (**Config**) say so.
+
 - **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
   release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
   `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of
