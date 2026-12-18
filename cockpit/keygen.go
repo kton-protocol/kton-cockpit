@@ -25,6 +25,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/dirfiles"
+	"kton.dev/plankton/core"
 	"kton.dev/plankton/keys"
 )
 
@@ -38,6 +39,13 @@ type KeygenRequest struct {
 	Dir string
 	// Encrypt writes the private halves in the OpenSSH form, encrypted with a passphrase.
 	Encrypt bool
+	// Agent makes a key for an agent (a listener, a lane) rather than for this checkout: it never binds a
+	// checkout, refuses a name its keyring holds already (keygen.exists), and goes into the keyring that
+	// say --as reads (SPEC §8.7). See keygenAgent.
+	Agent bool
+	// Tier, with Agent, also puts the public halves into that trust tier of the repository at Dir and names
+	// the tier in trust.tiers, so say --as can sign with the key there. Not self, which is the checkout's own.
+	Tier string
 	// Passphrase gives that passphrase for the key file at the path it is passed. It is called at most
 	// once, before any key is written, so a refusal leaves nothing made; the result is cleared when
 	// Keygen returns. Required with Encrypt. The command line passes keys.NewPassphrase (the
@@ -53,6 +61,8 @@ type KeygenKey struct {
 	Kept bool `json:"kept,omitempty"`
 	// Encrypted is true when the private half was written encrypted.
 	Encrypted bool `json:"encrypted,omitempty"`
+	// KeyID is the key id of the public half, in hex, for a key made now.
+	KeyID string `json:"keyId,omitempty"`
 	// ModeNotEnforced is the mode the private file ended up with when it is readable by others: the
 	// filesystem did not enforce the mode asked for (a Windows drive mounted into WSL).
 	ModeNotEnforced os.FileMode `json:"modeNotEnforced,omitempty"`
@@ -64,8 +74,22 @@ type KeygenResult struct {
 	Ring string `json:"ring"`
 	// Keys are the foton key then the claim key.
 	Keys []KeygenKey `json:"keys"`
-	// Repo is set when a repository was found; nil when the keys are made unbound.
+	// Repo is set when a repository was found; nil when the keys are made unbound. Never set for an agent key.
 	Repo *KeygenBinding `json:"repo,omitempty"`
+	// Agent is set for an agent key (KeygenRequest.Agent).
+	Agent *KeygenAgent `json:"agent,omitempty"`
+}
+
+// KeygenAgent says where an agent key is registered.
+type KeygenAgent struct {
+	// IdentityFile is the repo-relative path of the identity whose keyring holds the key, when Keygen ran in a
+	// checkout with an identity; empty otherwise.
+	IdentityFile string `json:"identityFile,omitempty"`
+	// KeyringSet is true when that identity named no keyring and now names the key's folder.
+	KeyringSet bool `json:"keyringSet,omitempty"`
+	// Tier and PublicKeys are the trust tier the public halves were put into, and their repo-relative paths.
+	Tier       string   `json:"tier,omitempty"`
+	PublicKeys []string `json:"publicKeys,omitempty"`
 }
 
 // KeygenBinding says what happened in the repository.
@@ -99,6 +123,12 @@ func Keygen(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 	if req.Encrypt && req.Passphrase == nil {
 		return nil, Refuse("argument", "", "an encrypted key needs a passphrase source")
 	}
+	if req.Agent {
+		return keygenAgent(ctx, req)
+	}
+	if req.Tier != "" {
+		return nil, Refuse("argument", "", "a tier is for an agent key (Agent, keygen --agent); keygen puts a checkout's own keys in tier self")
+	}
 	dir := req.Dir
 	if dir == "" {
 		dir = "."
@@ -119,41 +149,12 @@ func Keygen(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 		return nil, err
 	}
 
-	suffixes := []string{"", "-claims"}
-	// The passphrase is asked once, before any key is written, so a mismatch or a missing terminal
-	// refuses with nothing made. It protects both keys of the identity.
-	var pass []byte
-	if req.Encrypt {
-		missing := false
-		for _, suffix := range suffixes {
-			if _, serr := os.Stat(filepath.Join(ring, name+suffix) + ".key"); serr != nil {
-				missing = true
-			}
-		}
-		if missing {
-			var perr error
-			if pass, perr = req.Passphrase(filepath.Join(ring, name+".key")); perr != nil {
-				return nil, perr
-			}
-			defer clear(pass)
-		}
-	}
-
 	res := &KeygenResult{Name: name, Ring: ring}
-	for _, suffix := range suffixes {
-		stem := filepath.Join(ring, name+suffix)
-		if _, serr := os.Stat(stem + ".key"); serr == nil {
-			res.Keys = append(res.Keys, KeygenKey{Stem: stem, Kept: true})
-			continue
+	if err := makeKeys(ring, name, req, res); err != nil {
+		if len(res.Keys) == 0 {
+			return nil, err
 		}
-		// The kernel's keypair writer (keys.Generate): the 32-byte seed in hex, or the encrypted OpenSSH
-		// form of the same seed; it refuses to overwrite an identity, sets the mode, takes back a
-		// half-written pair, and says when the filesystem did not enforce the mode.
-		_, w, gerr := keys.Generate(stem, keys.GenerateOptions{Encrypt: req.Encrypt, Passphrase: pass})
-		if gerr != nil {
-			return res, gerr
-		}
-		res.Keys = append(res.Keys, KeygenKey{Stem: stem, Encrypted: req.Encrypt, ModeNotEnforced: w.ModeUnenforced})
+		return res, err
 	}
 	if !bound {
 		return res, nil // no repository here: the keys are made, and `init` binds them later
@@ -178,6 +179,47 @@ func Keygen(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 	}
 	res.Repo = &KeygenBinding{Bound: true, SignsAs: name, IdentityFile: idFile, PublicKeys: pubs}
 	return res, nil
+}
+
+// makeKeys makes the foton key and the claim key of name in ring, keeping a private key that exists, and
+// appends them to res.Keys.
+func makeKeys(ring, name string, req KeygenRequest, res *KeygenResult) error {
+	suffixes := []string{"", "-claims"}
+	// The passphrase is asked once, before any key is written, so a mismatch or a missing terminal
+	// refuses with nothing made. It protects both keys of the identity.
+	var pass []byte
+	if req.Encrypt {
+		missing := false
+		for _, suffix := range suffixes {
+			if _, serr := os.Stat(filepath.Join(ring, name+suffix) + ".key"); serr != nil {
+				missing = true
+			}
+		}
+		if missing {
+			var perr error
+			if pass, perr = req.Passphrase(filepath.Join(ring, name+".key")); perr != nil {
+				return perr
+			}
+			defer clear(pass)
+		}
+	}
+
+	for _, suffix := range suffixes {
+		stem := filepath.Join(ring, name+suffix)
+		if _, serr := os.Stat(stem + ".key"); serr == nil {
+			res.Keys = append(res.Keys, KeygenKey{Stem: stem, Kept: true})
+			continue
+		}
+		// The kernel's keypair writer (keys.Generate): the 32-byte seed in hex, or the encrypted OpenSSH
+		// form of the same seed; it refuses to overwrite an identity, sets the mode, takes back a
+		// half-written pair, and says when the filesystem did not enforce the mode.
+		pub, w, gerr := keys.Generate(stem, keys.GenerateOptions{Encrypt: req.Encrypt, Passphrase: pass})
+		if gerr != nil {
+			return gerr
+		}
+		res.Keys = append(res.Keys, KeygenKey{Stem: stem, Encrypted: req.Encrypt, ModeNotEnforced: w.ModeUnenforced, KeyID: core.KeyIDHex(pub)})
+	}
+	return nil
 }
 
 // KeysDir is where this machine's private keys live: $KTON_KEYS, or ~/.kton-keys (ADR-016 section 2).

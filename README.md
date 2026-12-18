@@ -141,6 +141,20 @@ record's files; asking does not.
 `init` and `keygen` work in either order. Without git, `init` sets up local mode (no commits, no
 permalinks; [ADR-004](docs/decisions/adr-004-running-without-git.md)).
 
+**Agent keys.** A listener or a lane signs with a key of its own through `say --as <name>` (SPEC §8.7), which no
+checkout signs as. `keygen --agent` makes one, without a checkout of its own: it writes both halves into the keyring
+`say --as` reads (this checkout's `identity.keyring`, else `~/.kton-keys`), binds nothing, prints the key ids, and
+refuses a name the keyring holds already. Run in the repository that trusts the agent, it also names that keyring in
+`.kton/local/identity.json`, and `--tier` puts the public halves into that tier:
+
+```sh
+cockpit keygen --agent lanes-listener --tier agents   # ~/.kton-keys/lanes-listener{,-claims}.key; .kton/keys/agents/
+git add -A && git commit -m "trust tier agents: the listener key" && git push
+cockpit listen run --as lanes-listener
+```
+
+The key says who signed; it grants nothing.
+
 ## Everyday work
 
 **Run something.** A run folder holds its inputs, its script and its outputs:

@@ -268,6 +268,8 @@ usage:
   cockpit sync     take in what others shared, share what is here, then pull the federation sources
   cockpit config   show the configuration, or set one value (config persist.share off)
 %s%s  cockpit keygen   make a signing identity (keys/<name>.key + .pub, and the claims pair); --encrypt protects the keys with a passphrase
+                   --agent <name> [--tier <tier>]: an agent's key (a listener's, a lane's) for say --as, no checkout needed:
+                   into the keyring, never bound; in a checkout it becomes identity.keyring, --tier trusts it there
   cockpit version  what this binary is, and which kernel is compiled into it
   cockpit mcp      start the MCP stdio server (cockpit_publish/cockpit_say/cockpit_ask, and
                    cockpit_identity when verbs.identity is on)
