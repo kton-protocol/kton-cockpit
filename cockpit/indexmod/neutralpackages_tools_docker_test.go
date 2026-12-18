@@ -39,17 +39,22 @@ func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
 	noEnv := publishIn(t, n, "d", "", "").FotonID
 	inOther := publishIn(t, n, "e", other, "").FotonID
 	publishIn(t, n, "f", other, class) // a v1 run in a class: its envRef is a kton-env/v1 statement, not in the index
+	made := sha('8')                   // its qualification's check names no foton in view
+	onMade := publishIn(t, n, "g", made, "").FotonID
+	check := publishIn(t, n, "check", "", "").FotonID // the spectrum-check foton the qualifications name
 
 	tc := n.say(t, "lead", "tool", img, map[string]string{"name": "r", "version": "4.4.3", "type": "image", "normaliser": noEnv})
-	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "qualified", "value": "qualifies"})
+	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": check, "verdict": "qualified", "value": "qualifies"})
 	// bare: qualified only by the peer, then by the lead for another class.
-	n.say(t, "peer", "qualifies-as", bare, map[string]string{"spectrum": class2, "check": sha('6'), "verdict": "qualified", "value": "q"})
+	n.say(t, "peer", "qualifies-as", bare, map[string]string{"spectrum": class2, "check": check, "verdict": "qualified", "value": "q"})
 	// other: qualified by the lead and objected to by the peer.
-	q := n.say(t, "lead", "qualifies-as", other, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "qualified", "value": "q"})
+	q := n.say(t, "lead", "qualifies-as", other, map[string]string{"spectrum": class, "check": check, "verdict": "qualified", "value": "q"})
 	n.say(t, "peer", "objects-to", q, map[string]string{"why": "not connected"})
+	// made: qualified by the lead, its check a made-up hash.
+	n.say(t, "lead", "qualifies-as", made, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "qualified", "value": "q"})
 
 	rows := n.ask(t, "tool-of-run", nil, nil)
-	want(t, "tool-of-run: every run with an envRef", colOf(rows, "run"), sortedOf(iriOf(inImage), iriOf(onBare), iriOf(onHost), iriOf(inOther)))
+	want(t, "tool-of-run: every run with an envRef", colOf(rows, "run"), sortedOf(iriOf(inImage), iriOf(onBare), iriOf(onHost), iriOf(inOther), iriOf(onMade)))
 	for _, r := range rows {
 		switch r["run"] {
 		case iriOf(inImage):
@@ -66,6 +71,10 @@ func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
 			if r["tool"] != "" || r["envRef"] != "host:somewhere" || r["state"] != "not-qualified" {
 				t.Errorf("a run on a host pins no tool: %v", r)
 			}
+		case iriOf(onMade):
+			if r["tool"] != iriOf(made) || r["state"] != "check-missing" {
+				t.Errorf("a qualification whose check names no foton in view is not trusted: %v", r)
+			}
 		case iriOf(inOther):
 			if r["tool"] != iriOf(other) || r["state"] != "not-qualified" || r["objected"] != "true" {
 				t.Errorf("a run in an identity whose qualification a trusted key objected to: %v", r)
@@ -80,7 +89,7 @@ func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
 		t.Errorf("RUN in the objected identity, TIER leads: the peer's objection is not the leads': %v", o)
 	}
 	// The lead withdraws its qualification of the image by replacing its own claim.
-	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "withdrawn", "value": "taken back"})
+	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": check, "verdict": "withdrawn", "value": "taken back"})
 	if w := n.ask(t, "tool-of-run", nil, map[string]string{"RUN": iriOf(inImage)}); len(w) != 1 || w[0]["state"] != "not-qualified" {
 		t.Errorf("after the qualifier withdrew: %v", w)
 	}
@@ -136,13 +145,21 @@ func TestNeutralPackages_ToolsClassStepsDescribedParts(t *testing.T) {
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	n := newToolsRepo(t, oxigraphImage)
 	tool, class, base, ext, rev := sha('1'), sha('4'), sha('5'), sha('6'), sha('7')
-	n.say(t, "lead", "installed", rev, map[string]string{"class": class, "identity": tool, "programs": `["Rscript"]`})
+	// The lead's first claim about rev is replaced by its second (replace: previous): only the second is listed.
+	first := n.say(t, "lead", "installed", rev, map[string]string{"class": class, "identity": tool, "programs": `["R"]`})
+	now := n.say(t, "lead", "installed", rev, map[string]string{"class": class, "identity": tool, "programs": `["Rscript"]`})
 	gone := n.say(t, "lead", "installed", sha('8'), map[string]string{"class": class, "identity": tool, "programs": `["R"]`, "state": "removed"})
 	n.say(t, "", "installed", sha('9'), map[string]string{"class": base, "identity": tool, "programs": `["R"]`})
 	n.say(t, "", "composed-of", class, map[string]string{"parts": `["` + base + `","` + ext + `"]`, "revision": rev})
 
 	cls := n.ask(t, "class", nil, map[string]string{"CLASS": iriOf(class)})
 	want(t, "class: its installs", colOf(cls, "revision"), sortedOf(iriOf(rev), iriOf(sha('8'))))
+	want(t, "class: the standing claims only, the replaced one left out", colOf(cls, "i"), sortedOf(iriOf(now), iriOf(gone)))
+	for _, r := range cls {
+		if r["i"] == iriOf(first) || (r["i"] == iriOf(now) && r["programs"] != `["Rscript"]`) {
+			t.Errorf("the replaced install is listed: %v", r)
+		}
+	}
 	for _, r := range cls {
 		if r["identity"] != iriOf(tool) || r["parts"] != `["`+base+`","`+ext+`"]` || r["tier"] != "leads" ||
 			(r["i"] == iriOf(gone)) != (r["state"] == "removed") {
@@ -207,8 +224,9 @@ func TestNeutralPackages_ToolsCountOnlyTheVerdictQualified(t *testing.T) {
 	n.r.WriteConfig(t, raw)
 	tool := sha('1')
 	run := publishIn(t, n, "a", tool, "").FotonID
-	hashed := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": sha('6'), "verdict": sha('7'), "value": "a hash as the verdict"})
-	worded := n.say(t, "peer", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": sha('6'), "verdict": "passed", "value": "another word"})
+	check := publishIn(t, n, "check", "", "").FotonID // a real check foton: only the verdict keeps them from counting
+	hashed := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": check, "verdict": sha('7'), "value": "a hash as the verdict"})
+	worded := n.say(t, "peer", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": check, "verdict": "passed", "value": "another word"})
 
 	if r := n.ask(t, "tool-of-run", nil, map[string]string{"RUN": iriOf(run)}); len(r) != 1 || r[0]["state"] != "not-qualified" {
 		t.Errorf("tool-of-run with only other verdicts: want not-qualified, got %v", r)
@@ -220,7 +238,7 @@ func TestNeutralPackages_ToolsCountOnlyTheVerdictQualified(t *testing.T) {
 			t.Errorf("a claim whose verdict is not qualified: %v", r)
 		}
 	}
-	good := n.say(t, "", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": sha('6'), "verdict": "qualified", "value": "q"})
+	good := n.say(t, "", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": check, "verdict": "qualified", "value": "q"})
 	if r := n.ask(t, "tool-of-run", nil, map[string]string{"RUN": iriOf(run)}); len(r) != 1 || r[0]["state"] != "trusted" {
 		t.Errorf("tool-of-run after a verdict qualified: want trusted, got %v", r)
 	}

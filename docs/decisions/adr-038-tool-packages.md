@@ -158,7 +158,10 @@ A neutral package like those of ADR-035 and ADR-037: sources in `packages/tools/
 | `composed-of` | a composed spectrum's id | `parts` (sorted spectrum ids); `revision` |
 
 A qualifier withdraws by replacing their own claim (`verdict: withdrawn`); anyone else objects with `objects-to`; the
-reader's tiers decide. Queries: `tool-of-run`, `qualification`, `class`, `steps-described`, `parts`. No template has a
+reader's tiers decide. **`verdict` is `qualified` or `withdrawn`, and `qualified` is the only verdict a reader counts**
+(an enum in the template): no hash or other word passes, whatever template signed the claim, and a reader counts a
+`qualified` claim only when its `check` names a foton it holds. Decided by kton-cockpit on 18.12. to match kton-web's
+reader and kton-review on #65; it goes to MH with B1's merge. Queries: `tool-of-run`, `qualification`, `class`, `steps-described`, `parts`. No template has a
 `level` or a tolerance field.
 
 **Why:** PRINCIPLES 4. The words reach a repository by installing a package, the same in every repository, and a
