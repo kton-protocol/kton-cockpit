@@ -62,6 +62,12 @@ The public binary links the `tool` module. A build without it behaves exactly as
 
 ### 2 `cockpit tool install <package>`: one class per program
 
+*Amended by ADR-038 (MH 18.12.):* the installation, replacement and uninstall claims are the `tools@1` template
+`installed` (with `state` and `replaces`), not built-in templates, and `tool install` refuses without `tools@1`
+admitted. `envRef` is the tool identity of ADR-038 section 1 (an image digest, a binary's hash, a closure's hash, an
+install manifest's hash), and a run's tool is read by ADR-038 section 2's rule. `runs-on` and `located-at` are the
+repository backend's (ADR-037 section 6). The binding itself stands.
+
 `tool install` installs a `profile/tool` package as `install` does: it verifies the package
 (`Revision.ToolProblems` must be empty), installs it, and says so in a signed installation claim. The
 package names the programs it serves (`tool.json` `programs`, for example `Rscript` or `nmfe75`).
@@ -132,6 +138,12 @@ not committed, and never printed. A site refuses to run if it cannot supply it. 
 implemented in kton-cockpit-improve (plan phase P3).
 
 ### 4 `cockpit tool qualify <program|package>`: evidence, then a signed claim
+
+*Amended by ADR-038 (MH 18.12.):* there are no tolerances in a spectrum and no `level` in `qualifies-as`. Each member
+is a ray (run, tool-wide normaliser, the member's own normaliser, comparator) whose last foton's output is compared
+by bytes; a tolerance is a fixed input of the comparator foton. The check is recorded as a foton that `qualifies-as`
+names in `check`, and `qualifies-as` is the `tools@1` template, not a built-in one. The spectrum-wide normaliser is
+deprecated. Where this section and ADR-038 disagree, ADR-038 holds; so does the second point of "Decided in review".
 
 1. For each member of the package's spectrum: run the member's inputs in the bound environment, through
    the executor (ADR-011's seam, so a site needs nothing extra for qualification), with the package's command frame, and publish the run as a foton of the class. The

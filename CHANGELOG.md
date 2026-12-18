@@ -96,6 +96,19 @@
   command and prints the usage; the dispatcher is `cockpit asif serve` (SPEC §10.4, ADR-014). `cockpit-asif`
   no longer answers to the binary name `cockpit-shim`, and `shim` is no longer a reserved module name.
 
+### Docs
+
+- **ADR-038 accepted (MH 18.12.): tool packages** (`docs/decisions/adr-038-tool-packages.md`). A tool is anything a
+  run is made with that a content hash names (image, binary, closure, install manifest); a run's tool is
+  `descriptor.envRef`, else the trusted producer's `kton-env/v1` statement, and its class is
+  `descriptor.environment`. Each test is a ray whose last foton's output is compared by bytes: no tolerances and no
+  `level` in a spectrum, a package or a claim; a tolerance is a fixed input of a comparator foton, and L0/L1/L2 are a
+  reader's names for how a ray ends. A tool-wide normaliser runs in every member ray and in say's reproductions, no
+  member opting out; a test-specific one stays in its ray. The per-test result is a `spectrum-check` foton that
+  `qualifies-as` names. The words go into a neutral package `tools@1`; composed spectra are flattened files with a
+  `composed-of` claim. ADR-015 sections 2 and 4 carry amendment notes. Nothing is built yet: the SPEC follows with
+  the build steps B1–B14 the ADR lists.
+
 ## v0.5.39 — 2026-12-17
 
 Relative locators (#815), the one exception to the feature freeze (MH 16.12.), and the cleanup rows since v0.5.38:
