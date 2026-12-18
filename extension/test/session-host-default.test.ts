@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
-import { commandFor, parseHostConfig, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
+import { commandFor, parseHostConfig, sessionCockpitOf, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
 import { HostSources } from "../src/host-sources.js";
 import { offeredActs, type PlacedTree } from "../src/side-bar.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
@@ -125,4 +125,12 @@ test("the cockpit answers later: the mapping comes and goes with it, and the coc
   assert.equal(w.cfg.setCockpit(undefined), true);
   assert.equal(w.cfg.config().sources?.has("workgroup/sessions"), false);
   assert.equal(w.cfg.setCockpit(undefined), false, "nothing built in before or after: no change");
+});
+
+test("kton-review 883: the controller's decision: the workgroup package maps to the cockpit only when it has the session module", () => {
+  const c: SessionCockpit = { executable: "/usr/local/bin/cockpit", env: { KTON_SESSION_HOME: "/h" }, cwd: "/repo" };
+  assert.equal(sessionCockpitOf(c, false), undefined, "no session module: nothing built in");
+  assert.equal(sessionCockpitOf(undefined, true), undefined, "no cockpit: nothing built in");
+  assert.deepEqual(sessionCockpitOf(c, true), c, "the session module: the window's own cockpit, its env and folder");
+  assert.deepEqual(sessionCockpitOf({ executable: "/c" }, true), { executable: "/c", env: {} }, "no env or folder: none invented");
 });

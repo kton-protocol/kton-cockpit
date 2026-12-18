@@ -178,6 +178,11 @@ export interface SessionCockpit {
   readonly cwd?: string;
 }
 
+/** What the window maps the workgroup package to: its cockpit, only when that cockpit has the session module (else nothing). */
+export function sessionCockpitOf(cockpit: SessionCockpit | undefined, ok: boolean): SessionCockpit | undefined {
+  return ok && cockpit ? { executable: cockpit.executable, env: { ...(cockpit.env ?? {}) }, ...(cockpit.cwd !== undefined ? { cwd: cockpit.cwd } : {}) } : undefined;
+}
+
 /**
  * The window config with the session package mapped to the window's own cockpit, when that cockpit has the session module
  * (`cockpit` undefined: it has none, the config stays as read). host.json wins: a window that maps `workgroup/sessions`
