@@ -11,7 +11,7 @@ It signs, says and publishes nothing.
   `config.json` says `tmux`). The module's tests run tmux too, and fail where it is not installed.
 - **Claude Code**, installed as `claude` on the `PATH` the sessions run with, and signed in: a session's program
   must start at its prompt without asking anything. The program is not configurable; a session's `args` in
-  `config.json` are added to its command line.
+  `config.json` (`cockpit session config sessions.<name>.args '[…]'`) are added to its command line.
 
 ## The program a session runs
 
@@ -45,8 +45,27 @@ cockpit session list
 ## The instance's home and `config.json`
 
 The instance lives in a home folder: `--home`, else `$KTON_SESSION_HOME`, else `~/.local/state/kton-session`. Its
-`config.json` holds the sessions (`adopt`, `start` and `fresh` write them) and the settings below, which no command
-sets: edit the file by hand. `state/` beside it is the module's own (markers, kept wakes, takes, the list).
+`config.json` holds the sessions (`adopt`, `start` and `fresh` write them) and the settings below, which
+`cockpit session config` sets and prints, as `cockpit config` does for `cockpit.config.json`; the file is never edited
+by hand. `state/` beside it is the module's own (markers, kept wakes, takes, the list).
+
+```sh
+cockpit session config                                   # every setting, one line each
+cockpit session config look                              # one value, as JSON
+cockpit session config look 'look: something new may be waiting for you'
+cockpit session config protected '["lane-a"]'            # a list or an object as JSON
+cockpit session config env.PATH /usr/local/bin:/usr/bin  # one name of env
+cockpit session config sessions.lane-a.args '["--model","opus"]'
+cockpit session config lanes --unset
+```
+
+A key is one of the table's, a name below `env` (`env.HOME`), a field of `tree` (`tree.root`; `tree.nodes` as a
+whole list), or `sessions.<name>.args`, the extra program arguments of a session the home has (its folder and ids
+are adopt's, start's and fresh's, and are refused here). A text setting takes the value as written (a JSON string is
+unquoted); a list or an object takes JSON. A key the module does not read is refused, naming the ones it has, and so
+is a value of the wrong type, both before anything is written. The file is changed in place, atomically: the other
+keys, their order and keys this build does not know stay as they were; in a fresh home it is created. `--home H` as
+the other commands; `--json` prints the file.
 
 | key | what it says |
 |---|---|
@@ -57,6 +76,10 @@ sets: edit the file by hand. `state/` beside it is the module's own (markers, ke
 | `protected` | sessions never stopped or started over |
 | `env` | the environment every session runs with, on top of the caller's (for example `HOME` and `PATH`) |
 | `tree` | the control tree's groups, for `session tree` and `session take` |
+
+The settings of the example below are those three commands: `cockpit session config look 'look: something new
+may be waiting for you'`, `cockpit session config lanes lanes`, `cockpit session config lanesTier leads`; the session
+is `adopt`'s.
 
 ```json
 {

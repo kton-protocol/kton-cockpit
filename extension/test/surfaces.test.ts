@@ -191,10 +191,11 @@ test("sessions tree: a tree without bySurface is not filtered and shows no hold;
   assert.deepEqual(other.nodes, []);
 });
 
-test("sessions tree: the badge counts the rows shown", () => {
+test("sessions tree: the view's description counts the rows shown (no view badge)", () => {
   const p = { ...placed("name"), tree: { ...placed("name").tree, badge: { count: "rows" as const } } };
   const b = buildTree(0, p, ok(ROWS), { me: "", scope: { sessions: new Set(["ops-1"]), held: new Map() } });
-  assert.equal(b.badge?.value, 1);
+  assert.equal(b.description, "1");
+  assert.equal("badge" in b, false);
 });
 
 test("side bar: a changed scope draws the trees again from the rows they have, without a read", async () => {

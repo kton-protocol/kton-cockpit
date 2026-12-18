@@ -141,11 +141,11 @@ The Sessions view is a package's side-bar tree too: the composition `sessions` o
 offers session attach), the window maps the workgroup source and acts to that cockpit itself: `workgroup/sessions` to
 `<cockpit> session list --json`, `workgroup/start`, `stop` and `attach` to `<cockpit> session <verb> ${name}`, with the
 executable, environment and folder the window runs the cockpit with (`kton.cockpit.path`; a `KTON_SESSION_HOME` in that
-environment carries over). The Output channel says so once. `.kton/local/host.json` overrides it key by key: a key it
-maps is used as written, and a file that maps `workgroup/sessions` owns the package's mapping, so nothing is added (a
-read-only window maps the source to a file and no acts, and stays read-only). Without the session module and without a
-mapping the Sessions tree is not offered. The window has no Sessions tree without an installed composition whose
-`tree.bySurface` names the session column.
+environment carries over). The Output channel says so once. `.kton/local/host.json` overrides it key by key (`cockpit
+session host-config` writes its entries there, keeping the file's other entries): a key it maps is used as written, and a
+file that maps `workgroup/sessions` owns the package's mapping, so nothing is added (a read-only window maps the source to
+a file and no acts, and stays read-only). Without the session module and without a mapping the Sessions tree is not
+offered. The window has no Sessions tree without an installed composition whose `tree.bySurface` names the session column.
 
 The command palette's "ask" still lists the SPARQL texts in `kton.queries.dir` (default
 `<workspace>/.kton/queries`), for display only.
