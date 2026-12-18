@@ -293,9 +293,9 @@ See [`spec/SPEC.md` §5](spec/SPEC.md) for both anchors the guard uses and what 
 ## Building and developing the cockpit itself
 
 See [`AGENTS.md`](AGENTS.md) — build command, subcommands, tests and repo layout.
-[`CONTRIBUTING.md`](CONTRIBUTING.md) has the three rules that are not style preferences: a
-normative clause names the test that checks it, nothing in the default suite skips, and every
-check says what it saw.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the four rules that are not style preferences: a
+normative clause names the test that checks it, nothing in the default suite skips, every
+check says what it saw, and no script lives outside tests, examples and docs.
 
 CI runs the suite against the kernel version `go.mod` requires, the container path
 (`go test -tags docker`), the command-line walkthrough (`uat/cli.sh`), and — allowed to fail —
