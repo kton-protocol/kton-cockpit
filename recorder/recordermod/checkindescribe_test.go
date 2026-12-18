@@ -2,6 +2,7 @@ package recordermod
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -144,5 +145,31 @@ func TestCheckInDescribeRefusesAFileTwoNewStepsWroteAndKeysAreOwn(t *testing.T) 
 	}
 	if _, _, err := byStep(twice, []string{"out/plot2.txt=the plot"}, "--describe"); err == nil || !strings.Contains(err.Error(), "[key s2]") || !strings.Contains(err.Error(), "[key s3]") {
 		t.Errorf("a file two runs wrote: %v", err)
+	}
+}
+
+// A file a checked-in step wrote and a new step reads (QC's figures/qc.csv, read by gof) takes the words for the
+// checked-in step: it is not refused as only read.
+func TestCheckInDescribeOfAFileACheckedInStepWroteGoesToIt(t *testing.T) {
+	r, qc := checkInRepo(t)
+	head := r.HeadSHA(t)
+	var plan checkInAnswer
+	out := capture(t, func() error {
+		return cmdCheckIn(context.Background(), []string{"report.html", "--json", "--describe", "figures/qc.csv=the QC"})
+	})
+	if err := json.Unmarshal([]byte(out), &plan); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(plan.WordsOnCheckedIn) != 1 || plan.WordsOnCheckedIn[0].Step != qc || plan.WordsOnCheckedIn[0].Text != "the QC" ||
+		plan.WordsOnCheckedIn[0].Status != wordToSay {
+		t.Fatalf("the words on figures/qc.csv: %+v, want them on QC %s", plan.WordsOnCheckedIn, short(qc))
+	}
+	for _, n := range plan.New {
+		if n.Description != "" {
+			t.Errorf("a new step took the words: %+v", n)
+		}
+	}
+	if r.HeadSHA(t) != head {
+		t.Fatal("check-in --json wrote a commit")
 	}
 }
