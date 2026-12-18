@@ -1,6 +1,7 @@
 package sessionmod
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -76,7 +77,12 @@ func TestHandoverReturnsOnceThePromptIsDrawn(t *testing.T) {
 func TestHandoverWaitsBoundedForAProgramThatNeverSettles(t *testing.T) {
 	h := drawingHost(t, "")
 	waited := 0.0
-	h.sleep = func(s float64) { waited += s }
+	h.sleep = func(s float64) {
+		waited += s
+		if waited > 3*handoverReady {
+			t.Fatalf("still waiting after %gs: the bound is gone", waited)
+		}
+	}
 	if err := h.Handover("a", 0); err != nil {
 		t.Fatalf("handover: %v", err)
 	}
@@ -89,5 +95,59 @@ func TestHandoverWaitsBoundedForAProgramThatNeverSettles(t *testing.T) {
 	}
 	if _, _, up := h.pane("a"); !up {
 		t.Fatal("not running in tmux after the handover")
+	}
+}
+
+// busy draws its empty prompt under a turn that runs ("esc to interrupt"): the input line is empty, but open refuses
+// a session in a turn, so handover must not count it ready (kton-review on #855).
+type busy struct{ drawing }
+
+func (b busy) Command(s Session, resume bool) []string {
+	return []string{"sh", "-c", `printf '✻ Working… (esc to interrupt)\n%s' "$1"; while IFS= read -r l; do :; done`, "sh", placeholder}
+}
+
+func TestHandoverDoesNotCountAnEmptyPromptUnderARunningTurnAsReady(t *testing.T) {
+	h := drawingHost(t, "")
+	h.Adapter = busy{h.Adapter.(drawing)}
+	h.sleep = func(float64) {}
+	if err := h.Handover("a", 0); err != nil {
+		t.Fatalf("handover: %v", err)
+	}
+	if len(h.Warnings) != 1 || !strings.HasPrefix(h.Warnings[0], "session.notready: a shows no empty prompt") {
+		t.Fatalf("a program in a turn counted as ready: warnings %q", h.Warnings)
+	}
+}
+
+// quits ends as soon as it is resumed.
+type quits struct{ drawing }
+
+func (q quits) Command(s Session, resume bool) []string { return []string{"sh", "-c", "exit 0"} }
+
+func TestHandoverSaysWhenTheProgramEndsAsItResumes(t *testing.T) {
+	h := drawingHost(t, "")
+	h.Adapter = quits{h.Adapter.(drawing)}
+	waited := 0.0
+	h.sleep = func(s float64) { waited += s }
+	if err := h.Handover("a", 0); err != nil {
+		t.Fatalf("handover: %v", err)
+	}
+	if len(h.Warnings) != 1 || !strings.Contains(h.Warnings[0], "ended as it resumed") {
+		t.Fatalf("warnings %q", h.Warnings)
+	}
+	if waited >= handoverReady-0.5 {
+		t.Fatalf("waited the full %gs for a program that had ended", waited)
+	}
+}
+
+// The command prints the host's notready warning (SPEC §12.9: on stderr).
+func TestHandoverCommandPrintsTheNotReadyWarning(t *testing.T) {
+	h := drawingHost(t, "")
+	h.sleep = func(float64) {}
+	var out bytes.Buffer
+	if err := handover(h, "a", 0, &out); err != nil {
+		t.Fatalf("handover: %v", err)
+	}
+	if !strings.HasPrefix(out.String(), "session.notready: a shows no empty prompt") {
+		t.Fatalf("the command printed %q", out.String())
 	}
 }

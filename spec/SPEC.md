@@ -4459,6 +4459,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   by `TestHandoverWaitsForThePanelsProcess`,
   `TestOpenHandsTheConversationToAWindow`, `TestOpenRefusesAttachedHeldAndNoID`, `TestOpenAnswersTheResumingCommand`,
   `TestHandoverReturnsOnceThePromptIsDrawn`, `TestHandoverWaitsBoundedForAProgramThatNeverSettles`,
+  `TestHandoverDoesNotCountAnEmptyPromptUnderARunningTurnAsReady`, `TestHandoverSaysWhenTheProgramEndsAsItResumes`,
+  `TestHandoverCommandPrintsTheNotReadyWarning`,
   `TestInputEmptyReadsTheDrawnPromptsSuggestionAsEmpty`).
 - **In a window.** With `KTON_SESSION_NO_START` set (not `0`), the cockpit runs in a window: `start`, `fresh` and
   `handover` MUST refuse with `session.nostart` unless the host's tmux server is up, and then MUST start the session

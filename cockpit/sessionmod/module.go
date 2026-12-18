@@ -337,8 +337,13 @@ func cmdHandover(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	err = h.Handover(pos[0], o.waitPID)
-	warn(h)
+	return handover(h, pos[0], o.waitPID, os.Stderr)
+}
+
+// handover is the command's work: hand the session back, then print what the host warns of (session.notready) on w.
+func handover(h *Host, name string, waitPID int, w io.Writer) error {
+	err := h.Handover(name, waitPID)
+	warnTo(w, h)
 	return err
 }
 
@@ -522,8 +527,10 @@ func cmdSweep(ctx context.Context, args []string) error {
 }
 
 // warn prints what a start went ahead despite (Host.Warnings) on stderr, one line each.
-func warn(h *Host) {
+func warn(h *Host) { warnTo(os.Stderr, h) }
+
+func warnTo(out io.Writer, h *Host) {
 	for _, w := range h.Warnings {
-		fmt.Fprintln(os.Stderr, w)
+		fmt.Fprintln(out, w)
 	}
 }
