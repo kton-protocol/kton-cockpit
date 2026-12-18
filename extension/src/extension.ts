@@ -1166,7 +1166,6 @@ async function build(host: VsHost): Promise<void> {
     orphanLookSeconds: cfg.get<number>("sessions.orphanLookSeconds") ?? 60,
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
-    alsoMine: (cfg.get<string[]>("identity.alsoMine") ?? []).filter((x) => typeof x === "string").map((x) => x.trim().toLowerCase()).filter((x) => /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
     vendoredViewers: vendored,
     ...(builtin ? { builtinPackage: builtin } : {}),

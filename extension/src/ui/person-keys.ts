@@ -1,8 +1,8 @@
 // The keys of this window's person: member@1's `keys` query (revision 2) bound PERSON to the person key id answers the
 // person's own key (via self) and each key both sides linked and neither withdrew (via link). Every key id in the answer
 // counts as the person for what waits for this window (a proposal's decider), never for signing and never to count a
-// decision as a person's. Without the query, or when the read fails, the window uses its person and agent key and
-// kton.identity.alsoMine only: logged once, no toast. Pure (no VS Code): the asks come in through the deps.
+// decision as a person's. Without the query, or when the read fails, the window uses only its person key and agent
+// key: logged once, no toast. Pure (no VS Code): the asks come in through the deps.
 
 import { signerKeyId } from "../identity.js";
 
@@ -53,7 +53,7 @@ export class PersonKeys {
     const a = this.d.available();
     if (a === undefined) return;
     if (!a) {
-      this.once("not offered", "keys of this person: the member package offers no keys query; only the person key, the agent key and kton.identity.alsoMine count");
+      this.once("not offered", "keys of this person: the member package offers no keys query; only the person key and the agent key count");
       if (this.known?.ids.length) {
         this.known = undefined;
         this.d.changed();
@@ -74,9 +74,9 @@ export class PersonKeys {
       if (this.said !== undefined) this.d.log(`keys of this person: read again (${ids.length} keys)`);
       this.said = undefined;
     } catch (e) {
-      // fall back to the person key, the agent key and the setting: never a stale or guessed key
+      // fall back to the person key and the agent key: never a stale or guessed key
       ids = [];
-      this.once(`failed`, `keys of this person: could not be read (${e instanceof Error ? e.message : String(e)}); only the person key, the agent key and kton.identity.alsoMine count`);
+      this.once(`failed`, `keys of this person: could not be read (${e instanceof Error ? e.message : String(e)}); only the person key and the agent key count`);
     } finally {
       this.asking = undefined;
     }
