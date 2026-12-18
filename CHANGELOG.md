@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
+  release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
+  `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of
+  kton-cockpit at the tag. The new `cmd/pkgtar` packs them reproducibly (sorted entries, zero times, owner 0,
+  fixed modes, a gzip header without name or time); its tests build them twice and compare the sha256, and check
+  that extracting each gives back its folder. `cockpit install` still takes a folder: download, check the
+  `SHA256SUMS` line, extract, install (README, Install; `packages/README.md`). No `@` in the asset name, since
+  GitHub renames such an asset.
+
 ### Changed
 
 - **The SPEC's header names the cockpit release** (MH 17.12., from comms-review's editorial review): `### Cockpit
@@ -39,6 +50,32 @@
 
 ### Fixed
 
+- **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
+  container). The README's Install names tmux, which the session module runs each session in, and the index's
+  SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,
+  the daemon started from it, or the server `index.url` names) and how to run without Docker: an Oxigraph you
+  start yourself, with `index.url` set before `index.kind oxigraph`, since `cockpit config` loads the whole
+  configuration after each key and refuses `oxigraph` with neither `query.image` nor `index.url`.
+  `packages/listen/README.md` describes `on-field` as it is read (`NAME=VALUE`, the field's exact value; it said
+  "carrying this field") and gives the rules that wake a lane's session by area (`on=opens on-field=area=<area>`)
+  and by addressee (`on=posts on-field=to=<label>`). `packages/lane/README.md` says that a lane claim's `key` is
+  the claims key (`<name>-claims.pub`, as `cockpit trust list` prints it), not the records key, and what `new-for`
+  and the session module do otherwise; SPEC §12.9 names the claims key where it said "the key the folder signs as".
+- **`cockpit init` in a git repository without an origin refuses and writes nothing** (SPEC §5.2, ADR-027 amended).
+  It wrote git mode with an empty `repo.remote`, which no later call loads: `keygen`, `doctor` and `cockpit config`
+  all refused, and adding the origin afterwards did not repair it. init now names the remote to add
+  (`git remote add origin <url>`). Local mode is not proposed instead, since it is refused once the origin is added
+  (SPEC §5.3). Found by cockpit-runtime in a fresh ubuntu:24.04 container (18.12.). Checked by
+  `TestInit_AGitRepositoryWithoutAnOriginIsRefusedAndWritesNothing`.
+- **`cockpit install` says whether a verticle is allowed** (SPEC §8.1). The `allowed` line, and the note that an
+  unallowed package's templates are not in use, were printed for a templates package only, so threads@1 (a verticle)
+  printed none although `--allow` had added it. Checked by `TestFormatInstall_SaysAllowedForEveryPackageThatBringsVocabulary`.
+- **A free SPARQL query with `index.url` but not `index.kind: "oxigraph"` is refused `query.not-configured`**
+  (SPEC §9.9), naming `index.kind`. It counted the URL as an engine, then started a container with no image.
+  Checked by `TestSparql_AnIndexURLWithoutTheOxigraphKindIsNoEngine`.
+- **Not a fault: `cockpit scope seed` exits 0 when it seeded** (SPEC §8.5 now says so). The exit 1 in the fresh
+  container was the `grep` for `"scopes"` after it, which finds nothing because the seed prints the
+  `claims.scopes` line and leaves the configuration to the person. Checked by `TestScopeSeed_ANameIsOpenedOnce`.
 - **`session list` shows a session a take holds as held** (SPEC §12.9, cockpit-runtime): after `session take`, the
   table still said `● running` for the sessions below the taken node, while their wakes were kept. A running one
   now reads `● running · held` and sorts with the held ones until released; `--json`, `who` and the host's list

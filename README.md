@@ -75,7 +75,32 @@ Any other combination is one build away, with Go: `cockpit build --with listen,p
 a checkout `go run ./cmd/buildgen --from . --preset lanes --with push -o cockpit`. The unqualified
 `cockpit-<os>-<arch>` of a release is `full` for one release more and then goes.
 
+A release also carries each sealed package of [`packages/`](packages/README.md) (lane, threads, listen, decisions,
+steps, member) as `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing one needs no clone of
+kton-cockpit. `cockpit install` takes a folder: download the tarball and `SHA256SUMS`, check the tarball's line,
+extract it to the folder `<name>@<n>/`, and install that (here lane@1 from v0.5.40, in a repository set up as below):
+
+```sh
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40/package-lane-1.tar.gz
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf package-lane-1.tar.gz
+cockpit install lane@1 --allow
+```
+
+The tarballs are reproducible: `go run ./cmd/pkgtar -o DIR` in a checkout of the tag writes the same bytes.
+
 Needs Go and git; Docker (or another engine, `execution.engine`) to run commands in a pinned image.
+The `lanes` preset needs two more things on the machine:
+
+- **tmux.** The session module runs each session in a tmux session of its own (SPEC §12.9); without tmux,
+  `session start` and a wake cannot start one.
+- **A SPARQL engine for the index.** Where the session home names `lanes`, each session's lane is read from
+  signed lane@1 claims through a package's named query, as `new-for` and threads@1's queries are read. Oxigraph
+  evaluates them: in Docker from `query.image`, or, with no container engine at all, an Oxigraph you run
+  yourself and name in `index.url`, set before `index.kind oxigraph`
+  ([docs/sparql.md](docs/sparql.md#where-it-runs-and-without-docker)).
+
 The build uses only published modules: kton v0.3.0 and ktonpkg v0.2.0, which brings package
 installation, workflows, ray extraction and the vocabulary queries.
 

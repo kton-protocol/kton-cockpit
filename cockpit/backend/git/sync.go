@@ -151,20 +151,24 @@ func (Backend) Status(ctx context.Context, r backend.Repo, paths []string) (map[
 }
 
 // Propose binds the working tree containing dir to its origin, as given. A host that recognises the
-// origin proposes its own block (GitHub: owner and name). Without an origin the remote stays empty,
-// and doctor asks for it.
+// origin proposes its own block (GitHub: owner and name). Without an origin there is no remote for the
+// guard to check: the proposal is refused, naming the remote to add first (SPEC §5.2). A configuration
+// with an empty repo.remote would fail every later call, doctor and keygen included.
 func (Backend) Propose(ctx context.Context, dir string) (backend.Proposal, bool) {
 	root, err := gitrepo.Root(ctx, dir)
 	if err != nil {
 		return backend.Proposal{}, false
 	}
 	origin, _ := gitrepo.OriginWritten(ctx, root) // as given, not as a url.insteadOf rewrites it
-	if origin != "" {
-		for _, h := range registered() {
-			if hp, ok := h.(HostProposer); ok {
-				if block, describe, ok := hp.Propose(origin); ok {
-					return backend.Proposal{Root: root, Block: block, Describe: describe}, true
-				}
+	if origin == "" {
+		return backend.Proposal{Root: root, Refused: fmt.Sprintf(
+			"%s is a git repository with no origin remote, and git mode checks every call against it (SPEC §5.2): "+
+				"add it first (`git remote add origin <url>`; the repository need not exist yet), then run `cockpit init` again", root)}, true
+	}
+	for _, h := range registered() {
+		if hp, ok := h.(HostProposer); ok {
+			if block, describe, ok := hp.Propose(origin); ok {
+				return backend.Proposal{Root: root, Block: block, Describe: describe}, true
 			}
 		}
 	}

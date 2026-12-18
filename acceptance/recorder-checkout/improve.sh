@@ -103,7 +103,7 @@ world_improve() { # the published pipeline of user-a, as improve steps: QC, EDA 
   setup_dir user-a "$A" || return 1
   # the story's words (T17): the project holds the describes and rationale templates (as cockpit init writes them)
   # and admits them
-  ( t="$WORK/init-templates" && mkdir -p "$t" && cd "$t" && git init -q && "$COCKPIT" init >/dev/null 2>&1 \
+  ( t="$WORK/init-templates" && mkdir -p "$t" && cd "$t" && git init -q && git remote add origin "$t.git" && "$COCKPIT" init >/dev/null 2>&1 \
     && cp .kton/templates/describes.json .kton/templates/rationale.json "$A/.kton/templates/" ) || { echo "templates: cockpit init failed" >&2; return 1; }
   ( cd "$A" && ci user-a reconfigure claims.allowedTemplates '["describes","rationale"]' ) >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }
   # trees per output folder (M3): user-a maps them once; user-b's folder learns them on rebuild

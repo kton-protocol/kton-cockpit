@@ -12,12 +12,28 @@ and it replaces the previous one.
 | field | type | required | what it says |
 |---|---|---|---|
 | `session` | string | yes | the session's name in the session module |
-| `key` | string | yes | the key id the lane signs with, 16 hex |
+| `key` | string | yes | the key id the lane signs its claims with, 16 hex: its claims key (below) |
 | `branch` | string | yes | the git branch the lane writes on |
 | `rules` | ref | no | the scope (seed id) holding the lane's listen rules |
 | `areas` | string | yes | area names, comma-separated; a name holds no comma, spaces around it are ignored |
 | `state` | enum `open`, `closed` | no | `closed` ends the lane; absent is open |
 | `note` | string | no | free text |
+
+**`key` is the claims key.** A checkout has two keys (`cockpit keygen <name>`): `<name>.pub` signs records
+(`publish`), `<name>-claims.pub` signs claims (`say`). A lane's messages are claims, so `key` is the key id of
+`<name>-claims.pub`, the one `cockpit trust list` prints beside that file:
+
+```sh
+cockpit trust list
+```
+
+`new-for` compares it with the signers of the claims on a thread. With the records key there, the lane's own
+claims are not its own: they are listed as new for it, nothing it says on a thread marks the thread handled, and a
+`to` naming its claims key does not reach it. The session module compares `key` with the claims key of the session's folder (`.kton/local/identity.json`) and reports a
+difference as `⚠ key` in `session list` and `session lanes` (SPEC §12.9); it does not refuse.
+
+Its listen rules (`rules`) are listen@1 rules about the session; the per-area and the addressed form are in
+[listen@1's README](../listen/README.md#rules-that-wake-a-lanes-session).
 
 Whoever sets lanes up signs them. The package names no signer: a reader counts a lane claim a key of its trust
 tiers signed, and `TIER` narrows each query to one tier's signers.

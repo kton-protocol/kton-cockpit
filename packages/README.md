@@ -20,6 +20,23 @@ installs its latest revision.
 | [`listen/`](listen/README.md) | `listen@1/` | package `sha256:09d72a545103e3958182a1e9024136f9dc7e23dd660bc232bf2d1e8bc15cc9de`; revision 1 `sha256:5d73fe1d2911c1afa14e6a901a1bb7a713766ff52832ee09ba764d1a75174466`, revision 2 `sha256:7fd6fd989c6cf9ed1aabf25f19c83e51478996fa2280d3e2e4522afdebd73330` (`listen-ran` gains `result` and `result-note`) | the listener's words (SPEC §12.7, ADR-026): a rule, and the link from a run back to its rule and claim; moved here from `examples/13-listen` with its bytes and ids unchanged | none |
 | [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`; revision 1 `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461`, revision 2 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` (`key`, `keys`) | a member and the branch they write on: the read list for recorder users; from revision 2 the keys of one person, each link signed by both keys | `members`, `member`, `keys` |
 
+A release attaches each sealed build as `package-<name>-<n>.tar.gz` (for `lane@1`, `package-lane-1.tar.gz`), with
+its line in the release's `SHA256SUMS`; the name has no `@` because GitHub renames an asset whose name holds one.
+Extracting it gives the folder `<name>@<n>/`, which `cockpit install` takes (it takes a folder, not a tarball or a
+URL). Without a clone, from release v0.5.40:
+
+```sh
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40/package-lane-1.tar.gz
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf package-lane-1.tar.gz
+cockpit install lane@1 --allow
+```
+
+`cmd/pkgtar` packs them (release.yml runs `go run ./cmd/pkgtar -o DIR`): entries sorted, every time zero, owner
+and group 0, fixed modes, no name or time in the gzip header, so the same folders give the same bytes and a
+tarball can be checked against a checkout of its tag. Its tests build them twice and compare.
+
 steps@1 (ADR-037, accepted 16.12.) keeps the predicates already signed (`https://kton.dev/v/pmx/…` and the core's)
 instead of `https://kton.dev/v/steps/`; `cockpit/indexmod/steps*_test.go` check its words.
 

@@ -177,6 +177,12 @@ and repository on github.com.
 This is a cross-check between two independent sources: the configuration's claim about itself, and
 git's own metadata.
 
+`cockpit init` in a git working tree without an origin MUST refuse and write nothing, naming the remote to add
+(`git remote add origin <url>`): a configuration with no remote fails every later call, `keygen` and `doctor`
+included, and local mode would be refused as soon as the origin is added (§5.3).
+
+> **Checked by:** `TestInit_AGitRepositoryWithoutAnOriginIsRefusedAndWritesNothing`.
+
 What a written path's locator is: `git+<remote URL>@<commit>#<path>` (the SPDX VCS form; the remote
 as a URL, never with a password; the path percent-encoded), and for a GitHub remote the commit-pinned
 `raw.githubusercontent.com` URL. A push sends `GITHUB_TOKEN`/`GH_TOKEN` only when every push URL is on
@@ -1283,6 +1289,12 @@ installed in several revisions, the latest counts. A qualified template's `nk:te
 view is its qualified name; the signed claim names its predicate, which qualifying does not change. The operator fixes the set either way: by template, or
 by the package that carries a whole vocabulary.
 
+The report of `cockpit install` MUST say whether a package that brings templates and queries is allowed, for a
+verticle as for a templates package: `allowed yes` (with `added to claims.allowedPackages` when `--allow` added it)
+or `allowed no`. A workflow package brings no vocabulary of its own, and its report has no such line.
+
+> **Checked by:** `TestFormatInstall_SaysAllowedForEveryPackageThatBringsVocabulary`.
+
 A linked module's templates and queries are compiled into the binary, and so are the same in every
 repository. They MUST be admitted the same way, by naming the module (`claims.allowedModules`), and
 MUST NOT be in use otherwise. A module the configuration names but the binary does not link MUST be
@@ -1470,7 +1482,9 @@ name the scope they write into and take no default.
 `cockpit scope seed <name>` MUST refuse a name this repository opened already with its key
 (`scope.exists`), naming the scope that exists: a name that meant two scopes is one `say` and `install`
 refuse to write under. When committing or sharing a new seed fails, the scope is still opened; the
-answer names its id and says not to seed it again.
+answer names its id and says not to seed it again. A seed that is opened, committed and shared MUST exit 0: it
+prints the `claims.scopes` line to add and does not edit the configuration, so a scope not yet configured is not a
+failure.
 
 > **Checked by:** `TestScopeSeed_ANameIsOpenedOnce`.
 
@@ -2361,6 +2375,10 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   choose, and a query MUST NOT answer differently by where it is evaluated.
 - `ref` and `filter` MUST be refused beside it. The query narrows itself, and a filter that did
   nothing would read as one that did.
+- With neither `query.image` nor an index daemon there is no engine, and the query MUST be refused
+  `query.not-configured`. `index.url` is a daemon only under `index.kind: "oxigraph"`: under another kind and
+  without `query.image` the refusal names `index.kind`, and nothing is started
+  (`TestSparql_AnIndexURLWithoutTheOxigraphKindIsNoEngine`).
 - The answer MUST carry the variables in the query's order, the rows or the ASK's boolean, and where
   it was evaluated (`via`). Rows beyond the limit (default 1000, at most 10000) MUST be cut, and the
   answer MUST say so (`truncated`). Evaluation is bounded by a timeout (default 30 s, at most 120 s).
@@ -2522,7 +2540,7 @@ The vocabulary of the projection, with examples, is in [docs/sparql.md](../docs/
 example there is run by a test.
 
 > **Checked by:** `TestCheckFreeQuery_TakesSelectAndAskOverTheCockpitsDataset`,
-> `TestSparql_RefusesWhatItWouldNotAnswer`, `TestSparql_ChecksTheQueryAndNeedsAnEngine`,
+> `TestSparql_RefusesWhatItWouldNotAnswer`, `TestSparql_ChecksTheQueryAndNeedsAnEngine`, `TestSparql_AnIndexURLWithoutTheOxigraphKindIsNoEngine`,
 > `TestVocabulary_AnAllowedPackageBringsItsTemplatesAndQueries` (`-tags docker`),
 > `TestShellSparql_ReadsTheQueryFromAFile`, `TestBind_TypedTermsAreOneTermEach`,
 > `TestParseResults_ReadsASelectAndAnAsk`, `TestClaimView_KeepsPositionAndInfersNothing`,
@@ -4573,7 +4591,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `lanesTier`: ADR-035 fixes no lead tier, so the module does not guess one and asks nothing; a wake refused for
   unreadable claims is not kept (checked by `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
   `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`). A claim whose key is not the key the session's folder
-  signs as (its `.kton/local/identity.json`), or a folder whose identity cannot be read, MUST be reported and never
+  signs claims with (the claims key its `.kton/local/identity.json` names, `<name>-claims.pub`, not the records
+  key), or a folder whose identity cannot be read, MUST be reported and never
   refused: start goes ahead with the warning `session.key: <name>: …; started anyway`, `session list`
   marks the session `⚠ key` with a line below the table saying why, and `session lanes` reports it (checked by
   `TestLane_KeyMismatchReported`, `TestLane_SignedClaimsInARepository`). `session lanes` MUST list each session with
