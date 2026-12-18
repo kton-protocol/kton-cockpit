@@ -12,7 +12,7 @@ package sessionmod
 //	cockpit session config lanes --unset
 //
 // A key is a path of the JSON names Config is read with; below a map (env, sessions) any name. A value is checked
-// against the field's type before anything is written, and the whole file must then load as Config does. The file
+// against the field's type before anything is written (the file is not reloaded afterwards; the check per field is what keeps it loadable). The file
 // is changed in place: the other keys, their order and keys this build does not know stay as they were. Of a
 // session only its args are a setting: adopt records a session (it trusts the folder), and the ids are start's
 // and fresh's.
