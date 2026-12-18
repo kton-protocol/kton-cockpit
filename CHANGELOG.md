@@ -15,8 +15,8 @@
   Sessions view needs the workgroup package's revision 4 (the Sessions composition with `tree.bySurface`), which a
   tag had only as sources (`recorder/workgroup/package/workgroup@4`, "nekton is missing" on install). Its sources move
   to `packages/workgroup/` and the sealed build is `packages/workgroup@1/` (package
-  `sha256:c4b569ad9689a5da09d7d1ff0623d8c2c6e17b293ac9c54eba147005a8701fe1`, revision 4
-  `sha256:5512fd1bb6c827919d3445db8ca0bc00dac61c53099b6b1658fd5330bfc057d5`), sealed with the package key
+  `sha256:cb15ffca3000e3a33f2a53b15ca267f198640d2e40e4770e110fb34c99923618`, revision 4
+  `sha256:4ea2e09b601a9e2449202560184b2b648f888054aba86c7be8e9148ea0e9678e`), sealed with the package key
   `f0e3240cff7089ab` like every package there: `cockpit install packages/workgroup@1 --allow`. The sealed-builds test
   covers it, its composition and host source byte for byte. A window that allowed a workgroup build sealed elsewhere
   allows this package id instead.
