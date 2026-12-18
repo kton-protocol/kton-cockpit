@@ -23,7 +23,8 @@ import (
 //
 // Refusals, each before anything is written: keygen.name (not a key name say --as takes), keygen.tier (self,
 // a name that is no tier name, or a tier with no repository), keygen.ring (a folder inside the repository, or
-// one that is not this checkout's keyring), keygen.exists (the keyring holds a file of that name already).
+// one that is not this checkout's keyring), keygen.exists (the keyring holds a file of that name already),
+// keygen.pubkey (the tier holds a public key file of that name already).
 func keygenAgent(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 	name := req.Name
 	if !identityName.MatchString(name) {
@@ -70,6 +71,15 @@ func keygenAgent(ctx context.Context, req KeygenRequest) (*KeygenResult, error) 
 	for _, f := range []string{name + ".key", name + ".pub", name + "-claims.key", name + "-claims.pub"} {
 		if _, err := os.Lstat(filepath.Join(ring, f)); err == nil {
 			return nil, Refuse("keygen.exists", "SPEC §8.7", "the keyring %s holds %s already: the name %s is taken — pick another, or sign with the key that is there (say --as %s)", ring, f, name, name)
+		}
+	}
+	// A new key is never the one a tier file of that name holds already, so either file there is a conflict:
+	// refused here, before a key is made, not by publishPublicKeys after both pairs are in the keyring.
+	if req.Tier != "" {
+		for _, f := range []string{name + ".pub", name + "-claims.pub"} {
+			if _, err := os.Lstat(filepath.Join(cfg.RepoRoot, config.Dir, "keys", req.Tier, f)); err == nil {
+				return nil, Refuse("keygen.pubkey", "SPEC §8.7", "%s exists in the tier %s already: the name %s is taken there — pick another", f, req.Tier, name)
+			}
 		}
 	}
 	if err := os.MkdirAll(ring, 0o700); err != nil {

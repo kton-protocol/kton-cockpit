@@ -34,7 +34,7 @@
   take a throwaway checkout, since keygen always binds one, and a hand edit of `identity.keyring`. `keygen --agent`
   writes the foton key and the claim key into the keyring `say --as` reads (the checkout's `identity.keyring`, else
   `KTON_KEYS`, else `~/.kton-keys`), binds no checkout, prints both key ids and refuses a name the keyring holds
-  already (`keygen.exists`). In a checkout whose identity names no keyring it names that folder as `keyring`. With
+  already (`keygen.exists`) or a tier holds already (`keygen.pubkey`), before a key is written. In a checkout whose identity names no keyring it names that folder as `keyring`. With
   `--tier` it puts the public halves into `.kton/keys/<tier>/` and names the tier in `trust.tiers` (not `self`:
   `keygen.tier`). Go: `KeygenRequest.Agent` and `Tier`; `KeygenKey.KeyID`. A flag of an existing command, not a
   new verb (ADR-009).

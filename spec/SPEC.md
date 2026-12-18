@@ -1746,11 +1746,12 @@ key. It MUST refuse a name that is not a plain name (`keygen.name`) or that the 
 (`keygen.exists`), saying the name is taken, before anything is written. It prints both key ids. In a checkout
 whose identity names no keyring, it MUST name the key's folder there as `keyring`. With `--tier`, it MUST put both
 public halves into `.kton/keys/<tier>/` and name the tier in `trust.tiers`. It MUST refuse tier `self`, a tier name
-the configuration would refuse, and a tier where there is no repository (`keygen.tier`). The key is for knowing
+the configuration would refuse, and a tier where there is no repository (`keygen.tier`). It MUST refuse a tier that
+holds `<name>.pub` or `<name>-claims.pub` already (`keygen.pubkey`), before a key is written. The key is for knowing
 who signed; it grants nothing (§13).
 
 > **Checked by:** `TestKeygenAgent_NeedsNoCheckout`, `TestKeygenAgent_RefusesATakenName`,
-> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_Refusals`,
+> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_Refusals`, `TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade`,
 > `TestKeygen_AgentNeedsNoCheckoutAndRefusesATakenName`, `TestKeygen_AgentThenSayAs`.
 
 ### 8.8 Where a record lives in improve

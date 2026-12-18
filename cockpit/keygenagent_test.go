@@ -158,3 +158,22 @@ func TestKeygenAgent_Refusals(t *testing.T) {
 		t.Errorf("identity changed: %s", b)
 	}
 }
+
+// A tier that holds a public key of the name already is refused with keygen.pubkey before a key is made, so the
+// keyring holds nothing of the name afterwards and a retry under another name is not blocked by keygen.exists.
+func TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade(t *testing.T) {
+	for _, f := range []string{"bob.pub", "bob-claims.pub"} {
+		r := testrepo.New(t)
+		ring := t.TempDir()
+		other := keyringKey(t, t.TempDir(), "other")
+		r.Write(t, ".kton/keys/agents/"+f, other+"\n")
+		_, err := Keygen(context.Background(), KeygenRequest{Name: "bob", Agent: true, Tier: "agents", Ring: ring, Dir: r.Root})
+		ref := wantScopeRefusal(t, err, "keygen.pubkey")
+		if !strings.Contains(ref.Reason, f) {
+			t.Errorf("%s: the refusal does not name the file: %s", f, ref.Reason)
+		}
+		if m, _ := filepath.Glob(filepath.Join(ring, "bob*")); len(m) != 0 {
+			t.Errorf("%s: the refused keygen --agent left keys in the keyring: %v", f, m)
+		}
+	}
+}
