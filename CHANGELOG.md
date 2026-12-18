@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
+  release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
+  `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of
+  kton-cockpit at the tag. The new `cmd/pkgtar` packs them reproducibly (sorted entries, zero times, owner 0,
+  fixed modes, a gzip header without name or time); its tests build them twice and compare the sha256, and check
+  that extracting each gives back its folder. `cockpit install` still takes a folder: download, check the
+  `SHA256SUMS` line, extract, install (README, Install; `packages/README.md`). No `@` in the asset name, since
+  GitHub renames such an asset.
+
 ### Changed
 
 - **The SPEC's header names the cockpit release** (MH 17.12., from comms-review's editorial review): `### Cockpit
