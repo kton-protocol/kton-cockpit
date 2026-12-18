@@ -99,7 +99,7 @@
   `level` made say answer that level and print "level L1 (measured here, not stated)". It now comes only from
   the reproduction say ran; the claim's own field is signed as given and not echoed as measured.
   `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`, `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
-
+- `cockpit config` no longer tells you to commit `.kton/cockpit.config.json` in local mode, where there is no git (SPEC §5.3; a reader test found it, 18.12.). Checked by `TestConfig_LocalModeDoesNotSayCommit`.
 - **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
   container). The README's Install names tmux, which the session module runs each session in, and the index's
   SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,
