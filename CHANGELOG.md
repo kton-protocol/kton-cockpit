@@ -53,6 +53,14 @@
 
 ### Changed
 
+- **`~/.local/bin/ktonwatch` is a link to the cockpit, no longer a script** (cockpit-runtime; MH 18.12.: no scripts
+  on the install or run path). A cockpit started under the name `ktonwatch` (argv[0]'s base name exactly that) runs
+  its `ktonwatch` verb, so `ktonwatch serve …` is `cockpit ktonwatch serve …`; under every other name nothing
+  changes, and a build without the ktonwatch module refuses it as `module.absent`, as `cockpit ktonwatch` would be.
+  `cockpit recorder install` places `<prefix>/bin/ktonwatch` as a link to its own path (resolved), replacing the
+  two-line script an earlier install wrote and an earlier link; any other file there is refused, named, and left as
+  it is. The shim no longer records an `sh` exec each time the watcher starts. SPEC §12.10, `recorder/README.md`.
+
 - **The recorder's Positron extension runs no shell and no python3** (cockpit-runtime; MH 18.12.: no scripts, step 3;
   kton-cockpit's inventory rows 18–21). kton-recorder 0.7.2. The story's publish no longer types lines into a bash
   terminal: each line is one `execFile` of the cockpit with its arguments, in a "kton cockpit" terminal the extension
@@ -65,6 +73,9 @@
   shell, which is read back), and the project's NONMEM normaliser as the program it is; a call that needs a shell
   (`|`, `>`, `$` …, edited by hand) is a failed step that says so. The recipe's reproduction runs kton-R itself
   (installed executable) instead of `sh kton-R`. `noshell.test.js` watches every child process of these paths.
+  `cockpit recorder reproduce` runs the normaliser the same way (its copy in the folder, made executable; no `sh` in
+  front): one without a `#!` line is not run in either place, and the step says so ("has no #! line, so it cannot
+  run as a program") instead of a silent byte comparison.
 - **The cockpit writes the window's host config: `cockpit session host-config`** (cockpit-runtime; MH 18.12.: no
   scripts in the lane system). It writes `.kton/local/host.json` of the kton checkout it runs in, mapping the
   workgroup package's `workgroup/sessions` source and `workgroup/start`, `workgroup/stop`, `workgroup/attach` acts
@@ -251,6 +262,13 @@
   goes with fetch-release.sh, until a Go release fetch exists. Their tests go too; the shell-setup test is now
   `TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords` (recordermod: no shim given, built with cc, a new
   login shell of a fresh account has the shim preloaded and the trace variables set, one rc line after two runs).
+- **`recorder/workgroup/`, the retired workgroup window** (cockpit-runtime; MH 18.12., 0a8007d7: no scripts, step
+  2; rows 2, 3 and 23 of kton-cockpit's scripts inventory). Gone with it: the `kton-workgroup` extension
+  (`extension.js`, `model.js` and its test, `package.json`), `pack.py` that packed it, the owner-wake
+  `package/walkthrough.sh`, and the unsealed workgroup@2 and @3 package sources. The window was no longer installed
+  (since #877) nor built in CI; its Sessions view is the workbench's, from the sealed `packages/workgroup@1`
+  (sources in `packages/workgroup`), with `.kton/local/host.json` written by `cockpit session host-config`. Its two
+  lines in the `internal/noscripts` allowlist go too.
 
 ### Docs
 

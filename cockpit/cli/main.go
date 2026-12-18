@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -42,6 +43,7 @@ func Main() {
 	// section 2.3). The value is held for the keys that need it, and dropped when the command ends.
 	keys.TakeEnvPassphrase()
 	defer keyload.Forget()
+	os.Args = asStarted(os.Args)
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -174,6 +176,17 @@ var commands = map[string]func(ctx context.Context, args []string) error{
 	"index":     func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "index", args) },
 	"load":      func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "load", args) },
 	"reproduce": func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "reproduce", args) },
+}
+
+// asStarted is the command line as the cockpit reads it: started under the name ktonwatch (argv[0]'s base name
+// exactly that: the link `cockpit recorder install` places), it is `cockpit ktonwatch …`, the watcher's verb, so
+// no script stands between the editor and the watcher; under every other name the arguments are as they came.
+// A build without the ktonwatch module then refuses it as module.absent, as `cockpit ktonwatch` would be.
+func asStarted(args []string) []string {
+	if len(args) > 0 && filepath.Base(args[0]) == "ktonwatch" {
+		return append([]string{args[0], "ktonwatch"}, args[1:]...)
+	}
+	return args
 }
 
 // helpFor answers help for a command before the command runs: `init --help` used to scaffold the current

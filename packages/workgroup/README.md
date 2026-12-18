@@ -1,6 +1,6 @@
 # workgroup: sessions from the session module in the workbench side bar, following the chosen surface
 
-The sources of the workgroup package's revision 4 (formerly `recorder/workgroup/package/workgroup@4`); the sealed build
+The sources of the workgroup package's revision 4 (formerly `recorder/workgroup/package/workgroup@4`, removed in #892); the sealed build
 beside them, `packages/workgroup@1/`, is the folder to install (`packages/README.md`). The workbench's Sessions view
 needs revision 4 (`tree.bySurface`); a tag clone installs it with:
 

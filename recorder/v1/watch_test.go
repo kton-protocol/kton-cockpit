@@ -65,7 +65,7 @@ func next(t *testing.T, ch <-chan event) event {
 	return event{}
 }
 
-// The workgroup extension (coordination 02.11.) and mignon (handoff 2.2) are told about new
+// Clients such as mignon (handoff 2.2) are told about new
 // records instead of walking the registry: from the end, a claim said while watching arrives with
 // the key that verifies it, and a client that reconnects with its cursor misses nothing.
 func TestWatch_NewRecordsArriveWithTheirSignerFromTheEnd(t *testing.T) {

@@ -41,8 +41,8 @@ var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", 
 var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "3", "member": "2", "steps": "2", "listen": "2", "workgroup": "4"}
 
 // neutralFirst is a package's first sealed revision where it is not 1: workgroup@1 was sealed from revision 4, the
-// sources the workbench's Sessions view needs (revisions 2 and 3, in recorder/workgroup/package, were never sealed
-// with the package key).
+// sources the workbench's Sessions view needs (revisions 2 and 3, once in recorder/workgroup/package, removed
+// with it in #892, were never sealed with the package key).
 var neutralFirst = map[string]int{"workgroup": 4}
 
 // packageKey is the key id of the kton-cockpit package key, which seals every package in packages/.
