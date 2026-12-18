@@ -3818,8 +3818,10 @@ test("batch retry: the same statements signed again after an unknown outcome ask
   assert.equal(retry.result, "signed");
   assert.deepEqual(seen, [undefined, { unlessSaid: true }], "the first try asks for nothing; the retry of the same statements asks to skip repeats");
   assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed 3 claims; 2 of them were already signed and were not signed again/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "kton-review: repeats are said, so the dialog stays open");
   mode = "plain";
   await wb.signBatchAct(rankControl, items, "Rank 3");
+  assert.equal(h.outcomes.at(-1)?.close, true, "kton-review: a plain batch closes");
   assert.equal(seen.at(-1), undefined, "the unknown outcome was settled: a later batch is an ordinary one");
   // another batch after an unknown one is no retry
   mode = "timeout";
@@ -4653,13 +4655,15 @@ test("serve pulls: without it (no federation.pull, or pullSeconds 0) the window'
 test("a say that chained onto another key's head says so with the result: the window's own key muted in the toast, another person's as a warning", async () => {
   const { t, h, wb } = await setup();
   const notes: Array<{ text: string; tone: string } | undefined> = [];
-  h.signOutcome = (id: string, ok: boolean, text: string, note?: { text: string; tone: string }) => { h.outcomes.push({ id, ok, text }); notes.push(note); };
+  const closes: Array<boolean | undefined> = [];
+  h.signOutcome = (id: string, ok: boolean, text: string, note?: { text: string; tone: string }, opts?: { close?: boolean }) => { h.outcomes.push({ id, ok, text }); notes.push(note); closes.push(opts?.close); };
   const warns: string[] = [];
   const chain = { scope: "branch/master", prev: sha("7"), headSigner: AKID, branch: "master", warning: "scope branch/master: its head was signed by another key" };
   h.confirmAnswer = true;
   t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain } });
   assert.equal(await wb.onDecisionIntent({ msg: P1, title: "Which build?" }, decisionIntent("a")), "signed");
   assert.deepEqual(notes.at(-1), { text: "Signed into branch master, started by your agent key", tone: "muted" });
+  assert.equal(closes.at(-1), true, "kton-review: a muted note is still a clean success: the dialog closes");
   assert.equal(h.infos.at(-1), `Signed ${sha("9")}. Signed into branch master, started by your agent key.`);
   // another person's key: named from the trust ring, a warning of its own (no warn on the host: said with info)
   (h as unknown as { warn: (s: string) => void }).warn = (s) => void warns.push(s);
@@ -4667,6 +4671,7 @@ test("a say that chained onto another key's head says so with the result: the wi
   t.sayOutcomes.push({ ok: true, value: { claimId: sha("9"), confirmation: "registered", chain: { ...chain, headSigner: "9999888877776666" } } });
   assert.equal(await wb.onDecisionIntent({ msg: P1, title: "Which build?" }, decisionIntent("b")), "signed");
   assert.deepEqual(notes.at(-1), { text: "Signed into branch master, which user-a started: a branch has one writer", tone: "warning" });
+  assert.equal(closes.at(-1), undefined, "kton-review: a warning note stays to be read: the dialog does not close");
   assert.equal(h.infos.at(-1), `Signed ${sha("9")}`);
   assert.deepEqual(warns, ["Signed into branch master, which user-a started: a branch has one writer."]);
   // no headSigner: the result as before
