@@ -1866,7 +1866,8 @@ allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 
 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; threads@1's revision 5 is
 `sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
-`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
+`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`; lane@1's revision 3 is
+`sha256:73418ffdf3b96ff6e3c8c490fe47e51e544cdcc2c8e7412db442dad8ac6a8ca4`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key alone and carrying only its public
 key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
