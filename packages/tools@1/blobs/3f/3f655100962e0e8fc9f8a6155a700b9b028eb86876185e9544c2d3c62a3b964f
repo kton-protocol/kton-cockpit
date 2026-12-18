@@ -1,0 +1,11 @@
+{
+  "name": "composed-of",
+  "target": "either",
+  "predicate": "https://kton.dev/v/tools/composed-of",
+  "replace": "previous",
+  "note": "A composed spectrum's parts: the subject is the composed spectrum's id, the hash of the flattened file that holds every member. parts is a JSON array of the parts' spectrum ids, sorted; revision the package revision that built it. The claim is only a pointer: a reader checks every implication on the files.",
+  "fields": {
+    "parts": {"type": "string", "required": true},
+    "revision": {"type": "ref", "required": false}
+  }
+}

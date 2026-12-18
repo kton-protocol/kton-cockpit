@@ -1,0 +1,61 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX tl:   <https://kton.dev/v/tools/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The tool a run was made with, by ADR-038 section 2's rule from the record alone: ?class is the record's
+# descriptor.environment (a spectrum id), ?envRef its descriptor.envRef as recorded, and ?tool the identity it
+# pins, the IRI of the sha256 digest (oci://<image>@sha256:<digest> or a bare sha256:...), empty when envRef pins no
+# digest (host:<name>). The second branch of the rule, the trusted producer's kton-env/v1 statement, is not in the
+# index yet: a run without envRef is no row, and so is a v1 run that declares a class, whose tool travels in that
+# statement. $RUN (an IRI, optional) keeps one run. The qualification's spectrum is compared by its hex digits, as
+# signed (sha256:...) or as the projection gives a hash-shaped string (its IRI).
+# Per tool, ?t is a standing tools tool claim about it (one row per claim; none: one row with ?t empty), ?name,
+# ?version, ?type, ?description and ?normaliser as signed, ?by its signer's label and ?tier its tier.
+# ?state: trusted when a standing qualifies-as about the tool, not withdrawn, for the run's class (when it has one)
+# and with no objects-to by a key of $TIER, is signed by a key of $TIER (any tier when $TIER is unbound);
+# untrusted when such a qualification exists only from other keys; not-qualified otherwise. ?objected is true when
+# a key of $TIER objected to a qualification of the tool for that class. $TIER (plain --bind, optional).
+SELECT ?run ?class ?envRef ?tool ?state ?objected ?name ?version ?type ?description ?normaliser ?t ?by ?tier ?when WHERE {
+  ?run nk:protocolDescriptor ?d .
+  FILTER (!BOUND(?RUN) || ?run = ?RUN)
+  FILTER (CONTAINS(STR(?d), "\"envRef\":\""))
+  BIND (STRBEFORE(STRAFTER(STR(?d), "\"envRef\":\""), "\"") AS ?envRef)
+  OPTIONAL { ?run nk:environment ?class }
+  BIND (IF(REGEX(?envRef, "^(oci://[^@]+@)?sha256:[0-9a-f]{64}$"),
+           IRI(CONCAT("https://kton.dev/o/", STRAFTER(?envRef, "sha256:"))), ?none) AS ?tool)
+  OPTIONAL {
+    ?t nk:predicate tl:tool ; nk:about ?tAbout ; lab:name ?name ; nk:signer ?ts ; dct:created ?when .
+    FILTER (?tAbout = ?tool)
+    FILTER NOT EXISTS { ?t nk:replacedBy ?tLater }
+    OPTIONAL { ?ts nk:tier ?tier }
+    FILTER (!BOUND(?TIER) || ?tier = ?TIER)
+    OPTIONAL { ?t lab:version ?version }
+    OPTIONAL { ?t lab:type ?type }
+    OPTIONAL { ?t lab:description ?description }
+    OPTIONAL { ?t lab:normaliser ?normaliser }
+    OPTIONAL { ?ts rdfs:label ?by }
+  }
+  BIND (IF(BOUND(?class), STRAFTER(STR(?class), "https://kton.dev/o/"), "") AS ?classId)
+  BIND (IF(!BOUND(?tool), "not-qualified",
+        IF(EXISTS {
+             ?q nk:predicate nk:qualifies-as ; nk:about ?tool ; lab:spectrum ?qsp ; lab:verdict ?qv ; nk:signer ?qs .
+             FILTER NOT EXISTS { ?q nk:replacedBy ?qLater }
+             FILTER (STR(?qv) != "withdrawn")
+             FILTER (?classId = "" || REPLACE(STR(?qsp), "^(sha256:|https://kton.dev/o/)", "") = ?classId)
+             FILTER NOT EXISTS { ?o nk:predicate tl:objects-to ; nk:about ?q ; nk:signer ?os . ?os nk:tier ?ot . FILTER (!BOUND(?TIER) || ?ot = ?TIER) }
+             ?qs nk:tier ?qt . FILTER (!BOUND(?TIER) || ?qt = ?TIER)
+           }, "trusted",
+        IF(EXISTS {
+             ?q nk:predicate nk:qualifies-as ; nk:about ?tool ; lab:spectrum ?qsp ; lab:verdict ?qv .
+             FILTER NOT EXISTS { ?q nk:replacedBy ?qLater }
+             FILTER (STR(?qv) != "withdrawn")
+             FILTER (?classId = "" || REPLACE(STR(?qsp), "^(sha256:|https://kton.dev/o/)", "") = ?classId)
+             FILTER NOT EXISTS { ?o nk:predicate tl:objects-to ; nk:about ?q ; nk:signer ?os . ?os nk:tier ?ot . FILTER (!BOUND(?TIER) || ?ot = ?TIER) }
+           }, "untrusted", "not-qualified"))) AS ?state)
+  BIND (IF(!BOUND(?tool), false, EXISTS {
+    ?q nk:predicate nk:qualifies-as ; nk:about ?tool ; lab:spectrum ?qsp .
+    FILTER (?classId = "" || REPLACE(STR(?qsp), "^(sha256:|https://kton.dev/o/)", "") = ?classId)
+    ?o nk:predicate tl:objects-to ; nk:about ?q ; nk:signer ?os . ?os nk:tier ?ot . FILTER (!BOUND(?TIER) || ?ot = ?TIER)
+  }) AS ?objected)
+} ORDER BY STR(?run) ?when ?t
