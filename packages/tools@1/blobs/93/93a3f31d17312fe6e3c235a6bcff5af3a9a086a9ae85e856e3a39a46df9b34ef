@@ -15,10 +15,12 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # ?version, ?type, ?description and ?normaliser as signed, ?by its signer's label and ?tier its tier.
 # ?state: trusted when a standing qualifies-as about the tool with the verdict qualified (no other verdict counts),
 # for the run's class (when it has one), objected to by no key of $TIER, whose check names a foton in view (the
-# spectrum-check foton, as qualification's ?checkRun), is signed by a key of $TIER (any tier when $TIER is unbound);
-# untrusted when such a qualification is signed only by other keys; check-missing when a qualification would count
-# but its check names no foton in view; not-qualified otherwise. ?objected is true when a key of $TIER objected to a
-# qualification of the tool for that class. $TIER (plain --bind, optional).
+# spectrum-check foton, as qualification's ?checkRun) that read the spectrum the claim names (the spectrum id among
+# the foton's inputs), is signed by a key of $TIER (any tier when $TIER is unbound); untrusted when such a
+# qualification is signed only by other keys; check-unread when a qualification would count but its check foton, in
+# view, did not read the spectrum it names; check-missing when its check names no foton in view; not-qualified
+# otherwise. ?objected is true when a key of $TIER objected to a qualification of the tool for that class.
+# $TIER (plain --bind, optional).
 SELECT ?run ?class ?envRef ?tool ?state ?objected ?name ?version ?type ?description ?normaliser ?t ?by ?tier ?when WHERE {
   ?run nk:protocolDescriptor ?d .
   FILTER (!BOUND(?RUN) || ?run = ?RUN)
@@ -49,6 +51,8 @@ SELECT ?run ?class ?envRef ?tool ?state ?objected ?name ?version ?type ?descript
              FILTER NOT EXISTS { ?o nk:predicate tl:objects-to ; nk:about ?q ; nk:signer ?os . ?os nk:tier ?ot . FILTER (!BOUND(?TIER) || ?ot = ?TIER) }
              BIND (IF(isIRI(?qc), ?qc, IRI(CONCAT("https://kton.dev/o/", STRAFTER(STR(?qc), "sha256:")))) AS ?qcf)
              ?qcf a prov:Activity .
+             BIND (IF(isIRI(?qsp), ?qsp, IRI(CONCAT("https://kton.dev/o/", STRAFTER(STR(?qsp), "sha256:")))) AS ?qspf)
+             ?qcf prov:used ?qspf .
              ?qs nk:tier ?qt . FILTER (!BOUND(?TIER) || ?qt = ?TIER)
            }, "trusted",
         IF(EXISTS {
@@ -59,6 +63,8 @@ SELECT ?run ?class ?envRef ?tool ?state ?objected ?name ?version ?type ?descript
              FILTER NOT EXISTS { ?o nk:predicate tl:objects-to ; nk:about ?q ; nk:signer ?os . ?os nk:tier ?ot . FILTER (!BOUND(?TIER) || ?ot = ?TIER) }
              BIND (IF(isIRI(?qc), ?qc, IRI(CONCAT("https://kton.dev/o/", STRAFTER(STR(?qc), "sha256:")))) AS ?qcf)
              ?qcf a prov:Activity .
+             BIND (IF(isIRI(?qsp), ?qsp, IRI(CONCAT("https://kton.dev/o/", STRAFTER(STR(?qsp), "sha256:")))) AS ?qspf)
+             ?qcf prov:used ?qspf .
            }, "untrusted",
         IF(EXISTS {
              ?q nk:predicate nk:qualifies-as ; nk:about ?tool ; lab:spectrum ?qsp ; lab:verdict ?qv ; lab:check ?qc ; nk:signer ?qs .
@@ -66,7 +72,16 @@ SELECT ?run ?class ?envRef ?tool ?state ?objected ?name ?version ?type ?descript
              FILTER (STR(?qv) = "qualified")
              FILTER (?classId = "" || REPLACE(STR(?qsp), "^(sha256:|https://kton.dev/o/)", "") = ?classId)
              FILTER NOT EXISTS { ?o nk:predicate tl:objects-to ; nk:about ?q ; nk:signer ?os . ?os nk:tier ?ot . FILTER (!BOUND(?TIER) || ?ot = ?TIER) }
-           }, "check-missing", "not-qualified")))) AS ?state)
+             BIND (IF(isIRI(?qc), ?qc, IRI(CONCAT("https://kton.dev/o/", STRAFTER(STR(?qc), "sha256:")))) AS ?qcf)
+             ?qcf a prov:Activity .
+           }, "check-unread",
+        IF(EXISTS {
+             ?q nk:predicate nk:qualifies-as ; nk:about ?tool ; lab:spectrum ?qsp ; lab:verdict ?qv ; lab:check ?qc ; nk:signer ?qs .
+             FILTER NOT EXISTS { ?q nk:replacedBy ?qLater }
+             FILTER (STR(?qv) = "qualified")
+             FILTER (?classId = "" || REPLACE(STR(?qsp), "^(sha256:|https://kton.dev/o/)", "") = ?classId)
+             FILTER NOT EXISTS { ?o nk:predicate tl:objects-to ; nk:about ?q ; nk:signer ?os . ?os nk:tier ?ot . FILTER (!BOUND(?TIER) || ?ot = ?TIER) }
+           }, "check-missing", "not-qualified"))))) AS ?state)
   BIND (IF(!BOUND(?tool), false, EXISTS {
     ?q nk:predicate nk:qualifies-as ; nk:about ?tool ; lab:spectrum ?qsp .
     FILTER (?classId = "" || REPLACE(STR(?qsp), "^(sha256:|https://kton.dev/o/)", "") = ?classId)
