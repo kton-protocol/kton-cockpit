@@ -1099,3 +1099,14 @@ test("a lane open in a tab here whose row the module says stopped (it may while 
   assert.match(plain.nodes[2]?.description ?? "", /— not started/);
   assert.match(plain.nodes[2]?.contextValue ?? "", /(^| )start( |$)/);
 });
+
+test("kton-review 858: a lane open in a tab here that the module lists stopped is not 'not-started' to a message's toast, and its Start runs nothing", async () => {
+  const at = attachOf();
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, acts: SESSION_ACTS, mapped: MAPPED, tabs: tabsOf(["d"]), result: async () => ({ ok: true, line: "started d" }) });
+  await b.sb.sync();
+  await tick();
+  assert.notEqual(b.sb.stateOfLane("d"), "not-started", "the toast would say 'd is not started'");
+  assert.equal(b.sb.canStartLane("d"), false, "the toast would offer Start beside the open tab");
+  await b.sb.startLane("d");
+  assert.deepEqual(b.runs, [], "Start ran a second process of the lane");
+});

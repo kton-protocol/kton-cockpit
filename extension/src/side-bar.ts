@@ -830,6 +830,8 @@ export class SideBar {
       return;
     }
     if (token === "start") {
+      // never beside a conversation open in a tab here: a start would run a second process of the lane
+      if (this.d.tabs?.isOpen(session)) return;
       const start = offeredActs(s.placed, row, this.d.host).find((x) => x.act.id === "start");
       if (start) await this.confirmAndRun(slot, nodeId, start, label, row);
       return;
@@ -888,6 +890,8 @@ export class SideBar {
     const at = this.laneRow(lane);
     const row = at ? this.slots[at.slot]?.built?.rows.get(at.id) : undefined;
     const st = row ? stateOf(row) : "";
+    // a conversation open in a tab here runs, whatever the module's word (as its row says)
+    if (at && this.tabHereOf(at.slot, at.id)) return "running";
     return st === "" ? undefined : st === "stopped" ? "not-started" : "running";
   }
 
@@ -896,7 +900,7 @@ export class SideBar {
     const at = this.laneRow(lane);
     const s = at ? this.slots[at.slot] : undefined;
     const row = at ? s?.built?.rows.get(at.id) : undefined;
-    if (!s || !row || !isStopped(row)) return false;
+    if (!s || !row || !isStopped(row) || (at && this.tabHereOf(at.slot, at.id))) return false;
     return offeredActs(s.placed, row, this.d.host).some((x) => x.act.id === "start");
   }
 
@@ -906,6 +910,12 @@ export class SideBar {
     if (!at) return false;
     await this.button(at.slot, at.id, "start");
     return true;
+  }
+
+  /** Whether this row's conversation is open in a tab here. */
+  private tabHereOf(slot: number, nodeId: string): boolean {
+    const r = this.rowOf(slot, nodeId);
+    return !!r && r.session !== "" && (this.d.tabs?.isOpen(r.session) ?? false);
   }
 
   /** Whether a Sessions row names this lane (its session or its label): what openLane would click. */
