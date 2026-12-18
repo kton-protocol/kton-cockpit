@@ -86,7 +86,9 @@
   `--describe scripts/plot.sh=…` ("several new steps answer to it"), since the cp step names and writes that file,
   and refused `out/plot.txt` too, since the report's command names it. A key that is a new step's own (its id,
   its key, its command) now selects that step; any other key is a file and selects the new step that wrote it,
-  never one that only reads it; a file two new steps wrote is still refused, naming both with their keys. Keys
+  never one that only reads it; a file two new steps wrote is still refused, naming both with their keys; a file
+  no step of the result wrote but a new step only reads is refused with "a new step only reads it; to describe
+  that step use its key <k>" (a checked-in step that wrote it still takes the words). Keys
   are each step's own: a script run twice gives each run its command as key (its id where the commands are the
   same too). `TestCheckInDescribeSelectsAStepByItsKeyAndAFileByItsWriter`,
   `TestCheckInDescribeRefusesAFileTwoNewStepsWroteAndKeysAreOwn`.

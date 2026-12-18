@@ -84,6 +84,15 @@ func TestCheckInDescribeSelectsAStepByItsKeyAndAFileByItsWriter(t *testing.T) {
 	}
 
 	head := r.HeadSHA(t)
+	// a file a new step only reads (the delivered out/clean.csv, no step of this result wrote it) does not select
+	// the reader: refused, naming the key that does
+	err := cmdCheckIn(context.Background(), []string{"out/report.md", "--describe", "out/clean.csv=the clean data"})
+	if err == nil || !strings.Contains(err.Error(), "a new step only reads it; to describe that step use its key scripts/plot.sh") {
+		t.Errorf("--describe of a file a new step only reads: %v", err)
+	}
+	if r.HeadSHA(t) != head {
+		t.Fatal("a refused check-in wrote a commit")
+	}
 	capture(t, func() error {
 		return cmdCheckIn(context.Background(), []string{"out/report.md",
 			"--describe", cp.Key + "=The plot script as edited before.",
