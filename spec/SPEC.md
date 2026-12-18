@@ -2423,7 +2423,8 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   for a restart that dropped the query before it is sent again (§12.4). A query the engine takes longer for
   MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
   sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
-  restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  restarting rather than that the query ran too long. The caller's own context still ends either wait. A query
+  `cockpit index rebuild` emptied the store under is refused `index.busy` too (§12.4).
   One index daemon MUST be sent at most 4 queries (`/query`) at once by every cockpit on the machine together: a
   query holds one of 4 lock slots in the index directory (`query-slot-<i>`) while it is with the daemon, and one that
   finds every slot held waits for one. That wait is a wait for the index too: not counted in the timeout, bounded
@@ -3367,7 +3368,9 @@ other `ask`, `say` and `publish` by reading and writing the registries.
 
 A cockpit MAY keep what it read between calls (`index.kind`, ADR-012). Such an index is derived: it
 MUST answer exactly as reading the registries would, it MUST be rebuildable from them alone, and it
-MUST NOT hold a trust tier. Tiers come from the calling repository's configuration at answer time.
+MUST NOT hold a trust tier as a fact about a record, nor decide by one. Tiers come from the calling repository's
+configuration at answer time: `oxigraph` writes the names and tiers that configuration gives the signers into a
+reader graph of the view the query reads (below, ADR-025 D1), which no other configuration's answer reads.
 It MUST NOT answer from what it holds after a registry it was built from changed. An answer read
 through it MUST say so (`ask`'s `index`: the kind, whether the registries were the ones it held, and
 since when).
@@ -3665,7 +3668,8 @@ which the first such query starts, and the first query after it died starts agai
 `cockpit index stop` removes it). One the engine restarted all the same (started before that policy, or by hand)
 is used where it answers now, on its store, rather than another started
 (`TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain`, `-tags docker`). It stores every record once, as the kernel projects it apart from any
-key (kton#232), with one attribution graph per key that verifies it; no trust tier is stored. Before a query
+key (kton#232), with one attribution graph per key that verifies it; no trust tier is stored with a record (the names and tiers
+a configuration gives the signers are in the view's reader graph, below). Before a query
 it reads into the store what changed in each registry of the union, by the kernel's position (kton#233):
 an equal position reads nothing, otherwise the records since its cursor, or all of them when the epoch
 changed, when records arrived unnumbered, or when the kernel's `Held` digest of the record keys the registry holds differs from the
@@ -3718,11 +3722,20 @@ the calling configuration into the view's reader graph (`urn:kton:view:<slot>:la
 default graph beside the records and the union of the claims, and only for the keys that sign a claim node of
 the view; they are in no other graph of the view and not in what decides whether it is current (ADR-025 D1).
 A renamed key file or a key moved to another tier MUST change the next answer and MUST NOT build or patch
-the view: the reader graph is replaced in one update. A query in a container (§9.9, ADR-020) writes the same
-triples into its default graph, so both answer alike.
+the view: a new generation of the reader graph (`urn:kton:view:<slot>:labels:<gen>`, the mark names the current one
+and the digest of the names and tiers it was written from) is written in one update. A query in a container (§9.9,
+ADR-020) writes the same triples into its default graph, so both answer alike.
+
+Two configurations can read one view with different names or tiers (two processes on one repository root, one with
+an edited `cockpit.config.json` or a renamed key file). A generation MUST NOT be relabelled in place: a query reads
+the generation its view named when it prepared, whose names and tiers are its own configuration's, whatever another
+configuration writes meanwhile, so `$TIER`, `?byTier` and a signer's name in an answer are always the asking
+configuration's. A generation a relabel replaced is let go as a build's (ADR-025 D2): emptied once no query of the
+view is in flight, or by the sweep, which leaves one a query still reads.
 
 > **Checked by:** `TestClaimView_NamesAndTiersAreNotInTheFingerprint`, `TestClaimView_LabelsOnlyForSignersOfAClaimNode`,
 > `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, `TestOxigraph_LabelsOnlyForSignersInTheView`,
+> `TestShared_TwoConfigurationsOfOneViewReadTheirOwnNamesAndTiers`,
 > `TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes` (`-tags docker`).
 
 A view's union of the claims (`urn:kton:view:<slot>:claims`, what a query over the claims reads) MUST hold
@@ -3806,9 +3819,18 @@ update that empties it; a build reads it before it reads any registry, and write
 cursor and keys, what its kernel said (resolved, waiting, and the claims settled under its arrival counter),
 and a view's mark, only in an update conditional on that epoch still standing. A read or a
 build the store was emptied under so leaves no registry current and no view marked: the build is done again
-from the start, its registries read in full. A rebuild takes no lock a query takes; a warm query reads no epoch.
+from the start, its registries read in full. A rebuild takes no lock a query takes.
 
-> **Checked by:** `TestOxigraph_ARebuildDuringAReadLosesNothing`, `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber` (`-tags docker`).
+A rebuild empties the views of every configuration, so it can land while another configuration's query is in
+flight, its view prepared and not yet answered. Such a query MUST NOT answer from what the rebuild left, an empty or
+partly emptied view, as if that were the answer: it reads the epoch with its view (in the request that finds a kept
+view, before a build), and its answer stands only if that epoch still stands after the engine answered. One the
+store was emptied under is asked once more, which builds the view again; one emptied under again MUST be refused
+`index.busy` ("the index was rebuilt while this query read it; ask again").
+
+> **Checked by:** `TestOxigraph_ARebuildDuringAReadLosesNothing`, `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber`,
+> `TestShared_AQueryInFlightWhileAnotherConfigurationRebuildsGetsItsRowsOrARefusal` (`-tags docker`),
+> `TestSparql_AnIndexBusyIsNotAQueryTimeout`.
 
 `index registries` lists what the daemon holds, per registry: its `id`, `dir`, `records`, the `keys` it was
 attributed under (keyids), `position`, `cursor`, whether it is `stale` (moved since it was read), and

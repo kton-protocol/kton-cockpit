@@ -494,7 +494,7 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	if mark.key == in.key { // another process patched it while this one waited for the lock
 		if ds, labels, ok := d.keptDataset(ctx, slot, in.key); ok {
 			if labels != in.built.labels {
-				if err := d.relabel(ctx, slot, in.vc); err != nil {
+				if err := d.relabel(ctx, ds, in.vc); err != nil {
 					return nil, false, err
 				}
 			}
@@ -1354,8 +1354,9 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 
 	// A key that signs its first claim node of the view gets its name and tier in the label graph (ADR-025
 	// D1), as the configuration gives them now; an adopted graph's signers too. A label graph written from other
-	// names or tiers (a rename, a key that joined) is rewritten in the patch's own update, so the answer to the
-	// query that brought the new records already carries the new names (kton-review N1 on #332). Under the patch
+	// names or tiers (a rename, a key that joined) is written again, as a new generation (labels.go), in the patch's
+	// own update, so the answer to the query that brought the new records already carries the new names (kton-review
+	// N1 on #332). Under the patch
 	// gate a claim node never loses a signer (no key leaves, no registry loses records), so the keys that sign a
 	// node afterwards are those that signed one before and those the patch writes.
 	relabelAll := mark.labels != in.built.labels
@@ -1636,6 +1637,11 @@ func (d *Daemon) patchView(ctx context.Context, in patchIn) (ds *prepared, ok bo
 	var unmarked []string // (subject predicate) pairs whose lines leave the mark
 	unmark := func(s, p string) { unmarked = append(unmarked, " ("+s+" <"+p+">)") }
 	readerNow := labelsG
+	// Labels written from other names or tiers go into a new generation too: the one a query of another
+	// configuration prepared on keeps the labels it was written with (labels.go).
+	if relabelAll {
+		readerNow = newReaderIRI(slot)
+	}
 	for _, p := range plans {
 		if p.old.graph != "" && p.graph != p.old.graph && readerNow == labelsG {
 			readerNow = newReaderIRI(slot)
