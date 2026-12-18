@@ -1,5 +1,5 @@
 # kton recorder: command boundaries for this IPython kernel (Positron's Python console), only
-# when it runs under the recorder's shim. Placed by recorder/install.sh, which fills in
+# when it runs under the recorder's shim. Placed by `cockpit recorder install`, which fills in
 # _KTON_PY as a Python string literal.
 import os as _os
 import sys as _sys

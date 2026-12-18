@@ -1,4 +1,4 @@
-// Command ktonwatch is the watcher as a program of its own (recorder/install.sh installs it): package
+// Command ktonwatch is the watcher as a program of its own (`go build ./cmd/ktonwatch`): package
 // recorder/ktonwatch, with every backend the stock cockpit links, so the registries of any recorded
 // repository are served in process. A released cockpit runs the same watcher as `cockpit ktonwatch …`.
 //
