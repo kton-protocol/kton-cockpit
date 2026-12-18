@@ -137,6 +137,11 @@ export function refusedWhy(code: string, reason: string): string {
   return `${words}${retry}`;
 }
 
+/** After a hand back this click made, the refusals asked again (the resumed program is still starting), how often, and how far apart. */
+const AFTER_HANDBACK_CODES: ReadonlySet<string> = new Set(["session.input", "session.busy"]);
+export const AFTER_HANDBACK_TRIES = 4;
+export const AFTER_HANDBACK_MS = 1500;
+
 /** The held state on the row, in this window (ui-design): "<state> · open in a tab here". */
 export const OPEN_HERE = "open in a tab here";
 
@@ -242,6 +247,7 @@ export class OpenTabs {
     // a conversation process of this session an earlier window left still runs: never a second one beside it. Idle and its window
     // closed, it is ended and handed back first; busy, or its window still alive, nothing starts
     const left = await this.settleLeft(session, lane, " (asked to open its conversation)");
+    const handedBack = left.is === "ended";
     if (left.is === "stop") return refused(left.say ?? "it is open here already");
     if (left.is === "alive") {
       const say = `Can't open ${lane} now: its conversation already runs in another window (process ${left.pid}); open it there, or hand it back first`;
@@ -275,6 +281,14 @@ export class OpenTabs {
     let opened: Outcome<SessionOpened>;
     try {
       opened = await c.sessionOpen(session);
+      // this click just handed the conversation back to tmux: the program it resumed there is still starting (its screen may
+      // show a suggestion the module reads as typed input, or it is not idle yet), so a busy or input refusal is asked again a
+      // few times before it is said (never after a hand back this click did not make)
+      for (let n = 1; handedBack && !opened.ok && AFTER_HANDBACK_CODES.has(opened.refusal.code) && n <= AFTER_HANDBACK_TRIES; n++) {
+        this.host.log(`session ${session}: open refused (${opened.refusal.code}) right after the hand back; asked again (${n} of ${AFTER_HANDBACK_TRIES})`);
+        await (this.host.wait ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(AFTER_HANDBACK_MS);
+        opened = await c.sessionOpen(session);
+      }
     } catch (e) {
       this.host.log(`session ${session}: open failed: ${e instanceof Error ? e.message : String(e)}`);
       refused(e instanceof Error ? e.message : String(e));
