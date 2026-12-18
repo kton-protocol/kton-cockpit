@@ -210,7 +210,7 @@ test("the reviews-waiting view's description: the commits waiting, then how many
   assert.equal(reviewsDescription({ waiting: 3, unreadable: 2 }), "3 waiting · 2 cannot be read");
   assert.equal(reviewsDescription({ waiting: 1, unreadable: 1 }), "1 waiting · 1 cannot be read");
   assert.equal(reviewsDescription({ waiting: 0, unreadable: 0 }), undefined);
-  // built: three commits in two lanes and two unreadable repositories; the lanes are not counted in the description
+  // built: three commits in lane-x and lane-y and two unreadable repositories; no lane count in the description
   const b = build([row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1)), down("lane-z", "app-z", "x"), down("lane-w", "app-w", "y")]);
   assert.equal(b.description, "3 waiting · 2 cannot be read");
   assert.ok(!/lane/.test(b.description ?? ""));

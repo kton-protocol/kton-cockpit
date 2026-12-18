@@ -3038,7 +3038,7 @@ if (seed.w?.proposal && selected("W")) {
       const header = ((await page.locator(".pane-header", { hasText: "Lanes waiting" }).first().textContent()) ?? "").replace(/\s+/g, " ");
       check(/Lanes waiting\s*3 waiting/i.test(header), "the view's description is the total: 3 waiting", "Lanes waiting 3 waiting", header);
       check(!/3 waiting\s*3 waiting/.test(header), "the description counts the three commits waiting once, not the unreadable lane, and no badge beside it", "3 waiting, once", header);
-      // the problem follows the count, only because a repository cannot be read: one (lane-gone); no count of the lanes
+      // the problem follows the count, only because a repository cannot be read: one (lane-gone); no lane count
       check(/3 waiting · 1 cannot be read(?!\S)/.test(header) && !/\d+ lane/.test(header.replace(/^.*?3 waiting/, "")), "the description adds the repositories that cannot be read: 3 waiting · 1 cannot be read", "3 waiting · 1 cannot be read", header);
       await shot("w-lane-counts");
 
