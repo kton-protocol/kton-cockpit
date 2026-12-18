@@ -1,7 +1,7 @@
 # Recorded flow (improve): acceptance results
 
 Made by `acceptance/recorded-flow/run.sh` (BACKEND=improve) from `bb01999f` on 2026-12-16, improve root `/_cockpit-improve-backend/recorded-flow-20261216T152258Z` (created by row B.4 when it runs).
-Variant A installs with `recorder/install.sh`, variant B with the beta cockpit and `cockpit recorder install --profile`.
+Variant A installs with `go build ./presets/recorder/cockpit` from the source tree and `cockpit recorder install --profile`, variant B with the beta cockpit and `cockpit recorder install --profile`.
 A row fails at the first Then that does not hold; **owner** is the lane that fixes it; BLOCKED rows need a row that
 did not pass. The rules are in README.md: nothing is declared and nothing of the recorder's environment is set by hand.
 

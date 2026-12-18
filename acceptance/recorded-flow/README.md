@@ -22,14 +22,22 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
   `KTON_TRACE_HASH` or `R_PROFILE_USER`, and never edits `cockpit.config.json` or the allowed templates.
 - **The environment is what a person gets.** Each person is a fresh HOME with the distribution's `.profile`, `.bashrc` and `.bash_logout` from `/etc/skel` (not the extras a CI image adds there: a `.bash_profile` would make a login shell skip `.profile`) and
   a git identity. The recorder is installed there as a person installs it:
-  - **variant A**: `KTON_BUILD=1 sh recorder/install.sh` from the source tree (README of `recorder/`): it builds
-    the cockpit from this tree rather than installing the released preset;
+  - **variant A**: from the source tree, as the README of `recorder/` says (`recorder/install.sh` is removed,
+    MH 18.12., #877), the recorder preset built from this tree rather than the released one, then its install:
+
+    ```sh
+    cd recorder
+    go build -o ~/.local/bin/cockpit ./presets/recorder/cockpit
+    ~/.local/bin/cockpit recorder install --profile
+    ```
+
+    `--profile` adds the rc line; the install builds the shim with `cc`;
   - **variant B**, the beta way: the `cockpit` binary built as the release builds it (`buildgen --preset recorder`,
     for improve `--with improve=…/improvemod@…` as kton-cockpit-improve's `release/beta-build.sh`), put in
     `~/.local/bin`, then `cockpit recorder install --profile` (BETA.md section 1).
 - Every command a person types runs in a **new login shell** (`env -i … bash -l -i`): it has the base PATH and only
   what that shell sources from the HOME, i.e. exactly what the install wrote. The harness passes nothing else in but
-  the Go caches (so install.sh builds offline), the improve sign-in (below), the stand-in NONMEM's folder on git
+  the Go caches (so variant A's `go build` runs offline), the improve sign-in (below), the stand-in NONMEM's folder on git
   ("NONMEM is installed") and, where port 8378 is taken on the machine, `KTON_WATCH` naming the watcher's port.
 - `ktonwatch serve` is started as the recorder's README says (the extension starts it the same way), and stopped
   at the end; the harness stops only the watchers it started.
@@ -78,7 +86,7 @@ the checkout (a Then asserts it) and can only arrive through `recorder checkout`
 
 ## The improve variant
 
-Only variant B (install.sh builds no improve module). Nothing about the server is in this repository; it comes from
+Only variant B (variant A's recorder preset has no improve module). Nothing about the server is in this repository; it comes from
 the environment, as for `recorder-checkout/improve.sh`:
 
 | variable | what |
