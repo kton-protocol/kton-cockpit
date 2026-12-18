@@ -37,7 +37,7 @@ var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", 
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "4", "decisions": "5", "lane": "1", "member": "2", "steps": "2", "listen": "2"}
+var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "1", "member": "2", "steps": "2", "listen": "2"}
 
 // packageKey is the key id of the kton-cockpit package key, which seals every package in packages/.
 const packageKey = "f0e3240cff7089ab"

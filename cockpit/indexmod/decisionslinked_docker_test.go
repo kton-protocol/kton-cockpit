@@ -41,9 +41,9 @@ func TestNeutralPackages_DecisionsLinkedKeysDecide(t *testing.T) {
 	free := n.say(t, "", "proposes", root, map[string]string{"title": "free", "text": "x", "why": "y", "options": `[{"id":"a","label":"A"}]`})
 	byFree := n.say(t, "peer", "decides", free, accept)
 
-	want(t, "open: the linked key and the decider's own decided", colOf(n.ask(t, "open", nil, nil), "msg"),
+	want(t, "open: the linked key and the decider's own decided", colOf(n.ask(t, "decisions/open", nil, nil), "msg"),
 		sortedOf(iriOf(oneSided), iriOf(reverse), iriOf(unrelated)))
-	want(t, "open for the tier peers: a decider's proposal is the decider's whatever the tier", colOf(n.ask(t, "open", map[string]string{"TIER": "peers"}, nil), "msg"),
+	want(t, "open for the tier peers: a decider's proposal is the decider's whatever the tier", colOf(n.ask(t, "decisions/open", map[string]string{"TIER": "peers"}, nil), "msg"),
 		sortedOf(iriOf(oneSided), iriOf(reverse), iriOf(unrelated)))
 	byDecider := func() map[string]string {
 		out := map[string]string{}
@@ -66,7 +66,7 @@ func TestNeutralPackages_DecisionsLinkedKeysDecide(t *testing.T) {
 	n.say(t, "lead", "key", n.peerAg, map[string]string{"person": n.lead, "state": "withdrawn"})
 	withdrawn := propose("after the withdrawal", n.lead)
 	byWithdrawn := n.say(t, "peer", "decides", withdrawn, accept)
-	if open := colOf(n.ask(t, "open", nil, nil), "msg"); !slices.Contains(open, iriOf(withdrawn)) {
+	if open := colOf(n.ask(t, "decisions/open", nil, nil), "msg"); !slices.Contains(open, iriOf(withdrawn)) {
 		t.Errorf("open: a decides by a key whose link was withdrawn closed %s: %v", withdrawn, open)
 	}
 	if got := byDecider(); got[iriOf(byWithdrawn)] != "false" || got[iriOf(byOwn)] != "true" {
@@ -78,7 +78,7 @@ func TestNeutralPackages_DecisionsLinkedKeysDecide(t *testing.T) {
 	n.say(t, "peer", "key", n.peerAg, map[string]string{"person": n.lead, "state": "withdrawn"})
 	backWithdrawn := propose("after the key's withdrawal", n.lead)
 	byBackWithdrawn := n.say(t, "peer", "decides", backWithdrawn, accept)
-	if open := colOf(n.ask(t, "open", nil, nil), "msg"); !slices.Contains(open, iriOf(backWithdrawn)) {
+	if open := colOf(n.ask(t, "decisions/open", nil, nil), "msg"); !slices.Contains(open, iriOf(backWithdrawn)) {
 		t.Errorf("open: a decides by a key that withdrew its side closed %s: %v", backWithdrawn, open)
 	}
 	if got := byDecider(); got[iriOf(byBackWithdrawn)] != "false" {
@@ -99,7 +99,7 @@ func TestNeutralPackages_DecisionsWithoutMember(t *testing.T) {
 	byPeer, byLead := propose("peer decides"), propose("lead decides")
 	n.say(t, "peer", "decides", byPeer, accept)
 	n.say(t, "lead", "decides", byLead, accept)
-	want(t, "open without member@1", colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(iriOf(byPeer)))
+	want(t, "open without member@1", colOf(n.ask(t, "decisions/open", nil, nil), "msg"), sortedOf(iriOf(byPeer)))
 	want(t, "decided without member@1: byDecider", colOf(n.ask(t, "decided", nil, nil), "byDecider"), sortedOf("false", "true"))
 }
 
@@ -119,7 +119,7 @@ func TestNeutralPackages_DecisionsDecidedWhileLinked(t *testing.T) {
 	accept := map[string]string{"outcome": "https://schema.org/AcceptAction"}
 	check := func(when string, open []string, byDecider map[string]string) {
 		t.Helper()
-		want(t, "open "+when, colOf(n.ask(t, "open", nil, nil), "msg"), sortedOf(open...))
+		want(t, "open "+when, colOf(n.ask(t, "decisions/open", nil, nil), "msg"), sortedOf(open...))
 		got := map[string]string{}
 		for _, d := range n.ask(t, "decided", nil, nil) {
 			got[d["d"]] = d["byDecider"]

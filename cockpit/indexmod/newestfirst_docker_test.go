@@ -53,7 +53,7 @@ func TestNeutralPackages_ACutKeepsTheNewest(t *testing.T) {
 		{"answers", "d", newest(func(r round) string { return r.closes })},
 		{"threads", "thread", newest(func(r round) string { return r.opens })},
 		{"proposals", "msg", newest(func(r round) string { return r.proposes })},
-		{"open", "msg", newest(func(r round) string { return r.proposes })},
+		{"decisions/open", "msg", newest(func(r round) string { return r.proposes })},
 		{"decides", "d", newest(func(r round) string { return r.decides })},
 		{"withdrawals", "d", newest(func(r round) string { return r.withdraws })},
 	} {

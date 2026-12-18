@@ -24,6 +24,18 @@
   are locations comes from the installed templates (each with a `url` field, such as located-at), and without one
   it refuses. Rekor submission is `internal/sigstore`; the checks stay
   the kernel's (`kton.dev/kton/sigstore`). Both are CLI and Go, not MCP, and sign nothing.
+### Added
+
+- **threads@1: open threads and recent answers, so the window reads only what it shows** (SPEC §8.11; MH 17.12.).
+  `open` (optional bind `AREA`) returns `messages`' columns for the messages no `closes` ends, neither about the
+  message nor about its thread's root, newest first: msg, kind, thread, area, title, text, why, to, postKind, from,
+  fromTier, s, when, about, answers, closes (empty), evidence, type. `answers-since` (binds `ME`, a key id or agent
+  IRI, and `SINCE`, an `xsd:dateTime`) returns the replies (`posts` of kind answer) on threads `ME` opened and the
+  `closes` about messages `ME` signed, made after `SINCE`, newest first: d, answers, closes, from, fromTier, s,
+  when, text, area, thread, kind. A window can read these instead of every message and every closing claim. With
+  decisions@1 admitted too, the two `open` queries are asked as `threads/open` and `decisions/open` (SPEC §8.1).
+  threads@1 revision 5 (`sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`), built with
+  `scope verticle` onto `packages/threads@1` and sealed with the package key `f0e3240cff7089ab`. Checked by `TestNeutralPackages_ThreadsOpen` and `TestNeutralPackages_ThreadsAnswersSince`.
 
 ### Fixed
 
