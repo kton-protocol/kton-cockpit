@@ -92,8 +92,11 @@ export interface UiHost {
   /**
    * What became of the signature the sign dialog `dialogId` asked for, shown in that dialog only (S7.3: a timeout
    * shows as failed there, and the registry decides whether a claim exists).
+   * `opts.close`: a clean success (a plain "Signed …"): the dialog says it closes, closes itself after 2 s unless the person
+   * keeps it open (Keep open, a click, a selection), and the Decisions view takes the focus. Never for an unknown, failed,
+   * pending or stored-but-refused outcome: those stay open until the person closes them.
    */
-  signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }): void;
+  signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }, opts?: { readonly close?: boolean }): void;
   /** Close a panel shown with showPanel (a sent compose form). */
   closePanel(key: string): void;
   /** `preselect`: the item the quick pick starts on (an item of `items`); Enter takes it */

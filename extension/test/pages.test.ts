@@ -53,3 +53,70 @@ test("a record box says why it is no decision: with the signer and the proposal'
   assert.equal(notADecision(undefined, "lead-claims"), "Not a decision: only a person key, the decider, or a key linked to the decider decides.");
   assert.ok(LINKED_TOOLTIP.includes("not withdrawn"));
 });
+
+// DESIGN §6.10: a clean success shows "Closing… · Keep open", asks to close after 2000 ms, and Keep open, a click or a selection stops it
+test("sign dialog: an outcome with close shows the closing line and asks to close after 2000 ms; Keep open, a click or a selection keeps it", () => {
+  const html = signDialogPage("Sign", "detail", "person", N);
+  assert.match(html, /<div id="closing" class="muted" data-testid="sign-closing" hidden>Closing… · <button id="keep-open" type="button" class="keep" data-testid="sign-keep-open">Keep open<\/button><\/div>/);
+  const script = new RegExp(`<script nonce="${N}">([\\s\\S]*)</script>`).exec(html)?.[1] ?? "";
+  const run = () => {
+    type El = { id: string; hidden: boolean; listeners: Record<string, () => void>; [k: string]: unknown };
+    const els: Record<string, El> = {};
+    const el = (id: string): El => {
+      const listeners: Record<string, () => void> = {};
+      return (els[id] ??= { id, hidden: id === "closing", textContent: "", dataset: {}, listeners, append: () => undefined, focus: () => undefined, setAttribute: () => undefined, addEventListener: (n: string, f: () => void) => void (listeners[n] = f) });
+    };
+    const doc: Record<string, (e: unknown) => void> = {};
+    let selection = "";
+    const document = { getElementById: el, createElement: () => el("x" + Math.random()), getSelection: () => ({ toString: () => selection }), addEventListener: (n: string, f: (e: unknown) => void) => { doc[n] = doc[n] ? ((p) => (e: unknown) => (p(e), f(e)))(doc[n]) : f; } };
+    const messages: Array<(e: unknown) => void> = [];
+    const window = { addEventListener: (n: string, f: (e: unknown) => void) => void (n === "message" && messages.push(f)) };
+    const posted: unknown[] = [];
+    const timers = new Map<number, { f: () => void; ms: number }>();
+    let next = 1;
+    const setTimeout = (f: () => void, ms: number) => (timers.set(next, { f, ms }), next++);
+    const clearTimeout = (id: number) => void timers.delete(id);
+    new Function("document", "window", "acquireVsCodeApi", "setTimeout", "clearTimeout", "navigator", script)(document, window, () => ({ postMessage: (m: unknown) => posted.push(m) }), setTimeout, clearTimeout, {});
+    const outcome = (m: Record<string, unknown>) => messages.forEach((f) => f({ data: { type: "outcome", ...m } }));
+    const fire = () => { const all = [...timers.values()]; timers.clear(); all.forEach((t) => t.f()); };
+    return { els, el, doc, posted, timers, outcome, fire, select: (s: string) => { selection = s; doc["selectionchange"]?.({}); } };
+  };
+  const sha = `sha256:${"a".repeat(64)}`;
+  // clean success: the line shows, one 2000 ms timer, and when it fires the page asks to close
+  let p = run();
+  p.outcome({ ok: true, text: `Signed ${sha}`, close: true });
+  assert.equal(p.el("closing").hidden, false, "Closing… · Keep open shows");
+  assert.deepEqual([...p.timers.values()].map((t) => t.ms), [2000]);
+  p.fire();
+  assert.deepEqual(p.posted, [{ type: "close" }]);
+  // without close (pending, stored but refused, unknown, failed): no line, no timer
+  for (const m of [{ ok: true, text: `Signed ${sha}, not yet committed` }, { ok: false, text: "Unknown whether signed", close: true }]) {
+    p = run();
+    p.outcome(m);
+    assert.equal(p.el("closing").hidden, true, JSON.stringify(m));
+    assert.equal(p.timers.size, 0, JSON.stringify(m));
+  }
+  // Keep open
+  p = run();
+  p.outcome({ ok: true, text: `Signed ${sha}`, close: true });
+  p.el("keep-open").listeners["click"]?.();
+  assert.equal(p.timers.size, 0, "Keep open stops the timer");
+  assert.equal(p.el("closing").hidden, true, "and the line goes");
+  p.fire();
+  assert.deepEqual(p.posted, []);
+  // any click in the tab
+  p = run();
+  p.outcome({ ok: true, text: `Signed ${sha}`, close: true });
+  p.doc["click"]?.({ target: {} });
+  assert.equal(p.timers.size, 0, "a click stops the timer");
+  assert.equal(p.el("closing").hidden, true);
+  // a selection (copying the id): an empty one does not count
+  p = run();
+  p.outcome({ ok: true, text: `Signed ${sha}`, close: true });
+  p.select("");
+  assert.equal(p.timers.size, 1, "an empty selection keeps the close");
+  p.select("sha256:aaaa");
+  assert.equal(p.timers.size, 0, "a selection stops the timer");
+  assert.equal(p.el("closing").hidden, true);
+  assert.deepEqual(p.posted, []);
+});

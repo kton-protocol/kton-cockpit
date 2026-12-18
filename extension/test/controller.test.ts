@@ -175,7 +175,7 @@ class FakeHost implements UiHost {
   async openSigned(a: { title: string; name: string; hex: string; bytes: Buffer; beside: boolean }): Promise<string> { this.signedOpened.push({ title: a.title, name: a.name, hex: a.hex, text: a.bytes.toString(), beside: a.beside }); return "opened"; }
   async compareSigned(a: { title: string; working: string; hex: string; bytes: Buffer; beside: boolean }): Promise<string> { this.compared.push({ title: a.title, working: a.working, hex: a.hex, text: a.bytes.toString(), beside: a.beside }); return "compared"; }
   dialogs: Array<{ id: string; title: string; detail: string }> = [];
-  outcomes: Array<{ id?: string; ok: boolean; text: string }> = [];
+  outcomes: Array<{ id?: string; ok: boolean; text: string; close?: true }> = [];
   confirmAnswer = false;
   picks: string[] = [];
   inputs: string[] = [];
@@ -207,7 +207,7 @@ class FakeHost implements UiHost {
   signGate?: Promise<void>;
   views: unknown[] = [];
   async signDialog(id: string, title: string, detail: string, _person?: string, view?: unknown): Promise<boolean> { this.dialogs.push({ id, title, detail }); this.views.push(view); if (this.signGate) await this.signGate; return this.confirmAnswer; }
-  signOutcome(id: string, ok: boolean, text: string): void { this.outcomes.push({ id, ok, text }); }
+  signOutcome(id: string, ok: boolean, text: string, _note?: unknown, opts?: { close?: boolean }): void { this.outcomes.push({ id, ok, text, ...(opts?.close ? { close: true as const } : {}) }); }
   externalFails?: string;
   async runExternal(ext: string, cmd: string): Promise<boolean> { if (!this.installed.has(ext)) return false; if (this.externalFails) throw new Error(this.externalFails); this.external.push(cmd); return true; }
   preselects: Array<string | undefined> = [];
@@ -528,7 +528,7 @@ test("S3.4/S3.5/S4.1: a decision is signed only after the dialog, with the perso
   assert.equal(await wb.onDecisionIntent(row, decisionIntent("b")), "signed");
   assert.equal(t.says[0]?.as, "qa-decider");
   assert.deepEqual(t.says[0]?.fields, { answers: sha("1"), outcome: "https://schema.org/AcceptAction", choice: "b" });
-  assert.deepEqual({ ...h.outcomes.at(-1), id: undefined }, { id: undefined, ok: true, text: `Signed ${sha("9")}` });
+  assert.deepEqual({ ...h.outcomes.at(-1), id: undefined }, { id: undefined, ok: true, text: `Signed ${sha("9")}`, close: true });
 });
 
 test("S3.7/S4.1: a/b on the Home card open the same dialog (never one click) and sign with the person key", async () => {
@@ -5001,4 +5001,60 @@ test("kton-review R2: a Noted by your person key on the answer ends its wait, on
   const oldW = kr_wa(open, k).map((w) => w.answer["title"]);
   const newW = kr_ws([SINCE_ROW("b", "a", HELPER)], "person", k, open).map((w) => w.answer["title"]);
   assert.deepEqual(newW, oldW, "old and new path disagree");
+});
+
+// DESIGN §6.10: only a clean success closes the sign dialog by itself; everything else stays until the person closes it
+test("sign closes: a plain 'Signed …' asks the dialog to close; pending, stored but refused, unknown and failed never do", async () => {
+  const { t, h, wb } = await setup();
+  h.confirmAnswer = true;
+  t.sayOutcomes = [{ ok: true, value: { claimId: sha("9"), confirmation: "registered" } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.deepEqual([h.outcomes.at(-1)?.text, h.outcomes.at(-1)?.close], [`Signed ${sha("9")}`, true], "clean success: close");
+  t.sayOutcomes = [{ ok: true, value: { claimId: sha("8"), confirmation: "registered", pending: { code: "store.busy", reason: "the next write commits it" } } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /not yet committed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "pending: stays open");
+  t.sayOutcomes = [{ ok: false, refusal: { code: "store", reason: "push to origin failed", stored: [sha("7")] } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /stored although the cockpit then refused/);
+  assert.equal(h.outcomes.at(-1)?.ok, true);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "stored but refused after: stays open");
+  t.sayOutcomes = [{ ok: false, refusal: { code: "store", reason: "refused: store" } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "failed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Unknown whether signed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "unknown: stays open");
+  t.sayOutcomes = [{ ok: false, refusal: { code: "argument", reason: "bad subject" } }];
+  assert.equal(await wb.onDecisionIntent({ msg: P1 }, decisionIntent("b")), "failed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Not signed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "failed: stays open");
+  assert.equal(h.outcomes.filter((o) => o.close).length, 1, "close was asked once, for the clean success");
+});
+
+test("sign closes: a batch fully signed asks the dialog to close; one stored but refused after, pending or stopped does not", async () => {
+  const t = new FakeTransport();
+  t.templateList = [...TEMPLATES, RANK_TPL];
+  let mode: "plain" | "pending" | "stored" | "stopped" = "plain";
+  (t as unknown as { sayBatch: Transport["sayBatch"] }).sayBatch = (async (reqs: readonly unknown[]) => {
+    if (mode === "stored") return { ok: false, refusal: { code: "store", reason: "push to origin failed: no route", stored: reqs.map((_, i) => sha(String(i + 1))) } };
+    if (mode === "stopped") return { ok: false, refusal: { code: "argument", reason: "claim 2 is wrong", refused: [1] } };
+    return { ok: true, value: { claims: reqs.map((_, i) => ({ claimId: sha(String(i + 1)), confirmation: "x", ...(mode === "pending" && i === 0 ? { pending: { code: "store.busy", reason: "busy" } } : {}) })) } };
+  }) as unknown as Transport["sayBatch"];
+  const { h, wb } = await setup({}, t);
+  h.confirmAnswer = true;
+  const items = [rankItem(1, "a"), rankItem(2, "b")];
+  assert.equal((await wb.signBatchAct(rankControl, items, "Rank 2")).result, "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /^Signed 2 claims: /);
+  assert.equal(h.outcomes.at(-1)?.close, true, "fully signed: close");
+  mode = "pending";
+  assert.equal((await wb.signBatchAct(rankControl, items, "Rank 2")).result, "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /not yet committed/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "pending: stays open");
+  mode = "stored";
+  assert.equal((await wb.signBatchAct(rankControl, items, "Rank 2")).result, "signed");
+  assert.match(h.outcomes.at(-1)?.text ?? "", /stored although the cockpit then refused/);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "stored but refused after: stays open");
+  mode = "stopped";
+  await wb.signBatchAct(rankControl, items, "Rank 2");
+  assert.equal(h.outcomes.at(-1)?.ok, false);
+  assert.equal(h.outcomes.at(-1)?.close, undefined, "stopped: stays open");
 });
