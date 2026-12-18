@@ -1,5 +1,5 @@
-// Package v1 is ktonwatch's service API for applications (mignon's handoff 2.1/2.2, the workgroup
-// extension): HTTP/JSON on the cockpit's held union, behind the same token as the MCP door.
+// Package v1 is ktonwatch's service API for applications (mignon's handoff 2.1/2.2):
+// HTTP/JSON on the cockpit's held union, behind the same token as the MCP door.
 //
 //	GET /v1/watch?repo=DIR[&since=CURSOR|end]   server-sent events: the union's new records
 //
