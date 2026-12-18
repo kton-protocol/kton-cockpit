@@ -5103,3 +5103,16 @@ test("sign closes: a batch fully signed asks the dialog to close; one stored but
   assert.equal(h.outcomes.at(-1)?.ok, false);
   assert.equal(h.outcomes.at(-1)?.close, undefined, "stopped: stays open");
 });
+
+test("threads/open cut at the cockpit's limit: a workbench problem says the older open messages are not shown, and it goes when the answer is whole", async () => {
+  const t = openThreadsTransport();
+  t.answers["N threads/open"] = [POST("b", "a", HELPER, { title: "Newer post", when: ago(H) }), OPENS("a", HELPER, { title: "Root" })];
+  t.truncated.add("N threads/open");
+  const { t: tt, wb } = await setup({}, t);
+  const cut = wb.problems.visible().find((p) => p.key === "cut:threads:open");
+  assert.ok(cut, wb.problems.visible().map((p) => `${p.key}: ${p.message}`).join(" | "));
+  assert.equal(cut?.message, "threads: open answered only its first 2 rows; older ones are not shown");
+  tt.truncated.clear();
+  await wb.refresh();
+  assert.ok(!wb.problems.visible().some((p) => p.key === "cut:threads:open"), "a whole answer clears it");
+});
