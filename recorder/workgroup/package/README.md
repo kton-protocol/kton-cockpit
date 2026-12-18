@@ -1,5 +1,10 @@
 # The workgroup package (cockpit-runtime): waking a thread's owner
 
+**The Sessions view's package is in `packages/`:** its sources in `packages/workgroup/` (revision 4, formerly
+`workgroup@4` here) and the sealed build in `packages/workgroup@1/`, installed with
+`cockpit install packages/workgroup@1 --allow`. `workgroup@2` and `workgroup@3` here are superseded sources, kept for
+the record.
+
 The workgroup package is cockpit-runtime's (PLAN-lanes-on-kton.md step 2 part C; PLAN-session-module.md M3). Its
 words (control tree, host actions) come in later revisions. No gates (MH 03.12.).
 

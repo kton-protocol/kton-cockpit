@@ -1,4 +1,12 @@
-# workgroup@4: sessions from the session module in the workbench side bar, following the chosen surface
+# workgroup: sessions from the session module in the workbench side bar, following the chosen surface
+
+The sources of the workgroup package's revision 4 (formerly `recorder/workgroup/package/workgroup@4`); the sealed build
+beside them, `packages/workgroup@1/`, is the folder to install (`packages/README.md`). The workbench's Sessions view
+needs revision 4 (`tree.bySurface`); a tag clone installs it with:
+
+```
+cockpit install packages/workgroup@1 --allow
+```
 
 cockpit-runtime's package for the workbench MVP (formats: ui-shell FORMATS-host.md). It carries **ids and shapes
 only**: no command line is in the package. The window's own `.kton/local/host.json` maps each id to a command
@@ -27,10 +35,13 @@ Host acts record and sign nothing; a refusal of the command is the failure line.
 
 ## Building and checking it
 
-With ktonpkg v0.11.2 (v0.11.0 refuses the `bySurface` field) and a kton-cockpit that links ktonpkg v0.11.2 (kton-cockpit's pin ac2c8a5, in the first release after v0.5.27); v0.5.27 and earlier can't read @4's Sessions composition, so stay on @3 there; the surface switch needs a workbench that reads `session tree` (ui-shell, extension/surfaces-from-tree) and the session build with #481:
+A kton-cockpit that links ktonpkg v0.11.2 or later reads the Sessions composition (`bySurface`; v0.5.27 and earlier
+can't, so stay on workgroup@3 there). The surface switch needs a workbench that reads `session tree` and the session
+build with #481. The sealed build is made from these sources with the kton-cockpit package key, as every package in
+`packages/` (`packages/README.md`, Building and sealing):
 
 ```
-go install github.com/gitmick/ktonpkg/cmd/scope@v0.11.2
-scope verticle out workgroup 4 --src recorder/workgroup/package/workgroup@4 --key workgroup.key
-cockpit install out --allow && cockpit ui list --json
+go build -o bin/scope github.com/gitmick/ktonpkg/cmd/scope
+bin/scope verticle packages/workgroup@1 workgroup 4 --src packages/workgroup --key <package key>
+cockpit install packages/workgroup@1 --allow && cockpit ui list --json
 ```
