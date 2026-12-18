@@ -265,12 +265,19 @@ configured, so every reader finds the registries and files of any repository at 
 | `blobs/<hh>/<hex>` | bytes by hash | yes |
 | `kept/<hh>/<hex>.json` | what a say kept, per claim: the files git tracks (§8) | yes |
 | `templates/`, `aliases.json` | the repository's own vocabulary | yes |
-| `packages/<name>@<rev>/` | installed packages; `packages/<name>/`, a ray extracted and not installed (§5.9) | yes |
+| `packages/<name>@<rev>/` | installed packages (`packages/<publisher>/<tool>@<rev>/` for a name `<publisher>/<tool>`); `packages/<name>/`, a ray extracted and not installed (§5.9) | yes |
 | `local/` | this checkout's own: `identity.json`, tool-shim streams, the jobs journal, `blobs/` and `kept/` | **never** |
 | `.gitignore` | lists `local/` | yes |
 
 These names are reserved. Any other name under `.kton/` belongs to another tool (`.kton/<tool>/`),
 which the cockpit MUST NOT read or write.
+
+A package name with a publisher is a folder: ktonpkg names a package `<publisher>/<tool>`, so it is installed
+at `packages/<publisher>/<tool>@<rev>/`, and a name without one at `packages/<name>@<rev>/`. Every reader of the
+installed packages (`workflow show`, the admitted vocabulary whose query `workflow list` asks) MUST find an
+installation at either depth, and names it `<name>@<rev>`, publisher included.
+
+> **Checked by:** `TestWorkflow_APackageUnderItsPublisherFolderIsFound`.
 
 - **Nothing under `local/` is shared.** A cockpit MUST refuse to persist a path under `.kton/local/`,
   or `.kton/` as a whole, through any backend, and the git backend MUST refuse to sync while a commit
@@ -1327,6 +1334,13 @@ normalizer, which an L0 policy then rejects.
 
 > **Checked by:** `TestSay_ReproducesRecordsL0ForIdenticalBytes`,
 > `TestSay_ReproducesRefusesWhenTheOutputsDoNotMatch`, `examples/04-claim-ceiling`.
+
+The answer's `level` (and say's `level` line on the command line) MUST be the level say measured for a
+`reproduces` claim and nothing else. For any other template it MUST be empty, even when the template has a field
+named `level`: that field is the caller's, signed as given, and is not a reproduction.
+
+> **Checked by:** `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`,
+> `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
 
 If the outputs do not reproduce, **no `reproduces` claim is written.** Where the repository admits a
 `differs` template (steps@1, §8.12: allowed, with the fields `reproducedBy` and `differs`), say MUST sign a

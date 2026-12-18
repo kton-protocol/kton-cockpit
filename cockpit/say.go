@@ -155,6 +155,9 @@ type preparedSay struct {
 	// differs is set when the reproduction did not match and the claim is the differs template's: the
 	// subject's outputs whose bytes differ.
 	differs []string
+	// level is the level the reproduction reached, as the substrate measured it; empty for every claim
+	// that is not a reproduces, whatever fields it has (a field named level is the caller's, not this).
+	level string
 }
 
 // prepareSay makes the checks say makes before it takes the claims lock: the template ceiling, the
@@ -281,6 +284,7 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 		if sets, why = reproductionFields(level, in.ReproducedFotonID, via, hasNormalizer); why != "" {
 			return nil, Refuse("reproduces.nonormalizer", "SPEC §8.2", "%s", why)
 		}
+		p.level = level
 	}
 	p.in.Via = in.Via
 	p.sets = sets
@@ -530,10 +534,9 @@ func (c *Cockpit) Say(ctx context.Context, in SayRequest) (*SayResult, error) {
 		tr.Mark("the refs (sources, beside the push)")
 	}
 
-	level := sets["level"]
 	out := SayResult{
 		ClaimID:      claimID,
-		Level:        level,
+		Level:        p.level,
 		Confirmation: confirmation,
 		WaitingOn:    waitingOn,
 		Subject:      in.Subject,
