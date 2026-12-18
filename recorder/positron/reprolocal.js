@@ -37,6 +37,16 @@ function recordedBytes(repo, rel, sum) {
   return null;
 }
 
+// normalizerRunnable: '' when the normaliser (the folder's copy) can run as the program it is, else why not; the
+// same words as `cockpit recorder reproduce` (reproenv.go). The copy is made executable; the project's file is not touched.
+function normalizerRunnable(norm) {
+  let b;
+  try { b = fs.readFileSync(norm); } catch (e) { return `the normaliser tools/nonmem/normalize-nonmem.sh cannot be read: ${e.message}`; }
+  if (b.subarray(0, 2).toString() !== '#!') return 'the normaliser tools/nonmem/normalize-nonmem.sh has no #! line, so it cannot run as a program: start it with one (e.g. #!/bin/sh)';
+  try { const m = fs.statSync(norm).mode; if ((m & 0o111) !== 0o111) fs.chmodSync(norm, m | 0o755); } catch (e) { /* it says so when it does not run */ }
+  return '';
+}
+
 // argvOf: a recorded call as the program and its arguments. The recorder writes a call as its argv joined for
 // the shell (toolcall.ShellJoin: plain words, '…' quoting); words, '…', "…" and \ escapes are read back, a leading
 // NAME=value sets the environment. Anything a shell would do more (| ; & < > $ ` ( ) * ? [ ] ~ { } #) is refused
@@ -175,6 +185,7 @@ async function reproduce(o) {
     const t0 = Date.now();
     const r = missing.length ? { code: 2, tail: `recorded inputs not available: ${missing.join(', ')}` } : await runCall(s.call, work, env);
     const outputs = [];
+    const notes = new Set();
     for (const out of s.outputs) {
       const repPath = path.join(work, out.path);
       const got = sha(repPath);
@@ -185,10 +196,13 @@ async function reproduce(o) {
           const nd = path.join(work, '.normalized');
           fs.mkdirSync(nd, { recursive: true });
           const a = path.join(nd, out.path.replace(/\//g, '__') + '.recorded'), b = path.join(nd, out.path.replace(/\//g, '__') + '.reproduced');
-          // the normaliser runs as the program it is (its #! line), our copy of it made executable as reproduce.go does
-          try { fs.chmodSync(norm, fs.statSync(norm).mode | 0o755); } catch (e) { /* it says so when it does not run */ }
-          const ra = await run([norm, rec, a], work, env);
-          const rb = await run([norm, repPath, b], work, env);
+          // the normaliser runs as the program it is (its #! line), no sh in front; our copy of it made executable,
+          // as `cockpit recorder reproduce` does (reproenv.go normalizerRunnable). Without a #! line it cannot run:
+          // the output stays differs and the step says why, in the cockpit's words
+          const why = normalizerRunnable(norm);
+          const ra = why ? { code: -1 } : await run([norm, rec, a], work, env);
+          const rb = why ? { code: -1 } : await run([norm, repPath, b], work, env);
+          if (why) { o2.normalizerError = why; notes.add(why); }
           if (ra.code === 0 && rb.code === 0) {
             o2.how = 'normaliser';
             o2.same = sha(a) === sha(b);
@@ -207,9 +221,10 @@ async function reproduce(o) {
     const state = r.code !== 0 && outputs.every((x) => !x.reproduced) ? 'failed' : outputs.every((x) => x.same) ? 'reproduces' : 'differs';
     for (const x of outputs) if (!x.same) (x.reproduced ? differing : failedOut).add(x.path);
     const nSame = outputs.filter((x) => x.same).length;
+    const said = [...notes].map((x) => ' · ' + x).join('');
     steps.push({
       i, call: s.call, state, outputs, original: { name: s.foton ? 'published' : 'recorded', key: s.key, ...(s.foton ? { foton: s.foton } : {}) },
-      detail: state === 'failed' ? `the step did not run: ${r.tail.trim().split('\n').slice(-3).join(' | ')}` : `${nSame} of ${outputs.length} outputs the same (${Math.max(0, Math.round((Date.now() - t0) / 1000))} s)`,
+      detail: state === 'failed' ? `the step did not run: ${r.tail.trim().split('\n').slice(-3).join(' | ')}` : `${nSame} of ${outputs.length} outputs the same (${Math.max(0, Math.round((Date.now() - t0) / 1000))} s)${said}`,
       environment: { recorded: { where: 'local (recorded)' }, reproduced: { where: 'local, an empty folder', ...(/^nmfe75\b/.test(s.call) ? { tool: 'NONMEM 7.5.1 container (tools/nonmem/nmfe75)' } : {}) } },
     });
     onProgress({ i, n: p.steps.length, call: s.call, state });

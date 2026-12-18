@@ -4,6 +4,7 @@
 // itself with its arguments. Every child process is watched here (execFile and spawn): none is a shell or
 // python3, none has the shell option, and each replaced call has the argv it should.
 'use strict';
+const { test } = require('node:test');
 const assert = require('assert');
 const cp = require('child_process');
 const crypto = require('crypto');
@@ -45,7 +46,9 @@ const cockpit = exe('cockpit', `case "$1" in
 esac
 `);
 
-(async () => {
+// a timeout: a broken refusal must fail here, not hang the run (kton-review #894)
+test('no shell, no interpreter: publish, local reproduction, kton-R', { timeout: 60000 }, async () => {
+  let server = null;
   try {
     // 1 the story's publish in a git repository: a terminal the extension drives, each line an execFile of the cockpit
     config.cockpitPath = cockpit;
@@ -91,7 +94,7 @@ esac
       s2: { cmd: `${write} run1.lst "OFV 104.561 at 12:00"`, outputs: [{ path: 'run1.lst', use: true }] },
       s3: { cmd: `${write} piped.txt x | tee y`, outputs: [{ path: 'piped.txt', use: true }] },
     };
-    const server = http.createServer((q, res) => {
+    server = http.createServer((q, res) => {
       const u = new URL(q.url, 'http://x');
       if (u.pathname === '/api/story') return res.end(JSON.stringify({ repo: project, steps: ['s1', 's2', 's3'].map((s) => ({ session: s, task: 't', writes: ['x'] })) }));
       if (u.pathname === '/api/files') return res.end(JSON.stringify(files));
@@ -117,6 +120,18 @@ esac
     assert.strictEqual(runs[3].args[0], path.join(work, 'run1.lst'));
     noShell('reprolocal');
 
+    // a normaliser without a #! line cannot run as a program: not run, the listing differs, and the step says why
+    // in the words `cockpit recorder reproduce` uses (reproenv.go), not a silent byte comparison
+    fs.writeFileSync(path.join(project, 'tools', 'nonmem', 'normalize-nonmem.sh'), "sed 's/ at .*//' \"$1\" > \"$2\"\n", { mode: 0o644 });
+    seen.length = 0;
+    const rn = await reprolocal.reproduce({ viewer, project, target: path.join(project, 'out.txt'), sum: sha('hello world\n'), name: 'r2',
+      workRoot: path.join(dir, 'work'), resultDir: path.join(dir, 'results') });
+    assert.strictEqual(rn.steps[1].state, 'differs');
+    assert.match(rn.steps[1].detail, /the normaliser tools\/nonmem\/normalize-nonmem\.sh has no #! line, so it cannot run as a program/);
+    assert.match(rn.steps[1].outputs[0].normalizerError, /no #! line/);
+    assert.ok(!seen.some((x) => x.file.endsWith('normalize-nonmem.sh')), 'not run');
+    noShell('reprolocal without #!');
+
     // the reading of a recorded call: what the recorder writes (toolcall.ShellJoin) comes back as its argv
     assert.deepStrictEqual(reprolocal.argvOf("nmfe75 'run 1.ctl' run1.lst"), { argv: ['nmfe75', 'run 1.ctl', 'run1.lst'], env: {} });
     assert.deepStrictEqual(reprolocal.argvOf("Rscript -e 'cat('\\''it'\\''s'\\'')'"), { argv: ['Rscript', '-e', "cat('it's')"], env: {} });
@@ -132,7 +147,6 @@ esac
     config.viewerUrl = viewer;
     seen.length = 0;
     await ext.reproduce(project, path.join(project, 'out.txt'), sha('hello world\n'));
-    server.close();
     const k = seen.filter((x) => x.file === ktonR);
     assert.strictEqual(k.length, 1, JSON.stringify(seen.map((x) => [x.via, x.file, x.args])));
     assert.strictEqual(k[0].via, 'execFile');
@@ -141,11 +155,8 @@ esac
     assert.ok(said.some((l) => l.includes('kton-R --no-save -q -f a.R')), 'what kton-R said is shown: ' + said.join(''));
     noShell('kton-R');
     assert.deepStrictEqual(shown.errors, []);
-    console.log('noshell: ok');
-  } catch (e) {
-    console.error(e);
-    process.exitCode = 1;
   } finally {
+    if (server) { server.close(); server.closeAllConnections(); } // an open server would keep a failed run alive
     fs.rmSync(dir, { recursive: true, force: true });
   }
-})();
+});
