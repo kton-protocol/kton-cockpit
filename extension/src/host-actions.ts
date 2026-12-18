@@ -9,6 +9,7 @@ import { execFileGrouped } from "./proc.js";
 import { parseReviewsWaiting, type ReviewsWaitingSpec } from "./reviews-waiting.js";
 import { realpathSync, accessSync, constants } from "node:fs";
 import { basename, delimiter, join } from "node:path";
+import type { Problems } from "./problems.js";
 
 /** The capability a host act and a host source need; ONE constant, in case ktonpkg renames it. */
 export const HOST_CAPABILITY = "host@1";
@@ -46,6 +47,8 @@ export interface HostConfig {
   readonly sources?: ReadonlyMap<string, HostAction>;
   /** "<package>/<id>" → a built-in source over several repositories, not a command line (reviews-waiting.ts) */
   readonly reviewsWaiting?: ReadonlyMap<string, import("./reviews-waiting.js").ReviewsWaitingSpec>;
+  /** "<package>/<id>" → what its line runs, for an entry refused because it runs a shell or interpreter (runsScript): present, not mapped */
+  readonly refused?: ReadonlyMap<string, { readonly part: "actions" | "sources"; readonly runs: string }>;
 }
 export const NO_HOST_CONFIG: HostConfig = { actions: new Map(), sources: new Map() };
 
@@ -60,6 +63,58 @@ function mappedLine(v: unknown): HostAction | undefined {
     (a["cwd"] === undefined || typeof a["cwd"] === "string");
   if (!ok || !a) return undefined;
   return { argv: a["argv"] as string[], env: env as Record<string, string>, ...(typeof a["cwd"] === "string" ? { cwd: a["cwd"] } : {}) };
+}
+
+// ---- no scripts: a host line runs a program, never a shell or interpreter
+
+const INTERPRETERS = new Set(["sh", "bash", "dash", "zsh", "ksh", "fish", "python", "python3", "perl", "ruby", "node"]);
+const isInterpreter = (name: string): boolean => INTERPRETERS.has(name) || /^python3\.\d+$/.test(name);
+const isScriptFile = (path: string): boolean => /\.(sh|py)$/.test(path);
+/** env's options that take the next argument as their value */
+const ENV_VALUE_OPTS = new Set(["-u", "--unset", "-C", "--chdir"]);
+
+/**
+ * What a mapped line runs when it is a shell or interpreter (its name), or undefined for a plain program. Refused: argv[0]
+ * named sh, bash, dash, zsh, ksh, fish, python, python3, python3.N, perl, ruby or node (any folder); argv[0] ending in .sh or
+ * .py; and `env` whose program (after NAME=value items and options) is one of those.
+ */
+export function runsScript(argv: readonly string[]): string | undefined {
+  const first = argv[0] ?? "";
+  const name = basename(first);
+  if (isInterpreter(name) || isScriptFile(first)) return name;
+  if (name !== "env") return undefined;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i] as string;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) continue;
+    if (a === "--") continue;
+    if (a === "-S" || a === "--split-string") return runsScript(["env", ...(argv[i + 1] ?? "").split(/\s+/).filter(Boolean)]);
+    if (a.startsWith("-S") && !a.startsWith("--")) return runsScript(["env", ...a.slice(2).split(/\s+/).filter(Boolean)]);
+    if (ENV_VALUE_OPTS.has(a)) {
+      i++;
+      continue;
+    }
+    if (a.startsWith("-")) continue;
+    const prog = basename(a);
+    return isInterpreter(prog) || isScriptFile(a) ? prog : undefined;
+  }
+  return undefined;
+}
+
+/** The workbench problem's message for a refused key. */
+export function refusedMessage(key: string, runs: string): string {
+  return `${key} in ${HOST_CONFIG_PATH} is not mapped: it runs ${runs} (no scripts: a host action runs a program, not a shell or interpreter)`;
+}
+
+/** One workbench problem per refused key (`host:<key>`), the others under `host:` cleared. */
+export function syncHostProblems(problems: Problems, config: HostConfig): void {
+  const keep = new Set<string>();
+  for (const [key, r] of config.refused ?? []) {
+    const k = `host:${key}`;
+    keep.add(k);
+    const message = refusedMessage(key, r.runs);
+    problems.report({ key: k, kind: "package", where: key.split("/")[0] ?? key, message, lines: [message] });
+  }
+  problems.sync("host:", keep);
 }
 
 /**
@@ -78,16 +133,23 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
   if (!top || typeof top !== "object" || Array.isArray(top)) return { config: NO_HOST_CONFIG, log: `host actions: ${HOST_CONFIG_PATH} must be an object: no host actions` };
   const out: Record<"actions" | "sources", Map<string, HostAction>> = { actions: new Map(), sources: new Map() };
   const logs: string[] = [];
+  const refused = new Map<string, { part: "actions" | "sources"; runs: string }>();
   for (const part of ["actions", "sources"] as const) {
     const group = top[part] ?? {};
     if (typeof group !== "object" || group === null || Array.isArray(group)) return { config: NO_HOST_CONFIG, log: `host actions: ${HOST_CONFIG_PATH}: ${part} must be an object: no host ${part}` };
     const bad: string[] = [];
+    const scripts: string[] = [];
     for (const [key, v] of Object.entries(group)) {
       const m = mappedLine(v);
-      if (m) out[part].set(key, m);
+      const runs = m && runsScript(m.argv);
+      if (runs) {
+        refused.set(key, { part, runs });
+        scripts.push(`${JSON.stringify(key)} runs ${runs}`);
+      } else if (m) out[part].set(key, m);
       else bad.push(key);
     }
     if (bad.length) logs.push(`${bad.map((b) => JSON.stringify(b)).join(", ")} not mapped (argv must be a non-empty list of strings): left out`);
+    if (scripts.length) logs.push(`${scripts.join(", ")}: not mapped (no scripts: a host action runs a program, not a shell or interpreter)`);
   }
   // built-in sources (no command line): the commits waiting for a review over several repositories
   const rw = new Map<string, ReviewsWaitingSpec>();
@@ -99,7 +161,7 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
       if (typeof m === "string") logs.push(`reviewsWaiting ${JSON.stringify(key)}: ${m}: left out`);
       else rw.set(key, m);
     }
-  return { config: { actions: out.actions, sources: out.sources, ...(rw.size ? { reviewsWaiting: rw } : {}) }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
+  return { config: { actions: out.actions, sources: out.sources, ...(rw.size ? { reviewsWaiting: rw } : {}), ...(refused.size ? { refused } : {}) }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
 }
 
 // ---- the built-in mapping of the session module's package
@@ -119,12 +181,14 @@ export interface SessionCockpit {
 /**
  * The window config with the session package mapped to the window's own cockpit, when that cockpit has the session module
  * (`cockpit` undefined: it has none, the config stays as read). host.json wins: a window that maps `workgroup/sessions`
- * owns the package's mapping (a read-only window maps the source and no acts), so nothing is added; otherwise every key it
- * does not map gets `<cockpit> session list --json` / `session start|stop|attach ${name}`, with the cockpit's env and folder.
+ * owns the package's mapping (a read-only window maps the source and no acts), so nothing is added; a refused entry (runsScript)
+ * counts as present, so a refused `workgroup/sessions` gets nothing built in and a refused act is not replaced (the workbench
+ * problem says why); otherwise every key it does not map gets `<cockpit> session list --json` / `session start|stop|attach ${name}`, with the cockpit's env and folder.
  * `added`: the keys mapped here (empty: the built-in mapping is not used).
  */
 export function withSessionCockpit(config: HostConfig, cockpit: SessionCockpit | undefined): { config: HostConfig; added: readonly string[] } {
-  if (!cockpit || config.sources?.has(SESSION_SOURCE) || config.reviewsWaiting?.has(SESSION_SOURCE)) return { config, added: [] };
+  const refused = (key: string, part: "actions" | "sources"): boolean => config.refused?.get(key)?.part === part;
+  if (!cockpit || config.sources?.has(SESSION_SOURCE) || config.reviewsWaiting?.has(SESSION_SOURCE) || refused(SESSION_SOURCE, "sources")) return { config, added: [] };
   const line = (...args: string[]): HostAction => ({ argv: [cockpit.executable, "session", ...args], env: { ...(cockpit.env ?? {}) }, ...(cockpit.cwd !== undefined ? { cwd: cockpit.cwd } : {}) });
   const sources = new Map(config.sources ?? []);
   const actions = new Map(config.actions);
@@ -132,7 +196,7 @@ export function withSessionCockpit(config: HostConfig, cockpit: SessionCockpit |
   sources.set(SESSION_SOURCE, line("list", "--json"));
   for (const act of SESSION_ACTS) {
     const key = `${SESSION_PACKAGE}/${act}`;
-    if (actions.has(key)) continue;
+    if (actions.has(key) || refused(key, "actions")) continue;
     actions.set(key, line(act, "${name}"));
     added.push(key);
   }
