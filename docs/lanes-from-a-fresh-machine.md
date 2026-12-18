@@ -196,8 +196,8 @@ Never merge `main` into a persona branch later: it brings the lead's copy of the
 the persona's checkout beside its own, and every command then fails with "one key is in two trust tiers".
 
 ### 2.8 The lane folders, each on its lane branch with its own key
-As `tester`. A lane that proposes (section 4, step 4) needs `decisions@1` in its own folder: its branch does
-not get the lead's packages.
+As `tester`. A lane that proposes (section 4, step 4) needs `decisions@1` in its own folder: the lead installs it
+only in 3.3, after the lane branches are cut. `cockpit install` commits each install itself.
 ```sh
 mkdir -p ~/lane-work
 for x in a b; do
@@ -208,7 +208,7 @@ for x in a b; do
   cockpit install ~/dl/decisions@1 --allow
   echo /.claude/settings.local.json >> .gitignore
   git add -A
-  git commit -q -m "lane-$x keys, decisions@1"
+  git commit -q -m "lane-$x key and .gitignore"
   git push -q -u origin lane/$x
 done
 ```
@@ -339,8 +339,6 @@ cd ~/lanes
 cockpit install ~/dl/decisions@1 --allow
 cockpit install ~/dl/member@1 --allow
 cockpit install ~/dl/workgroup@1 --allow
-git add -A
-git commit -q -m "decisions@1, member@1, workgroup@1"
 git push -q
 ```
 Decisions shows "No decisions waiting for you".
