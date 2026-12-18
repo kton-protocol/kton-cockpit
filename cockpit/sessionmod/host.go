@@ -344,8 +344,11 @@ type State struct {
 	Seen string `json:"seen,omitempty"`
 	// KeyMismatch: the session's lane claim names a key its folder does not sign as, or the folder's identity
 	// can't be read (session list only, when config.json names a lanes repository; MH 16.12.).
-	KeyMismatch string  `json:"keyMismatch,omitempty"`
-	Marker      *Marker `json:"-"`
+	KeyMismatch string `json:"keyMismatch,omitempty"`
+	// Taken: the take that holds the session, itself or through a node above it (session list's table only, which
+	// shows a running one as held; --json, who and the host's listing stay as they were: session tree names the take).
+	Taken  string  `json:"-"`
+	Marker *Marker `json:"-"`
 }
 
 // Who is the state of one session: who runs it, busy or idle, how many terminals watch it. A read-only
