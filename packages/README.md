@@ -139,3 +139,9 @@ steps went from revision 2 (`templates` creates a package in a new folder only),
 ```sh
 bin/scope verticle packages/lane@1 lane 2 --src packages/lane --key <package key>
 ```
+
+Revision 3 of lane (a `listen-ran` by the lane's own key is no answer in `new-for`) is built the same way:
+
+```sh
+bin/scope verticle packages/lane@1 lane 3 --src packages/lane --key <package key>
+```

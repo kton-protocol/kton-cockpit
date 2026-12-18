@@ -1862,7 +1862,7 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 2; threads@1's revision 4 is
+allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 3; threads@1's revision 4 is
 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; threads@1's revision 5 is
 `sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
@@ -1924,7 +1924,9 @@ out a closed lane, and return a clash as two rows and a gap as none, resolving n
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
 whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
 From lane@1's revision 2 `new-for` MUST NOT list a listen@1 `listen-ran` (§12.7): it is a listener's record that it
-ran a rule for a message, not a message, and a wake would otherwise bring one such row each.
+ran a rule for a message, not a message, and a wake would otherwise bring one such row each. From revision 3 a
+`listen-ran` signed by the lane's own key MUST NOT count as the lane saying something on the thread: a listener
+signing as the lane would otherwise hide the message that woke it.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
@@ -1934,6 +1936,7 @@ ran a rule for a message, not a message, and a wake would otherwise bring one su
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
 > `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`,
+> `TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*

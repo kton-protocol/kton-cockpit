@@ -11,7 +11,8 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # configuration gives that key (?via "to"). It is new while the lane's key has said nothing on the thread since
 # it was signed; the lane's own messages are never new. ?closed: a claim about the root carries an outcome.
 # ?when is the signing time: every row listed is unhandled, however old it looks. listen@1's listen-ran about a
-# root is a listener's record that it ran a rule for the message, not a message, and is never listed (revision 2).
+# root is a listener's record that it ran a rule for the message, not a message, and is never listed (revision 2);
+# nor is it the lane answering when the lane's own key signs it (revision 3).
 SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?lane ?key WHERE {
   ?l nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:areas ?areas ; nk:signer ?ls .
   FILTER (BOUND(?SESSION) || BOUND(?KEY))
@@ -34,10 +35,11 @@ SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?la
   BIND (IF(CONTAINS(?list, CONCAT(",", STR(?area), ",")), "area",
         IF(COALESCE(LCASE(STR(?to)) = LCASE(STR(?key)) || STR(?to) = COALESCE(STR(?agentLabel), ""), false), "to", "")) AS ?via)
   FILTER (?via != "")
-  # handled: the lane key's latest claim on the thread, one grouped lookup per thread and signer
+  # handled: the lane key's latest claim on the thread other than a listen-ran, one grouped lookup per thread and signer
   OPTIONAL { SELECT ?thread ?agent (MAX(?hw) AS ?lastByLane) WHERE {
       { ?h nk:about ?thread } UNION { ?h lab:thread ?thread } UNION { ?thread lab:area ?a0 BIND (?thread AS ?h) }
-      ?h nk:signer ?agent ; dct:created ?hw } GROUP BY ?thread ?agent }
+      ?h nk:signer ?agent ; dct:created ?hw
+      FILTER NOT EXISTS { ?h nk:predicate <https://kton.dev/v/listen/listen-ran> } } GROUP BY ?thread ?agent }
   FILTER (!COALESCE(?lastByLane > ?when, false))
   OPTIONAL { ?s rdfs:label ?from }
   OPTIONAL { ?c lab:text ?text }
