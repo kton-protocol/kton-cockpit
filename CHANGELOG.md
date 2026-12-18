@@ -87,8 +87,12 @@
   matched only the step's own command, so `normalise.R --exclude-columns 1,12` after base-on of the normalise step
   had no corpus and the story no "based on". A run that reads, unchanged, inputs base-on brought (the mark
   `BaseOf` reads) now rests on that step whatever its arguments and output paths; a run not after a base-on, or
-  after a plain check-out with another command, stays unlinked. Tests:
-  `TestARerunAfterBaseOnWithOtherArgumentsIsBasedOnTheStep`, `TestTheSameRunNotAfterBaseOnIsBasedOnNothing`.
+  after a plain check-out with another command, stays unlinked. A newer local version of the call still wins after
+  the base-on, an older one does not (the base-on's own place in the feed). The line check-in shows says why: any
+  run reading those inputs unchanged is a rerun of the step until `checkout --remove`. Tests:
+  `TestARerunAfterBaseOnWithOtherArgumentsIsBasedOnTheStep`, `TestTheSameRunNotAfterBaseOnIsBasedOnNothing`,
+  `TestARerunAfterBaseOnIsNotBasedOnALocalVersionOlderThanTheBaseOn`, `TestASecondRerunAfterBaseOnIsBasedOnTheFirst`,
+  `TestARerunAfterBaseOnIsPlacedByItsOwnBaseOn`.
 
 - **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
   container). The README's Install names tmux, which the session module runs each session in, and the index's

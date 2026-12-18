@@ -49,19 +49,20 @@ func normaliseStep(t *testing.T) (*testrepo.Repo, string) {
 	return r, id
 }
 
-// rerunNormalise records the person's rerun of normalise with other arguments, writing out, and checks it in;
-// it answers the corpus of the record the check-in published for out.
-func rerunNormalise(t *testing.T, r *testrepo.Repo, out string) []string {
+// rerunNormalise records the person's rerun of normalise with other arguments, writing bytes to out at trace
+// time at (so two runs of one call differ), and checks it in; it answers the corpus of the record the check-in
+// published for out.
+func rerunNormalise(t *testing.T, r *testrepo.Repo, out, bytes string, at int) []string {
 	t.Helper()
 	plates, script := "plate,col,v\n1,1,5\n", "normalise\n"
 	r.Write(t, "data/plates.csv", plates)
 	r.Write(t, "scripts/normalise.R", script)
-	r.Write(t, out, "v,97\n")
+	r.Write(t, out, bytes)
 	l := &traceLog{root: r.Root}
-	l.add(100, 1, "exec", "q", r.Root, "sh -c 'Rscript scripts/normalise.R data/plates.csv "+out+" --exclude-columns 1,12'")
-	l.read(100, 1, "scripts/normalise.R", script)
-	l.read(100, 1, "data/plates.csv", plates)
-	l.write(100, 1, out, "v,97\n")
+	l.add(at, 1, "exec", "q", r.Root, "sh -c 'Rscript scripts/normalise.R data/plates.csv "+out+" --exclude-columns 1,12'")
+	l.read(at, 1, "scripts/normalise.R", script)
+	l.read(at, 1, "data/plates.csv", plates)
+	l.write(at, 1, out, bytes)
 	l.save(t)
 	capture(t, func() error {
 		return cmdCheckIn(context.Background(), []string{out})
@@ -94,7 +95,7 @@ func TestARerunAfterBaseOnWithOtherArgumentsIsBasedOnTheStep(t *testing.T) {
 		t.Run(filepath.Base(out), func(t *testing.T) {
 			r, id := normaliseStep(t)
 			capture(t, func() error { return cmdBaseOn(context.Background(), []string{id}) })
-			if corpus := rerunNormalise(t, r, out); len(corpus) != 1 || corpus[0] != id {
+			if corpus := rerunNormalise(t, r, out, "v,97\n", 100); len(corpus) != 1 || corpus[0] != id {
 				t.Errorf("the rerun writing %s is based on %v, want the normalise step %s", out, corpus, short(id))
 			}
 		})
@@ -111,9 +112,87 @@ func TestTheSameRunNotAfterBaseOnIsBasedOnNothing(t *testing.T) {
 			if before == "checkout" {
 				capture(t, func() error { return cmdCheckout(context.Background(), []string{id}) })
 			}
-			if corpus := rerunNormalise(t, r, "out/viability-no-edges.csv"); len(corpus) != 0 {
+			if corpus := rerunNormalise(t, r, "out/viability-no-edges.csv", "v,97\n", 100); len(corpus) != 0 {
 				t.Errorf("a run after %s is based on %v, want nothing", before, corpus)
 			}
 		})
+	}
+}
+
+// A run of the call checked in before the base-on is older than what base-on brought: the rerun after the
+// base-on rests on the base-on's step, not on that older local version (the base-on's place in the feed).
+func TestARerunAfterBaseOnIsNotBasedOnALocalVersionOlderThanTheBaseOn(t *testing.T) {
+	r, id := normaliseStep(t)
+	out := "out/viability-no-edges.csv"
+	if c := rerunNormalise(t, r, out, "v,90\n", 100); len(c) != 0 {
+		t.Fatalf("the first local run is based on %v, want nothing", c)
+	}
+	capture(t, func() error { return cmdBaseOn(context.Background(), []string{id}) })
+	if c := rerunNormalise(t, r, out, "v,97\n", 200); len(c) != 1 || c[0] != id {
+		t.Errorf("the rerun after base-on is based on %v, want the base-on's step %s", c, short(id))
+	}
+}
+
+// After the base-on, a second rerun of the call rests on the first rerun (the newer local version), not again
+// on the base-on's step.
+func TestASecondRerunAfterBaseOnIsBasedOnTheFirst(t *testing.T) {
+	r, id := normaliseStep(t)
+	out := "out/viability-no-edges.csv"
+	capture(t, func() error { return cmdBaseOn(context.Background(), []string{id}) })
+	if first := rerunNormalise(t, r, out, "v,97\n", 100); len(first) != 1 || first[0] != id {
+		t.Fatalf("the first rerun is based on %v, want %s", first, short(id))
+	}
+	var v1 string
+	for _, s := range checkInJSON(t, out).CheckedIn {
+		if s.Path == out {
+			v1 = s.ID
+		}
+	}
+	if c := rerunNormalise(t, r, out, "v,98\n", 200); len(c) != 1 || c[0] != v1 {
+		t.Errorf("the second rerun is based on %v, want the first rerun %s", c, short(v1))
+	}
+}
+
+// The base-on's place in the feed is its own lines', not a later base-on's of another step: after a base-on of
+// normalise, a rerun, then a base-on of an unrelated step, a second rerun still rests on the first.
+func TestARerunAfterBaseOnIsPlacedByItsOwnBaseOn(t *testing.T) {
+	r, id := normaliseStep(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		switch q.URL.Path {
+		case "/wells":
+			w.Write([]byte("well,v\nA1,3\n"))
+		case "/qc":
+			w.Write([]byte("qc\n"))
+		case "/out":
+			w.Write([]byte("ok\n"))
+		default:
+			http.NotFound(w, q)
+		}
+	}))
+	defer srv.Close()
+	r.Write(t, "wells/w.csv", "well,v\nA1,3\n")
+	r.Write(t, "scripts/qc.R", "qc\n")
+	r.Write(t, "out/qc.txt", "ok\n")
+	other := author(t, r, []string{"wells/w.csv", "scripts/qc.R"}, []string{"out/qc.txt"}, "Rscript scripts/qc.R wells/w.csv out/qc.txt",
+		"wells/w.csv="+srv.URL+"/wells", "scripts/qc.R="+srv.URL+"/qc", "out/qc.txt="+srv.URL+"/out")
+	for _, p := range []string{"wells/w.csv", "scripts/qc.R", "out/qc.txt"} {
+		os.Remove(filepath.Join(r.Root, p))
+	}
+	r.Git(t, "add", "-A")
+	r.Git(t, "-c", "user.name=user-b", "-c", "user.email=user-b@example.invalid", "commit", "-q", "-m", "another step")
+	out := "out/viability-no-edges.csv"
+	capture(t, func() error { return cmdBaseOn(context.Background(), []string{id}) })
+	if first := rerunNormalise(t, r, out, "v,97\n", 100); len(first) != 1 || first[0] != id {
+		t.Fatalf("the first rerun is based on %v, want %s", first, short(id))
+	}
+	var v1 string
+	for _, s := range checkInJSON(t, out).CheckedIn {
+		if s.Path == out {
+			v1 = s.ID
+		}
+	}
+	capture(t, func() error { return cmdBaseOn(context.Background(), []string{other}) })
+	if c := rerunNormalise(t, r, out, "v,98\n", 200); len(c) != 1 || c[0] != v1 {
+		t.Errorf("the second rerun is based on %v, want the first rerun %s", c, short(v1))
 	}
 }

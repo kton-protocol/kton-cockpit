@@ -114,7 +114,7 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 	case checked != nil:
 		add(checked.Version, "rerun", "based on "+short(checked.Version)+" (the checked-out version this reruns)")
 	case based != nil:
-		add(based.Version, "rerun", "based on "+short(based.Version)+" (the step base-on brought these inputs of, rerun)")
+		add(based.Version, "rerun", "based on "+short(based.Version)+" (this run read inputs base-on brought of that step, unchanged: any such run is a rerun of it until checkout --remove "+based.Version+")")
 	}
 	return out, nil
 }
