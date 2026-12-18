@@ -2811,7 +2811,8 @@ export class Workbench {
           onSigned?.({ id: out.value.id, fields: planned.fields });
           break;
         }
-        if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`, note);
+        // a clean success: the dialog closes itself (DESIGN §6.10); a warning note stays to be read
+        if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`, note, note?.tone === "warning" ? undefined : { close: true });
         this.showSigned(wording?.signed ?? `Signed ${out.value.id}`, note);
         onSigned?.({ id: out.value.id, fields: planned.fields });
         break;
@@ -3186,7 +3187,9 @@ export class Workbench {
       const skipped = r.value.signed.filter((s) => s.skipped).length;
       const repeats = !again ? "" : r.value.skipRepeats === false ? "; this cockpit cannot skip claims it already signed: check the registry for duplicates" : skipped ? `; ${skipped} of them ${skipped === 1 ? "was" : "were"} already signed and ${skipped === 1 ? "was" : "were"} not signed again` : "";
       const text = `Signed ${signed.length} claims${repeats}${pending ? `, ${pending} not yet committed (the next write commits them)` : ""}${waiting ? `, ${waiting} waiting for what they chain onto` : ""}: ${ids}${r.value.afterStore ? `; stored although the cockpit then refused (${r.value.afterStore.code}: ${r.value.afterStore.reason}), do not say them again` : ""}`;
-      this.host.signOutcome(dialogId, true, text);
+      // all signed and nothing more to say (no store refused after, none pending, waiting or repeated): the dialog closes itself
+      const clean = !r.value.afterStore && !pending && !waiting && !repeats;
+      this.host.signOutcome(dialogId, true, text, undefined, clean ? { close: true } : undefined);
       if (r.value.afterStore) this.storedRefused(text, `signed ${signed.length}, stored, refused after (${r.value.afterStore.code}: ${r.value.afterStore.reason})`);
       else this.host.info(text);
       outcome = { result: "signed", signed };
