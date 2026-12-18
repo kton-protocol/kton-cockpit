@@ -143,7 +143,7 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 	}
 }
 
-// A ktonwatch program already there (recorder/install.sh) is kept; a shim for another machine is refused; a
+// A ktonwatch program already there (built from a checkout) is kept; a shim for another machine is refused; a
 // shim that does not record makes install fail with the probe's reason, after placing the rest.
 func TestInstallKeepsAProgramAndRefusesAWrongShim(t *testing.T) {
 	in := testInstaller(t)

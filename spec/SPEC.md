@@ -1862,11 +1862,12 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 2; threads@1's revision 4 is
+allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 3; threads@1's revision 4 is
 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; threads@1's revision 5 is
 `sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
-`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
+`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`; lane@1's revision 3 is
+`sha256:73418ffdf3b96ff6e3c8c490fe47e51e544cdcc2c8e7412db442dad8ac6a8ca4`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key alone and carrying only its public
 key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
@@ -1924,7 +1925,9 @@ out a closed lane, and return a clash as two rows and a gap as none, resolving n
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
 whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
 From lane@1's revision 2 `new-for` MUST NOT list a listen@1 `listen-ran` (§12.7): it is a listener's record that it
-ran a rule for a message, not a message, and a wake would otherwise bring one such row each.
+ran a rule for a message, not a message, and a wake would otherwise bring one such row each. From revision 3 a
+`listen-ran` signed by the lane's own key MUST NOT count as the lane saying something on the thread: a listener
+signing as the lane would otherwise hide the message that woke it.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
@@ -1934,6 +1937,7 @@ ran a rule for a message, not a message, and a wake would otherwise bring one su
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
 > `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`,
+> `TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
@@ -4450,6 +4454,19 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   adapter MUST look for the program's transcript under it (checked by `TestReview655_AHomesHOMEIsWhereTheAdapterLooks`).
   `session fresh` MUST start it over with a new program session id and keep the old one in `previous` (checked by
   `TestFreshKeepsOldID`).
+- **Config.** `session config [<key> [<value>|--unset]]` MUST read and set `config.json`'s settings, so that no
+  setup step edits the file by hand (MH 18.12.): without a key it prints every setting, with a key its value as JSON,
+  with a value it sets it. A key is a path of the JSON names the module reads (`tmux`, `look`, `lanes`, `lanesTier`,
+  `protected`, `env`, `env.<name>`, `tree`, `tree.<field>`), and of a session only `sessions.<name>.args`, of a
+  session the home has (`session.unknown` otherwise); its folder and ids stay adopt's, start's and fresh's and MUST
+  be refused. A key the module does not read MUST be refused naming the keys there are, and a value that does not
+  decode into the setting's type MUST be refused, both before anything is written; a text setting takes the value
+  as written (checked by `TestSessionConfigSetsAndPrintsEachTextKey`, `TestSessionConfigTakesListsAndObjectsAsJSON`,
+  `TestSessionConfigRefusesAnUnknownKey`, `TestSessionConfigRefusesAWrongType`,
+  `TestSessionConfigKeepsSessionsToTheModule`). It MUST write the file atomically and keep the other keys, their
+  order and keys the build does not know as they were, and MUST create the file in a fresh home (checked by
+  `TestSessionConfigKeepsTheOtherKeys`, `TestSessionConfigInAFreshHome`); what it sets MUST be what the module then
+  reads (checked by `TestSessionConfigRoundTripsThroughTheLoader`).
 - **Wake.** When the session's program does not run, `session wake <name> <text>` MUST start it first, also a
   session a person stopped, and type the wake once its `SessionStart` hook has written the marker (checked by
   `TestAWakeStartsAStoppedSession`); when that start is refused, the wake MUST be kept and answered
@@ -4636,7 +4653,7 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestLane_SignedClaimsInARepository`). `TestLane_SignedClaimsInARepository` runs with `-tags docker`, over the
   shipped lane@1 and real signed claims.
 
-What a machine needs to run sessions, and the settings of `config.json` no command sets, are in
+What a machine needs to run sessions, and the settings of `config.json` that `session config` sets, are in
 [`cockpit/sessionmod/README.md`](../cockpit/sessionmod/README.md). The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
 adapter; `TestClaudeAdapter`, `TestClaudeWorkingIdle` and `TestClaudeDialog` check what Claude Code's adapter reads
 from a pane and writes to its settings.
@@ -4679,7 +4696,11 @@ from a pane and writes to its settings.
 > `TestLane_NoClaimRunsFromConfig`, `TestLane_OnlyTheLeadTierCounts`, `TestLane_ClaimCounts`, `TestLane_SplitAreas`,
 > `TestLane_BranchDisagrees`, `TestLane_Closed`, `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
 > `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`, `TestLane_KeyMismatchReported`,
-> `TestLane_ConfigDisagrees`, `TestLane_SignedClaimsInARepository` (`-tags docker`).
+> `TestLane_ConfigDisagrees`, `TestLane_SignedClaimsInARepository` (`-tags docker`),
+> `TestSessionConfigSetsAndPrintsEachTextKey`, `TestSessionConfigTakesListsAndObjectsAsJSON`,
+> `TestSessionConfigRefusesAnUnknownKey`, `TestSessionConfigRefusesAWrongType`,
+> `TestSessionConfigKeepsSessionsToTheModule`, `TestSessionConfigKeepsTheOtherKeys`, `TestSessionConfigInAFreshHome`,
+> `TestSessionConfigRoundTripsThroughTheLoader`.
 
 ### 12.10 The recorder *(reserved)*
 

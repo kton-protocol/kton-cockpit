@@ -4,6 +4,23 @@
 
 ### Added
 
+- **`cockpit session config`** (cockpit-runtime; MH 18.12.: a setup step that needs a hand-edited file is a fault of
+  the cockpit): the session home's `config.json` read and set one setting at a time, as `cockpit config` does for
+  `cockpit.config.json`. `session config` prints every setting, `session config <key>` one as JSON, `session config
+  <key> <value>` sets it, `--unset` removes it; `--home H` as the other session commands. Keys: `tmux`, `look`,
+  `lanes`, `lanesTier`, `protected`, `env` (and `env.<name>`), `tree` (and its fields), and `sessions.<name>.args` for
+  a session the home has; a session's folder and ids stay adopt's, start's and fresh's. A key the module does not
+  read is refused naming the ones it has, a value of the wrong type is refused, both before anything is written;
+  the file is changed atomically, keeping the other keys, their order and unknown keys, and is created in a fresh
+  home. `cockpit/sessionmod/README.md` and SPEC §12.9 (**Config**) say so.
+
+- **docs/lanes-from-a-fresh-machine.md** (MH 18.12.): the lane system set up from a clean ubuntu:24.04 machine,
+  step by step, as run with release v0.5.39 (lead, two lanes with Claude Code sessions, two persona users, the
+  listener, a VS Code window), plus the workflow a run has to show. Steps that need more than the released cockpit,
+  git, tmux and the documented installers are listed as open faults with the PR that fixes each (#866, #867, #868,
+  #875, #876);
+  a fix to a fault changes this page in the same PR. Linked from the README.
+
 - **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
   release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
   `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of
@@ -70,6 +87,18 @@
 
 ### Fixed
 
+- **recorder check-in: `--describe`/`--rationale` take the key `--json` prints for a step** (examples
+  git-and-kton, recorder step 2, v0.5.39). After `cp ../edits/plot.sh scripts/plot.sh`, `sh scripts/plot.sh …` and
+  a report that reads `out/plot.txt`, check-in listed the plot step with key `scripts/plot.sh` but refused
+  `--describe scripts/plot.sh=…` ("several new steps answer to it"), since the cp step names and writes that file,
+  and refused `out/plot.txt` too, since the report's command names it. A key that is a new step's own (its id,
+  its key, its command) now selects that step; any other key is a file and selects the new step that wrote it,
+  never one that only reads it; a file two new steps wrote is still refused, naming both with their keys; a file
+  no step of the result wrote but a new step only reads is refused with "a new step only reads it; to describe
+  that step use its key <k>" (a checked-in step that wrote it still takes the words). Keys
+  are each step's own: a script run twice gives each run its command as key (its id where the commands are the
+  same too). `TestCheckInDescribeSelectsAStepByItsKeyAndAFileByItsWriter`,
+  `TestCheckInDescribeRefusesAFileTwoNewStepsWroteAndKeysAreOwn`.
 - **workflow show, workflow list and the admitted vocabulary see a package under its publisher's folder**
   (SPEC §5.6; tool-gap 8 of 18.12., part of the tool-package build). ktonpkg names a package `<publisher>/<tool>`, so
   install puts it at `.kton/packages/<publisher>/<tool>@<label>/`, but the listing of installed packages read one
@@ -82,6 +111,7 @@
   `level` made say answer that level and print "level L1 (measured here, not stated)". It now comes only from
   the reproduction say ran; the claim's own field is signed as given and not echoed as measured.
   `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`, `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
+- `cockpit config` no longer tells you to commit `.kton/cockpit.config.json` in local mode, where there is no git (SPEC §5.3; a reader test found it, 18.12.). Checked by `TestConfig_LocalModeDoesNotSayCommit`.
 - **A rerun after `cockpit recorder base-on` with other arguments is based on the step** (cockpit-runtime, from
   the federation-branches example, step 5): the check-in linked it to nothing, since the recorder's rerun rule
   matched only the step's own command, so `normalise.R --exclude-columns 1,12` after base-on of the normalise step
@@ -133,6 +163,12 @@
   leaves out the predicate `https://kton.dev/v/listen/listen-ran`. The sources are changed; revision 2 is built with
   `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab`: revision `sha256:c0912849e65cf7692e616e526d3bbfaa5a92d29c9b7809a2935ea162719b7670`.
   Checked by `TestNeutralPackages_LaneNewForLeavesOutListenRan`.
+- **lane@1 revision 3: a `listen-ran` by the lane's own key is no answer in `new-for`** (SPEC §8.11). `new-for`
+  took any claim the lane's key signed on a thread as the lane answering, so a listener signing as the lane
+  (`say --as`) hid the message that woke it with its own `listen-ran` (kton-review's N1 on #867). The lookup of
+  what the lane's key said now leaves out `listen-ran`; a real answer by the lane's key still hides the message.
+  Built with `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab`: revision
+  `sha256:73418ffdf3b96ff6e3c8c490fe47e51e544cdcc2c8e7412db442dad8ac6a8ca4`. Checked by `TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer`.
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
   them was accepted and then shadowed by the core's command. The list now holds exactly the words the core
@@ -167,6 +203,16 @@
 - **The `shim` alias** (decision 10 kept it for one release; MH 17.12.). `cockpit shim …` is now an unknown
   command and prints the usage; the dispatcher is `cockpit asif serve` (SPEC §10.4, ADR-014). `cockpit-asif`
   no longer answers to the binary name `cockpit-shim`, and `shim` is no longer a reserved module name.
+- **`recorder/install.sh` and `recorder/fetch-release.sh`** (cockpit-runtime; MH 18.12.: no scripts on an install
+  or run path; rows 4 and 5 of kton-cockpit's scripts inventory). A source checkout installs with two commands in
+  `recorder/`: `go build -o ~/.local/bin/cockpit ./presets/recorder/cockpit` (or `full`), then
+  `cockpit recorder install --profile`, which builds the shim with `cc` from the C source the cockpit carries
+  (recorder/README.md, Install and use). A release installs with `cockpit recorder install` as before. Not placed
+  by it yet, as install.sh did: kton-call and its tool-name links, the VSIX (a release asset) and the kton-web path
+  (`KTON_WEB`); the README says how by hand. The download of a released cockpit checked against `SHA256SUMS`
+  goes with fetch-release.sh, until a Go release fetch exists. Their tests go too; the shell-setup test is now
+  `TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords` (recordermod: no shim given, built with cc, a new
+  login shell of a fresh account has the shim preloaded and the trace variables set, one rc line after two runs).
 
 ### Docs
 

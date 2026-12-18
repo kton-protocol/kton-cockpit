@@ -108,7 +108,8 @@ func runConfig(ctx context.Context, args []string) error {
 	if err := config.EditFile(cfgPath, edit); err != nil {
 		return err
 	}
-	if _, err := config.Load(ctx, "."); err != nil {
+	loaded, err := config.Load(ctx, ".")
+	if err != nil {
 		os.WriteFile(cfgPath, before, 0o644)
 		return fmt.Errorf("%v\n(.kton/cockpit.config.json is unchanged)", strings.TrimPrefix(err.Error(), "cockpit: "))
 	}
@@ -118,7 +119,10 @@ func runConfig(ctx context.Context, args []string) error {
 	} else {
 		fmt.Printf("%s unset\n", key)
 	}
-	fmt.Println("  commit .kton/cockpit.config.json to keep it")
+	// In local mode there is no git to commit to (SPEC §5.3): the file is kept where it is.
+	if !loaded.Raw.Repo.IsLocal() {
+		fmt.Println("  commit .kton/cockpit.config.json to keep it")
+	}
 	return nil
 }
 

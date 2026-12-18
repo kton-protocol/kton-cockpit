@@ -156,7 +156,7 @@ func serve(args []string) {
 	po := pruneFlags(fs)
 	mcpOn := fs.Bool("mcp", true, "serve the MCP tools at /mcp for an assistant (bearer token in ~/.config/kton-cockpit/mcp-token)")
 	place := fs.Bool("place", true, "find where a story's sources reside by asking the cockpit (cockpit ask producer/about/scope)")
-	web := fs.String("web", defaultWeb(), "the kton-web checkout whose graph viewer draws the flow (default: $KTON_WEB, else what install.sh recorded)")
+	web := fs.String("web", defaultWeb(), "the kton-web checkout whose graph viewer draws the flow (default: $KTON_WEB, else <prefix>/share/kton/web)")
 	fs.Parse(args)
 	pruneParsed()
 	po.Dir, po.Store, po.CAS = *dir, *store, *cas
@@ -264,8 +264,8 @@ func watchOwnBinary(replaced chan<- string, stop func()) {
 	}
 }
 
-// defaultWeb: $KTON_WEB, else the checkout recorder/install.sh found next to kton-cockpit and
-// wrote to <prefix>/share/kton/web (the prefix is where this binary lives: <prefix>/bin).
+// defaultWeb: $KTON_WEB, else the kton-web checkout named in <prefix>/share/kton/web (the prefix is where this
+// binary lives: <prefix>/bin; the removed recorder/install.sh wrote it, nothing writes it now).
 func defaultWeb() string {
 	if w := os.Getenv("KTON_WEB"); w != "" {
 		return w

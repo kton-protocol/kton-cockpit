@@ -66,6 +66,9 @@ func checkInWords(ctx context.Context, c *cockpit.Cockpit, root string, a *check
 			{restW, "--rationale", "rationale", func(s storyStep) []string { return s.Rationale }},
 		} {
 			for _, arg := range g.args {
+				if err := onlyRead(a.New, cands, arg, g.flag); err != nil {
+					return nil, err
+				}
 				w, err := wordOnCheckedIn(ctx, c, root, cands, arg, g.flag, g.template, g.wordsOf)
 				if err != nil {
 					return nil, err
@@ -75,6 +78,34 @@ func checkInWords(ctx context.Context, c *cockpit.Cockpit, root string, a *check
 		}
 	}
 	return &givenWords{desc: desc, why: why}, nil
+}
+
+// onlyRead refuses a file no step of the result wrote but a new step only reads: the words would be about the
+// file's maker, which is not here, so it says which key names the new step instead.
+func onlyRead(steps []newStep, cands []checkedInCandidate, arg, flagName string) error {
+	key, _, _ := strings.Cut(arg, "=")
+	for _, cs := range cands {
+		if cs.answers(key) {
+			return nil
+		}
+	}
+	clean := filepath.ToSlash(filepath.Clean(key))
+	var keys []string
+	for _, n := range steps {
+		for _, f := range n.Inputs {
+			if f.Path == clean {
+				keys = append(keys, n.Key)
+				break
+			}
+		}
+	}
+	switch len(keys) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("recorder check-in: %s %s: no step of this result wrote it; a new step only reads it; to describe that step use its key %s", flagName, key, keys[0])
+	}
+	return fmt.Errorf("recorder check-in: %s %s: no step of this result wrote it; new steps only read it; to describe one of them use its key (%s)", flagName, key, strings.Join(keys, "; "))
 }
 
 type checkedInCandidate struct {

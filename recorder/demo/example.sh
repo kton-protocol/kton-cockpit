@@ -7,13 +7,13 @@
 #
 # Built to be reproduced (cockpit recorder reproduce --unpublished, or "Reproduce" in Positron): base R only, numbers in
 # tables rounded to 4 significant digits, Quarto called from the shell rather than by a path
-# inside R. Needs the installed recorder (recorder/install.sh), R, NONMEM (nmfe75), quarto.
+# inside R. Needs the installed recorder (cockpit recorder install, recorder/README.md), R, NONMEM (nmfe75), quarto.
 set -e
 PROJ=${PROJ:?set PROJ to the project directory to create}
 SHIM="$HOME/.local/lib/kton/libktontrace.so"
 TRACE=${XDG_CACHE_HOME:-$HOME/.cache}/kton-cockpit/trace
 QUARTO_BIN=$(dirname "$(command -v quarto || ls "$HOME"/.positron-server/bin/*/quarto/bin/quarto 2>/dev/null | head -1)")
-[ -f "$SHIM" ] || { echo "run recorder/install.sh first" >&2; exit 1; }
+[ -f "$SHIM" ] || { echo "run cockpit recorder install first (recorder/README.md)" >&2; exit 1; }
 command -v nmfe75 >/dev/null || { echo "nmfe75 is not on the PATH" >&2; exit 1; }
 
 say() { printf '\n== %s\n' "$*"; }

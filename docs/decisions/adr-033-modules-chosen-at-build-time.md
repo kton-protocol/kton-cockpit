@@ -38,7 +38,7 @@ does not reopen:
 Amended the same day by MH (15.12., kton-coordination 000d887b; findings in kton-coordination's
 `CLEANUP-2026-12-15.md`): the lanes parts live inside the recorder today (the session module in
 `recorder/sessionmod`, the workgroup package in `recorder/workgroup`, the `session.wake` action registered only in
-the recorder build, `recorder/install.sh` installing the old workgroup VSIX), so whoever wants lanes gets the
+the recorder build, `recorder/install.sh` (since removed MH 18.12., #877) installing the old workgroup VSIX), so whoever wants lanes gets the
 recorder and the other way round. MH's decision: the modules are core, recorder, session, listen and index; the
 released presets are minimal, recorder, lanes and full; packages are not modules and move into one folder of their
 own. A recorder user never gets lanes parts; a lane never carries the recorder. Sections 1, 2, 4, 5 and 11 carry it.
@@ -61,9 +61,9 @@ by hand-written `main` packages:
 | main | imports | shipped |
 |---|---|---|
 | `cmd/cockpit` | `cockpit/defaults` (git, github, local, container, host, anchor, material, packages, workflow, index, listen, push) + `cockpit/tool` | `cockpit-<os>-<arch>` for 5 platforms, release.yml |
-| `recorder/cmd/cockpit` ("the session build") | the same + `recorder/recordermod` + `recorder/sessionmod` | built by `recorder/install.sh`; `cockpit-session` on ai1 |
+| `recorder/cmd/cockpit` ("the session build") | the same + `recorder/recordermod` + `recorder/sessionmod` | built by `recorder/install.sh` (since removed MH 18.12., #877); `cockpit-session` on ai1 |
 | `recorder/cmd/ktonwatch` | `cockpit/defaults`, its own HTTP server (`/api/*`, `/web/`, `/v1/watch`, `/mcp` with a token) | built by `recorder/build.sh` |
-| `recorder/cmd/kton-call` | its own program (kton-repro, listed here at first, is retired: #807) | `recorder/install.sh` |
+| `recorder/cmd/kton-call` | its own program (kton-repro, listed here at first, is retired: #807) | `recorder/install.sh` (since removed MH 18.12., #877: `go build ./cmd/kton-call`) |
 
 release.yml attaches the five `cockpit` binaries, two VSIX (workbench, recorder) and `SHA256SUMS`. A frontend
 already checks `version --json`'s `features` (core words first, then the modules', SPEC §6). A repository already
@@ -401,7 +401,7 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
 - **`recorder/sessionmod`** moves out of the recorder to `cockpit/sessionmod`, with the `session.wake` action and
   the session serve methods; it is the `lanes` preset's, no longer registered only in the recorder build.
 - **`recorder/workgroup`**: its package revisions move to `packages/` (section 1.3); the workgroup VSIX leaves
-  `recorder/install.sh`, and with the two extensions decided on 15.12. (workbench, kton-recorder) it is not shipped
+  `recorder/install.sh` (itself removed MH 18.12., #877), and with the two extensions decided on 15.12. (workbench, kton-recorder) it is not shipped
   again; what of its view lanes still need is planned into the workbench extension.
 - **`examples/13-listen/listen@1`** moves to `packages/listen@1` (section 1.3).
 - **`cockpit/defaults`** stays, for embedders and for one release, with its import list unchanged; its doc names
@@ -412,7 +412,8 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
 - **`recorder/cmd/cockpit`** (the session build) goes in the PR that adds `recorder/presets/recorder/cockpit`; its
   binary was already called `cockpit`. `recorder/install.sh` installs the released `cockpit-recorder-<os>-<arch>` (or
   builds the preset with `go run ./cmd/buildgen --preset recorder --from .`) and no longer installs anything of
-  lanes; CHANGELOG and docs say "the recorder preset" or "the lanes preset" where they said "the session build",
+  lanes (install.sh is removed MH 18.12., #877: from a source checkout, `go build ./presets/recorder/cockpit`, then
+  `cockpit recorder install --profile`); CHANGELOG and docs say "the recorder preset" or "the lanes preset" where they said "the session build",
   and the CHANGELOG of that release names the split once.
 - **`recorder/cmd/ktonwatch`** and **`recorder/cmd/kton-repro`** go as cockpit-runtime's plan moves their work into
   the recorder module (sections 9, 10).
@@ -475,7 +476,7 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
    (c) The core with the `local` backend and the `container` executor (as proposed), or the git backend alone?
 3. **cockpit-runtime's points A–C bear on this design and are with you:** A, which cockpit process hosts a
    module's handlers, background work and HTTP MCP (section 9); B, whether the cockpit binary runs under tool names
-   (argv[0] dispatch for kton-call); if yes, a preset also lists its tool names, the release and `install.sh` make
+   (argv[0] dispatch for kton-call); if yes, a preset also lists its tool names, the release and `install.sh` (removed MH 18.12., #877) make
    the links, and `version --json` lists them; C, whether a user's own configuration may turn on recording before a
    repository exists (section 7).
 4. **Unknown configuration keys at load.** Section 1.2 refuses a key no module of the catalog declares only in

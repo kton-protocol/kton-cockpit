@@ -4,7 +4,7 @@
 #
 #   PROJ=/path/to/arbeitstag-pk sh recorder/demo/arbeitstag.sh
 #
-# Needs: the installed recorder and cockpit (recorder/install.sh), R with haven, NONMEM (nmfe75), PsN
+# Needs: the installed recorder and cockpit (cockpit recorder install, recorder/README.md), R with haven, NONMEM (nmfe75), PsN
 # (execute), bbi, PsN's pharmpy venv, quarto (Positron's bundled one is found).
 set -e
 PROJ=${PROJ:?set PROJ to the project directory to create}
@@ -13,7 +13,7 @@ NM=${NM:-$HOME/.local/opt/nm751}
 PY=${PY:-$HOME/.local/opt/psn/PsN_5_7_2/pyvenv/bin/python}
 QUARTO=${QUARTO:-$(command -v quarto || ls "$HOME"/.positron-server/bin/*/quarto/bin/quarto 2>/dev/null | head -1)}
 KR="$HOME/.local/share/kton/r/kton-R"
-[ -x "$HOME/.local/lib/kton/libktontrace.so" ] || [ -f "$HOME/.local/lib/kton/libktontrace.so" ] || { echo "run recorder/install.sh first" >&2; exit 1; }
+[ -x "$HOME/.local/lib/kton/libktontrace.so" ] || [ -f "$HOME/.local/lib/kton/libktontrace.so" ] || { echo "run cockpit recorder install first (recorder/README.md)" >&2; exit 1; }
 
 say() { printf '\n== %s\n' "$*"; }
 

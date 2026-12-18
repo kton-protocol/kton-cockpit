@@ -4,7 +4,7 @@
 # hand-set trace: see README.md for the rules. One row per step: PASS, FAIL (the first Then that did not hold and
 # the lane that fixes it), BLOCKED (a step it needs failed) or SKIP (why).
 #
-#   acceptance/recorded-flow/run.sh                     git backend, variants A (recorder/install.sh) and B (the beta way)
+#   acceptance/recorded-flow/run.sh                     git backend, variants A (built from the source tree) and B (the beta way)
 #   VARIANTS=A acceptance/recorded-flow/run.sh          one variant
 #   BACKEND=improve acceptance/recorded-flow/run.sh     the improve backend (variant B), server from the environment
 #   SRC=<kton-cockpit tree> acceptance/recorded-flow/run.sh   install from another source tree than this one
@@ -69,7 +69,7 @@ HAVE_CC=1; command -v cc >/dev/null || command -v gcc >/dev/null || HAVE_CC=""
 # A person is a fresh HOME with what a new account gets (/etc/skel, else the stock ~/.profile that sources
 # ~/.bashrc and puts ~/.local/bin on the PATH) and a git identity. person_sh runs a command in a NEW login shell of
 # that person: env -i, so nothing of this harness's environment reaches it except the base PATH (plus the
-# stand-in NONMEM on git, which is "NONMEM installed"), the Go caches (so install.sh builds without downloading),
+# stand-in NONMEM on git, which is "NONMEM installed"), the Go caches (so variant A's go build needs no download),
 # the improve sign-in for that person, and KTON_WATCH when the watcher cannot have its default port. Everything
 # the recorder needs must come from what install wrote into the HOME.
 BASEPATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -262,13 +262,14 @@ flow() {
   fi
   local install_cmd
   case $V in
-    # KTON_BUILD=1: variant A tests this tree, so install.sh builds it rather than installing the released preset.
-    A) install_cmd="cd $(q "$SRC/recorder") && KTON_BUILD=1 sh install.sh" ;;
+    # variant A tests this tree: the recorder preset (what install.sh chose for a HOME without a cockpit; install.sh
+    # is removed, MH 18.12., #877) built from it, then cockpit recorder install, which builds the shim with cc.
+    A) install_cmd="cd $(q "$SRC/recorder") && go build -o ~/.local/bin/cockpit ./presets/recorder/cockpit && ~/.local/bin/cockpit recorder install --profile" ;;
     B) install_cmd="mkdir -p ~/.local/bin && install -m 0755 $(q "$DOWNLOAD/cockpit-linux-amd64") ~/.local/bin/cockpit && ~/.local/bin/cockpit recorder install --profile" ;;
   esac
 
   # 1 install
-  begin "$V.1 install" "T36 (doctor), BETA.md 1" "install the recorder as a person ($( [ "$V" = A ] && echo 'KTON_BUILD=1 recorder/install.sh from the source tree' || echo 'the beta cockpit + cockpit recorder install --profile'))"
+  begin "$V.1 install" "T36 (doctor), BETA.md 1" "install the recorder as a person ($( [ "$V" = A ] && echo 'go build of presets/recorder/cockpit from the source tree + cockpit recorder install --profile' || echo 'the beta cockpit + cockpit recorder install --profile'))"
   if [ "$V" = B ]; then then_ "kton-cockpit (buildgen)" "the beta cockpit builds (buildgen, recorder preset$( [ "$BACKEND" = improve ] && echo ' + improve module'))" sh -c "test -x '$DOWNLOAD/cockpit-linux-amd64' || { cat '$DOWNLOAD/build.out'; exit 1; }"
     then_ "cockpit-runtime (PR #771)" "the beta cockpit has the verb: cockpit recorder install" sh -c "'$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | grep -q -- '-profile' || { '$DOWNLOAD/cockpit-linux-amd64' recorder install --help 2>&1 | head -5; exit 1; }"
   fi
@@ -507,7 +508,7 @@ fi
   echo "# Recorded flow ($BACKEND): acceptance results"
   echo
   echo "Made by \`acceptance/recorded-flow/run.sh\`$( [ "$BACKEND" = improve ] && echo ' (BACKEND=improve)') from \`$(cd "$SRC" && git rev-parse --short HEAD 2>/dev/null)\` on $(date -u +%Y-%m-%d)$( [ -n "$IROOT" ] && echo ", improve root \`$IROOT\` (created by row B.4 when it runs)")."
-  echo "Variant A installs with \`recorder/install.sh\`, variant B with the beta cockpit and \`cockpit recorder install --profile\`."
+  echo "Variant A installs with \`go build ./presets/recorder/cockpit\` from the source tree and \`cockpit recorder install --profile\`, variant B with the beta cockpit and \`cockpit recorder install --profile\`."
   echo "A row fails at the first Then that does not hold; **owner** is the lane that fixes it; BLOCKED rows need a row that"
   echo "did not pass. The rules are in README.md: nothing is declared and nothing of the recorder's environment is set by hand."
   echo
