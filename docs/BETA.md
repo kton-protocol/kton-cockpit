@@ -43,7 +43,7 @@ cockpit recorder install --shim ./libktontrace-linux-amd64.so   # in the folder 
 
 It places the shim in `~/.local/lib/kton/`, the R and Python hooks in `~/.local/share/kton/` (and the IPython
 startup file that loads the Python hook in a Positron Python console),
-writes `~/.local/bin/ktonwatch` (two lines that run `cockpit ktonwatch`: the watcher is part of the cockpit),
+links `~/.local/bin/ktonwatch` to the cockpit (started under that name it runs `cockpit ktonwatch`: the watcher is part of the cockpit, and no script runs),
 and then runs a small program under the shim. It prints one line per file (`placed`, `unchanged`, `kept`) and
 ends with `L1 works: …` only when that program's read was recorded. Running it again changes nothing.
 Without `--shim` it takes `libktontrace-linux-<arch>.so` from beside the binary, else builds the shim with
