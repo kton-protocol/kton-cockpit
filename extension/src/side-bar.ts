@@ -196,7 +196,9 @@ export function sessionButtons(offered: readonly Offered[], o: { readonly sessio
   if (!stopped && o.clickAttaches) out.push({ token: "open-terminal", title: ROW_BUTTONS["open-terminal"].title, cli: attachCli(o.session) });
   if (o.ours) out.push({ token: "background", title: ROW_BUTTONS.background.title, does: "closes this window's terminal: the lane keeps running" });
   const start = offered.find((x) => x.act.id === "start");
-  if (stopped && start) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
+  // never beside a conversation open in a tab here: a start would run a second process of the lane (the module may say stopped
+  // while the tab holds it)
+  if (stopped && start && !o.tabHere) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
   // only on a lane that is up (a not-started one has nothing to hand over)
   if (o.tabs && !o.tabHere && !stopped && hasConversation(o.row)) out.push({ token: "conversation", title: ROW_BUTTONS.conversation.title, cli: tabCli(o.session, false, o.who) });
   return out;
@@ -385,7 +387,8 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
       // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
-      const lane = ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session, hold?.state === "held") ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
+      // a conversation open in a tab here runs, whatever the module's word (it may say stopped while the tab holds the lane)
+      const lane = tabHere && isStopped(row) ? undefined : ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session, hold?.state === "held") ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
       const others = joined(row, (Array.isArray(p.tree.description) ? p.tree.description : p.tree.description !== undefined ? [p.tree.description] : []).filter((c) => c !== "state"));
       const host = otherHost(row, ctx.scope?.machineOf?.get(session), ctx.here);
       const open = ctx.openFor?.(session, label) ?? [];
