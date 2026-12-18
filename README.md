@@ -63,7 +63,7 @@ A release has one binary per preset and platform, `cockpit-<preset>-<os>-<arch>`
 |---|---|
 | `minimal` | reading and writing plankton and nekton: the verbs, the git and local backends, the container executor |
 | `recorder` | minimal + the recorder, asif, mainline, the GitHub host, the host executor (`reproduce --sign` runs there) and vocabularies (the templates a recorded repo says) (records to the plankton branch, off until configured) |
-| `lanes` | minimal + sessions, the listener, the index and mainline (and the packages they need) |
+| `lanes` | minimal + sessions ([setup](cockpit/sessionmod/README.md)), the listener, the index and mainline (and the packages they need) |
 | `full` | every module, `cockpit build` among them |
 
 ```sh
@@ -227,6 +227,9 @@ cockpit ask reproductions work/check/out/<file>      # ↻2: two keys, one resul
 A source adds records, never signers. `trust add` takes only the peer's own keys (its tier `self`),
 not the ones it trusts in turn, and writes nothing without `--yes`. Sources are read from a clone
 in the cache; asking does not go to the network.
+
+To set up lanes, sessions and the listener on a new machine, step by step, see
+[docs/lanes-from-a-fresh-machine.md](docs/lanes-from-a-fresh-machine.md).
 
 ## Quick start
 

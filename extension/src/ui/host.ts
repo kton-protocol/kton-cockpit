@@ -41,8 +41,11 @@ export interface UiHost {
    */
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void;
   setTree(view: ViewId, nodes: readonly TreeNode[]): void;
-  /** The count badge on a view's title (0: no badge), with what it counts; absent on a host without badges. */
-  setBadge?(view: ViewId, count: number, tooltip: string): void;
+  /**
+   * The count badge on the Decisions view (0: no badge), with what it counts; absent on a host without badges. Only the Decisions
+   * view has one: VS Code shows ONE badge on the workbench's container, the one set last, so every other view says its count in its description.
+   */
+  setBadge?(view: "decisions", count: number, tooltip: string): void;
   /**
    * Show a panel with HTML. Messages from the page come back through `onMessage`. Pages are untrusted:
    * the controller treats every message as an intent and validates it.

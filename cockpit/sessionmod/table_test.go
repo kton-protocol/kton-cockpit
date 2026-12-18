@@ -152,3 +152,64 @@ func TestCmdListTableByDefaultJSONWithFlag(t *testing.T) {
 		}
 	}
 }
+
+// A take holds a session as a panel does: session list's table shows a running session below a taken node as
+// held, and running again once released; a stopped one stays not started. --json is List's answer as before (the
+// take is session tree's to say).
+func TestListTableShowsATakenSessionAsHeld(t *testing.T) {
+	h := treeHost(t)
+	h.spawn = func(...string) error { return nil }
+	for _, n := range []string{"a", "b"} { // a and b run (a live owner each); c does not
+		if err := writeJSON(h.markerPath(n), Marker{Owner: "terminal", PID: os.Getpid(), Since: now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(args ...string) string {
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := os.Stdout
+		os.Stdout = w
+		err = cmdList(t.Context(), append(args, "--home", h.Home))
+		w.Close()
+		os.Stdout = old
+		out, _ := io.ReadAll(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	rows := func() map[string]string {
+		t.Helper()
+		m := map[string]string{}
+		for _, line := range strings.Split(strings.TrimSuffix(list(), "\n"), "\n")[1:] {
+			name, rest, _ := strings.Cut(line, " ")
+			m[name] = strings.TrimSpace(rest)
+		}
+		return m
+	}
+	before := list("--json")
+	if _, _, err := h.TakeNode("h", "mh-window"); err != nil { // h holds b; a is in g, above h; c is under the root
+		t.Fatal(err)
+	}
+	if got := rows(); got["b"] != "● running · held" || got["a"] != "● running" || got["c"] != "— not started" {
+		t.Fatalf("taken: %q", got)
+	}
+	if got := list("--json"); got != before {
+		t.Fatalf("--json changed by a take:\n%s\nbefore:\n%s", got, before)
+	}
+	if _, _, err := h.TakeNode("mh", "mh-window"); err != nil { // the root: every session, c stopped
+		t.Fatal(err)
+	}
+	if got := rows(); got["a"] != "● running · held" || got["b"] != "● running · held" || got["c"] != "— not started" {
+		t.Fatalf("root taken: %q", got)
+	}
+	if _, _, err := h.Release("mh"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(); got["a"] != "● running" || got["b"] != "● running" {
+		t.Fatalf("released: %q", got)
+	}
+}

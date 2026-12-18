@@ -40,9 +40,11 @@ func init() {
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
 			{Name: "lanes", Usage: "[--home H]: each session's lane: from its signed lane claim (config.json's \"lanes\" names the repository asked, \"lanesTier\" the lead's tier, the only one whose claims count) or from config.json, and the problems: claims ignored, refused or disagreeing with the folder or config.json (JSON)", Run: cmdLanes},
+			{Name: "config", Usage: "[key [value|--unset]] [--json] [--home H]: the home's config.json without opening it: every setting, one (JSON), or set one (text as written, a list or object as JSON; sessions.<name>.args for a session's); checked against what the module reads, other keys kept", Run: cmdConfig},
 			{Name: "take", Usage: "<node> [--as WHO] [--refresh [--ttl S]] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take); --refresh: say the take of exactly this node, held by WHO, is still wanted (a window every 30 s); the sweep releases it once not refreshed for S seconds (default 90, or the TTL it has)", Run: cmdTake},
 			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})", Run: cmdRelease},
 			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers and those sessions handed back to tmux (no other session is started); one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
+			{Name: "host-config", Usage: "[--home H] [--cockpit P] [--dir D] [--print]: map the workgroup package's Sessions source and Start, Stop and Attach acts (workgroup/sessions, workgroup/start, workgroup/stop, workgroup/attach) in the window config .kton/local/host.json of the kton checkout at D (default: here or above) to `<P> session …` lines against the instance at H (KTON_SESSION_HOME); P is this cockpit unless named (host acts run where the window runs: each path must exist there). Keeps every other entry of the file; writes only when that changes it; --print: the file it would write, on stdout, writing nothing", Run: cmdHostConfig},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
 		Methods: methods(),
@@ -122,6 +124,7 @@ func cmdList(_ context.Context, args []string) error {
 		return err
 	}
 	h.markKeys(l)
+	h.markTakes(l)
 	return writeList(os.Stdout, l, o.json, time.Now())
 }
 

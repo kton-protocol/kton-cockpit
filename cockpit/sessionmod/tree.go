@@ -348,6 +348,24 @@ func (h *Host) takenBy(session string) (Take, bool) {
 	return b.cover(by, n)
 }
 
+// markTakes sets Taken on the sessions of l a take holds, itself or through a node above it: session list's table
+// shows a running one as held. Nothing when there are no takes or they can't be read (session tree says why).
+func (h *Host) markTakes(l []State) {
+	t, err := h.takes()
+	if err != nil || len(t) == 0 {
+		return
+	}
+	b := h.build()
+	by, _ := b.holds(t)
+	for i := range l {
+		if n := b.session[l[i].Name]; n != "" {
+			if x, held := b.cover(by, n); held {
+				l[i].Taken = x.ID
+			}
+		}
+	}
+}
+
 // TakeNode holds node and everything below it for by. A node already held, itself or through a node above it,
 // stays under that take (returned, nothing changes). Takes of nodes below it are merged into the new one: the
 // person widens their own hold.

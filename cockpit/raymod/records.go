@@ -165,7 +165,7 @@ func (s *records) Export(_ context.Context, where string) (*scope.Package, error
 	}
 	var hit []packages.Installed
 	for _, in := range all {
-		if in.Package.Name == where || filepath.Base(in.Dir) == where {
+		if in.Package.Name == where || packages.At(in.Dir) == where {
 			hit = append(hit, in)
 		}
 	}

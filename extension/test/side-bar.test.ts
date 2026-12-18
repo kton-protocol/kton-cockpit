@@ -7,9 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, badgeOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
+import { decisionsBadgeTooltip } from "../src/ui/decisions-view.js";
 import { TreeRedraw, type Redraw } from "../src/ui/redraw-guard.js";
 
 const ROWS = [
@@ -65,18 +66,41 @@ test("tree.key names the row: the id survives a changed label and a new order; w
   assert.equal(new Set(dup).size, 2);
 });
 
-test("badge: all rows, or those whose column has a value; $me is this window's identity; none at 0", () => {
-  assert.deepEqual(badgeOf({ label: "n", badge: { count: "rows" } }, ROWS, "me"), { value: 3, tooltip: "3 rows" });
+test("count: all rows, or those whose column has a value; $me is this window's identity; none at 0; the noun is the where column's name, else the count alone", () => {
+  assert.deepEqual(countOf({ label: "n", badge: { count: "rows" } }, ROWS, "me"), { value: 3, description: "3" });
+  assert.deepEqual(countOf({ label: "n", badge: { count: "rows" } }, ROWS.slice(0, 1), "me"), { value: 1, description: "1" }, "the count alone without a where, never 'row'/'rows'");
   const where = { label: "n", badge: { count: "rows" as const, where: { column: "owner", in: ["$me"] } } };
-  assert.deepEqual(badgeOf(where, ROWS, "me"), { value: 2, tooltip: "2 rows where owner is me" });
-  assert.equal(badgeOf(where, ROWS, "nobody"), undefined);
-  assert.equal(badgeOf({ label: "n" }, ROWS, "me"), undefined);
-  assert.equal(buildTree(0, placed({ tree: where }), ok(ROWS), { me: "me" }).badge?.value, 2);
+  assert.deepEqual(countOf(where, ROWS, "me"), { value: 2, description: "2 owner" });
+  assert.equal(countOf(where, ROWS, "nobody"), undefined);
+  assert.equal(countOf({ label: "n" }, ROWS, "me"), undefined);
+  assert.equal(buildTree(0, placed({ tree: where }), ok(ROWS), { me: "me" }).description, "2 owner");
+});
+
+test("one badge: a placed tree's count is its view's description, never a view badge (only the Decisions view sets one)", () => {
+  // the Sessions tree of a workgroup package: badge {count: rows, where: waiting in [true]}
+  const sessions = { label: "name", badge: { count: "rows" as const, where: { column: "waiting", in: ["true"] } } };
+  const rows: Row[] = [{ name: "s1", waiting: "true" }, { name: "s2", waiting: "false" }];
+  const rowsOk = (r: readonly Row[]): TreeRows => ({ ok: true, rows: r });
+  const one = buildTree(0, placed({ title: "Sessions", tree: sessions }), rowsOk(rows), { me: "me" });
+  assert.equal(one.description, "1 waiting", "reads 'Sessions 1 waiting' beside the title");
+  assert.equal("badge" in one, false, "no view badge");
+  const none = buildTree(0, placed({ title: "Sessions", tree: sessions }), rowsOk(rows.map((r) => ({ ...r, waiting: "false" }))), { me: "me" });
+  assert.equal(none.description, undefined, "0: no description, just 'Sessions'");
+  assert.equal("badge" in none, false);
+  // a tree with both count: "waiting" and a badge declaration says its total once
+  const both = buildTree(0, placed({ tree: { label: "name", count: "waiting", badge: { count: "rows" as const, where: { column: "waiting", in: ["true"] } } } }), rowsOk([{ name: "c", lane: "x", since: "" }]), { me: "me" });
+  assert.equal(both.description, "1 waiting");
+  // the VS Code part clears a slot view's badge and never sets one
+  const src = readFileSync(join(process.cwd(), "src", "side-bar-vscode.ts"), "utf8");
+  assert.deepEqual([...src.matchAll(/\.badge\s*=(?!=)\s*([^;\n]*)/g)].map((m) => m[1]), ["undefined"]);
+  // the Decisions view's badge and its words
+  assert.equal(decisionsBadgeTooltip(1), "1 decision waiting for you");
+  assert.equal(decisionsBadgeTooltip(3), "3 decisions waiting for you");
 });
 
 test("cells are strings: true, numbers, null and a nested object compare as their text in badge and when", () => {
   const rows = [{ name: "a", up: "true" }, { name: "b", up: "false" }, { name: "c", up: "" }];
-  assert.equal(badgeOf({ label: "name", badge: { count: "rows", where: { column: "up", in: ["true"] } } }, rows, "")?.value, 1);
+  assert.equal(countOf({ label: "name", badge: { count: "rows", where: { column: "up", in: ["true"] } } }, rows, "")?.value, 1);
 });
 
 test("acts per row: only mapped acts whose `when` holds; a row with one has the contextValue `acts`; the tooltip no longer lists them", () => {
@@ -117,10 +141,10 @@ test("accessibility: `<label>, <description>; actions: Stop, Attach`, no actions
   assert.equal(accessibilityLabel("c", undefined, []), "c");
 });
 
-test("a failed read is ONE row named by the tree's title, and never counted in the badge", () => {
+test("a failed read is ONE row named by the tree's title, and never counted in the view's description", () => {
   const b = buildTree(2, placed({ tree: { label: "name", badge: { count: "rows" } } }), { ok: false, why: "exit code 2" }, { me: "" });
   assert.deepEqual(b.nodes.map((n) => n.label), ["Sessions could not be read: exit code 2"]);
-  assert.equal(b.badge, undefined);
+  assert.equal(b.description, undefined);
   assert.equal(b.rows.size, 0);
 });
 
@@ -183,13 +207,14 @@ function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[];
   return { sb, clock, runs, last, logs, sources, picked, statuses, shown };
 }
 
-test("sync: the tree is read once (open for the badge) and shows its rows, badge and title", async () => {
+test("sync: the tree is read once (open for its count) and shows its rows, count and title", async () => {
   const b = bar();
   await b.sb.sync();
   await tick();
   assert.equal(b.last()?.title, "Sessions");
   assert.deepEqual(b.last()?.nodes.map((n) => n.label), ["a", "b", "c"]);
-  assert.deepEqual(b.last()?.badge, { value: 2, tooltip: "2 rows where owner is me" });
+  assert.equal(b.last()?.description, "2 owner");
+  assert.equal(b.last() && "badge" in b.last()!, false);
 });
 
 test("Actions…: the pick opens, a confirm act has a second step (Cancel first); Cancel runs nothing; Stop runs and shows Done", async () => {
@@ -423,7 +448,7 @@ test("reread: a query tree reads again, a host-source tree keeps its own policy;
   rowsNow = ROWS.slice(0, 1);
   sb.reread();
   await tick();
-  assert.equal(shown[shown.length - 1]?.[1]?.badge?.value, 1, "the badge follows the rows (slot 1: h sorts before q)");
+  assert.equal(shown[shown.length - 1]?.[1]?.description, "1", "the count follows the rows (slot 1: h sorts before q)");
   const { Learned } = await import("../src/events.js");
   const learned = new Learned();
   const ev = (graphs: string[]) => ({ slot: "s", all: false, scopes: [], graphs });
@@ -459,11 +484,11 @@ test("reread: overlapping reads show the newest one started; an older answer tha
   await tick();
   pending[0]?.(ROWS); // the older answers later: all rows
   await tick();
-  assert.equal(shown[shown.length - 1]?.[0]?.badge?.value, 1, "the newer answer stays shown");
+  assert.equal(shown[shown.length - 1]?.[0]?.description, "1", "the newer answer stays shown");
   assert.equal(logs.filter((l) => /: \d+ rows$/.test(l)).at(-1), "side bar: Q: 1 rows", "the log ends with the newer count");
 });
 
-test("the badge is logged once per change, by the tree's title (the e2e reads it from the window's log)", async () => {
+test("the view's description is logged once per change, by the tree's title", async () => {
   const clock = new Clk();
   let rowsNow = ROWS;
   const logs: string[] = [];
@@ -482,7 +507,7 @@ test("the badge is logged once per change, by the tree's title (the e2e reads it
   rowsNow = [];
   sb.reread();
   await tick();
-  assert.deepEqual(logs.filter((l) => /badge/.test(l)), ["side bar: Q: badge none", "side bar: Q: badge 3", "side bar: Q: badge 1", "side bar: Q: badge none"]);
+  assert.deepEqual(logs.filter((l) => /description/.test(l)), ["side bar: Q: description none", "side bar: Q: description 3", "side bar: Q: description 1", "side bar: Q: description none"]);
 });
 
 test("a hidden composition (kton.sideBar.hide) takes no slot and is never read; the row count is logged once per change", async () => {
@@ -969,13 +994,13 @@ test("redraw: a session tree read again with equal rows fires nothing; one row's
   replay();
   assert.equal(fires.length, drawn, "equal rows: no redraw");
   assert.ok(redraw.skipped >= 2);
-  // b is now owned by me: the badge counts it, the rows (which do not show the owner) look the same
+  // b is now owned by me: the view's count says it, the rows (which do not show the owner) look the same
   rows = rows.map((r) => (r.name === "b" ? { ...r, owner: "me" } : r));
   await b.sb.refresh(0);
   await tick();
   replay();
-  assert.deepEqual(b.last()?.badge, { value: 3, tooltip: "3 rows where owner is me" });
-  assert.equal(fires.length, drawn, "the badge changed alone: no row is redrawn");
+  assert.equal(b.last()?.description, "3 owner");
+  assert.equal(fires.length, drawn, "the count changed alone: no row is redrawn");
   // a's state changes: a alone is redrawn, as the same element the view holds
   const [elA] = redraw.children();
   rows = rows.map((r) => (r.name === "a" ? { ...r, state: "busy" } : r));
