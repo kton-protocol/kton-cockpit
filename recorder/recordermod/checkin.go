@@ -218,7 +218,14 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			}
 		}
 		if made != nil {
-			if id := local.Steps[made.ID]; id != "" {
+			id := local.Steps[made.ID]
+			if id == "" {
+				// the same step as one checked in from here, run again: the same command on the same files by path
+				// and hash (a foton names its files by both), so it signs that record; a run on a renamed copy is
+				// another step
+				id = sameAsCheckedIn(steps, local, made)
+			}
+			if id != "" {
 				// checked in from here before: greyed in the story, and what it rests on with it
 				from[k] = id
 				if !checked[id] {
@@ -233,7 +240,9 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			// published already, by another way than a check-in from here (a `cockpit improve` call publishes
 			// itself): a published step of another command holds this file as it is now, so the recorded run is
 			// no new step. The same command publishing the same bytes is a rerun (it signs the same record): it
-			// stays new, so its description and its agent can still be given. A step that a tool ran elsewhere
+			// stays new, so its description and its agent can still be given. A published step that read another
+			// file than the run (the same script on a renamed copy of its input) is another step, not this run. A
+			// step that a tool ran elsewhere
 			// and logged itself (the improve module's nmfe75: the command it logs is the one it publishes) is
 			// that published record, not a rerun of it.
 			if (made.Remote != "" || publishedElsewhere(ctx, c, made, p, hash)) && published() {
@@ -322,8 +331,8 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	return a, nil
 }
 
-// publishedElsewhere says whether a published step whose command is not the recorded step's made path's bytes
-// (hash) under the same file name.
+// publishedElsewhere says whether a published step whose command is not the recorded step's, and whose inputs the
+// recorded step read by path and hash, made path's bytes (hash) under the same file name.
 func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, path, hash string) bool {
 	if hash == "" {
 		return false
@@ -333,6 +342,9 @@ func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, p
 		if err != nil || f == nil || strings.TrimSpace(f.Cmd) == strings.TrimSpace(s.Command) {
 			continue
 		}
+		if !readAll(s, f.Files) {
+			continue
+		}
 		for _, file := range f.Files {
 			if sameHash(file.Hash, hash) && filepath.Base(file.Path) == filepath.Base(path) {
 				return true
@@ -340,6 +352,58 @@ func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, p
 		}
 	}
 	return false
+}
+
+// readAll says whether the recorded step read every input of a published step, by path and hash: a foton names
+// its files by both, so a step on another input path (a renamed copy, the same bytes) is another step.
+func readAll(s *traceStep, files []cockpit.FotonFile) bool {
+	for _, file := range files {
+		if file.Role != cockpit.RoleIn {
+			continue
+		}
+		read := false
+		for _, in := range s.Reads {
+			if (in.Path == file.Path || filepath.ToSlash(filepath.Join(s.Cwd, file.Path)) == in.Path) && sameHash(in.Hash, file.Hash) {
+				read = true
+				break
+			}
+		}
+		if !read {
+			return false
+		}
+	}
+	return true
+}
+
+// sameAsCheckedIn is the foton of a step checked in from here that s is the same step as: the same command, run
+// where it ran, reading and writing the same files by path and hash. "" when there is none.
+func sameAsCheckedIn(steps []*traceStep, local *checkInState, s *traceStep) string {
+	for _, o := range steps {
+		id := local.Steps[o.ID]
+		if id == "" || o == s || strings.TrimSpace(o.Command) != strings.TrimSpace(s.Command) || o.Cwd != s.Cwd ||
+			!sameFiles(o.Reads, s.Reads) || !sameFiles(o.Writes, s.Writes) {
+			continue
+		}
+		return id
+	}
+	return ""
+}
+
+// sameFiles says whether a and b are the same files by path and hash, in any order.
+func sameFiles(a, b []traceFile) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	at := map[string]string{}
+	for _, f := range a {
+		at[f.Path] = strings.TrimPrefix(f.Hash, "sha256:")
+	}
+	for _, f := range b {
+		if h, ok := at[f.Path]; !ok || f.Hash == "" || h != strings.TrimPrefix(f.Hash, "sha256:") {
+			return false
+		}
+	}
+	return true
 }
 
 // missingTemplates are the templates the steps' descriptions and rationales, and the words to say about checked-in
