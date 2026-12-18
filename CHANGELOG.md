@@ -27,6 +27,11 @@
 
 ### Fixed
 
+- **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
+  command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
+  them was accepted and then shadowed by the core's command. The list now holds exactly the words the core
+  dispatches itself, and `help`; `index` stays out, as `anchor`, `fetch` and every module's own name do, since the
+  core hands it to the index module. `TestMain_EveryCoreCommandIsReserved` keeps it whole both ways.
 - **`run new --from`: run.sh makes its outputs' parent folders** (SPEC §12.3). The run.sh written for a record ran
   its command in inputs/ without making the folders its outputs go in, so a step writing into a folder none of its
   inputs are in (`out/penguins.csv`, `figures/….svg`) failed. It now runs `mkdir -p` for each output's folder
