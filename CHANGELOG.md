@@ -59,6 +59,16 @@
 
 ### Fixed
 
+- **recorder check-in: a run on a renamed copy of its input is a new step** (seen in the examples world's recorder
+  variant and comms-review's reader test). `sh scripts/summarise.sh data/data.csv out/summary.txt`, checked in,
+  then the same script on `data/measurements.csv` (the same bytes under another name) wrote the same output bytes,
+  and check-in said "0 new, 1 already checked in": a published step of another command holding the output's
+  bytes was taken as the run itself, whatever it had read. A foton names its files by path and hash, so such a
+  published step now counts only when the run read each of its inputs by path and hash; the run on the copy is
+  offered as new. And a run that is the same step as one checked in from this folder (the same command, run where
+  it ran, reading and writing the same files by path and hash) is now shown as that checked-in step instead of
+  new. Tests with the real shim: `TestCheckInOffersTheRunOnARenamedCopyAsNew`,
+  `TestCheckInTakesTheSameRunAgainAsCheckedIn`.
 - **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
   container). The README's Install names tmux, which the session module runs each session in, and the index's
   SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,
