@@ -16,6 +16,11 @@ name: release assets
 #   package-<name>-<n>.tar.gz  each sealed package folder packages/<name>@<n>/ (lane@1, threads@1, listen@1, …),
 #                              packed by cmd/pkgtar so the same tag gives the same bytes; extracting one gives the
 #                              folder `cockpit install` takes. No '@' in the name: GitHub renames such an asset
+#   oxigraph-<v>-<os>-<arch>[.exe]  the pinned Oxigraph server binary per release platform (MH 18.12.), upstream's
+#                              bytes checked against the sha256 list the cockpit compiles in (internal/index/oxibin, read
+#                              by cmd/oxipins) and renamed; `cockpit index install` takes it from here first
+#   oxigraph-<v>-LICENSE-MIT, oxigraph-<v>-LICENSE-APACHE  upstream's licence files at that tag, which go with the
+#                              binaries (Oxigraph is MIT OR Apache-2.0; the RocksDB it links GPL-2.0 OR Apache-2.0)
 #   SHA256SUMS                 for all of the above
 #
 # After the assets, the job checks the recorder module's tag, recorder/<tag> on the same commit (AGENTS.md,
@@ -179,6 +184,17 @@ jobs:
           set -eu
           if [ ! -d cmd/pkgtar ]; then echo "::notice::$TAG has no cmd/pkgtar: no package tarballs"; exit 0; fi
           go run ./cmd/pkgtar -o "$DIST"
+
+      # The pinned Oxigraph binaries and upstream's licence files. cmd/oxipins reads the one list the cockpit compiles in,
+      # downloads each file from upstream, refuses any whose sha256 is not its pin, and writes it under the release's
+      # asset name; verify reads them back. A workflow_dispatch over a tag from before cmd/oxipins attaches none.
+      - name: the pinned Oxigraph binaries and their licences
+        run: |
+          set -eu
+          if [ ! -d cmd/oxipins ]; then echo "::notice::$TAG has no cmd/oxipins: no Oxigraph assets"; exit 0; fi
+          go run ./cmd/oxipins print
+          go run ./cmd/oxipins fetch -o "$DIST"
+          go run ./cmd/oxipins verify "$DIST"
 
       - name: the shims the shim job attached, into SHA256SUMS
         env:

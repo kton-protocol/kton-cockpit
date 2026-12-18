@@ -68,6 +68,9 @@ func All() []Pin { return slices.Clone(pins) }
 // Licences are upstream's licence files at the pinned release.
 func Licences() []Licence { return slices.Clone(licences) }
 
+// Asset is the name a cockpit release gives the licence file beside the binaries: oxigraph-<version>-<name>.
+func (l Licence) Asset() string { return "oxigraph-" + Version + "-" + l.Name }
+
 // Asset is the name of the pin's binary as a cockpit release carries it: oxigraph-<version>-<os>-<arch>, .exe on
 // Windows.
 func (p Pin) Asset() string {

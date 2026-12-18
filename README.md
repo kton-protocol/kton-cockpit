@@ -90,6 +90,11 @@ cockpit install lane@1 --allow
 
 The tarballs are reproducible: `go run ./cmd/pkgtar -o DIR` in a checkout of the tag writes the same bytes.
 
+A release also carries the pinned Oxigraph server binary for each platform, `oxigraph-0.5.11-<os>-<arch>`, with
+upstream's licence files (`oxigraph-0.5.11-LICENSE-MIT`, `oxigraph-0.5.11-LICENSE-APACHE`), in the same
+`SHA256SUMS`: upstream's bytes, checked against the sha256 list the cockpit compiles in (`go run ./cmd/oxipins
+print`). `cockpit index install` takes it from the release first.
+
 Needs Go and git; Docker (or another engine, `execution.engine`) to run commands in a pinned image.
 The `lanes` preset needs two more things on the machine:
 
