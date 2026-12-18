@@ -560,6 +560,7 @@ export class Workbench {
     }
     void this.tabs?.sweepClosed(this.held).catch((e: unknown) => this.host.log(`session tabs: the look at closed windows' conversations failed: ${e instanceof Error ? e.message : String(e)}`));
     // a window that closed with tabs open left its takes: the first read releases the ones held by this identity with no tab here
+    // that a window record shows; a take made outside a window (the command line) is left as it is
     if (!this.surfacesRead && this.tabs && this.tabsAvailable) void this.tabs.releaseStale(this.held);
     // the first read picks the surface the setting names; a surface that is gone puts the views back on everything
     if (!this.surfacesRead && found.some((s) => s.name === this.cfg.initialSurface)) this.surface = this.cfg.initialSurface as string;

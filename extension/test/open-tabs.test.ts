@@ -187,7 +187,8 @@ test("a cockpit without session open: nothing is taken, the person is told", asy
 });
 
 test("on start, the takes this identity left with no tab are released; others' and this window's open ones are not", async () => {
-  const f = fake();
+  // s-left: a window that closed with its tab open recorded it (its process is gone)
+  const f = fake({ files: { "w-closed": { "s-left": { pid: 71, mark: "m-left" } } } });
   await f.ct.openTab("s-open", "lane-o");
   f.calls.length = 0;
   await f.ct.releaseStale(new Map([
@@ -196,7 +197,29 @@ test("on start, the takes this identity left with no tab are released; others' a
     ["s-open", { by: "window-a", state: "held" }],
     ["s-below", { by: "window-a", state: "below" }],
   ]));
-  assert.deepEqual(f.calls, ["release s-left"]);
+  assert.deepEqual(f.calls, ["handover s-left --wait-pid 71", "release s-left"]);
+});
+
+test("on start, a take this identity made outside a window (no window record) is left as it is, logged once", async () => {
+  const f = fake({ files: {} });
+  const held = new Map([["s-cli", { by: "window-a", state: "held" }]]);
+  await f.ct.releaseStale(held);
+  await f.ct.releaseStale(held);
+  assert.deepEqual(f.calls.filter((c) => c.startsWith("release") || c.startsWith("handover")), []);
+  assert.deepEqual(f.logs.filter((l) => l.includes("outside this window")), ["session s-cli: held by window-a outside this window (no window record): left as it is"]);
+  assert.ok(!f.logs.some((l) => l.includes("a take this window left was released")));
+});
+
+test("on start, a take a closed window's record shows is released when its process is gone; a record of this activation's own counts too", async () => {
+  const f = fake({ files: { "w-closed": { "s-rec": { pid: 72, mark: "m-rec" } } }, closing: ["w-closed"] });
+  await f.ct.releaseStale(new Map([["s-rec", { by: "window-a", state: "held" }]]));
+  assert.ok(f.calls.includes("release s-rec"));
+  // no earlier files: the window's own records (this activation's) say a window of this person held it
+  const g = fake({ window: "act-1", records: { "s-own": { pid: 73, mark: "m-own", window: "act-1" } } });
+  await g.ct.releaseStale(new Map([["s-own", { by: "window-a", state: "held" }], ["s-cli", { by: "window-a", state: "held" }]]));
+  assert.deepEqual(g.calls, ["release s-own"]);
+  assert.ok(g.logs.includes("session s-own: a take this window left was released"));
+  assert.ok(g.logs.includes("session s-cli: held by window-a outside this window (no window record): left as it is"));
 });
 
 test("refusal words for each module code; an unknown code keeps the module's reason", () => {
