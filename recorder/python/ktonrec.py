@@ -11,7 +11,7 @@ boundaries into the same log:
   DERIVE  a pharmpy modeling call that took or gave a model (ktonpharmpy)
   END   when the kernel exits
 
-Loaded by the IPython startup file recorder/install.sh places (50-kton.py), and only when the
+Loaded by the IPython startup file `cockpit recorder install` places (50-kton.py), and only when the
 process runs under the shim. Which file the code came from comes from the Positron extension.
 """
 import atexit

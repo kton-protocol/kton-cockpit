@@ -372,7 +372,7 @@ let kwebSrc = "";
 function renderKtonWeb() {
   $("filters").style.display = "none";
   if (!cfg.web) {
-    $("view").innerHTML = `<p class="empty">The flow is kton-web's graph viewer, and ktonwatch knows no kton-web checkout. Start it with <code>ktonwatch serve -web /path/to/kton-web</code> or <code>KTON_WEB=…</code>; <code>recorder/install.sh</code> remembers it when kton-web is next to kton-cockpit.</p>`;
+    $("view").innerHTML = `<p class="empty">The flow is kton-web's graph viewer, and ktonwatch knows no kton-web checkout. Start it with <code>ktonwatch serve -web /path/to/kton-web</code> or <code>KTON_WEB=…</code>;</p>`;
     kwebSrc = "";
     return;
   }

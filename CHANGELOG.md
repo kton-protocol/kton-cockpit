@@ -126,6 +126,16 @@
 - **The `shim` alias** (decision 10 kept it for one release; MH 17.12.). `cockpit shim …` is now an unknown
   command and prints the usage; the dispatcher is `cockpit asif serve` (SPEC §10.4, ADR-014). `cockpit-asif`
   no longer answers to the binary name `cockpit-shim`, and `shim` is no longer a reserved module name.
+- **`recorder/install.sh` and `recorder/fetch-release.sh`** (cockpit-runtime; MH 18.12.: no scripts on an install
+  or run path; rows 4 and 5 of kton-cockpit's scripts inventory). A source checkout installs with two commands in
+  `recorder/`: `go build -o ~/.local/bin/cockpit ./presets/recorder/cockpit` (or `full`), then
+  `cockpit recorder install --profile`, which builds the shim with `cc` from the C source the cockpit carries
+  (recorder/README.md, Install and use). A release installs with `cockpit recorder install` as before. Not placed
+  by it yet, as install.sh did: kton-call and its tool-name links, the VSIX (a release asset) and the kton-web path
+  (`KTON_WEB`); the README says how by hand. The download of a released cockpit checked against `SHA256SUMS`
+  goes with fetch-release.sh, until a Go release fetch exists. Their tests go too; the shell-setup test is now
+  `TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords` (recordermod: no shim given, built with cc, a new
+  login shell of a fresh account has the shim preloaded and the trace variables set, one rc line after two runs).
 
 ## v0.5.39 — 2026-12-17
 

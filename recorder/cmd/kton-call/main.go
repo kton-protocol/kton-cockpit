@@ -45,7 +45,7 @@ func main() {
 	keys.TakeEnvPassphrase()
 	tool := filepath.Base(os.Args[0])
 	if tool == "kton-call" {
-		fmt.Fprintln(os.Stderr, "kton-call: install it under a tool's name (nmfe75, execute, vpc, bbi …), see recorder/install.sh")
+		fmt.Fprintln(os.Stderr, "kton-call: install it under a tool's name (nmfe75, execute, vpc, bbi …), see recorder/README.md")
 		os.Exit(2)
 	}
 	cwd, _ := os.Getwd()
