@@ -7,7 +7,7 @@
 // become one toast `N new messages` with Open Inbox. Which messages count is the caller's: those the window shows (its areas).
 //
 // Pure (no VS Code).
-import type { Row } from "../ui/queries.js";
+import { messageLabel, type Row } from "../ui/queries.js";
 
 /** More new messages than this at once are one toast. */
 export const BURST = 3;
@@ -33,7 +33,7 @@ export interface LaneNoticeHost {
 
 /** The toast's text of one message: `<lane>: <title> (from <x>)`. */
 export function noticeText(lane: string, m: Row): string {
-  return `${lane}: ${m["title"] || "(no title)"} (from ${m["from"] || "?"})`;
+  return `${lane}: ${messageLabel(m)} (from ${m["from"] || "?"})`;
 }
 
 export class LaneNotices {

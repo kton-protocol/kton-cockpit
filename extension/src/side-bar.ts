@@ -20,6 +20,7 @@ import { reads } from "./events.js";
 import { HOLD_MEANING, holdText, type SessionHold } from "./ui/surfaces.js";
 import { isCounted, type CountOptions } from "./rows-count.js";
 import { ageWords } from "./ui/refs.js";
+import { messageLabel } from "./ui/queries.js";
 
 export const SLOT_COUNT = 6;
 /** Done and Failed stay in a node's description this long. */
@@ -404,7 +405,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
           return pid !== undefined ? [orphanLine(pid)] : [];
         })(),
         ...(attached ? [ATTACHED_MEANING] : []),
-        ...(open.length ? [`${open.length} open ${open.length === 1 ? "message" : "messages"}:`, ...open.map((m) => `  ${m["title"] || "(no title)"} · from ${m["fromLabel"] || m["from"] || "?"}${m["area"] ? ` · ${m["area"]}` : ""}`)] : []),
+        ...(open.length ? [`${open.length} open ${open.length === 1 ? "message" : "messages"}:`, ...open.map((m) => `  ${messageLabel(m)} · from ${m["fromLabel"] || m["from"] || "?"}${m["area"] ? ` · ${m["area"]}` : ""}`)] : []),
         ...buttons.map((b) => `${b.title}\n${b.cli !== undefined ? `CLI: ${b.cli}` : b.does ?? ""}`),
         ...(click ? [click] : []),
       ];

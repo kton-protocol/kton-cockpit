@@ -3,7 +3,7 @@
 import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Workbench, DEFAULT_CONFIG, SINCE_DAYS, claimSubject } from "../src/ui/controller.js";
+import { Workbench, DEFAULT_CONFIG, SINCE_DAYS, claimSubject, messageLabel } from "../src/ui/controller.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
 import { rowsOf } from "../src/ui/queries.js";
@@ -2589,6 +2589,9 @@ test("W2: Answers to your requests: listed oldest first with area · age · from
   assert.deepEqual(answers?.children?.map((c) => c.description), ["ops · 2 h · from helper (self)", "qa · 5 min · from helper (self)"]);
   assert.deepEqual(answers?.children?.[0]?.command, { id: "ktonWorkbench.openThread", args: [iri("b")] });
   assert.equal(h.status.get("decisions"), "2 unread decisions", "the status item stays decisions-only");
+  // kton-review 859: an answer without a title (a reply post) is listed by its text's first line
+  const untitled = await withMessages([REQ("a", PKID), (({ title: _t, ...r }) => r)(ANS("b", "a", { text: "Merged it.\nDetails below" }))]);
+  assert.deepEqual(untitled.labels, ["Merged it."]);
   // order in Home: right after Decisions waiting
   assert.deepEqual((h.trees["home"] ?? []).slice(0, 2).map((n) => n.id), ["decisions", "answers"]);
 });
@@ -5006,6 +5009,26 @@ test("kton-review R2: a Noted by your person key on the answer ends its wait, on
   const oldW = kr_wa(open, k).map((w) => w.answer["title"]);
   const newW = kr_ws([SINCE_ROW("b", "a", HELPER)], "person", k, open).map((w) => w.answer["title"]);
   assert.deepEqual(newW, oldW, "old and new path disagree");
+});
+
+test("a message without a title (a reply post) is listed by its text's first line, cut at 80 characters; with neither, (no title)", () => {
+  assert.equal(messageLabel({ title: "Release notes", text: "body" }), "Release notes");
+  assert.equal(messageLabel({ title: "", text: "Agreed, merged it.\nDetails below" }), "Agreed, merged it.");
+  assert.equal(messageLabel({ text: "  leading space\n" }), "leading space");
+  const long = "x".repeat(100);
+  assert.equal(messageLabel({ text: long }), `${"x".repeat(79)}…`);
+  assert.equal(messageLabel({ text: long }).length, 80);
+  assert.equal(messageLabel({ text: "y".repeat(80) }), "y".repeat(80), "kton-review 859: exactly 80 is not cut");
+  assert.equal(messageLabel({ title: "  ", text: "" }), "(no title)");
+  assert.equal(messageLabel({}), "(no title)");
+});
+
+test("the Inbox lists a reply post without a title by its text's first line, never as (no title)", async () => {
+  const t = new FakeTransport();
+  t.answers["N messages"] = [{ msg: M1, kind: "https://kton.dev/v/threads/posts", area: "qa", text: "Agreed, merged it.\nDetails below", from: "qa-requestor-claims", fromTier: "self", when: "2026-11-18T09:30:00Z" }];
+  const { h } = await setup({}, t);
+  const row = (h.trees["inbox"] ?? []).find((n) => n.id === `m:${M1}`);
+  assert.equal(row?.label, "Agreed, merged it.", JSON.stringify(h.trees["inbox"]));
 });
 
 // DESIGN §6.10: only a clean success closes the sign dialog by itself; everything else stays until the person closes it

@@ -36,7 +36,8 @@ import { ALL_PACKAGES } from "../jobs/model.js";
 import { firstClause, type PullResult } from "../transport/pull.js";
 import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
-import { idOf, kindOf, rowsOf } from "./queries.js";
+import { idOf, kindOf, rowsOf, messageLabel } from "./queries.js";
+export { messageLabel };
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers, waitingSince } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
@@ -1789,7 +1790,7 @@ export class Workbench {
         ? waiting.map((w) => ({
             id: `ans:${w.answer["msg"]}`,
             // with both keys the row says whose request it answers
-            label: `${w.answer["title"] ?? "(no title)"}${both ? ` (${w.by === "person" ? this.identity.person.keyName : this.identity.agent.keyName})` : ""}`,
+            label: `${messageLabel(w.answer)}${both ? ` (${w.by === "person" ? this.identity.person.keyName : this.identity.agent.keyName})` : ""}`,
             description: [w.answer["area"] ?? "", ageText(w.answer["when"], now), `from ${signerLabel(w.answer["from"], w.answer["fromTier"])}`].filter(Boolean).join(" · "),
             tooltip: `An answer to your request "${w.request["title"] ?? ""}". Click opens the thread${noted ? "; Actions… has Noted" : ""}.`,
             command: { id: CMD.openThread, args: [w.answer["msg"]] },
@@ -1859,7 +1860,7 @@ export class Workbench {
       .sort((a, b) => (b["when"] ?? "").localeCompare(a["when"] ?? ""))
       .map((m) => ({
         id: `m:${m["msg"]}`,
-        label: m["title"] ?? "(no title)",
+        label: messageLabel(m),
         description: `${kindOf(m["kind"] ?? "")} · ${m["area"] ?? ""} · ${signerLabel(m["from"], m["fromTier"])}${this.notedNote(m["msg"])}${this.stale ? " · stale" : ""}`,
         command: { id: CMD.openThread, args: [m["msg"]] },
       }));
@@ -3656,6 +3657,7 @@ export function describe(e: unknown): string {
 function firstLine(s: string): string {
   return s.trim().split("\n")[0] ?? "";
 }
+
 
 function time(d: Date | undefined): string {
   return d ? d.toISOString().slice(11, 19) : "?";
