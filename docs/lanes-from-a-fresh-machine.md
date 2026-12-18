@@ -16,8 +16,8 @@ each. The PR that fixes a fault changes this page too.
 |---|---|---|
 | 2.3 | The index needs a separate Oxigraph program without Docker | open |
 | 2.12 | The listener's key needs a hand edit of `.kton/local/identity.json` (`keyring`) | #868 (`keygen --agent`) |
-| 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2) |
-| 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`) |
+| 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2, merged; in the next release) |
+| 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`, merged; in the next release) |
 | 3.4 | `workgroup@1` installs only from an unreleased source checkout | the next release's package assets (#866) |
 | 3.5 | The window's `.kton/local/host.json` (Sessions pane) has no cockpit command | #875 (`cockpit session host-config`, merged; in the next release) |
 
@@ -178,17 +178,25 @@ The session module runs **`claude` from PATH**: `claude --session-id <id>` for a
 `.claude/settings.local.json` in the lane folder, so that Claude Code calls `cockpit session hook` itself.
 **Without `--hooks` a session never registers, and its wakes stay kept with no error.**
 
-### 2.14 The session home — FAULT: config.json by hand (fixed by #876)
+### 2.14 The session home — FAULT: config.json by hand (fixed by #876, merged)
 ```sh
 cockpit session adopt lane-a ~/lane-work/lane-a 11111111-1111-4111-8111-111111111111 --hooks
 cockpit session adopt lane-b ~/lane-work/lane-b 22222222-2222-4222-8222-222222222222 --hooks
 ```
-Then, until `cockpit session config` (#876), write `~/.local/state/kton-session/config.json` by hand with
+From the release after v0.5.39 (#876), set the session home with the cockpit:
+```sh
+cockpit session config tmux kton-session
+cockpit session config lanes ~/lanes
+cockpit session config lanesTier self
+cockpit session config look '<the look line below>'
+```
+With v0.5.39, write `~/.local/state/kton-session/config.json` by hand with
 `tmux` (`kton-session`), `lanes` (`/home/tester/lanes`), `lanesTier` (`self`), `sessions` (as adopt wrote
 them) and `look`. `look` is typed as written into every woken session, and v0.5.39 has no placeholder for
 the session's name. It has to say where to run the query, or a session looks in its own folder and finds
-nothing. With v0.5.39's `lane@1` (revision 1), `new-for` also lists the listener's own `listen-ran` rows (FAULT,
-fixed by #867, `lane@1` revision 2), so a session may see rows that are not messages:
+nothing. With v0.5.39's `lane@1` (revision 1), `new-for` also lists the listener's own `listen-ran` rows, so a
+session may see rows that are not messages (FAULT; `lane@1` revision 2 from #867, merged, leaves them out, in
+the next release):
 ```text
 new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self
 ```

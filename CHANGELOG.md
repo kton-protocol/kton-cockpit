@@ -20,6 +20,7 @@
   git, tmux and the documented installers are listed as open faults with the PR that fixes each (#866, #867, #868,
   #875, #876);
   a fix to a fault changes this page in the same PR. Linked from the README.
+
 - **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
   release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
   `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of
