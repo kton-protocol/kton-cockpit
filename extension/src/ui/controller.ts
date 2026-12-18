@@ -494,6 +494,17 @@ export class Workbench {
       }, () => this.sideBar?.rescope());
       void this.terminals.init().then((ok) => (ok ? this.sideBar?.rescope() : undefined), () => undefined);
     }
+    // the workgroup source and acts host.json does not map run in this cockpit, when it has the session module (the same
+    // signal that offers session attach): no script writes the window's host.json for them
+    if (cockpit && this.t.sessionAttachAvailable && host.hostActions?.setSessionCockpit) {
+      const hb = host.hostActions;
+      void this.t.sessionAttachAvailable().then(
+        (ok) => {
+          if (!this.stopped) hb.setSessionCockpit?.(ok ? { executable: cockpit.executable, env: { ...(cockpit.env ?? {}) }, cwd: cockpit.cwd } : undefined);
+        },
+        () => undefined,
+      );
+    }
     const terminals = this.terminals;
     const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string, title?: string) => terminals.attach(s, lane, title), detach: (s: string) => terminals.detach(s) } : undefined;
     const tabs = this.tabs;

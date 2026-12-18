@@ -1,0 +1,128 @@
+// The session module's package without a host.json: a window whose cockpit has the session module maps the workgroup
+// source and acts to that cockpit itself; .kton/local/host.json wins key by key, and a window that maps the source owns
+// the package's mapping (a read-only window stays read-only). Through the real area and side-bar act lookup.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
+import { commandFor, parseHostConfig, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
+import { HostSources } from "../src/host-sources.js";
+import { offeredActs, type PlacedTree } from "../src/side-bar.js";
+import { loadBuiltin } from "../src/packages/vendored.js";
+import type { Transport } from "../src/transport/port.js";
+import type { UiListing } from "../src/packages/listing.js";
+import { listed, PKGS, reader } from "./pkg-helpers.js";
+
+// the workgroup package's shape: qa.nbs's Sessions tree (source "sessions", bySurface) listed as workgroup, with workgroup's three acts
+const LIVE = ["idle", "busy", "attached", "held", "prompt"];
+const ACTS = [
+  { intent: "host", id: "start", label: "Start", kind: "plain", holes: { name: "row.name" }, when: { column: "state", in: ["stopped"] } },
+  { intent: "host", id: "stop", label: "Stop", kind: "plain", confirm: true, holes: { name: "row.name" }, when: { column: "state", in: LIVE } },
+  { intent: "host", id: "attach", label: "Attach", kind: "terminal", holes: { name: "row.name" }, when: { column: "state", in: LIVE } },
+];
+const WORKGROUP = listed(join(PKGS, "views", "qa.nbs"), "workgroup", "4", (p, b) => {
+  if (p !== "ui/compositions/surface-tree.json") return b;
+  const c = JSON.parse(b.toString("utf8")) as { parts: Array<{ blocks: Array<Record<string, unknown>> }> };
+  (c.parts[0]?.blocks[0] as Record<string, unknown>)["acts"] = ACTS;
+  return Buffer.from(JSON.stringify(c));
+});
+const COCKPIT: SessionCockpit = { executable: "/opt/kton/cockpit", env: { KTON_SESSION_HOME: "/srv/sessions" }, cwd: "/work/window" };
+const NOT_OFFERED = "side bar: workgroup/surface-tree is not offered: its host source workgroup/sessions is not mapped in .kton/local/host.json";
+const BUILTIN_LOG = "host config: workgroup/sessions and its acts mapped to this window's cockpit (no .kton/local/host.json entry)";
+const decl = (id: string) => ({ id, label: id, kind: "plain" as const, holes: { name: "row.name" } });
+
+/** The window: the area over the workgroup package, a host backend over the config as read plus the cockpit. */
+function world(hostJson: string | undefined, cockpit: SessionCockpit | undefined) {
+  const logs: string[] = [];
+  const cfg = new WindowHostConfig((l) => logs.push(l));
+  cfg.setRead(parseHostConfig(hostJson).config);
+  cfg.setCockpit(cockpit);
+  const captured: HostCommand[] = [];
+  const sources = new HostSources({ config: () => cfg.config(), capture: async (cmd) => (captured.push(cmd), { ok: true, stdout: JSON.stringify([{ name: "a", state: "stopped" }]) }) });
+  const hb: HostBackend = { config: () => cfg.config(), exec: async () => ({ ok: true, line: "" }), terminal: () => "opened", onChange: () => undefined, sources };
+  const t = {
+    uiList: async () => ({ ok: true, value: { packages: [WORKGROUP.pkg] } as UiListing }),
+    uiCat: async (pkg: string, h: string) => reader(WORKGROUP)(pkg, h),
+    list: async () => ({ ok: true, value: { queries: [] } }),
+    ask: async () => ({ ok: true, value: { results: { head: { vars: [] }, results: { bindings: [] } } } }),
+  } as unknown as Transport;
+  const ui: CompositionUi = { showComposition: () => ({ post: () => undefined, urls: new Map() }), showLeaf: () => ({ post: () => undefined }), closePanel: () => undefined, openPanels: () => [], info: () => undefined, error: () => undefined, log: (l) => logs.push(l) };
+  const path: ActPath = { act: async () => "signed", open: async () => "opened", identityName: () => "qa", host: hb };
+  const area = new PackagesArea(t, ui, path, new Map(), loadBuiltin(join(process.cwd(), "media", "workbench")));
+  return { area, cfg, hb, sources, captured, logs };
+}
+const tree = (placed: readonly PlacedTree[]) => placed.find((p) => p.key === "workgroup/surface-tree");
+const actIds = (w: ReturnType<typeof world>, p: PlacedTree, state: string) => offeredActs(p, { name: "a", state }, w.hb).map((o) => o.act.id);
+
+test("no host.json, the session module present: the source and the three acts run in the window's cockpit, ${name} filled, the Sessions tree offered, said once", async () => {
+  const w = world(undefined, COCKPIT);
+  const c = w.cfg.config();
+  const line = (...a: string[]) => ({ argv: [COCKPIT.executable, "session", ...a], env: { KTON_SESSION_HOME: "/srv/sessions" }, cwd: "/work/window" });
+  assert.deepEqual(c.sources?.get("workgroup/sessions"), line("list", "--json"));
+  for (const act of ["start", "stop", "attach"]) assert.deepEqual(c.actions.get(`workgroup/${act}`), line(act, "${name}"), act);
+  const r = commandFor(c, "workgroup", decl("start"), { name: "lane one" });
+  assert.deepEqual(r, { command: { argv: [COCKPIT.executable, "session", "start", "lane one"], env: { KTON_SESSION_HOME: "/srv/sessions" }, cwd: "/work/window" } });
+  await w.area.refresh();
+  const p = tree(await w.area.placedTrees());
+  assert.ok(p, `the Sessions tree is offered: ${w.logs.join(" | ")}`);
+  assert.deepEqual(actIds(w, p, "stopped"), ["start"]);
+  assert.deepEqual(actIds(w, p, "idle"), ["stop", "attach"]);
+  // the source reads the cockpit's session list
+  const ans = await w.sources.refresh({ package: "workgroup", id: "sessions", format: "rows", columns: ["name", "state"] });
+  assert.deepEqual(ans, { ok: true, format: "rows", columns: ["name", "state"], rows: [{ name: "a", state: "stopped" }] });
+  assert.deepEqual(w.captured[0], line("list", "--json"));
+  // logged once, not on every read of the file
+  w.cfg.setRead(parseHostConfig(undefined).config);
+  assert.deepEqual(w.logs.filter((l) => l === BUILTIN_LOG).length, 1, w.logs.join(" | "));
+  assert.equal(w.logs.some((l) => l.startsWith(NOT_OFFERED)), false);
+});
+
+test("no session module: no built-in mapping, the Sessions tree is not offered and the log says so", async () => {
+  const w = world(undefined, undefined);
+  assert.equal(w.cfg.config().sources?.has("workgroup/sessions"), false);
+  assert.equal(w.cfg.config().actions.size, 0);
+  await w.area.refresh();
+  assert.equal(tree(await w.area.placedTrees()), undefined);
+  assert.equal(w.logs.filter((l) => l.startsWith(NOT_OFFERED)).length, 1, w.logs.join(" | "));
+  assert.equal(w.logs.includes(BUILTIN_LOG), false);
+});
+
+test("host.json maps the source to a file (a read-only window): that line is read and no acts are added", async () => {
+  const w = world(JSON.stringify({ sources: { "workgroup/sessions": { argv: ["cat", "/mnt/sessions/list.json"] } } }), COCKPIT);
+  const c = w.cfg.config();
+  assert.deepEqual(c.sources?.get("workgroup/sessions"), { argv: ["cat", "/mnt/sessions/list.json"], env: {} });
+  assert.equal(c.actions.size, 0, "read-only stays read-only");
+  await w.area.refresh();
+  const p = tree(await w.area.placedTrees());
+  assert.ok(p, "offered over the file");
+  assert.deepEqual(actIds(w, p, "stopped"), []);
+  assert.deepEqual(actIds(w, p, "idle"), []);
+  assert.equal(w.logs.some((l) => l.startsWith("host config: ")), false, w.logs.join(" | "));
+});
+
+test("host.json maps everything: used as written, the built-in mapping is not used", () => {
+  const mine = (a: string) => ({ argv: ["/usr/local/bin/cs", "session", a, "${name}"], env: { KTON_SESSION_HOME: "/elsewhere" } });
+  const text = JSON.stringify({ sources: { "workgroup/sessions": { argv: ["/usr/local/bin/cs", "session", "list", "--json"] } }, actions: { "workgroup/start": mine("start"), "workgroup/stop": mine("stop"), "workgroup/attach": mine("attach") } });
+  const w = world(text, COCKPIT);
+  assert.deepEqual(w.cfg.config(), parseHostConfig(text).config);
+  assert.equal(w.logs.some((l) => l.startsWith("host config: ")), false);
+});
+
+test("host.json maps an act but not the source: that act as written, the source and the other acts built in", () => {
+  const read: HostConfig = parseHostConfig(JSON.stringify({ actions: { "workgroup/start": { argv: ["mine", "${name}"] } } })).config;
+  const r = withSessionCockpit(read, COCKPIT);
+  assert.deepEqual(r.added, ["workgroup/sessions", "workgroup/stop", "workgroup/attach"]);
+  assert.deepEqual(r.config.actions.get("workgroup/start"), { argv: ["mine", "${name}"], env: {} });
+  assert.equal(r.config.actions.get("workgroup/stop")?.argv[0], COCKPIT.executable);
+  // other packages' ids are never mapped
+  assert.deepEqual([...(r.config.sources?.keys() ?? [])], ["workgroup/sessions"]);
+});
+
+test("the cockpit answers later: the mapping comes and goes with it, and the cockpit's env carries over as it is", () => {
+  const w = world(undefined, undefined);
+  assert.equal(w.cfg.setCockpit({ executable: "cockpit", cwd: "/w" }), true);
+  assert.deepEqual(w.cfg.config().sources?.get("workgroup/sessions"), { argv: ["cockpit", "session", "list", "--json"], env: {}, cwd: "/w" });
+  assert.equal(w.cfg.setCockpit(undefined), true);
+  assert.equal(w.cfg.config().sources?.has("workgroup/sessions"), false);
+  assert.equal(w.cfg.setCockpit(undefined), false, "nothing built in before or after: no change");
+});

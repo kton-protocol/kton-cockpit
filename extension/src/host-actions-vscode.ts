@@ -4,10 +4,11 @@ import * as vscode from "vscode";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { HostSources } from "./host-sources.js";
-import { captureCommand, HOST_CONFIG_PATH, NO_HOST_CONFIG, parseHostConfig, runCommand, type HostBackend, type HostCommand, type HostConfig } from "./host-actions.js";
+import { captureCommand, HOST_CONFIG_PATH, NO_HOST_CONFIG, parseHostConfig, runCommand, WindowHostConfig, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "./host-actions.js";
 
 export class VsHostActions implements HostBackend {
-  private cfg: HostConfig = NO_HOST_CONFIG;
+  /** the file as read plus the built-in session mapping (host-actions.ts) */
+  private readonly cfg: WindowHostConfig;
   private folder: string | undefined;
   private watcher: vscode.FileSystemWatcher | undefined;
   private readonly listeners = new Set<() => void>();
@@ -17,7 +18,8 @@ export class VsHostActions implements HostBackend {
   readonly sources: HostSources;
 
   constructor(private readonly log: (line: string) => void) {
-    this.sources = new HostSources({ config: () => this.cfg, capture: (cmd, timeoutMs) => captureCommand(cmd, { timeoutMs, cwd: this.folder ?? process.cwd() }), log });
+    this.cfg = new WindowHostConfig(log);
+    this.sources = new HostSources({ config: () => this.cfg.config(), capture: (cmd, timeoutMs) => captureCommand(cmd, { timeoutMs, cwd: this.folder ?? process.cwd() }), log });
   }
 
   /** The window's folder: its config is read now and again whenever the file changes. A new folder drops the old listeners. */
@@ -26,7 +28,9 @@ export class VsHostActions implements HostBackend {
     this.watcher = undefined;
     this.listeners.clear();
     this.folder = folder;
-    this.cfg = NO_HOST_CONFIG;
+    // a new build: its controller says again whether its cockpit has the session module
+    this.cfg.setCockpit(undefined);
+    this.cfg.setRead(NO_HOST_CONFIG);
     if (!folder) return;
     const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, HOST_CONFIG_PATH));
     const again = () => void this.read(true);
@@ -51,18 +55,25 @@ export class VsHostActions implements HostBackend {
       text = undefined;
     }
     const r = parseHostConfig(text);
-    this.cfg = r.config;
+    this.cfg.setRead(r.config);
     // one line per change of what is wrong, not one per read
     if (r.log !== undefined && r.log !== this.lastLog) this.log(r.log);
     this.lastLog = r.log ?? "";
-    if (notify) {
-      for (const cb of [...this.listeners]) cb();
-      this.sources.reconfigured();
-    }
+    if (notify) this.changed();
+  }
+
+  private changed(): void {
+    for (const cb of [...this.listeners]) cb();
+    this.sources.reconfigured();
+  }
+
+  /** The window's cockpit has the session module (or not): workgroup's keys host.json does not map run in it. */
+  setSessionCockpit(cockpit: SessionCockpit | undefined): void {
+    if (this.cfg.setCockpit(cockpit)) this.changed();
   }
 
   config(): HostConfig {
-    return this.cfg;
+    return this.cfg.config();
   }
   exec(cmd: HostCommand) {
     return runCommand(cmd, { cwd: this.folder ?? process.cwd() });

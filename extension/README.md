@@ -137,9 +137,15 @@ that needs it. `decides` must return the signer IRI `?s` and its tier `?byTier`.
 
 The Sessions view is a package's side-bar tree too: the composition `sessions` of the repository's
 `packages/workgroup@1` (revision 4, the one with `tree.bySurface`), installed with
-`cockpit install packages/workgroup@1 --allow`, and its host source and acts mapped in the window's
-`.kton/local/host.json` (`packages/workgroup/host-config.sh` prints one). The window has no Sessions tree without an
-installed composition whose `tree.bySurface` names the session column.
+`cockpit install packages/workgroup@1 --allow`. When the window's cockpit has the session module (the same check that
+offers session attach), the window maps the workgroup source and acts to that cockpit itself: `workgroup/sessions` to
+`<cockpit> session list --json`, `workgroup/start`, `stop` and `attach` to `<cockpit> session <verb> ${name}`, with the
+executable, environment and folder the window runs the cockpit with (`kton.cockpit.path`; a `KTON_SESSION_HOME` in that
+environment carries over). The Output channel says so once. `.kton/local/host.json` overrides it key by key: a key it
+maps is used as written, and a file that maps `workgroup/sessions` owns the package's mapping, so nothing is added (a
+read-only window maps the source to a file and no acts, and stays read-only). Without the session module and without a
+mapping the Sessions tree is not offered. The window has no Sessions tree without an installed composition whose
+`tree.bySurface` names the session column.
 
 The command palette's "ask" still lists the SPARQL texts in `kton.queries.dir` (default
 `<workspace>/.kton/queries`), for display only.
