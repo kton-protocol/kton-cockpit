@@ -4,6 +4,13 @@
 
 ### Added
 
+- **The pinned Oxigraph binaries are release assets** (MH 18.12.: "pinned Oxigraph from the release asset"):
+  release.yml attaches `oxigraph-0.5.11-<os>-<arch>[.exe]` for every release platform and upstream's
+  `oxigraph-0.5.11-LICENSE-MIT` and `-LICENSE-APACHE`, listed in the same `SHA256SUMS`. The new `cmd/oxipins`
+  reads the one pin list the cockpit compiles in (`internal/index/oxibin`): `print` lists it, `fetch -o DIR`
+  downloads each file from upstream's release, refuses one whose sha256 is not its pin, and writes it under the
+  asset name, and `verify DIR` checks a folder against it. So a release carries only the bytes `cockpit index
+  install` accepts, and that command takes them from the release first.
 - **`cockpit index install [--from FILE]`: the pinned Oxigraph binary** (MH 18.12.: "pinned Oxigraph from the release
   asset, else upstream, one compiled-in sha256 list"). One list of pins in the source (`internal/index/oxibin`):
   Oxigraph 0.5.11, and per release platform upstream's asset name and its sha256 as upstream's release page lists it.
