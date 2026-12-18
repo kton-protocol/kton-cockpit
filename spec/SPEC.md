@@ -294,7 +294,8 @@ installation at either depth, and names it `<name>@<rev>`, publisher included.
   still ask; the verbs that sign say what is missing. `keygen` is a Go API first — `cockpit.Keygen`, which
   needs no repository and writes a private key through the kernel's `core.WriteKeyFile` (it refuses to
   overwrite one) — with the command line on top: it parses, calls and prints (`PRINCIPLES.md`, principle 3).
-  Its refusals carry codes (`keygen.name`, `keygen.ring`, `keygen.pubkey`).
+  Its refusals carry codes (`keygen.name`, `keygen.ring`, `keygen.pubkey`; for an agent key, §8.7, also
+  `keygen.exists` and `keygen.tier`).
 - **A tier is its folder.** `trust.tiers` names the tiers; a tier's keys are the `*.pub` files in
   `.kton/keys/<tier>/` and nothing else, never a package's `keys/`. A private key in a tier folder, by
   its extension or by its contents, MUST be refused, since the folders are shared and served. The folder
@@ -1737,6 +1738,21 @@ request gives is kept. This holds for every form of say: the shell, the JSON arg
 > **Checked by:** `TestSay_AsAnotherIdentitySignsWithThatKey`, `TestSay_FillsBySessionFromTheIdentityItSignsAs`,
 > `TestInstall_AsSignsTheSeedAndTheClaimWithTheNamedKey`,
 > `TestInstall_AsAfterAPlainInstallOpensASecondScopeOfThatName`.
+
+`cockpit keygen --agent <name> [--tier <tier>]` (Go: `KeygenRequest.Agent` and `Tier`) makes such a key, its foton
+key and its claim key, without a checkout. It MUST write them into the keyring `say --as` reads: the checkout's
+`identity.keyring` when it names one, else `KTON_KEYS`, else `~/.kton-keys`. It MUST NOT bind a checkout to the
+key. It MUST refuse a name that is not a plain name (`keygen.name`) or that the keyring holds already
+(`keygen.exists`), saying the name is taken, before anything is written. It prints both key ids. In a checkout
+whose identity names no keyring, it MUST name the key's folder there as `keyring`. With `--tier`, it MUST put both
+public halves into `.kton/keys/<tier>/` and name the tier in `trust.tiers`. It MUST refuse tier `self`, a tier name
+the configuration would refuse, and a tier where there is no repository (`keygen.tier`). It MUST refuse a tier that
+holds `<name>.pub` or `<name>-claims.pub` already (`keygen.pubkey`), before a key is written. The key is for knowing
+who signed; it grants nothing (§13).
+
+> **Checked by:** `TestKeygenAgent_NeedsNoCheckout`, `TestKeygenAgent_RefusesATakenName`,
+> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_Refusals`, `TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade`,
+> `TestKeygen_AgentNeedsNoCheckoutAndRefusesATakenName`, `TestKeygen_AgentThenSayAs`.
 
 ### 8.8 Where a record lives in improve
 
