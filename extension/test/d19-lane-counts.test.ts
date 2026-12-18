@@ -1,10 +1,12 @@
-// D19 (a): a per-lane count on the reviews-waiting side-bar entry (tree option count: "waiting"): the lane nodes say "2 waiting · oldest 6 d", the view says the total, the
-// badge counts the commits waiting only; the rows counted are the ones the view's own answer line counts. See D19A-PLAN.md.
+// D19 (a): a per-lane count on the reviews-waiting side-bar entry (tree option count: "waiting"): the lane nodes say "2 waiting · oldest 6 d", the view's description says the
+// total (the commits waiting only; never a view badge: only the Decisions view sets one); the rows counted are the ones the view's own answer line counts. See D19A-PLAN.md.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+/** the count the view's description says ("3 waiting · 1 cannot be read" → 3; no description → undefined); a slot tree has no badge */
+const shownN = (b: { description?: string }): number | undefined => { const n = /^(\d+) waiting/.exec(b.description ?? "")?.[1]; return n === undefined ? undefined : Number(n); };
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { buildTree, treeDeclOf, type PlacedTree } from "../src/side-bar.js";
+import { buildTree, reviewsDescription, treeDeclOf, type PlacedTree } from "../src/side-bar.js";
 import { whyInWords } from "../src/reviews-waiting.js";
 import { countOptionsOf, isCounted, type CountOptions } from "../src/rows-count.js";
 
@@ -27,28 +29,28 @@ test("the option is a literal: count: \"waiting\" is read, anything else is not"
   assert.equal(treeDeclOf({ label: "t" })?.count, undefined);
 });
 
-test("a lane node says '2 waiting' and starts folded, the oldest commit's age is in its tooltip; the view says the total; the badge and its tooltip count the commits waiting in how many lanes", () => {
+test("a lane node says '2 waiting' and starts folded, the oldest commit's age is in its tooltip; the view's description says the total commits waiting; no view badge", () => {
   const b = build([row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1))]);
   assert.deepEqual(b.nodes.map((n) => [n.label, n.description]), [["lane-x", "2 waiting"], ["lane-y", "1 waiting"]]);
   assert.deepEqual(b.nodes.map((n) => n.tooltip), ["2 waiting · oldest 6 d", "1 waiting · oldest 1 d"]);
   assert.ok(b.nodes.every((n) => n.collapsed === true), "the count is the answer: the commits come on expand");
   assert.equal(b.description, "3 waiting");
-  assert.deepEqual(b.badge, { value: 3, tooltip: "3 commits waiting for review in 2 lanes" });
+  assert.equal("badge" in b, false, "a slot tree never sets a view badge");
   const one = build([row("lane-x", ago(0.01))]);
   assert.equal(one.description, "1 waiting");
-  assert.deepEqual(one.badge, { value: 1, tooltip: "1 commit waiting for review in 1 lane" });
+  assert.equal("badge" in one, false);
 });
 
 test("nothing waiting: no view description, no badge, no '0' on a lane node, 'nothing waiting' on hover", () => {
   const b = build([{ ...reviewed("lane-x", ago(3)), done: "reviewed" }], tree(), { muted: "done" });
   assert.equal(b.description, undefined);
-  assert.equal(b.badge, undefined);
+  assert.equal("badge" in b, false);
   assert.equal(b.nodes[0]?.description, undefined, "no number at 0");
   assert.equal(b.nodes[0]?.tooltip, "nothing waiting");
-  assert.equal(build([]).badge, undefined);
+  assert.equal(build([]).description, undefined);
 });
 
-test("an unreadable repository: the lane says \"can't be read\" with the warning icon and the reason in its tooltip, never a number, last among the lanes; the badge tooltip adds it, nothing is counted for it", () => {
+test("an unreadable repository: the lane says \"can't be read\" with the warning icon and the reason in its tooltip, never a number, last; nothing is counted for it, and the view's description adds how many cannot be read", () => {
   const b = build([down("lane-a", "app-a", "main is no branch of app-a"), row("lane-b", ago(3)), down("lane-c", "app-c", "app-c has no remote origin"), row("lane-d", ago(1))]);
   assert.deepEqual(b.nodes.map((n) => n.label), ["lane-b", "lane-d", "lane-a", "lane-c"], "the readable lanes first, the others last, each group in the source's order");
   const a = b.nodes.find((n) => n.label === "lane-a");
@@ -56,14 +58,13 @@ test("an unreadable repository: the lane says \"can't be read\" with the warning
   assert.equal(a?.icon, "warning");
   assert.equal(a?.tooltip, "app-a: no branch main in app-a");
   assert.equal(b.nodes.find((n) => n.label === "lane-b")?.icon, undefined);
-  assert.equal(b.description, "2 waiting", "the unreadable ones add nothing");
-  assert.deepEqual(b.badge, { value: 2, tooltip: "2 commits waiting for review in 2 lanes · 2 repositories can't be read" });
+  assert.equal(b.description, "2 waiting · 2 cannot be read", "the unreadable ones are not counted as waiting; the problem follows the count");
+  assert.equal("badge" in b, false);
   const one = build([down("lane-a", "app-a", "x"), row("lane-b", ago(1))]);
-  assert.match(one.badge?.tooltip ?? "", / · 1 repository can't be read$/);
-  // only unreadable rows: no total, no badge, but the lane says so
+  assert.equal(one.description, "1 waiting · 1 cannot be read");
+  // only unreadable rows: no total, but not an empty view either (no data is not nothing open), and the lane says so
   const none = build([down("lane-a", "app-a", "x")]);
-  assert.equal(none.badge, undefined);
-  assert.equal(none.description, undefined);
+  assert.equal(none.description, "1 cannot be read");
   assert.equal(none.nodes[0]?.description, "can't be read");
 });
 
@@ -72,14 +73,14 @@ test("a lane with a commit waiting and a repository that cannot be read says bot
   assert.equal(b.nodes[0]?.description, "1 waiting · can't be read");
   assert.equal(b.nodes[0]?.tooltip?.split("\n")[0], "1 waiting · oldest 4 d");
   assert.equal(b.nodes[0]?.icon, "warning");
-  assert.equal(b.badge?.value, 1);
+  assert.equal(shownN(b), 1);
 });
 
 test("with all: true the reviewed commits are counted unless the view's own options mute them: the tree follows the rows block, whatever the package maps", () => {
   const rows = [row("lane-x", ago(5)), reviewed("lane-x", ago(9)), reviewed("lane-y", ago(2))];
   // d19.waiting: muted "reason", no notCounted, reviewed rows not muted: the answer line counts the reviewed rows shown, so the tree does
   const asView = build(rows);
-  assert.equal(asView.badge?.value, 3);
+  assert.equal(shownN(asView), 3);
   assert.equal(asView.nodes.find((n) => n.label === "lane-x")?.description, "2 waiting");
   assert.equal(asView.nodes.find((n) => n.label === "lane-x")?.tooltip, "2 waiting · oldest 9 d");
   assert.equal(asView.description, "3 waiting");
@@ -87,18 +88,18 @@ test("with all: true the reviewed commits are counted unless the view's own opti
   const withDone = rows.map((r) => ({ ...r, done: r["reviewed"] === "yes" ? "reviewed" : "" }));
   for (const opts of [{ muted: "done" }, { notCounted: "done" }]) {
     const b = build(withDone, tree(), opts);
-    assert.equal(b.badge?.value, 1, JSON.stringify(opts));
+    assert.equal(shownN(b), 1, JSON.stringify(opts));
     assert.equal(b.nodes.find((n) => n.label === "lane-x")?.description, "1 waiting");
     assert.equal(b.nodes.find((n) => n.label === "lane-x")?.tooltip, "1 waiting · oldest 5 d", "oldest is the oldest counted row");
     assert.equal(b.nodes.find((n) => n.label === "lane-y")?.description, undefined);
   }
 });
 
-test("a tree without the option is unchanged: the child count is the lane's description and the badge is the declared one", () => {
+test("a tree without the option is unchanged: the child count is the lane's description and the view's description is the declared count", () => {
   const plain = buildTree(0, placed(treeDeclOf({ label: "title", parent: "lane", badge: { count: "rows" } }) as never), { ok: true, rows: [row("lane-x", ago(1)), down("lane-x", "app", "x")] }, { me: "me", now: () => NOW });
   assert.equal(plain.nodes[0]?.description, "2");
-  assert.equal(plain.description, undefined);
-  assert.equal(plain.badge?.value, 2);
+  assert.equal(plain.description, "2", "the count alone without a where, never 'rows'");
+  assert.equal("badge" in plain, false);
 });
 
 // ---- the rows counted are the view's: the answer line "{n} commits waiting" of the rows block of the same use, with the same `muted` / `notCounted` options
@@ -128,7 +129,7 @@ test("the number the tree counts equals the view's answer line {n} over the same
   for (const opts of mappings) {
     for (const rows of sets) {
       const viewN = await answerLineN(rows, opts);
-      assert.equal(build(rows, tree(), opts).badge?.value ?? 0, viewN, `${JSON.stringify(opts)} over ${JSON.stringify(rows.map((r) => [r["lane"], r["reviewed"], r["status"], r["flag"]]))}`);
+      assert.equal(shownN(build(rows, tree(), opts)) ?? 0, viewN, `${JSON.stringify(opts)} over ${JSON.stringify(rows.map((r) => [r["lane"], r["reviewed"], r["status"], r["flag"]]))}`);
       assert.equal(rows.filter((r) => r["status"] !== "unavailable" && isCounted(r, opts)).length, viewN);
     }
   }
@@ -146,7 +147,7 @@ test("the shared rule: a value in muted or in notCounted keeps a row out of the 
 
 test("an unreadable repository that a package leaves counted is still never a commit in the tree: it is the warning on its lane (told apart by its status)", () => {
   const b = build([row("lane-x", ago(1)), down("lane-y", "app", "x")], tree(), {});
-  assert.equal(b.badge?.value, 1);
+  assert.equal(shownN(b), 1);
   assert.equal(b.nodes.find((n) => n.label === "lane-y")?.description, "can't be read");
   assert.equal(b.nodes.find((n) => n.label === "lane-y")?.icon, "warning");
 });
@@ -202,4 +203,20 @@ test("L4: a lane whose only rows are repositories that cannot be read is a leaf 
   assert.equal(lane("lane-c")?.children?.length, 1, "a lane with only a muted (reviewed) commit still has its row");
   // the unreadable row of a leaf lane is not a row of the tree: nothing can be asked of it
   assert.ok(![...b.rows.values()].some((r) => r["lane"] === "lane-a"));
+});
+
+test("the reviews-waiting view's description: the commits waiting, then how many repositories cannot be read only when any; no lane count; nothing waiting over unreadable repositories says only those; none at a real 0", () => {
+  assert.equal(reviewsDescription({ waiting: 3, unreadable: 0 }), "3 waiting");
+  assert.equal(reviewsDescription({ waiting: 3, unreadable: 2 }), "3 waiting · 2 cannot be read");
+  assert.equal(reviewsDescription({ waiting: 1, unreadable: 1 }), "1 waiting · 1 cannot be read");
+  assert.equal(reviewsDescription({ waiting: 0, unreadable: 0 }), undefined, "a real 0, every repository readable: no description");
+  assert.equal(reviewsDescription({ waiting: 0, unreadable: 2 }), "2 cannot be read", "not a real 0: the view must not look empty");
+  assert.equal(reviewsDescription({ waiting: 0, unreadable: 1 }), "1 cannot be read");
+  assert.equal(build([down("lane-z", "app-z", "x"), down("lane-w", "app-w", "y")]).description, "2 cannot be read");
+  // built: three commits in lane-x and lane-y and two unreadable repositories; no lane count in the description
+  const b = build([row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1)), down("lane-z", "app-z", "x"), down("lane-w", "app-w", "y")]);
+  assert.equal(b.description, "3 waiting · 2 cannot be read");
+  assert.ok(!/lane/.test(b.description ?? ""));
+  assert.ok(b.nodes.filter((n) => n.icon === "warning").length === 2, "the lane nodes keep their warning icons");
+  assert.equal(build([row("lane-x", ago(6)), row("lane-y", ago(1))]).description, "2 waiting", "no problem part when every repository can be read");
 });

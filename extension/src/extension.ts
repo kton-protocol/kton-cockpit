@@ -382,7 +382,7 @@ class VsHost implements UiHost {
   setTree(view: ViewId, nodes: readonly TreeNode[]): void {
     this.trees[view].set(nodes);
   }
-  setBadge(view: ViewId, count: number, tooltip: string): void {
+  setBadge(view: "decisions", count: number, tooltip: string): void {
     const v = this.views.get(view);
     if (!v) return;
     // a badge set again unchanged is left alone; a badge never redraws the rows

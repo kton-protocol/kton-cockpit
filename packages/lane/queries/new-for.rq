@@ -10,7 +10,8 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # (?via "area"), or when its field to names the lane's key, by its key id or by the label the reader's trust
 # configuration gives that key (?via "to"). It is new while the lane's key has said nothing on the thread since
 # it was signed; the lane's own messages are never new. ?closed: a claim about the root carries an outcome.
-# ?when is the signing time: every row listed is unhandled, however old it looks.
+# ?when is the signing time: every row listed is unhandled, however old it looks. listen@1's listen-ran about a
+# root is a listener's record that it ran a rule for the message, not a message, and is never listed (revision 2).
 SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?lane ?key WHERE {
   ?l nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:areas ?areas ; nk:signer ?ls .
   FILTER (BOUND(?SESSION) || BOUND(?KEY))
@@ -28,6 +29,7 @@ SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?la
   UNION { ?c lab:thread ?thread . ?thread lab:area ?area }
   ?c nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
   FILTER (?s != ?agent)
+  FILTER (?kind != <https://kton.dev/v/listen/listen-ran>)
   OPTIONAL { ?c lab:to ?to }
   BIND (IF(CONTAINS(?list, CONCAT(",", STR(?area), ",")), "area",
         IF(COALESCE(LCASE(STR(?to)) = LCASE(STR(?key)) || STR(?to) = COALESCE(STR(?agentLabel), ""), false), "to", "")) AS ?via)
