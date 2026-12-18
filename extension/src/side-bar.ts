@@ -1,10 +1,14 @@
 // The side-bar trees: a package places a view composition in the side bar as a tree (composition options
 // `place: "sidebar"` and `tree`). Its rows come from the composition's ONE sourced use: a host source (read by
-// the window's own config) or a query. A row can be grouped under one parent level, carry a badge, and act through
-// the host actions that already exist.
+// the window's own config) or a query. A row can be grouped under one parent level, the view can count its rows in
+// its description, and a row acts through the host actions that already exist.
+//
+// ONE BADGE. All the workbench's views share one activity-bar container, and VS Code shows one container badge: the
+// view badge set last. So only the Decisions view sets a badge (src/ui/controller.ts); a tree's count, declared as
+// `badge` in the package (its format's name), is the view's description beside its title ("Sessions 1 waiting"), never a badge.
 //
 // This module is pure (no VS Code): the tree model, the slot assignment, and the controller that keeps the slots
-// current. The VS Code parts (six declared views, their commands, the badge) are src/side-bar-vscode.ts.
+// current. The VS Code parts (six declared views, their commands, the description) are src/side-bar-vscode.ts.
 //
 // SLOTS. VS Code needs views declared in package.json, so this shell declares SLOT_COUNT views
 // (ktonWorkbench.tree1..6) in its one activity-bar container. A placed composition takes a free slot (the one it had,
@@ -64,10 +68,11 @@ export interface TreeDecl {
   readonly bySurface?: string;
   /**
    * `"waiting"`: the tree is a reviews-waiting source's (src/reviews-waiting.ts): its lane nodes say "2 waiting · oldest 6 d" (nothing waiting: no number, "nothing waiting" on
-   * hover; a repository that cannot be read: "can't be read" with a warning icon, last among the lanes), the view says the total, and the badge counts the commits waiting only.
+   * hover; a repository that cannot be read: "can't be read" with a warning icon, last among the lanes), the view's description says the total waiting (never a badge).
    * A literal, so a package's plan carries it as any literal option.
    */
   readonly count?: "waiting";
+  /** the rows counted in the view's description (`N waiting`: the `where` column's name; `N rows` without one); never a view badge */
   readonly badge?: { readonly count: "rows"; readonly where?: { readonly column: string; readonly in: readonly string[] } };
 }
 export type Row = Readonly<Record<string, string>>;
@@ -274,12 +279,11 @@ export function accessibilityLabel(label: string, description: string | undefine
   return `${label}${description ? `, ${description}` : ""}${offered.length ? `; actions: ${offered.map((o) => o.act.label).join(", ")}` : ""}`;
 }
 export interface Built {
-  /** the view's description beside its title (a reviews-waiting tree: "3 waiting"; none at 0) */
+  /** the view's description beside its title, its count ("1 waiting", "3 rows"; a reviews-waiting tree: "3 waiting"; none at 0). Never a badge. */
   readonly description?: string;
   readonly nodes: TreeNode[];
   /** node id → its row (the rows' nodes only) */
   readonly rows: ReadonlyMap<string, Row>;
-  readonly badge?: { readonly value: number; readonly tooltip: string };
 }
 
 const joined = (row: Row, cols: string | readonly string[] | undefined): string | undefined => {
@@ -331,15 +335,19 @@ function waitingSummary(rows: readonly Row[], o: CountOptions): { waiting: numbe
   return { waiting: w.length, lanes: new Set(w.map((r) => r["lane"] ?? "")).size, unreadable: rows.filter((r) => (r["status"] ?? "") === "unavailable").length };
 }
 
-/** The badge: the rows counted (all, or those whose column has one of the values; `$me` is this window's identity). */
-export function badgeOf(decl: TreeDecl, rows: readonly Row[], me: string): { value: number; tooltip: string } | undefined {
+/**
+ * The view's count, from the tree's `badge` declaration: the rows counted (all, or those whose column has one of the values;
+ * `$me` is this window's identity) and the description that says it. The noun is the `where` column's name (`1 waiting`), or
+ * `row`/`rows` without one. None at 0. It is the view's description, never a view badge: only the Decisions view sets one.
+ */
+export function countOf(decl: TreeDecl, rows: readonly Row[], me: string): { value: number; description: string } | undefined {
   const b = decl.badge;
   if (!b) return undefined;
   const w = b.where;
   const values = w ? w.in.map((v) => (v === "$me" ? me : v)) : [];
   const n = w ? rows.filter((r) => values.includes(r[w.column] ?? "")).length : rows.length;
   if (n === 0) return undefined;
-  return { value: n, tooltip: w ? `${n} ${n === 1 ? "row" : "rows"} where ${w.column} is ${values.join(" or ")}` : `${n} ${n === 1 ? "row" : "rows"}` };
+  return { value: n, description: `${n} ${w ? w.column : n === 1 ? "row" : "rows"}` };
 }
 
 /**
@@ -462,10 +470,11 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
   } else nodes = rows.map(leaf);
   if (p.tree.count === "waiting") {
     const w = waitingSummary(rows, p.countRows ?? {});
-    return { nodes, rows: rowsById, ...(w.waiting ? { description: `${w.waiting} waiting`, badge: { value: w.waiting, tooltip: `${w.waiting} ${w.waiting === 1 ? "commit" : "commits"} waiting for review in ${w.lanes} ${w.lanes === 1 ? "lane" : "lanes"}${w.unreadable ? ` · ${w.unreadable} ${w.unreadable === 1 ? "repository" : "repositories"} can't be read` : ""}` } } : {}) };
+    // the total waiting is the view's description; a `badge` declaration beside it is not printed a second time
+    return { nodes, rows: rowsById, ...(w.waiting ? { description: `${w.waiting} waiting` } : {}) };
   }
-  const badge = badgeOf(p.tree, rows, ctx.me);
-  return { nodes, rows: rowsById, ...(badge ? { badge } : {}) };
+  const count = countOf(p.tree, rows, ctx.me);
+  return { nodes, rows: rowsById, ...(count ? { description: count.description } : {}) };
 }
 
 // ---- the controller
@@ -474,9 +483,9 @@ export interface SlotView {
   readonly title: string;
   /** a session tree (it names its session column): its view title has the Status button */
   readonly sessions?: boolean;
+  /** the view's count beside its title; a slot tree never sets a view badge */
   readonly description?: string;
   readonly nodes: readonly TreeNode[];
-  readonly badge?: { readonly value: number; readonly tooltip: string };
 }
 export interface SideBarPort {
   /** the slots as they are now: index = slot; undefined = the slot's view is hidden */
@@ -555,8 +564,8 @@ interface Slot {
   built?: Built;
   visible: boolean;
   states: Map<string, NodeState & { until: number }>;
-  /** the badge as last logged ("none" or the count) */
-  badgeLogged?: string;
+  /** the view's description as last logged ("none" or the text) */
+  descriptionLogged?: string;
   /** the row count as last logged */
   rowsLogged?: number;
   /** the session rows' states last logged */
@@ -744,16 +753,16 @@ export class SideBar {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
       s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), ...(this.d.tabs ? { tabs: this.d.tabs } : {}), ...(this.d.attach ? { attach: this.d.attach } : {}), ...(this.d.openFor ? { openFor: this.d.openFor } : {}), ...(this.d.here !== undefined ? { here: this.d.here } : {}), state: this.stateOf(i) });
-      // one log line per change of the badge, which the e2e reads (VS Code shows a view's badge on its container's icon, not in the DOM per view)
-      const shown = s.built.badge ? String(s.built.badge.value) : "none";
-      if (s.badgeLogged !== shown) {
-        s.badgeLogged = shown;
-        this.d.log(`side bar: ${s.placed.title}: badge ${shown}`);
+      // one log line per change of the view's description (its count), which the e2e reads beside the view's header
+      const shown = s.built.description ?? "none";
+      if (s.descriptionLogged !== shown) {
+        s.descriptionLogged = shown;
+        this.d.log(`side bar: ${s.placed.title}: description ${shown}`);
       }
       // a tree whose question answered no rows says so (a blank view cannot be told from a broken one); before the first answer it stays empty
       // before the first answer of a tree that reads (a question or a host source) it says it is reading, so it is never blank
       const nodes = s.built.nodes.length ? s.built.nodes : !s.read ? (s.placed.query || s.placed.source ? [{ id: `slot${i}:reading`, label: "Reading…", tooltip: `${s.placed.title}: the first answer has not come yet.` }] : s.built.nodes) : [{ id: `slot${i}:empty`, label: me ? `Nothing here for ${me}` : "Nothing here", tooltip: `${s.placed.title}: the question answered no rows.` }];
-      return { title: s.placed.title, ...(s.placed.tree.bySurface ? { sessions: true } : {}), ...(s.built.description ? { description: s.built.description } : {}), nodes, ...(s.built.badge ? { badge: s.built.badge } : {}) };
+      return { title: s.placed.title, ...(s.placed.tree.bySurface ? { sessions: true } : {}), ...(s.built.description ? { description: s.built.description } : {}), nodes };
     });
     this.d.port.show(out);
   }

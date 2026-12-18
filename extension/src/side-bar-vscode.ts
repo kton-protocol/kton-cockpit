@@ -98,9 +98,8 @@ export class VsSideBar implements SideBarPort {
       // the title and the description are set when they change only
       if (s && view.title !== s.title) view.title = s.title;
       if (view.description !== (s?.description ?? "")) view.description = s?.description ?? "";
-      // no badge when the count is 0; an unchanged badge is not set again, and a badge never redraws the rows
-      const badge = s?.badge ? { value: s.badge.value, tooltip: s.badge.tooltip } : undefined;
-      if (view.badge?.value !== badge?.value || view.badge?.tooltip !== badge?.tooltip) view.badge = badge;
+      // never a badge on a slot tree: the one container badge is the Decisions view's (its count is the description above)
+      if (view.badge !== undefined) view.badge = undefined;
     });
   }
 }

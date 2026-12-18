@@ -1760,25 +1760,19 @@ if (seed.w?.proposal && selected("W")) {
     return f;
   }
   /**
-   * A side-bar tree's badge as the shell last logged it ("side bar: <title>: badge N|none", once per change): VS Code shows a
-   * view's badge on its container's icon, mixed with the other views' and the other containers', so the DOM cannot say it.
-   * The newest output log wins (a rebuilt window starts a new one).
+   * A side-bar tree's count as its view's description says it, beside the title in the pane header ("Tree sessions 2 owner"):
+   * the number before `noun`, or "none" when the view has no count. A slot tree never sets a view badge (only the Decisions
+   * view does: VS Code shows one badge on the container), so its count is read where the person reads it.
    */
-  const treeBadge = (title) => {
-    const files = [];
-    const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
-    walk(`${WORK}/cs/data/logs`);
-    const re = new RegExp(`side bar: ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: badge (\\d+|none)`, "g");
-    for (const f of files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)) {
-      const all = [...readFileSync(f, "utf8").matchAll(re)];
-      if (all.length) return all[all.length - 1][1];
-    }
-    return undefined;
+  const treeCount = async (title, noun) => {
+    const header = ((await pane(title).locator(".pane-header").first().textContent({ timeout: 5000 }).catch(() => "")) ?? "").replace(/\s+/g, " ");
+    const re = new RegExp(`${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(\\d+) ${noun}\\b`);
+    return re.exec(header)?.[1] ?? "none";
   };
-  async function badgeIs(title, want, timeout = 30000) {
+  async function countIs(title, noun, want, timeout = 30000) {
     const end = Date.now() + timeout;
     for (;;) {
-      const got = treeBadge(title);
+      const got = await treeCount(title, noun);
       if (got === String(want) || Date.now() > end) return got;
       await page.waitForTimeout(500);
     }
@@ -2129,7 +2123,7 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
-  await step("W", 11, "side-bar tree: a composition placed in the side bar shows the host source's rows grouped under one parent level, with a badge; Actions… opens a pick of the row's acts and a confirm act has a second step (Cancel first), then Done; a mapped source that fails shows one row naming the tree, and a source the window does not map is not shown at all", async () => {
+  await step("W", 11, "side-bar tree: a composition placed in the side bar shows the host source's rows grouped under one parent level, with its count in the view's description (no badge); Actions… opens a pick of the row's acts and a confirm act has a second step (Cancel first), then Done; a mapped source that fails shows one row naming the tree, and a source the window does not map is not shown at all", async () => {
     // gated like W.10: the package is built only with KTONPKG_HOST_REF, and only a cockpit that lists host sources serves it
     if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.11: qa.hostacts not built (KTONPKG_HOST_REF unset)");
     const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
@@ -2147,9 +2141,9 @@ if (seed.w?.proposal && selected("W")) {
     check(/alpha\s*2/.test(alpha), "a parent node per distinct group, its description the child count", "alpha 2", alpha);
     check((await rowCount("s1")) >= 1 && (await rowCount("s2")) >= 1 && (await rowCount("s3")) >= 1, "the three rows are shown under their parents");
     check((await rowCount("idle · lane-x")) >= 1, "a row's description joins its columns with ·", "idle · lane-x", await page.locator(".monaco-list-row").allTextContents());
-    // the badge counts the rows whose owner is lane-x (two): read from the shell's log line (the icon's badge mixes every tree's)
-    const sessionsBadge = await badgeIs("Tree sessions", 2);
-    check(sessionsBadge === "2", "the badge shows 2 (the rows owned by lane-x)", "2", sessionsBadge);
+    // the count is the rows whose owner is lane-x (two), in the view's description beside its title (`where` owner: "2 owner"), never a badge
+    const sessionsCount = await countIs("Tree sessions", "owner", 2);
+    check(sessionsCount === "2", "the view's description counts 2 (the rows owned by lane-x)", "Tree sessions 2 owner", sessionsCount);
     // one inline `Actions…` on s1 (state idle): a quick pick of the offered acts, then Stop's confirm step (Cancel first)
     const r1 = page.locator(".monaco-list-row", { hasText: "s1" }).first();
     await r1.hover();
@@ -2209,7 +2203,7 @@ if (seed.w?.proposal && selected("W")) {
     await closeEditors();
   });
 
-  await step("W", 12, "a query-sourced side-bar tree with a badge re-reads when a claim is said from outside: its badge follows within the event latency (over stdio) or the poll interval (read from the shell's log, no clicks)", async () => {
+  await step("W", 12, "a query-sourced side-bar tree with a count re-reads when a claim is said from outside: the count in its view's description follows within the event latency (over stdio) or the poll interval (no clicks)", async () => {
     // gated like W.11
     if (!existsSync(`${WORK}/bin/scope-host`)) return void console.log("skipped W.12: qa.hostacts not built (KTONPKG_HOST_REF unset)");
     const listed = JSON.parse((await cockpit(["ui", "list", "--json"], undefined, { repo: "repo-w" })).stdout).packages.find((p) => p.name === "qa.hostacts");
@@ -2224,8 +2218,7 @@ if (seed.w?.proposal && selected("W")) {
     };
     setFolder({ "kton.sideBar.hide": [] });
     try {
-      // the shell logs the badge once when the tree is shown (before its first read: "none") and again after the read; the
-      // "N rows" line marks that first read, so the count before the outside claim is the badge after it
+      // the "N rows" log line marks the tree's first read, so the count before the outside claim is the view's description after it
       const rowsLine = /side bar: Tree waiting: (\d+) rows/g;
       const firstRead = () => {
         const dir = `${WORK}/cs/data/logs`;
@@ -2237,18 +2230,20 @@ if (seed.w?.proposal && selected("W")) {
       };
       const end = Date.now() + PT(90000);
       while (!firstRead() && Date.now() < end) await page.waitForTimeout(500);
-      await page.waitForTimeout(1000); // the badge line follows the rows line in the same render
-      const first = treeBadge("Tree waiting");
-      check(first !== undefined, "the shell logged the tree's badge once it was shown and read", "side bar: Tree waiting: badge N", String(first));
-      const before = first === "none" || first === undefined ? 0 : Number(first);
+      await page.waitForTimeout(1000); // the description is set in the same render as the rows
+      // no badge: "Tree waiting N rows" (or "1 row"; no count at 0)
+      const firstRows = await treeCount("Tree waiting", "rows");
+      const first = firstRows !== "none" ? firstRows : await treeCount("Tree waiting", "row");
+      check(first === "none" || /^\d+$/.test(first), "the tree's view says its count once it was shown and read", "Tree waiting N rows", first);
+      const before = first === "none" ? 0 : Number(first);
       // about a subject of its own: a request about W.proposal would change what X.2 finds when it opens the proposal by id
       const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "team", "--json"], undefined, { repo: "repo-w" });
       check(said.code === 0, "a request was said from outside the window", 0, said.code);
       // without a Refresh: within the event latency, or two poll intervals without events
       const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
       const limit = viaEvents ? PT(15000) : PT(75000);
-      const after = await badgeIs("Tree waiting", before + 1, limit);
-      check(after === String(before + 1), `the tree's badge followed the rows within ${limit / 1000} s (${viaEvents ? "events" : "poll"})`, String(before + 1), String(after));
+      const after = await countIs("Tree waiting", before + 1 === 1 ? "row" : "rows", before + 1, limit);
+      check(after === String(before + 1), `the tree's view description followed the rows within ${limit / 1000} s (${viaEvents ? "events" : "poll"})`, String(before + 1), String(after));
     } finally {
       // back as it was: repo-w's own settings file (or none), so the user-level hide applies again
       if (wsBefore === undefined) rmSync(wsFile, { force: true });
@@ -2978,7 +2973,7 @@ if (seed.w?.proposal && selected("W")) {
     }
   });
 
-  await step("W", 24, "a side-bar tree sealed with count: \"waiting\" (ktonpkg v0.12.1): the view says the total waiting, each lane says '<n> waiting · oldest <age>', the lane that cannot be read is last with its warning, and the badge counts the commits waiting", async () => {
+  await step("W", 24, "a side-bar tree sealed with count: \"waiting\" (ktonpkg v0.12.1): the view says the total waiting, each lane says '<n> waiting · oldest <age>', the lane that cannot be read is last with its warning, and no badge (the count is the view's description only)", async () => {
     const skip = `${WORK}/repo-w/.kton/local/lanes-skip`;
     if (existsSync(skip)) return void console.log(`skipped W.24: ${readFileSync(skip, "utf8").trim()}`);
     if (!existsSync(`${WORK}/repo-w/.kton/local/lanes-fixture`)) return void console.log("skipped W.24: qa.lanes was not built (no scope CLI with host sources: KTONPKG_HOST_REF unset)");
@@ -3040,10 +3035,10 @@ if (seed.w?.proposal && selected("W")) {
       await until("lane-x's commits are drawn", async () => (await rowCount("a commit in lane-app")) >= 2, PT(30000));
       const commits = (await page.locator(".monaco-list-row", { hasText: "a commit in lane-app" }).allTextContents()).map((x) => x.replace(/\s+/g, " ").trim());
       check(commits.some((x) => /^a commit in lane-app\s*6 d/.test(x)) && commits.some((x) => /^a commit in lane-app\s*2 d/.test(x)), "a commit row says its age after its title: '6 d', '2 d'", "a commit in lane-app 6 d · …, 2 d · …", commits);
-      // the view's description (beside its title) is the total; the badge is logged by the shell (VS Code shows it on the container's icon)
+      // the view's description (beside its title) is the total, said once; a slot tree sets no badge (only the Decisions view does)
       const header = ((await page.locator(".pane-header", { hasText: "Lanes waiting" }).first().textContent()) ?? "").replace(/\s+/g, " ");
       check(/Lanes waiting\s*3 waiting/i.test(header), "the view's description is the total: 3 waiting", "Lanes waiting 3 waiting", header);
-      check((await badgeIs("Lanes waiting", 3, PT(30000))) === "3", "the badge counts the three commits waiting, not the unreadable lane", "3", treeBadge("Lanes waiting"));
+      check((await countIs("Lanes waiting", "waiting", 3, PT(30000))) === "3" && !/3 waiting\s*3 waiting/.test(header), "the description counts the three commits waiting, not the unreadable lane, and says it once", "Lanes waiting 3 waiting", header);
       await shot("w-lane-counts");
 
     } finally {
