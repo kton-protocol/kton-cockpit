@@ -105,7 +105,6 @@ function asResult(a, o) {
 
 // ------------------------------------------------------------------ publish lines, one commit per step
 // (MH 15.12.: a step's foton and every claim about it in one commit, the words in the message; kton-cockpit #671)
-const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const unsq = (s) => (/^'[\s\S]*'$/.test(s) ? s.slice(1, -1).replace(/'\\''/g, "'") : s);
 
 // groupLines reads the publish text the story editor writes (cockpit publish '<json>', then cockpit claim
@@ -144,23 +143,25 @@ function groupLines(text, inPublish, withHeading) {
   return out;
 }
 
-// sayBatch is the shell that says a publish's claims about its foton (in KTON_OUT) as one batch: one commit.
-const sayBatchPy = "import json,sys; o=json.loads(sys.argv[1]); [print(json.dumps({'template':x['template'],'subject':o['fotonId'],'fields':x['fields']})) for x in json.loads(sys.argv[2])]";
+// sayLines: a say batch's stdin, one request per line
+const sayLines = (reqs) => reqs.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
-// commands turns the items into shell steps for cockpit c (a quoted path).
-function commands(items, c) {
+// commands turns the items into calls of cockpit (its path) for runsteps.js: argv, no shell. A publish's claims
+// that are not in its request are one say batch about the foton it made (on stdin), none when it made none.
+function commands(items, cockpit) {
   const steps = [];
   for (const x of items) {
     if (x.kind === 'publish') {
-      steps.push({ kind: 'publish', cmd: `${c} publish ${sq(JSON.stringify(x.req))}` });
-      if (x.claims.length) steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && python3 -c ${sq(sayBatchPy)} "$KTON_OUT" ${sq(JSON.stringify(x.claims))} | ${c} say --batch -` });
-    } else if (x.kind === 'says') steps.push({ kind: 'say', cmd: `printf '%s\\n' ${x.reqs.map((r) => sq(JSON.stringify(r))).join(' ')} | ${c} say --batch -` });
-    else if (x.kind === 'comment') steps.push({ kind: 'comment', cmd: x.line });
+      steps.push({ kind: 'publish', exe: cockpit, args: ['publish', JSON.stringify(x.req)] });
+      const claims = x.claims;
+      if (claims.length) steps.push({ kind: 'claim', what: 'say --batch', about: true, none: 'skip', exe: cockpit, args: () => ['say', '--batch', '-'],
+        stdin: (foton) => sayLines(claims.map((c) => ({ template: c.template, subject: foton, fields: c.fields }))) });
+    } else if (x.kind === 'says') steps.push({ kind: 'say', exe: cockpit, args: ['say', '--batch', '-'], stdin: sayLines(x.reqs) });
+    else if (x.kind === 'comment') steps.push({ kind: 'comment', text: x.line });
     else steps.push({ kind: x.kind });
   }
   return steps;
 }
-
 
 // madeBy: the published step that made rel, as `cockpit recorder story <rel> --json` says ({id, cmd}), also for a
 // file a check-out brought (no recording of it here); null when none did.
@@ -189,4 +190,4 @@ const checkIn = (cockpit, repo, rel, env) => run(cockpit, ['recorder', 'check-in
 // story: `cockpit recorder story <rel> --json` in repo: {path, hash, steps} or {error}.
 const story = (cockpit, repo, rel, env) => run(cockpit, ['recorder', 'story', rel, '--json'], { cwd: repo, env, timeout: 120000 });
 
-module.exports = { features, has, forget, recordOn, reproduce, reproduceUnpublished, unpublishedSaid, asResult, groupLines, commands, sayBatchPy, madeBy, baseOn, checkIn, story };
+module.exports = { features, has, forget, recordOn, reproduce, reproduceUnpublished, unpublishedSaid, asResult, groupLines, commands, madeBy, baseOn, checkIn, story };

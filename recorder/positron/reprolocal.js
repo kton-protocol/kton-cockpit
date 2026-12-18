@@ -37,15 +37,70 @@ function recordedBytes(repo, rel, sum) {
   return null;
 }
 
-function run(cmd, cwd, env, onLine) {
+// argvOf: a recorded call as the program and its arguments. The recorder writes a call as its argv joined for
+// the shell (toolcall.ShellJoin: plain words, '…' quoting); words, '…', "…" and \ escapes are read back, a leading
+// NAME=value sets the environment. Anything a shell would do more (| ; & < > $ ` ( ) * ? [ ] ~ { } #) is refused
+// with the reason: the call is run without a shell (MH 18.12., no scripts). {argv, env} or {error}.
+function argvOf(cmd) {
+  const words = [];
+  let w = null, i = 0;
+  const s = String(cmd || '');
+  const word = () => { if (w === null) w = ''; };
+  const refuse = (c) => ({ error: `the recorded call needs a shell (${c}), which a local reproduction does not run: ${s}` });
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === ' ' || ch === '\t') { if (w !== null) { words.push(w); w = null; } i++; continue; }
+    if (ch === "'") {
+      const j = s.indexOf("'", i + 1);
+      if (j < 0) return refuse('an open quote');
+      word(); w += s.slice(i + 1, j); i = j + 1; continue;
+    }
+    if (ch === '"') {
+      word(); i++;
+      for (;;) {
+        if (i >= s.length) return refuse('an open quote');
+        const d = s[i];
+        if (d === '"') { i++; break; }
+        if (d === '$' || d === '`') return refuse(d);
+        if (d === '\\' && i + 1 < s.length && '"\\$`'.includes(s[i + 1])) { w += s[i + 1]; i += 2; continue; }
+        w += d; i++;
+      }
+      continue;
+    }
+    if (ch === '\\') {
+      if (i + 1 >= s.length) return refuse('a trailing \\');
+      word(); w += s[i + 1]; i += 2; continue;
+    }
+    if ('|;&<>$`()*?[]{}~\n'.includes(ch) || (ch === '#' && w === null)) return refuse(ch === '\n' ? 'a new line' : ch);
+    word(); w += ch; i++;
+  }
+  if (w !== null) words.push(w);
+  const env = {};
+  while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) { const [k, ...v] = words.shift().split('='); env[k] = v.join('='); }
+  if (!words.length) return { error: `no program in the recorded call: ${s}` };
+  return { argv: words, env };
+}
+
+// run: one program with its arguments (execFile, no shell) in cwd; what it says goes to onLine as it comes.
+// {code, tail}: the exit code (127 when it could not be started) and the last of what it said.
+function run(argv, cwd, env, onLine) {
   return new Promise((resolve) => {
-    const p = cp.spawn('/bin/bash', ['-c', cmd], { cwd, env });
     let tail = '';
     const take = (d) => { const t = d.toString(); tail = (tail + t).slice(-4000); if (onLine) onLine(t); };
+    const p = cp.execFile(argv[0], argv.slice(1), { cwd, env, maxBuffer: Infinity }, (err) => {
+      if (err && typeof err.code !== 'number' && !err.signal) take(String(err.message));
+      resolve({ code: !err ? 0 : typeof err.code === 'number' ? err.code : err.signal ? 1 : 127, tail });
+    });
     p.stdout.on('data', take); p.stderr.on('data', take);
-    p.on('error', (e) => resolve({ code: 127, tail: String(e.message) }));
-    p.on('close', (code) => resolve({ code, tail }));
+    p.stdin.end();
   });
+}
+
+// runCall: a recorded call (argvOf), or a failure that says why it was not run
+function runCall(cmd, cwd, env, onLine) {
+  const a = argvOf(cmd);
+  if (a.error) return Promise.resolve({ code: 2, tail: a.error });
+  return run(a.argv, cwd, { ...env, ...a.env }, onLine);
 }
 
 // plan: the target's lineage as ktonwatch tells it: the story's steps in data-flow order, each with its
@@ -118,7 +173,7 @@ async function reproduce(o) {
     }
     for (const out of s.outputs) fs.mkdirSync(path.dirname(path.join(work, out.path)), { recursive: true });
     const t0 = Date.now();
-    const r = missing.length ? { code: 2, tail: `recorded inputs not available: ${missing.join(', ')}` } : await run(s.call, work, env);
+    const r = missing.length ? { code: 2, tail: `recorded inputs not available: ${missing.join(', ')}` } : await runCall(s.call, work, env);
     const outputs = [];
     for (const out of s.outputs) {
       const repPath = path.join(work, out.path);
@@ -130,8 +185,10 @@ async function reproduce(o) {
           const nd = path.join(work, '.normalized');
           fs.mkdirSync(nd, { recursive: true });
           const a = path.join(nd, out.path.replace(/\//g, '__') + '.recorded'), b = path.join(nd, out.path.replace(/\//g, '__') + '.reproduced');
-          const ra = await run(`sh ${JSON.stringify(norm)} ${JSON.stringify(rec)} ${JSON.stringify(a)}`, work, env);
-          const rb = await run(`sh ${JSON.stringify(norm)} ${JSON.stringify(repPath)} ${JSON.stringify(b)}`, work, env);
+          // the normaliser runs as the program it is (its #! line), our copy of it made executable as reproduce.go does
+          try { fs.chmodSync(norm, fs.statSync(norm).mode | 0o755); } catch (e) { /* it says so when it does not run */ }
+          const ra = await run([norm, rec, a], work, env);
+          const rb = await run([norm, repPath, b], work, env);
           if (ra.code === 0 && rb.code === 0) {
             o2.how = 'normaliser';
             o2.same = sha(a) === sha(b);
@@ -169,4 +226,4 @@ async function reproduce(o) {
   return result;
 }
 
-module.exports = { plan, reproduce };
+module.exports = { plan, reproduce, argvOf };

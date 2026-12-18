@@ -53,6 +53,18 @@
 
 ### Changed
 
+- **The recorder's Positron extension runs no shell and no python3** (cockpit-runtime; MH 18.12.: no scripts, step 3;
+  kton-cockpit's inventory rows 18–21). kton-recorder 0.7.2. The story's publish no longer types lines into a bash
+  terminal: each line is one `execFile` of the cockpit with its arguments, in a "kton cockpit" terminal the extension
+  drives (as improve mode already did), which shows each call, the say requests it sends and what the cockpit says.
+  The words' claims and model-claims take the foton id from the publish's JSON answer in JS, not through inline
+  `python3 -c`; a say batch gets its requests on stdin. What is published is the same requests; a git-mode publish
+  still goes on past a failing line as the typed lines did, and improve mode still stops at the first. A line that
+  is not the extension's own quoting is refused, not run. The local reproduction of a lineage (`reprolocal.js`)
+  runs each recorded call as its program and arguments (the recorder writes the call as its argv joined for the
+  shell, which is read back), and the project's NONMEM normaliser as the program it is; a call that needs a shell
+  (`|`, `>`, `$` …, edited by hand) is a failed step that says so. The recipe's reproduction runs kton-R itself
+  (installed executable) instead of `sh kton-R`. `noshell.test.js` watches every child process of these paths.
 - **The cockpit writes the window's host config: `cockpit session host-config`** (cockpit-runtime; MH 18.12.: no
   scripts in the lane system). It writes `.kton/local/host.json` of the kton checkout it runs in, mapping the
   workgroup package's `workgroup/sessions` source and `workgroup/start`, `workgroup/stop`, `workgroup/attach` acts

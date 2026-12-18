@@ -167,18 +167,26 @@ echo 27.0
   // no description: the command; a rationale or based-on never becomes the heading
   const noDesc = text.split('\n').filter((l) => !l.startsWith('cockpit claim describes')).join('\n');
   assert.strictEqual(v.groupLines(noDesc, true, true).find((x) => x.kind === 'publish').req.heading, "echo it's");
-  assert.deepStrictEqual(v.commands(inP, '"cockpit"').map((x) => x.kind), ['comment', 'publish', 'model-claims', 'say'], 'no separate claim step with publish.claims');
-  const after = v.commands(v.groupLines(text, false), '"cockpit"');
+  assert.deepStrictEqual(v.commands(inP, '/opt/cockpit').map((x) => x.kind), ['comment', 'publish', 'model-claims', 'say'], 'no separate claim step with publish.claims');
+  const after = v.commands(v.groupLines(text, false), '/opt/cockpit');
   assert.deepStrictEqual(after.map((x) => x.kind), ['comment', 'publish', 'claim', 'model-claims', 'say'], 'one batch after the publish without it');
-  assert.ok(after[2].cmd.endsWith('| "cockpit" say --batch -') && after[4].cmd.endsWith('| "cockpit" say --batch -'));
-  assert.ok(!after[1].cmd.includes('claims'), 'the publish request has no claims without the feature');
-  // the batch shell gives one say request per claim about the foton in KTON_OUT
-  const { execFileSync } = require('child_process');
-  const lines = execFileSync('/bin/bash', ['-c', after[2].cmd.replace(/\| "cockpit" say --batch -$/, '')], { env: { ...process.env, KTON_OUT: JSON.stringify({ fotonId: 'sha256:ff' }) } }).toString().trim().split('\n').map((l) => JSON.parse(l));
+  // each a call of the cockpit with its arguments (no shell line, no python3): the publish request as one argument
+  assert.strictEqual(after[1].exe, '/opt/cockpit');
+  assert.deepStrictEqual(after[1].args, ['publish', JSON.stringify(v.groupLines(text, false).find((x) => x.kind === 'publish').req)]);
+  assert.ok(!after[1].args[1].includes('claims'), 'the publish request has no claims without the feature');
+  // the claims: one say batch about the foton the publish made, its requests on stdin, one per claim
+  assert.strictEqual(after[2].exe, '/opt/cockpit');
+  assert.ok(after[2].about && after[2].none === 'skip', 'about the publish before it; none without a foton');
+  assert.deepStrictEqual(after[2].args('sha256:ff'), ['say', '--batch', '-']);
+  const lines = after[2].stdin('sha256:ff').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepStrictEqual(lines.map((l) => [l.template, l.subject]), [['describes', 'sha256:ff'], ['rationale', 'sha256:ff'], ['based-on', 'sha256:ff']]);
   assert.strictEqual(lines[0].fields.value, "it's the first");
-  const says = execFileSync('/bin/bash', ['-c', after[4].cmd.replace(/\| "cockpit" say --batch -$/, '')]).toString().trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(lines[2].fields, { 'based-on': 'sha256:aa', why: 'new version' });
+  // says about a foton in kton: one batch, the requests as written
+  assert.deepStrictEqual([after[4].exe, ...after[4].args], ['/opt/cockpit', 'say', '--batch', '-']);
+  const says = after[4].stdin.trim().split('\n').map((l) => JSON.parse(l));
   assert.deepStrictEqual(says.map((l) => l.template), ['describes', 'rationale']);
+  assert.ok(!JSON.stringify(after.map((x) => [x.exe, x.args])).match(/python3|bash|"sh"|-c"/), 'no shell, no interpreter');
 }
 // a claim line after a say is not about the publish before it (kton-review #679 nit): it belongs to no publish
 {
