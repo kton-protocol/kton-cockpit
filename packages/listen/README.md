@@ -25,7 +25,7 @@ Target either; the subject is what the rule is about (for example the workflow i
 | field | type | required | what it says |
 |---|---|---|---|
 | `on` | string | yes | the template of the claims the rule fires on |
-| `on-field` | string | no | narrows to claims carrying this field |
+| `on-field` | string | no | `NAME=VALUE`: narrows to claims whose field NAME has exactly that value, as signed |
 | `on-signer` | string | no | narrows to claims of this signer |
 | `workflow` | string | no | the installed workflow it runs |
 | `action` | string | no | the module action it runs instead (ADR-026 A1) |
@@ -53,3 +53,28 @@ Any package may bring its own `listen-rule` and `listen-ran` instead. Allow only
 allowed packages with the same template name offer neither under the plain name. listen@1 has no queries;
 `cockpit listen rules` and `ask about` read it. [`examples/13-listen`](../../examples/13-listen/) installs it and
 runs a workflow on a claim.
+
+## Rules that wake a lane's session
+
+With the session module linked (the `lanes` preset) and named in `claims.allowedModules`, a rule runs the action
+`session.wake` (SPEC §12.9): `hole` is the session's name in the session home, `value` is required but not used.
+The rules go into a scope `listen.rules` names (here `rules`), the one the lane claim's `rules` points at. A lane (lane@1) is reached two ways, and each needs its own rule,
+about the session it wakes:
+
+- **By area.** A thread is opened in an area: threads@1's `opens` carries `area`. One rule per area the lane
+  claim lists:
+
+  ```bash
+  cockpit say listen-rule urn:kton:session:<session> on=opens on-field=area=<area> action=session.wake hole=<session> value=id --scope rules
+  ```
+
+- **Addressed to it.** A `posts` or `hands` names its addressee in `to`:
+
+  ```bash
+  cockpit say listen-rule urn:kton:session:<session> on=posts on-field=to=<key label> action=session.wake hole=<session> value=id --scope rules
+  ```
+
+`on-field` compares the claim's own field: only the thread's root carries `area`, so a per-area rule wakes on a new
+thread, not on the posts on it, and `to=` matches only the exact string the sender signed there, a key label or a key id
+(a rule for each, if senders write both). An area holds no comma, and `on-field` takes one value: a lane with three
+areas has three rules. lane@1's `new-for` is the reading side and covers both ways in one query.
