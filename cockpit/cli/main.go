@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -42,6 +43,7 @@ func Main() {
 	// section 2.3). The value is held for the keys that need it, and dropped when the command ends.
 	keys.TakeEnvPassphrase()
 	defer keyload.Forget()
+	os.Args = asStarted(os.Args)
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -176,6 +178,17 @@ var commands = map[string]func(ctx context.Context, args []string) error{
 	"reproduce": func(ctx context.Context, args []string) error { return runModuleWord(ctx, "index", "reproduce", args) },
 }
 
+// asStarted is the command line as the cockpit reads it: started under the name ktonwatch (argv[0]'s base name
+// exactly that: the link `cockpit recorder install` places), it is `cockpit ktonwatch …`, the watcher's verb, so
+// no script stands between the editor and the watcher; under every other name the arguments are as they came.
+// A build without the ktonwatch module then refuses it as module.absent, as `cockpit ktonwatch` would be.
+func asStarted(args []string) []string {
+	if len(args) > 0 && filepath.Base(args[0]) == "ktonwatch" {
+		return append([]string{args[0], "ktonwatch"}, args[1:]...)
+	}
+	return args
+}
+
 // helpFor answers help for a command before the command runs: `init --help` used to scaffold the current
 // directory, `mcp --help` to start the server, and `keygen help` made a key named "help". Help is asked by
 //   - --help or -h anywhere after the command, up to a `--` (`scope seed --help` used to sign a genesis claim
@@ -268,6 +281,8 @@ usage:
   cockpit sync     take in what others shared, share what is here, then pull the federation sources
   cockpit config   show the configuration, or set one value (config persist.share off)
 %s%s  cockpit keygen   make a signing identity (keys/<name>.key + .pub, and the claims pair); --encrypt protects the keys with a passphrase
+                   --agent <name> [--tier <tier>]: an agent's key (a listener's, a lane's) for say --as, no checkout needed:
+                   into the keyring, never bound; in a checkout it becomes identity.keyring, --tier trusts it there
   cockpit version  what this binary is, and which kernel is compiled into it
   cockpit mcp      start the MCP stdio server (cockpit_publish/cockpit_say/cockpit_ask, and
                    cockpit_identity when verbs.identity is on)

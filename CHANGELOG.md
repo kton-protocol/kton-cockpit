@@ -4,6 +4,18 @@
 
 ### Added
 
+- **No new script outside tests, examples and docs: `internal/noscripts`** (MH 18.12.: go on the no-scripts
+  order, step 1). A Go test, stdlib only, reads the repository from the git index (or walks the directory when
+  there is no git) and fails on a script outside `.github/`, `acceptance/`, `docs/`, `examples/`,
+  `extension/test/`, `recorder/demo/`, `recorder/shimtest/`, `uat/`, `testdata/` folders and test files. A file
+  is a script by its extension, a shebang, git's executable mode on a text file, a JSON `argv` that runs a shell or
+  interpreter (past `env`, `sudo` and other wrappers; or a `sh -c` string outside prose keys), or a make file. A
+  name exempts only test-runner files (`*_test.go`, `test_*.py`, `*.test.js|ts|mjs|cjs`); any other script needs
+  an exempt place, `test/` and `tests/` folders included. The 13 scripts still elsewhere
+  on `main` are listed with the reason each is there (install path, R and Python hooks, maintainer tooling, the
+  retired workgroup extension); an entry whose file is gone or no script any more fails too, so the list only
+  shrinks. Each rule has a mutant test on a fixture tree. The rule is in `CONTRIBUTING.md`.
+
 - **`cockpit session config`** (cockpit-runtime; MH 18.12.: a setup step that needs a hand-edited file is a fault of
   the cockpit): the session home's `config.json` read and set one setting at a time, as `cockpit config` does for
   `cockpit.config.json`. `session config` prints every setting, `session config <key>` one as JSON, `session config
@@ -29,8 +41,25 @@
   that extracting each gives back its folder. `cockpit install` still takes a folder: download, check the
   `SHA256SUMS` line, extract, install (README, Install; `packages/README.md`). No `@` in the asset name, since
   GitHub renames such an asset.
+- **`cockpit keygen --agent <name> [--tier <tier>]`: an agent's key without a checkout** (MH 18.12., from
+  cockpit-runtime's fresh-container run, finding 4; SPEC §8.7). A listener's or a lane's key for `say --as` used to
+  take a throwaway checkout, since keygen always binds one, and a hand edit of `identity.keyring`. `keygen --agent`
+  writes the foton key and the claim key into the keyring `say --as` reads (the checkout's `identity.keyring`, else
+  `KTON_KEYS`, else `~/.kton-keys`), binds no checkout, prints both key ids and refuses a name the keyring holds
+  already (`keygen.exists`) or a tier holds already (`keygen.pubkey`), before a key is written. In a checkout whose identity names no keyring it names that folder as `keyring`. With
+  `--tier` it puts the public halves into `.kton/keys/<tier>/` and names the tier in `trust.tiers` (not `self`:
+  `keygen.tier`). Go: `KeygenRequest.Agent` and `Tier`; `KeygenKey.KeyID`. A flag of an existing command, not a
+  new verb (ADR-009).
 
 ### Changed
+
+- **`~/.local/bin/ktonwatch` is a link to the cockpit, no longer a script** (cockpit-runtime; MH 18.12.: no scripts
+  on the install or run path). A cockpit started under the name `ktonwatch` (argv[0]'s base name exactly that) runs
+  its `ktonwatch` verb, so `ktonwatch serve …` is `cockpit ktonwatch serve …`; under every other name nothing
+  changes, and a build without the ktonwatch module refuses it as `module.absent`, as `cockpit ktonwatch` would be.
+  `cockpit recorder install` places `<prefix>/bin/ktonwatch` as a link to its own path (resolved), replacing the
+  two-line script an earlier install wrote and an earlier link; any other file there is refused, named, and left as
+  it is. The shim no longer records an `sh` exec each time the watcher starts. SPEC §12.10, `recorder/README.md`.
 
 - **The cockpit writes the window's host config: `cockpit session host-config`** (cockpit-runtime; MH 18.12.: no
   scripts in the lane system). It writes `.kton/local/host.json` of the kton checkout it runs in, mapping the
@@ -112,6 +141,23 @@
   the reproduction say ran; the claim's own field is signed as given and not echoed as measured.
   `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`, `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
 - `cockpit config` no longer tells you to commit `.kton/cockpit.config.json` in local mode, where there is no git (SPEC §5.3; a reader test found it, 18.12.). Checked by `TestConfig_LocalModeDoesNotSayCommit`.
+- **`cockpit index rebuild` no longer makes another configuration's query in flight answer 0 rows** (MH 18.12., audit
+  of the shared index, weak point 1). The rebuild's `DROP ALL` takes no lock a query takes, so a query whose view
+  was prepared could be evaluated over the emptied store and answer nothing, or part of its view, with exit 0. A
+  query now reads the store's epoch with its view and keeps its answer only if that epoch still stands after the
+  engine answered; one the store was emptied under is asked once more (the view is built again), and refused
+  `index.busy` ("the index was rebuilt ... while this query read it; ask again") if that one is emptied under too
+  (SPEC §12.4, SPEC §9.9). Checked by `TestShared_AQueryInFlightWhileAnotherConfigurationRebuildsGetsItsRowsOrARefusal`.
+- **Two configurations of one view no longer read each other's names and tiers** (MH 18.12., audit of the shared
+  index, weak point 2). The signers' names and tiers live in the view's reader graph, which a changed configuration
+  rewrote in place on its next ask; two processes on one repository root with different tiers or key names (an
+  edited `cockpit.config.json`, a renamed key file) could make a query run with the other's tiers (decisions@1
+  `$TIER`/`?byTier`, lane@1 `new-for` and `?from`). A changed digest now writes a new generation of the reader
+  graph and never relabels one in place, so a query reads the labels of the configuration it prepared under; the
+  replaced generation is emptied once no query of the view reads it, or by the sweep (SPEC §12.4, ADR-025 D1
+  amended). SPEC §12.4 and ADR-012 section 1 no longer say the index stores no trust tier: it stores none as a fact
+  about a record, and the asking configuration's tiers as labels of its view. Checked by
+  `TestShared_TwoConfigurationsOfOneViewReadTheirOwnNamesAndTiers`.
 
 - **recorder check-in: a run on a renamed copy of its input is a new step** (seen in the examples world's recorder
   variant and comms-review's reader test). `sh scripts/summarise.sh data/data.csv out/summary.txt`, checked in,
@@ -212,6 +258,13 @@
   goes with fetch-release.sh, until a Go release fetch exists. Their tests go too; the shell-setup test is now
   `TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords` (recordermod: no shim given, built with cc, a new
   login shell of a fresh account has the shim preloaded and the trace variables set, one rc line after two runs).
+- **`recorder/workgroup/`, the retired workgroup window** (cockpit-runtime; MH 18.12., 0a8007d7: no scripts, step
+  2; rows 2, 3 and 23 of kton-cockpit's scripts inventory). Gone with it: the `kton-workgroup` extension
+  (`extension.js`, `model.js` and its test, `package.json`), `pack.py` that packed it, the owner-wake
+  `package/walkthrough.sh`, and the unsealed workgroup@2 and @3 package sources. The window was no longer installed
+  (since #877) nor built in CI; its Sessions view is the workbench's, from the sealed `packages/workgroup@1`
+  (sources in `packages/workgroup`), with `.kton/local/host.json` written by `cockpit session host-config`. Its two
+  lines in the `internal/noscripts` allowlist go too.
 
 ### Docs
 

@@ -1,1 +1,0 @@
-{"slot": "activity", "label": "Workgroup status", "when": {"kind": "scope"}, "composition": "status", "order": 20}

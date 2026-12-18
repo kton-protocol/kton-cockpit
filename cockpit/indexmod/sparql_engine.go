@@ -158,13 +158,14 @@ func answerOf(form string, r *oxigraph.Results, via string) *answer {
 
 // freeRefusal is the refusal of a free query the index did not answer: query.timeout when the engine took longer
 // than the timeout, index.busy when the index was restarting or flushing, or every query slot of its daemon was
-// held, that long before the query could be sent (SPEC §9.9), argument for a seed to narrow to that the view does not hold.
+// held, that long before the query could be sent, or when `cockpit index rebuild` emptied the store under the query
+// (SPEC §9.9, SPEC §12.4), argument for a seed to narrow to that the view does not hold.
 func freeRefusal(err error) error {
 	code := "query.failed"
 	switch {
 	case errors.Is(err, oxigraph.ErrTimeout):
 		code = "query.timeout"
-	case errors.Is(err, oxigraph.ErrBusy):
+	case errors.Is(err, oxigraph.ErrBusy), errors.Is(err, oxigraph.ErrRebuilt):
 		code = "index.busy"
 	case errors.Is(err, oxigraph.ErrNotInView):
 		code = "argument"

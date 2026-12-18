@@ -116,8 +116,8 @@ func Handler(s *mcp.Server, token string) http.Handler {
 
 // TokenFile is where ktonwatch keeps its bearer token: <user config folder>/kton-cockpit/mcp-token
 // (~/.config/kton-cockpit/mcp-token on Linux), with the cockpit's other machine configuration (ADR-016
-// section 2). Go's os.UserConfigDir decides the folder; the recorder extension (tokenfile.js) and the
-// workgroup extension (model.js) work it out the same way.
+// section 2). Go's os.UserConfigDir decides the folder; the recorder extension (tokenfile.js) works it out
+// the same way.
 func TokenFile() string {
 	d, err := os.UserConfigDir()
 	if err != nil {

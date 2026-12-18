@@ -294,7 +294,8 @@ installation at either depth, and names it `<name>@<rev>`, publisher included.
   still ask; the verbs that sign say what is missing. `keygen` is a Go API first — `cockpit.Keygen`, which
   needs no repository and writes a private key through the kernel's `core.WriteKeyFile` (it refuses to
   overwrite one) — with the command line on top: it parses, calls and prints (`PRINCIPLES.md`, principle 3).
-  Its refusals carry codes (`keygen.name`, `keygen.ring`, `keygen.pubkey`).
+  Its refusals carry codes (`keygen.name`, `keygen.ring`, `keygen.pubkey`; for an agent key, §8.7, also
+  `keygen.exists` and `keygen.tier`).
 - **A tier is its folder.** `trust.tiers` names the tiers; a tier's keys are the `*.pub` files in
   `.kton/keys/<tier>/` and nothing else, never a package's `keys/`. A private key in a tier folder, by
   its extension or by its contents, MUST be refused, since the folders are shared and served. The folder
@@ -1738,6 +1739,21 @@ request gives is kept. This holds for every form of say: the shell, the JSON arg
 > `TestInstall_AsSignsTheSeedAndTheClaimWithTheNamedKey`,
 > `TestInstall_AsAfterAPlainInstallOpensASecondScopeOfThatName`.
 
+`cockpit keygen --agent <name> [--tier <tier>]` (Go: `KeygenRequest.Agent` and `Tier`) makes such a key, its foton
+key and its claim key, without a checkout. It MUST write them into the keyring `say --as` reads: the checkout's
+`identity.keyring` when it names one, else `KTON_KEYS`, else `~/.kton-keys`. It MUST NOT bind a checkout to the
+key. It MUST refuse a name that is not a plain name (`keygen.name`) or that the keyring holds already
+(`keygen.exists`), saying the name is taken, before anything is written. It prints both key ids. In a checkout
+whose identity names no keyring, it MUST name the key's folder there as `keyring`. With `--tier`, it MUST put both
+public halves into `.kton/keys/<tier>/` and name the tier in `trust.tiers`. It MUST refuse tier `self`, a tier name
+the configuration would refuse, and a tier where there is no repository (`keygen.tier`). It MUST refuse a tier that
+holds `<name>.pub` or `<name>-claims.pub` already (`keygen.pubkey`), before a key is written. The key is for knowing
+who signed; it grants nothing (§13).
+
+> **Checked by:** `TestKeygenAgent_NeedsNoCheckout`, `TestKeygenAgent_RefusesATakenName`,
+> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_Refusals`, `TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade`,
+> `TestKeygen_AgentNeedsNoCheckoutAndRefusesATakenName`, `TestKeygen_AgentThenSayAs`.
+
 ### 8.8 Where a record lives in improve
 
 `cockpit init` admits two more templates, so that improve's facts about a record are signed claims rather
@@ -2407,7 +2423,8 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   for a restart that dropped the query before it is sent again (§12.4). A query the engine takes longer for
   MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
   sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
-  restarting rather than that the query ran too long. The caller's own context still ends either wait.
+  restarting rather than that the query ran too long. The caller's own context still ends either wait. A query
+  `cockpit index rebuild` emptied the store under is refused `index.busy` too (§12.4).
   One index daemon MUST be sent at most 4 queries (`/query`) at once by every cockpit on the machine together: a
   query holds one of 4 lock slots in the index directory (`query-slot-<i>`) while it is with the daemon, and one that
   finds every slot held waits for one. That wait is a wait for the index too: not counted in the timeout, bounded
@@ -3351,7 +3368,9 @@ other `ask`, `say` and `publish` by reading and writing the registries.
 
 A cockpit MAY keep what it read between calls (`index.kind`, ADR-012). Such an index is derived: it
 MUST answer exactly as reading the registries would, it MUST be rebuildable from them alone, and it
-MUST NOT hold a trust tier. Tiers come from the calling repository's configuration at answer time.
+MUST NOT hold a trust tier as a fact about a record, nor decide by one. Tiers come from the calling repository's
+configuration at answer time: `oxigraph` writes the names and tiers that configuration gives the signers into a
+reader graph of the view the query reads (below, ADR-025 D1), which no other configuration's answer reads.
 It MUST NOT answer from what it holds after a registry it was built from changed. An answer read
 through it MUST say so (`ask`'s `index`: the kind, whether the registries were the ones it held, and
 since when).
@@ -3649,7 +3668,8 @@ which the first such query starts, and the first query after it died starts agai
 `cockpit index stop` removes it). One the engine restarted all the same (started before that policy, or by hand)
 is used where it answers now, on its store, rather than another started
 (`TestOxigraph_ADaemonTheEngineRestartedIsFoundAgain`, `-tags docker`). It stores every record once, as the kernel projects it apart from any
-key (kton#232), with one attribution graph per key that verifies it; no trust tier is stored. Before a query
+key (kton#232), with one attribution graph per key that verifies it; no trust tier is stored with a record (the names and tiers
+a configuration gives the signers are in the view's reader graph, below). Before a query
 it reads into the store what changed in each registry of the union, by the kernel's position (kton#233):
 an equal position reads nothing, otherwise the records since its cursor, or all of them when the epoch
 changed, when records arrived unnumbered, or when the kernel's `Held` digest of the record keys the registry holds differs from the
@@ -3702,11 +3722,20 @@ the calling configuration into the view's reader graph (`urn:kton:view:<slot>:la
 default graph beside the records and the union of the claims, and only for the keys that sign a claim node of
 the view; they are in no other graph of the view and not in what decides whether it is current (ADR-025 D1).
 A renamed key file or a key moved to another tier MUST change the next answer and MUST NOT build or patch
-the view: the reader graph is replaced in one update. A query in a container (§9.9, ADR-020) writes the same
-triples into its default graph, so both answer alike.
+the view: a new generation of the reader graph (`urn:kton:view:<slot>:labels:<gen>`, the mark names the current one
+and the digest of the names and tiers it was written from) is written in one update. A query in a container (§9.9,
+ADR-020) writes the same triples into its default graph, so both answer alike.
+
+Two configurations can read one view with different names or tiers (two processes on one repository root, one with
+an edited `cockpit.config.json` or a renamed key file). A generation MUST NOT be relabelled in place: a query reads
+the generation its view named when it prepared, whose names and tiers are its own configuration's, whatever another
+configuration writes meanwhile, so `$TIER`, `?byTier` and a signer's name in an answer are always the asking
+configuration's. A generation a relabel replaced is let go as a build's (ADR-025 D2): emptied once no query of the
+view is in flight, or by the sweep, which leaves one a query still reads.
 
 > **Checked by:** `TestClaimView_NamesAndTiersAreNotInTheFingerprint`, `TestClaimView_LabelsOnlyForSignersOfAClaimNode`,
 > `TestOxigraph_ARenamedKeyFileIsOneLabelUpdate`, `TestOxigraph_LabelsOnlyForSignersInTheView`,
+> `TestShared_TwoConfigurationsOfOneViewReadTheirOwnNamesAndTiers`,
 > `TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes` (`-tags docker`).
 
 A view's union of the claims (`urn:kton:view:<slot>:claims`, what a query over the claims reads) MUST hold
@@ -3790,9 +3819,18 @@ update that empties it; a build reads it before it reads any registry, and write
 cursor and keys, what its kernel said (resolved, waiting, and the claims settled under its arrival counter),
 and a view's mark, only in an update conditional on that epoch still standing. A read or a
 build the store was emptied under so leaves no registry current and no view marked: the build is done again
-from the start, its registries read in full. A rebuild takes no lock a query takes; a warm query reads no epoch.
+from the start, its registries read in full. A rebuild takes no lock a query takes.
 
-> **Checked by:** `TestOxigraph_ARebuildDuringAReadLosesNothing`, `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber` (`-tags docker`).
+A rebuild empties the views of every configuration, so it can land while another configuration's query is in
+flight, its view prepared and not yet answered. Such a query MUST NOT answer from what the rebuild left, an empty or
+partly emptied view, as if that were the answer: it reads the epoch with its view (in the request that finds a kept
+view, before a build), and its answer stands only if that epoch still stands after the engine answered. One the
+store was emptied under is asked once more, which builds the view again; one emptied under again MUST be refused
+`index.busy` ("the index was rebuilt while this query read it; ask again").
+
+> **Checked by:** `TestOxigraph_ARebuildDuringAReadLosesNothing`, `TestOxigraph_ARebuildBeforeTheKernelsWordLeavesNoSettledNumber`,
+> `TestShared_AQueryInFlightWhileAnotherConfigurationRebuildsGetsItsRowsOrARefusal` (`-tags docker`),
+> `TestSparql_AnIndexBusyIsNotAQueryTimeout`.
 
 `index registries` lists what the daemon holds, per registry: its `id`, `dir`, `records`, the `keys` it was
 attributed under (keyids), `position`, `cursor`, whether it is `stale` (moved since it was read), and
@@ -4706,6 +4744,17 @@ from a pane and writes to its settings.
 
 This number is reserved for the recorder module ([ADR-033](../docs/decisions/adr-033-modules-chosen-at-build-time.md)),
 which is not specified here yet.
+
+Its one clause so far is the watcher's name. The watcher is the verb `cockpit ktonwatch serve|prune` of the module
+`ktonwatch` (`recorder/ktonwatch`, which the recorder needs). A cockpit started under the name `ktonwatch` (the base
+name of argv[0] exactly that) MUST run as `cockpit ktonwatch` with the same arguments; under every other name its
+arguments MUST be read as they came. A build without the module MUST refuse it as `module.absent`, as it refuses
+`cockpit ktonwatch`. `cockpit recorder install` MUST place `<prefix>/bin/ktonwatch` as a link to the running cockpit's
+own path (links resolved), not a script, replacing only a link or the script an earlier install wrote; any other file
+there MUST be refused, named, and left as it is.
+
+> **Checked by:** `TestStartedAs_KtonwatchIsTheKtonwatchVerb`, `TestStartedAs_KtonwatchWithoutTheModuleIsModuleAbsent`,
+> `TestInstallLinksKtonwatchReplacingOnlyOurs`, `TestInstallKtonwatchLinkRunsTheVerbWithoutAShell`.
 
 ### 12.11 Rays *(optional)* ([ADR-036](../docs/decisions/adr-036-rays-are-a-backend-neutral-module.md))
 

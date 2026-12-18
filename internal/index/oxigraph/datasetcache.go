@@ -87,8 +87,8 @@ func claimsIRI(slot string) string { return kNS + "view:" + slot + ":claims" }
 
 // labelsIRI is a reader's graph (ADR-025 D2.2): the name and tier its configuration gives each key that signs a
 // claim node of the view (D1), and the metadata of the scope graphs it lists. It is listed as one more default
-// graph of a claims query and is not part of the union of the claims, so a rename or a changed tier rewrites its
-// labels alone.
+// graph of a claims query and is not part of the union of the claims, so a rename or a changed tier writes its
+// labels alone, into a new generation (labels.go).
 func labelsIRI(slot string) string { return kNS + "view:" + slot + ":labels" }
 
 // The reader graph has generations (kton-review F2 on #342): a build that moves a scope to another graph writes a
@@ -152,34 +152,41 @@ func (d *Daemon) keptDataset(ctx context.Context, slot, key string) (ds *prepare
 			return nil, "", false // kept before the graphs' names were (a narrowed ask finds its graphs by them)
 		}
 	}
-	var reader string
-	if labels, reader, ok = d.viewLabels(ctx, slot, key); !ok {
+	var reader, epoch string
+	if labels, reader, epoch, ok = d.viewMark(ctx, slot, key); !ok {
 		return nil, "", false
 	}
 	return &prepared{def: []string{viewIRI(slot)}, claims: claimsDefault(slot, reader),
-		named: k.Named, scopes: k.Scopes, graphs: k.Graphs, slot: slot, registries: k.Registries, kept: true}, labels, true
+		named: k.Named, scopes: k.Scopes, graphs: k.Graphs, slot: slot, registries: k.Registries, kept: true, epoch: epoch}, labels, true
 }
 
 // viewLabels tells whether slot's view holds the dataset key names (another process may have replaced it)
 // and reads, in the same request, the digest of the names and tiers its label graph was written from ("" for
 // none) and the generation of its reader graph.
 func (d *Daemon) viewLabels(ctx context.Context, slot, key string) (labels, reader string, ok bool) {
+	labels, reader, _, ok = d.viewMark(ctx, slot, key)
+	return labels, reader, ok
+}
+
+// viewMark is viewLabels and, in the same request, the store's epoch the view stands in (epoch.go; "" for none).
+func (d *Daemon) viewMark(ctx context.Context, slot, key string) (labels, reader, epoch string, ok bool) {
 	v := "<" + viewIRI(slot) + ">"
-	q := "SELECT ?l ?r WHERE { GRAPH <" + markIRI(slot) + "> { " + v + " <" + kNS + "key> " + strconv.Quote(key) +
-		" OPTIONAL { " + v + " <" + kNS + "labels> ?l } OPTIONAL { " + v + " <" + readerP + "> ?r } } }"
+	q := "SELECT ?l ?r ?e WHERE { GRAPH <" + markIRI(slot) + "> { " + v + " <" + kNS + "key> " + strconv.Quote(key) +
+		" OPTIONAL { " + v + " <" + kNS + "labels> ?l } OPTIONAL { " + v + " <" + readerP + "> ?r } }" +
+		" OPTIONAL { GRAPH <" + indexGraph + "> { <" + indexGraph + "> <" + epochPred + "> ?e } } }"
 	body, err := d.post(ctx, "/query", "application/sparql-results+json", url.Values{"query": {q}})
 	if err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	r, err := ParseResults(body)
 	if err != nil || len(r.Rows) == 0 {
-		return "", "", false
+		return "", "", "", false
 	}
 	reader = r.Rows[0]["r"]
 	if reader == "" {
 		reader = labelsIRI(slot)
 	}
-	return r.Rows[0]["l"], reader, true
+	return r.Rows[0]["l"], reader, r.Rows[0]["e"], true
 }
 
 // stageChunk is how much of a graph one graph-store request carries: well under the engine's body limit.

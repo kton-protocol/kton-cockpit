@@ -346,6 +346,10 @@ allowed ([ADR-009](docs/decisions/adr-009-no-fixed-verb-count.md)), with one imp
 transport, under the configuration ceiling, and specified in SPEC. If a change would require one of
 these, raise it against the protocol spec first, not as a cockpit-side workaround.
 
+No new script outside tests, examples and docs (MH 18.12.): what a script would do on an install or run path is
+a cockpit command or flag. The rule and its exemptions are in [`CONTRIBUTING.md`](CONTRIBUTING.md);
+`internal/noscripts` refuses a new script and lists, with a reason, the ones still there. The list only shrinks.
+
 Applying the config is the line, and it is not the same as doing nothing: SPEC §11.2's certificate check
 is `crypto/x509` against roots the config names, which is applying configured trust. Re-verifying a
 stored Rekor entry would not be — that is transparency-log cryptography, and it belongs in the

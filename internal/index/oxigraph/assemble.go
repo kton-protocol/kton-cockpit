@@ -70,7 +70,7 @@ func (d *Daemon) buildWhole(ctx context.Context, in patchIn, def, named []string
 		if ds, labels, ok := d.keptDataset(ctx, slot, key); ok {
 			// Another builder made it meanwhile, perhaps under other names (ADR-025 D1).
 			if labels != in.built.labels {
-				if err := d.relabel(ctx, slot, in.vc); err != nil {
+				if err := d.relabel(ctx, ds, in.vc); err != nil {
 					return nil, err
 				}
 			}

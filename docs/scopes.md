@@ -29,7 +29,7 @@ Each writer opens a scope of its own under the shared one, in its own checkout, 
 cockpit scope seed review-mh --parent review
 cockpit say working-on results/fit.csv step=review --scope review-mh
 
-# the lane's checkout, signing with its keyring key
+# the lane's checkout, signing with its keyring key (made once: cockpit keygen --agent lane-a --tier lanes)
 cockpit scope seed review-lane-a --parent review --as lane-a
 cockpit say working-on results/fit.csv step=review --scope review-lane-a --as lane-a
 ```
