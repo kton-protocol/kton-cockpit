@@ -228,6 +228,9 @@ A source adds records, never signers. `trust add` takes only the peer's own keys
 not the ones it trusts in turn, and writes nothing without `--yes`. Sources are read from a clone
 in the cache; asking does not go to the network.
 
+To set up lanes, sessions and the listener on a new machine, step by step, see
+[docs/lanes-from-a-fresh-machine.md](docs/lanes-from-a-fresh-machine.md).
+
 ## Quick start
 
 The whole of the above, two participants on GitHub-shaped origins and Docker, nothing but `cockpit`
