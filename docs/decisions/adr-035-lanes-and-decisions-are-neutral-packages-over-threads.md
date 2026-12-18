@@ -53,7 +53,7 @@ Today the lane model is spread over three places that do not agree:
 
 What a lane *is* lives nowhere as a statement: its session is in the session module's unsigned `config.json`
 (`cockpit/sessionmod/config.go`: a name, a folder, a program session id), its key and branch are in the checkout,
-its listen rules are listen@1 claims about `urn:kton:session:<session>` (`recorder/workgroup/package/README.md`),
+its listen rules are listen@1 claims about `urn:kton:session:<session>` (`packages/listen/README.md`, SPEC §12.7),
 and its areas are `isResponsibleFor` claims.
 
 PRINCIPLES.md 4: the cockpit loads no vocabulary that templates do not add. Lanes, decisions and threads are

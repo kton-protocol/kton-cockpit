@@ -37,7 +37,7 @@ does not reopen:
 
 Amended the same day by MH (15.12., kton-coordination 000d887b; findings in kton-coordination's
 `CLEANUP-2026-12-15.md`): the lanes parts live inside the recorder today (the session module in
-`recorder/sessionmod`, the workgroup package in `recorder/workgroup`, the `session.wake` action registered only in
+`recorder/sessionmod`, the workgroup package in `recorder/workgroup` (removed 18.12., #892; revision 4 lives on as `packages/workgroup`), the `session.wake` action registered only in
 the recorder build, `recorder/install.sh` (since removed MH 18.12., #877) installing the old workgroup VSIX), so whoever wants lanes gets the
 recorder and the other way round. MH's decision: the modules are core, recorder, session, listen and index; the
 released presets are minimal, recorder, lanes and full; packages are not modules and move into one folder of their
@@ -158,7 +158,7 @@ Inside a section, its fragment's schema applies as the core's does today.
 #### 1.3 Packages are not modules
 
 kton packages (templates, queries, workflows; admitted by `claims.allowedPackages`) are not modules and are not
-chosen at build time. `threads`, `decisions`, `lane`, `workgroup` (today `recorder/workgroup/package/workgroup@2–4`)
+chosen at build time. `threads`, `decisions`, `lane`, `workgroup` (then `recorder/workgroup/package/workgroup@2–4`; revision 4 is `packages/workgroup`, the folder removed 18.12., #892)
 and `listen@1` (formerly `examples/13-listen/listen@1`, in `packages/listen@1` since 16.12.) move into one folder of their own at the repository's root,
 `packages/<name>@<revision>/`; examples refer to them there. The move is cockpit-runtime's plan.
 
@@ -400,7 +400,7 @@ The moves are cockpit-runtime's to plan and make (none before this ADR is accept
 
 - **`recorder/sessionmod`** moves out of the recorder to `cockpit/sessionmod`, with the `session.wake` action and
   the session serve methods; it is the `lanes` preset's, no longer registered only in the recorder build.
-- **`recorder/workgroup`**: its package revisions move to `packages/` (section 1.3); the workgroup VSIX leaves
+- **`recorder/workgroup`** (deleted 18.12., #892): its package revisions move to `packages/` (section 1.3); the workgroup VSIX leaves
   `recorder/install.sh` (itself removed MH 18.12., #877), and with the two extensions decided on 15.12. (workbench, kton-recorder) it is not shipped
   again; what of its view lanes still need is planned into the workbench extension.
 - **`examples/13-listen/listen@1`** moves to `packages/listen@1` (section 1.3).
