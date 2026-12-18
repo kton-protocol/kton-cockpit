@@ -2,11 +2,11 @@
 // total (the commits waiting only; never a view badge: only the Decisions view sets one); the rows counted are the ones the view's own answer line counts. See D19A-PLAN.md.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-/** the count the view's description says ("3 waiting" → 3; no description → undefined); a slot tree has no badge */
+/** the count the view's description says ("3 waiting · 1 cannot be read" → 3; no description → undefined); a slot tree has no badge */
 const shownN = (b: { description?: string }): number | undefined => (b.description ? Number(/^(\d+) /.exec(b.description)?.[1]) : undefined);
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { buildTree, treeDeclOf, type PlacedTree } from "../src/side-bar.js";
+import { buildTree, reviewsDescription, treeDeclOf, type PlacedTree } from "../src/side-bar.js";
 import { whyInWords } from "../src/reviews-waiting.js";
 import { countOptionsOf, isCounted, type CountOptions } from "../src/rows-count.js";
 
@@ -50,7 +50,7 @@ test("nothing waiting: no view description, no badge, no '0' on a lane node, 'no
   assert.equal(build([]).description, undefined);
 });
 
-test("an unreadable repository: the lane says \"can't be read\" with the warning icon and the reason in its tooltip, never a number, last; nothing is counted for it", () => {
+test("an unreadable repository: the lane says \"can't be read\" with the warning icon and the reason in its tooltip, never a number, last; nothing is counted for it, and the view's description adds how many cannot be read", () => {
   const b = build([down("lane-a", "app-a", "main is no branch of app-a"), row("lane-b", ago(3)), down("lane-c", "app-c", "app-c has no remote origin"), row("lane-d", ago(1))]);
   assert.deepEqual(b.nodes.map((n) => n.label), ["lane-b", "lane-d", "lane-a", "lane-c"], "the readable lanes first, the others last, each group in the source's order");
   const a = b.nodes.find((n) => n.label === "lane-a");
@@ -58,10 +58,10 @@ test("an unreadable repository: the lane says \"can't be read\" with the warning
   assert.equal(a?.icon, "warning");
   assert.equal(a?.tooltip, "app-a: no branch main in app-a");
   assert.equal(b.nodes.find((n) => n.label === "lane-b")?.icon, undefined);
-  assert.equal(b.description, "2 waiting", "the unreadable ones add nothing");
+  assert.equal(b.description, "2 waiting · 2 cannot be read", "the unreadable ones are not counted as waiting; the problem follows the count");
   assert.equal("badge" in b, false);
   const one = build([down("lane-a", "app-a", "x"), row("lane-b", ago(1))]);
-  assert.equal(one.description, "1 waiting");
+  assert.equal(one.description, "1 waiting · 1 cannot be read");
   // only unreadable rows: no total, but the lane says so
   const none = build([down("lane-a", "app-a", "x")]);
   assert.equal(none.description, undefined);
@@ -98,7 +98,7 @@ test("with all: true the reviewed commits are counted unless the view's own opti
 test("a tree without the option is unchanged: the child count is the lane's description and the view's description is the declared count", () => {
   const plain = buildTree(0, placed(treeDeclOf({ label: "title", parent: "lane", badge: { count: "rows" } }) as never), { ok: true, rows: [row("lane-x", ago(1)), down("lane-x", "app", "x")] }, { me: "me", now: () => NOW });
   assert.equal(plain.nodes[0]?.description, "2");
-  assert.equal(plain.description, "2 rows");
+  assert.equal(plain.description, "2", "the count alone without a where, never 'rows'");
   assert.equal("badge" in plain, false);
 });
 
@@ -203,4 +203,17 @@ test("L4: a lane whose only rows are repositories that cannot be read is a leaf 
   assert.equal(lane("lane-c")?.children?.length, 1, "a lane with only a muted (reviewed) commit still has its row");
   // the unreadable row of a leaf lane is not a row of the tree: nothing can be asked of it
   assert.ok(![...b.rows.values()].some((r) => r["lane"] === "lane-a"));
+});
+
+test("the reviews-waiting view's description: the commits waiting, then how many repositories cannot be read only when any; no lane count; none when nothing waits", () => {
+  assert.equal(reviewsDescription({ waiting: 3, unreadable: 0 }), "3 waiting");
+  assert.equal(reviewsDescription({ waiting: 3, unreadable: 2 }), "3 waiting · 2 cannot be read");
+  assert.equal(reviewsDescription({ waiting: 1, unreadable: 1 }), "1 waiting · 1 cannot be read");
+  assert.equal(reviewsDescription({ waiting: 0, unreadable: 0 }), undefined);
+  // built: three commits in two lanes and two unreadable repositories; the lanes are not counted in the description
+  const b = build([row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1)), down("lane-z", "app-z", "x"), down("lane-w", "app-w", "y")]);
+  assert.equal(b.description, "3 waiting · 2 cannot be read");
+  assert.ok(!/lane/.test(b.description ?? ""));
+  assert.ok(b.nodes.filter((n) => n.icon === "warning").length === 2, "the lane nodes keep their warning icons");
+  assert.equal(build([row("lane-x", ago(6)), row("lane-y", ago(1))]).description, "2 waiting", "no problem part when every repository can be read");
 });

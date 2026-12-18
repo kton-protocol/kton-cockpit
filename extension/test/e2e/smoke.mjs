@@ -1761,12 +1761,12 @@ if (seed.w?.proposal && selected("W")) {
   }
   /**
    * A side-bar tree's count as its view's description says it, beside the title in the pane header ("Tree sessions 2 owner"):
-   * the number before `noun`, or "none" when the view has no count. A slot tree never sets a view badge (only the Decisions
+   * the number before `noun` (no noun: the count alone, "Tree waiting 3", for a tree that counts without a where), or "none" when the view has no count. A slot tree never sets a view badge (only the Decisions
    * view does: VS Code shows one badge on the container), so its count is read where the person reads it.
    */
   const treeCount = async (title, noun) => {
     const header = ((await pane(title).locator(".pane-header").first().textContent({ timeout: 5000 }).catch(() => "")) ?? "").replace(/\s+/g, " ");
-    const re = new RegExp(`${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(\\d+) ${noun}\\b`);
+    const re = new RegExp(`${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(\\d+)${noun ? ` ${noun}\\b` : "(?![\\d\\w])"}`);
     return re.exec(header)?.[1] ?? "none";
   };
   async function countIs(title, noun, want, timeout = 30000) {
@@ -2231,10 +2231,9 @@ if (seed.w?.proposal && selected("W")) {
       const end = Date.now() + PT(90000);
       while (!firstRead() && Date.now() < end) await page.waitForTimeout(500);
       await page.waitForTimeout(1000); // the description is set in the same render as the rows
-      // no badge: "Tree waiting N rows" (or "1 row"; no count at 0)
-      const firstRows = await treeCount("Tree waiting", "rows");
-      const first = firstRows !== "none" ? firstRows : await treeCount("Tree waiting", "row");
-      check(first === "none" || /^\d+$/.test(first), "the tree's view says its count once it was shown and read", "Tree waiting N rows", first);
+      // no badge: "Tree waiting N", the count alone (no where, so never "rows"; no count at 0)
+      const first = await treeCount("Tree waiting");
+      check(first === "none" || /^\d+$/.test(first), "the tree's view says its count once it was shown and read", "Tree waiting N", first);
       const before = first === "none" ? 0 : Number(first);
       // about a subject of its own: a request about W.proposal would change what X.2 finds when it opens the proposal by id
       const said = await cockpit(["say", "requests", "https://example.org/workbench-e2e/w12-outside", "area=qa", "title=Tree outside claim", "text=t", "why=e2e W.12", "--as", "qa-relay", "--scope", "team", "--json"], undefined, { repo: "repo-w" });
@@ -2242,7 +2241,7 @@ if (seed.w?.proposal && selected("W")) {
       // without a Refresh: within the event latency, or two poll intervals without events
       const viaEvents = /^events/.test((await status().getByText(/^(events|poll \d+ s) · /).first().textContent()) ?? "");
       const limit = viaEvents ? PT(15000) : PT(75000);
-      const after = await countIs("Tree waiting", before + 1 === 1 ? "row" : "rows", before + 1, limit);
+      const after = await countIs("Tree waiting", undefined, before + 1, limit);
       check(after === String(before + 1), `the tree's view description followed the rows within ${limit / 1000} s (${viaEvents ? "events" : "poll"})`, String(before + 1), String(after));
     } finally {
       // back as it was: repo-w's own settings file (or none), so the user-level hide applies again
@@ -3039,6 +3038,8 @@ if (seed.w?.proposal && selected("W")) {
       const header = ((await page.locator(".pane-header", { hasText: "Lanes waiting" }).first().textContent()) ?? "").replace(/\s+/g, " ");
       check(/Lanes waiting\s*3 waiting/i.test(header), "the view's description is the total: 3 waiting", "Lanes waiting 3 waiting", header);
       check(!/3 waiting\s*3 waiting/.test(header), "the description counts the three commits waiting once, not the unreadable lane, and no badge beside it", "3 waiting, once", header);
+      // the problem follows the count, only because a repository cannot be read: one (lane-gone); no count of the lanes
+      check(/3 waiting · 1 cannot be read(?!\S)/.test(header) && !/\d+ lane/.test(header.replace(/^.*?3 waiting/, "")), "the description adds the repositories that cannot be read: 3 waiting · 1 cannot be read", "3 waiting · 1 cannot be read", header);
       await shot("w-lane-counts");
 
     } finally {

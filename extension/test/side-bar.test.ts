@@ -66,9 +66,9 @@ test("tree.key names the row: the id survives a changed label and a new order; w
   assert.equal(new Set(dup).size, 2);
 });
 
-test("count: all rows, or those whose column has a value; $me is this window's identity; none at 0; the noun is the where column's name, else row/rows", () => {
-  assert.deepEqual(countOf({ label: "n", badge: { count: "rows" } }, ROWS, "me"), { value: 3, description: "3 rows" });
-  assert.deepEqual(countOf({ label: "n", badge: { count: "rows" } }, ROWS.slice(0, 1), "me"), { value: 1, description: "1 row" });
+test("count: all rows, or those whose column has a value; $me is this window's identity; none at 0; the noun is the where column's name, else the count alone", () => {
+  assert.deepEqual(countOf({ label: "n", badge: { count: "rows" } }, ROWS, "me"), { value: 3, description: "3" });
+  assert.deepEqual(countOf({ label: "n", badge: { count: "rows" } }, ROWS.slice(0, 1), "me"), { value: 1, description: "1" }, "the count alone without a where, never 'row'/'rows'");
   const where = { label: "n", badge: { count: "rows" as const, where: { column: "owner", in: ["$me"] } } };
   assert.deepEqual(countOf(where, ROWS, "me"), { value: 2, description: "2 owner" });
   assert.equal(countOf(where, ROWS, "nobody"), undefined);
@@ -448,7 +448,7 @@ test("reread: a query tree reads again, a host-source tree keeps its own policy;
   rowsNow = ROWS.slice(0, 1);
   sb.reread();
   await tick();
-  assert.equal(shown[shown.length - 1]?.[1]?.description, "1 row", "the count follows the rows (slot 1: h sorts before q)");
+  assert.equal(shown[shown.length - 1]?.[1]?.description, "1", "the count follows the rows (slot 1: h sorts before q)");
   const { Learned } = await import("../src/events.js");
   const learned = new Learned();
   const ev = (graphs: string[]) => ({ slot: "s", all: false, scopes: [], graphs });
@@ -484,7 +484,7 @@ test("reread: overlapping reads show the newest one started; an older answer tha
   await tick();
   pending[0]?.(ROWS); // the older answers later: all rows
   await tick();
-  assert.equal(shown[shown.length - 1]?.[0]?.description, "1 row", "the newer answer stays shown");
+  assert.equal(shown[shown.length - 1]?.[0]?.description, "1", "the newer answer stays shown");
   assert.equal(logs.filter((l) => /: \d+ rows$/.test(l)).at(-1), "side bar: Q: 1 rows", "the log ends with the newer count");
 });
 
@@ -507,7 +507,7 @@ test("the view's description is logged once per change, by the tree's title", as
   rowsNow = [];
   sb.reread();
   await tick();
-  assert.deepEqual(logs.filter((l) => /description/.test(l)), ["side bar: Q: description none", "side bar: Q: description 3 rows", "side bar: Q: description 1 row", "side bar: Q: description none"]);
+  assert.deepEqual(logs.filter((l) => /description/.test(l)), ["side bar: Q: description none", "side bar: Q: description 3", "side bar: Q: description 1", "side bar: Q: description none"]);
 });
 
 test("a hidden composition (kton.sideBar.hide) takes no slot and is never read; the row count is logged once per change", async () => {

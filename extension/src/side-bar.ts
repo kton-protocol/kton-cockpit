@@ -72,7 +72,7 @@ export interface TreeDecl {
    * A literal, so a package's plan carries it as any literal option.
    */
   readonly count?: "waiting";
-  /** the rows counted in the view's description (`N waiting`: the `where` column's name; `N rows` without one); never a view badge */
+  /** the rows counted in the view's description (`N waiting`: the `where` column's name; the count alone without one); never a view badge */
   readonly badge?: { readonly count: "rows"; readonly where?: { readonly column: string; readonly in: readonly string[] } };
 }
 export type Row = Readonly<Record<string, string>>;
@@ -279,7 +279,7 @@ export function accessibilityLabel(label: string, description: string | undefine
   return `${label}${description ? `, ${description}` : ""}${offered.length ? `; actions: ${offered.map((o) => o.act.label).join(", ")}` : ""}`;
 }
 export interface Built {
-  /** the view's description beside its title, its count ("1 waiting", "3 rows"; a reviews-waiting tree: "3 waiting"; none at 0). Never a badge. */
+  /** the view's description beside its title, its count ("1 waiting", "3"; a reviews-waiting tree: "3 waiting · 2 cannot be read"; none at 0). Never a badge. */
   readonly description?: string;
   readonly nodes: TreeNode[];
   /** node id → its row (the rows' nodes only) */
@@ -336,9 +336,18 @@ function waitingSummary(rows: readonly Row[], o: CountOptions): { waiting: numbe
 }
 
 /**
+ * A reviews-waiting view's description: the commits waiting and, only when a repository cannot be read, how many cannot
+ * ("3 waiting · 2 cannot be read"); no lane count (each lane node keeps its own warning). None when nothing is waiting.
+ */
+export function reviewsDescription(w: { readonly waiting: number; readonly unreadable: number }): string | undefined {
+  if (!w.waiting) return undefined;
+  return w.unreadable ? `${w.waiting} waiting · ${w.unreadable} cannot be read` : `${w.waiting} waiting`;
+}
+
+/**
  * The view's count, from the tree's `badge` declaration: the rows counted (all, or those whose column has one of the values;
- * `$me` is this window's identity) and the description that says it. The noun is the `where` column's name (`1 waiting`), or
- * `row`/`rows` without one. None at 0. It is the view's description, never a view badge: only the Decisions view sets one.
+ * `$me` is this window's identity) and the description that says it. The noun is the `where` column's name (`1 waiting`); without
+ * one the count alone (`3`), never "rows" (the query's word, not the view's). None at 0. It is the view's description, never a view badge: only the Decisions view sets one.
  */
 export function countOf(decl: TreeDecl, rows: readonly Row[], me: string): { value: number; description: string } | undefined {
   const b = decl.badge;
@@ -347,7 +356,7 @@ export function countOf(decl: TreeDecl, rows: readonly Row[], me: string): { val
   const values = w ? w.in.map((v) => (v === "$me" ? me : v)) : [];
   const n = w ? rows.filter((r) => values.includes(r[w.column] ?? "")).length : rows.length;
   if (n === 0) return undefined;
-  return { value: n, description: `${n} ${w ? w.column : n === 1 ? "row" : "rows"}` };
+  return { value: n, description: w ? `${n} ${w.column}` : String(n) };
 }
 
 /**
@@ -471,7 +480,8 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
   if (p.tree.count === "waiting") {
     const w = waitingSummary(rows, p.countRows ?? {});
     // the total waiting is the view's description; a `badge` declaration beside it is not printed a second time
-    return { nodes, rows: rowsById, ...(w.waiting ? { description: `${w.waiting} waiting` } : {}) };
+    const description = reviewsDescription(w);
+    return { nodes, rows: rowsById, ...(description ? { description } : {}) };
   }
   const count = countOf(p.tree, rows, ctx.me);
   return { nodes, rows: rowsById, ...(count ? { description: count.description } : {}) };
