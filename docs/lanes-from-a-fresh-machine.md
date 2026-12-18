@@ -14,7 +14,7 @@ each. The PR that fixes a fault changes this page too.
 
 | Step | Fault | Fixed by |
 |---|---|---|
-| 2.3 | The index needs a separate Oxigraph program without Docker | #PR2 (`cockpit index install`, the daemon as a process; in the next release) |
+| 2.3 | The index needs a separate Oxigraph program without Docker | #897 (`cockpit index install`, the daemon as a process; in the next release) |
 | 2.12 | The listener's key needs a throwaway checkout and a hand edit of `.kton/local/identity.json` (`keyring`) | #868 (`cockpit keygen --agent`; in the next release) |
 | 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2, merged; in the next release) |
 | 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`, merged; in the next release) |
