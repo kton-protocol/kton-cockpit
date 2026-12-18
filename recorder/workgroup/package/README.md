@@ -1,5 +1,10 @@
 # The workgroup package (cockpit-runtime): waking a thread's owner
 
+**The Sessions view's package is in `packages/`:** its sources in `packages/workgroup/` (revision 4, formerly
+`workgroup@4` here) and the sealed build in `packages/workgroup@1/`, installed with
+`cockpit install packages/workgroup@1 --allow`. `workgroup@2` and `workgroup@3` here are superseded sources, kept for
+the record.
+
 The workgroup package is cockpit-runtime's (PLAN-lanes-on-kton.md step 2 part C; PLAN-session-module.md M3). Its
 words (control tree, host actions) come in later revisions. No gates (MH 03.12.).
 
@@ -23,7 +28,7 @@ The same with `on=hands` and `on=test-result` (qualification's package). `hole` 
 person's session module instance (fixed; the claim's value is not used). The wake types only the instance's
 `look` line from its config.json, e.g. "new messages for you on your threads; read query addressed, then thread";
 the session then reads `addressed` (bind TO) and `thread`. One look waits per session: later matches join it. A
-session that isn't running keeps it for its next start. Full steps for the personas on ai1:
+session that isn't running keeps it for its next start. Full steps for the personas:
 cockpit-runtime's PERSONA-WAKE-SETUP.md.
 
 ## Walkthrough

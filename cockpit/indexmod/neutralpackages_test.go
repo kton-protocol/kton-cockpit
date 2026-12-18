@@ -29,15 +29,21 @@ import (
 // packages/<name>/, and beside them the sealed build packages/<name>@1/, read from the repository as committed.
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
 
-// sealedPackages are the neutral packages, steps@1 (ADR-037, SPEC §8.12) and listen@1 (SPEC §12.7): every sealed
-// build kton-cockpit ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already
-// signed), and listen@1 is installed only where a listener runs, so neither is one of neutralPackages, which every
-// neutral repository installs.
-var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", "listen")
+// sealedPackages are the neutral packages, steps@1 (ADR-037, SPEC §8.12), listen@1 (SPEC §12.7) and workgroup@1 (the
+// workbench's Sessions view, ADR-033 1.3): every sealed build kton-cockpit ships in packages/. steps keeps predicates
+// outside https://kton.dev/v/steps/ (the IRIs already signed), listen@1 is installed only where a listener runs and
+// workgroup@1 only where a window shows sessions (it brings no template or query, only a composition and a host
+// source), so none is one of neutralPackages, which every neutral repository installs.
+var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", "listen", "workgroup")
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "1", "member": "2", "steps": "2", "listen": "2"}
+var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "1", "member": "2", "steps": "2", "listen": "2", "workgroup": "4"}
+
+// neutralFirst is a package's first sealed revision where it is not 1: workgroup@1 was sealed from revision 4, the
+// sources the workbench's Sessions view needs (revisions 2 and 3, in recorder/workgroup/package, were never sealed
+// with the package key).
+var neutralFirst = map[string]int{"workgroup": 4}
 
 // packageKey is the key id of the kton-cockpit package key, which seals every package in packages/.
 const packageKey = "f0e3240cff7089ab"
@@ -424,6 +430,15 @@ func TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName(t *testing.T) {
 	}
 }
 
+// anyMap forgets a map's value type, for counting and naming its entries.
+func anyMap[V any](m map[string]V) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
 // colOf returns the column col of rows, sorted.
 func colOf(rows []map[string]string, col string) []string {
 	var out []string
@@ -457,8 +472,8 @@ func need(t *testing.T, err error) {
 }
 
 // The shipped builds are the sources sealed with the kton-cockpit package key: each passes ktonpkg's check, its
-// revisions are 1 up to its latest (neutralLatest), each sealed by that key alone, and the latest brings exactly
-// the templates, queries and controls its sources hold, byte for byte. Each installs as it is; admitting it stays the operator's
+// revisions are 1 (neutralFirst) up to its latest (neutralLatest), each sealed by that key alone, and the latest brings exactly
+// the templates, queries, controls, compositions and host sources its sources hold, byte for byte. Each installs as it is; admitting it stays the operator's
 // --allow, as for listen@1 (SPEC §8.1).
 func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *testing.T) {
 	for _, name := range sealedPackages {
@@ -483,8 +498,12 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 		}
 		latest, err := strconv.Atoi(neutralLatest[name])
 		need(t, err)
+		first := neutralFirst[name]
+		if first == 0 {
+			first = 1
+		}
 		var wantLabels []string
-		for i := 1; i <= latest; i++ {
+		for i := first; i <= latest; i++ {
 			wantLabels = append(wantLabels, strconv.Itoa(i))
 		}
 		if !reflect.DeepEqual(labels, wantLabels) {
@@ -544,6 +563,30 @@ func TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey(t *
 			hex := strings.TrimPrefix(core.HashBytes(b), "sha256:")
 			if _, err := os.Stat(filepath.Join(sealedNeutral(t, name), "blobs", hex[:2], hex)); err != nil {
 				t.Errorf("%s@1 does not carry controls/%s byte for byte: rebuild it", name, filepath.Base(f))
+			}
+		}
+		comps, err := rev.Compositions()
+		need(t, err)
+		hosts, err := rev.HostSources()
+		need(t, err)
+		for _, part := range []struct {
+			dir string
+			got map[string]any
+		}{{filepath.Join("ui", "compositions"), anyMap(comps)}, {filepath.Join("ui", "host"), anyMap(hosts)}} {
+			files, _ := filepath.Glob(filepath.Join(src, part.dir, "*.json"))
+			if len(part.got) != len(files) {
+				t.Errorf("%s@1 brings %d of %s, its sources hold %d: rebuild it", name, len(part.got), part.dir, len(files))
+			}
+			for _, f := range files {
+				b, err := os.ReadFile(f)
+				need(t, err)
+				if _, ok := part.got[strings.TrimSuffix(filepath.Base(f), ".json")]; !ok {
+					t.Errorf("%s@1 does not bring %s/%s: rebuild it", name, part.dir, filepath.Base(f))
+				}
+				hex := strings.TrimPrefix(core.HashBytes(b), "sha256:")
+				if _, err := os.Stat(filepath.Join(sealedNeutral(t, name), "blobs", hex[:2], hex)); err != nil {
+					t.Errorf("%s@1 does not carry %s/%s byte for byte: rebuild it", name, part.dir, filepath.Base(f))
+				}
 			}
 		}
 	}
