@@ -8,8 +8,10 @@ package oxigraph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -125,7 +127,7 @@ func TestProcessDaemon_StartsStopsAndStartsAgainOnItsStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, ok := readLock(dir)
-	if !ok || !l.process() || l.PID <= 0 || l.Container != "" || !servesStore(l.PID, dir) || !binaryImage(l.Image) {
+	if !ok || !l.process() || l.PID <= 0 || l.Container != "" || !servesStore(l, dir) || !binaryImage(l.Image) {
 		t.Fatalf("lock %+v", l)
 	}
 	if err := d.load(context.WithValue(ctx, underDaemonLock{}, true), "application/n-quads", "<urn:s> <urn:p> \"kept\" <urn:g> .\n"); err != nil {
@@ -134,7 +136,7 @@ func TestProcessDaemon_StartsStopsAndStartsAgainOnItsStore(t *testing.T) {
 	if err := Stop(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if servesStore(l.PID, dir) || d.ping(ctx) == nil {
+	if servesStore(l, dir) || d.ping(ctx) == nil {
 		t.Fatalf("the process %d still serves after Stop", l.PID)
 	}
 	if _, ok := readLock(dir); ok {
@@ -207,7 +209,7 @@ func TestProcessDaemon_AFlushRestartsItOnItsStore(t *testing.T) {
 		t.Fatal("no flush")
 	}
 	after, _ := readLock(dir)
-	if after.PID == before.PID || after.URL != before.URL || !after.process() || servesStore(before.PID, dir) {
+	if after.PID == before.PID || after.URL != before.URL || !after.process() || servesStore(before, dir) {
 		t.Fatalf("before %+v, after %+v", before, after)
 	}
 	if got := inG(t, d); got != "2000" {
@@ -223,4 +225,88 @@ func inG(t *testing.T, d *Daemon) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(strings.SplitN(string(body), "\n", 2)[1])
+}
+
+// A pid daemon.json names may be another process's by now (a reboot, a reused pid): it is not stopped unless its
+// command line serves this store.
+func TestProcessDaemon_AReusedPidIsNotStopped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot read another process's command line")
+	}
+	other := exec.Command("sleep", "300")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- other.Wait() }()
+	t.Cleanup(func() { other.Process.Kill() })
+	dir := t.TempDir()
+	b, _ := json.Marshal(lock{URL: "http://127.0.0.1:1", Engine: processEngine, PID: other.Process.Pid, Binary: "/nowhere/oxigraph"})
+	if err := os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearProcess(dir); err != nil {
+		t.Fatalf("clearProcess: %v", err)
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("the process %d (sleep 300, not an Oxigraph on this store) was stopped: %v", other.Process.Pid, err)
+	case <-time.After(time.Second):
+	}
+}
+
+// Whether a live pid is the daemon of a store: its command line serves that store as --location, exactly (another
+// store whose path begins the same is not it); where the command line cannot be read (Windows), only while the lock's
+// daemon answers, so a stale lock's pid after a reboot is left alone.
+func TestProcessDaemon_WhichPidServesTheStore(t *testing.T) {
+	never := func() bool { t.Fatal("asked the daemon although the command line was read"); return false }
+	store := "/c/kton-cockpit/index/store"
+	for _, c := range []struct {
+		args string
+		want bool
+	}{
+		{" /x/oxigraph serve --location /c/kton-cockpit/index/store --bind 127.0.0.1:1 --timeout-s 120 ", true},
+		{" /x/oxigraph serve --location /c/kton-cockpit/index/store2 --bind 127.0.0.1:1 ", false},
+		{" /x/oxigraph serve --location /c/kton-cockpit/index/store/sub --bind 127.0.0.1:1 ", false},
+		{" /x/oxigraph optimize --location /c/kton-cockpit/index/store ", false},
+		{" sleep 300 ", false},
+		{"", false},
+	} {
+		if got := serves(c.args, true, store, never); got != c.want {
+			t.Errorf("%q: %v, want %v", c.args, got, c.want)
+		}
+	}
+	if serves("", false, store, func() bool { return false }) {
+		t.Error("an unreadable command line and a daemon that does not answer: taken for the daemon")
+	}
+	if !serves("", false, store, func() bool { return true }) {
+		t.Error("an unreadable command line and a daemon that answers: not taken for the daemon")
+	}
+}
+
+// A pin of another platform is not this platform's binary: a lock naming it is refused, not run.
+func TestProcessDaemon_AnotherPlatformsPinIsRefused(t *testing.T) {
+	here, err := oxibin.Here()
+	if err != nil {
+		t.Skip(err)
+	}
+	src := os.Getenv("KTON_TEST_OXIGRAPH")
+	if src == "" {
+		t.Skip("no Oxigraph binary on this machine: set KTON_TEST_OXIGRAPH")
+	}
+	scratchCache(t)
+	if _, err := oxibin.Install(context.Background(), oxibin.Options{From: src}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range oxibin.All() {
+		if p.ID() == here.ID() {
+			continue
+		}
+		if _, err := installedBinary(p.ID()); !errors.Is(err, ErrMismatch) {
+			t.Errorf("%s/%s's pin: %v", p.OS, p.Arch, err)
+		}
+	}
+	if _, err := installedBinary(here.ID()); err != nil {
+		t.Fatal(err)
+	}
 }

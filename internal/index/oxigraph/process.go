@@ -185,17 +185,29 @@ func logTail(path string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// servesStore says pid is a running Oxigraph that serves the store of dir: alive, and, where the platform says what a
-// process runs, with that store on its command line. A pid daemon.json names may be another process's by now.
-func servesStore(pid int, dir string) bool {
-	if pid <= 0 || !pidAlive(pid) {
+// servesStore says the process l names is a running Oxigraph that serves the store of dir. A pid daemon.json names
+// may be another process's by now (a reboot, a reused pid), so a live pid is not enough: its command line must be
+// `serve` with `--location <dir's store>`. Where the platform does not say what a process runs (Windows), the pid is
+// taken for the daemon only while l's URL answers, so the daemon that wrote the lock is alive now; otherwise the lock
+// is stale and the pid is left alone.
+func servesStore(l lock, dir string) bool {
+	if l.PID <= 0 || !pidAlive(l.PID) {
 		return false
 	}
-	args, ok := processArgs(pid)
+	args, ok := processArgs(l.PID)
+	return serves(args, ok, canonicalPath(filepath.Join(dir, "store")), func() bool {
+		return (&Daemon{URL: l.URL}).ping(context.Background()) == nil
+	})
+}
+
+// serves is servesStore's decision for a live process whose command line is args (ok: the platform could read it):
+// `serve` with the store as its --location, exactly; where it could not be read, only while the lock's daemon
+// answers.
+func serves(args string, ok bool, store string, answers func() bool) bool {
 	if !ok {
-		return true // the platform does not say (Windows): alive is all there is to go by
+		return answers()
 	}
-	return strings.Contains(args, " serve ") && strings.Contains(args, canonicalPath(filepath.Join(dir, "store")))
+	return strings.Contains(args, " serve ") && strings.Contains(args, " --location "+store+" ")
 }
 
 // stopPID ends pid: asked to stop, given grace, then killed. It waits up to a minute for it to be gone and reports
@@ -228,7 +240,7 @@ func stillOxigraph(pid int) bool {
 // cannot be stopped. A process of another store, or one that is gone, is left alone. It runs under the daemon lock.
 func clearProcess(dir string) error {
 	l, ok := readLock(dir)
-	if !ok || !l.process() || !servesStore(l.PID, dir) {
+	if !ok || !l.process() || !servesStore(l, dir) {
 		return nil
 	}
 	if !stopPID(l.PID, stopGrace) {
@@ -241,7 +253,7 @@ func clearProcess(dir string) error {
 // is busy or still replaying its write-ahead log, and is given until startWait to answer. answered says it answered;
 // running says it served the store when the wait began and still did when it ended.
 func awaitProcess(ctx context.Context, dir string, l *lock) (answered, running bool) {
-	if !servesStore(l.PID, dir) {
+	if !servesStore(*l, dir) {
 		return false, false
 	}
 	d := &Daemon{URL: l.URL, Dir: dir}
@@ -255,14 +267,14 @@ func awaitProcess(ctx context.Context, dir string, l *lock) (answered, running b
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			return false, servesStore(l.PID, dir)
+			return false, servesStore(*l, dir)
 		}
 		select {
 		case <-ctx.Done():
 			return false, true
 		case <-time.After(min(pause, left)):
 		}
-		if !servesStore(l.PID, dir) {
+		if !servesStore(*l, dir) {
 			return false, false
 		}
 	}
@@ -270,7 +282,7 @@ func awaitProcess(ctx context.Context, dir string, l *lock) (answered, running b
 
 // stopProcessGracefully stops the daemon's process, when it serves dir's store, with stopGrace before it is killed.
 func stopProcessGracefully(dir string, l *lock) {
-	if !servesStore(l.PID, dir) {
+	if !servesStore(*l, dir) {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "cockpit: the index daemon did not answer within %s; stopping it (%s grace) and starting it again\n", startWait, stopGrace)
