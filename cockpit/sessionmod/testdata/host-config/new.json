@@ -1,0 +1,50 @@
+{
+  "actions": {
+    "workgroup/attach": {
+      "argv": [
+        "/opt/kton/bin/cockpit",
+        "session",
+        "attach",
+        "${name}"
+      ],
+      "env": {
+        "KTON_SESSION_HOME": "/srv/kton-session"
+      }
+    },
+    "workgroup/start": {
+      "argv": [
+        "/opt/kton/bin/cockpit",
+        "session",
+        "start",
+        "${name}"
+      ],
+      "env": {
+        "KTON_SESSION_HOME": "/srv/kton-session"
+      }
+    },
+    "workgroup/stop": {
+      "argv": [
+        "/opt/kton/bin/cockpit",
+        "session",
+        "stop",
+        "${name}"
+      ],
+      "env": {
+        "KTON_SESSION_HOME": "/srv/kton-session"
+      }
+    }
+  },
+  "sources": {
+    "workgroup/sessions": {
+      "argv": [
+        "/opt/kton/bin/cockpit",
+        "session",
+        "list",
+        "--json"
+      ],
+      "env": {
+        "KTON_SESSION_HOME": "/srv/kton-session"
+      }
+    }
+  }
+}

@@ -15,6 +15,17 @@
 
 ### Changed
 
+- **The cockpit writes the window's host config: `cockpit session host-config`** (cockpit-runtime; MH 18.12.: no
+  scripts in the lane system). It writes `.kton/local/host.json` of the kton checkout it runs in, mapping the
+  workgroup package's `workgroup/sessions` source and `workgroup/start`, `workgroup/stop`, `workgroup/attach` acts
+  to `<cockpit> session list --json` and `<cockpit> session start|stop|attach ${name}` with `KTON_SESSION_HOME` set
+  (`--home`, default the module's own; `--cockpit`, default the running cockpit), the same lines
+  `packages/workgroup/host-config.sh` printed. It keeps the file's other entries, rewrites nothing when the file
+  already says so, refuses a file that is not a JSON object and a folder outside a kton checkout; `--print` shows the
+  file without writing it (SPEC §12.9, The window's host config). `packages/workgroup/host-config.sh` (bash with inline
+  python3) and the old copies in `recorder/workgroup/package/workgroup@2` and `@3` are removed; the sealed
+  `packages/workgroup@1` never carried the script and is unchanged. workgroup@2's `--kw` and `--status` lines are
+  not written by the command: a window that still wants them maps them by hand.
 - **The SPEC's header names the cockpit release** (MH 17.12., from comms-review's editorial review): `### Cockpit
   release: vX.Y.Z` instead of a document version of its own; who decided what and when stays in this CHANGELOG.
   `TestSpec_TheHeaderNamesTheNewestRelease` fails when the header and the newest release heading here differ,
