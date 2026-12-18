@@ -7,9 +7,10 @@ import (
 )
 
 // The watcher as a module of its own, `cockpit ktonwatch serve|prune` (the catalog's unit ktonwatch, which
-// the recorder unit needs), so a released cockpit carries it and `cockpit recorder install` can put a
-// two-line ktonwatch script in front of it. recordermod imports this package, so every cockpit with the
-// recorder has it, whether built from the catalog or by hand. It is not OneShot:
+// the recorder unit needs), so a released cockpit carries it and `cockpit recorder install` can place a
+// link named ktonwatch to the cockpit (started under that name, the cockpit runs this verb). recordermod
+// imports this package, so every cockpit with the recorder has it, whether built from the catalog or by
+// hand. It is not OneShot:
 // serve runs until stopped and answers requests, so this process takes no signing-key passphrase (ADR-021
 // section 2.4), unlike the recorder's own commands.
 func init() {

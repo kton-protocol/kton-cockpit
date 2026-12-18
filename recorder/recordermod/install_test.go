@@ -7,12 +7,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// testInstaller installs into a temp home: prefix <home>/.local, cache <home>/.cache, this test binary as
-// the program the ktonwatch script runs.
+// testInstaller installs into a temp home: prefix <home>/.local, cache <home>/.cache, /opt/beta/cockpit as
+// the program the ktonwatch link points at.
 func testInstaller(t *testing.T) installer {
 	t.Helper()
 	home := t.TempDir()
@@ -70,7 +71,6 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 	}
 	for p, mode := range map[string]os.FileMode{
 		filepath.Join(in.prefix, "share", "kton", "r", "kton-R"):          0o755,
-		filepath.Join(in.prefix, "bin", "ktonwatch"):                      0o755,
 		filepath.Join(in.prefix, "share", "kton", "python", "ktonrec.py"): 0o644,
 	} {
 		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != mode {
@@ -81,9 +81,8 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 	if !strings.Contains(string(startup), `_KTON_PY = "`+filepath.Join(in.prefix, "share", "kton", "python")+`"`) {
 		t.Errorf("the startup file names no python folder:\n%s", startup)
 	}
-	kw, _ := os.ReadFile(filepath.Join(in.prefix, "bin", "ktonwatch"))
-	if !strings.Contains(string(kw), `exec '/opt/beta/cockpit' ktonwatch "$@"`) {
-		t.Errorf("ktonwatch script:\n%s", kw)
+	if kw, err := os.Readlink(filepath.Join(in.prefix, "bin", "ktonwatch")); err != nil || kw != "/opt/beta/cockpit" {
+		t.Errorf("ktonwatch is no link to the cockpit: %q %v", kw, err)
 	}
 	var ps map[string]map[string]string
 	b, _ := os.ReadFile(filepath.Join(in.prefix, "share", "kton", "positron-settings.json"))
@@ -143,12 +142,10 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 	}
 }
 
-// A ktonwatch program already there (built from a checkout) is kept; a shim for another machine is refused; a
-// shim that does not record makes install fail with the probe's reason, after placing the rest.
-func TestInstallKeepsAProgramAndRefusesAWrongShim(t *testing.T) {
+// A shim for another machine is refused; a shim that does not record makes install fail with the probe's
+// reason, after placing the rest.
+func TestInstallRefusesAWrongShim(t *testing.T) {
 	in := testInstaller(t)
-	kw := filepath.Join(in.prefix, "bin", "ktonwatch")
-	put(t, kw, "\x7fELF a real ktonwatch")
 	exe, _ := os.Executable() // an ELF of this machine: right architecture, but no shim
 	in.probe = func(context.Context, string) probeResult {
 		return probeResult{Ran: true, why: "the shim did not load: /bin/cat ran and wrote no log"}
@@ -156,12 +153,6 @@ func TestInstallKeepsAProgramAndRefusesAWrongShim(t *testing.T) {
 	r, err := in.install(context.Background(), exe, false)
 	if err == nil || !strings.Contains(err.Error(), "did not record a probe") || !strings.HasPrefix(r.L1, "fails: the shim did not load") {
 		t.Fatalf("%v %+v", err, r)
-	}
-	if s := steps(r)[kw]; s.Did != "kept" {
-		t.Fatalf("ktonwatch %+v", s)
-	}
-	if b, _ := os.ReadFile(kw); string(b) != "\x7fELF a real ktonwatch" {
-		t.Fatalf("ktonwatch overwritten")
 	}
 	if steps(r)[filepath.Join(in.prefix, "share", "kton", "r", "Rprofile-kton.R")].Did != "placed" {
 		t.Fatalf("the hooks are placed even when the shim fails: %+v", r.Steps)
@@ -292,5 +283,151 @@ func TestInstallBashProfileMentionIsNotSourcing(t *testing.T) {
 		if got := strings.Count(string(b), profileMark); got != c.want {
 			t.Errorf("%s: %d marked lines, want %d:\n%s", name, got, c.want, b)
 		}
+	}
+}
+
+// ktonwatch is a link to the cockpit. Install replaces what is ours there, the script an earlier install wrote
+// (for any cockpit path) and a link to another cockpit, and a second run leaves the link; anything else, a
+// ktonwatch program or a script of the person's, is refused, named, and left as it is, and the rest is placed.
+func TestInstallLinksKtonwatchReplacingOnlyOurs(t *testing.T) {
+	ok := func(in installer) {
+		t.Helper()
+		in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+		r, err := in.install(context.Background(), anELF(t), false)
+		kw := filepath.Join(in.prefix, "bin", "ktonwatch")
+		if err != nil || steps(r)[kw].Did != "placed" {
+			t.Fatalf("%v %+v", err, steps(r)[kw])
+		}
+		if l, err := os.Readlink(kw); err != nil || l != in.self {
+			t.Fatalf("ktonwatch -> %q (%v), want %s", l, err, in.self)
+		}
+		if r, _ := in.install(context.Background(), "", false); steps(r)[kw].Did != "unchanged" {
+			t.Fatalf("second run %+v", steps(r)[kw])
+		}
+	}
+	for name, before := range map[string]func(kw string){
+		"nothing": func(string) {},
+		"the old script": func(kw string) {
+			put(t, kw, watchScriptMark+"\nexec '/home/u/old place/it'\\''s/cockpit' ktonwatch \"$@\"\n")
+		},
+		"a link to another cockpit": func(kw string) {
+			os.MkdirAll(filepath.Dir(kw), 0o755)
+			if err := os.Symlink("/usr/local/bin/cockpit-0.9", kw); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := testInstaller(t)
+			before(filepath.Join(in.prefix, "bin", "ktonwatch"))
+			ok(in)
+		})
+	}
+
+	for name, foreign := range map[string]string{
+		"a ktonwatch program":        "\x7fELF a real ktonwatch",
+		"the old script, edited":     watchScriptMark + "\nexec '/opt/cockpit' ktonwatch \"$@\"\necho more\n",
+		"a script of the person's":   "#!/bin/sh\nexec /opt/cockpit ktonwatch \"$@\"\n",
+		"the old script, no newline": watchScriptMark + "\nexec '/opt/cockpit' ktonwatch \"$@\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := testInstaller(t)
+			in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+			kw := filepath.Join(in.prefix, "bin", "ktonwatch")
+			put(t, kw, foreign)
+			r, err := in.install(context.Background(), anELF(t), false)
+			if s := steps(r)[kw]; err == nil || s.Did != "skipped" || !strings.Contains(s.Why, kw+" is there and is not ours") || !strings.Contains(err.Error(), kw) {
+				t.Fatalf("%v %+v", err, s)
+			}
+			if b, _ := os.ReadFile(kw); string(b) != foreign {
+				t.Fatalf("%s overwritten: %q", kw, b)
+			}
+			if fi, _ := os.Lstat(kw); fi.Mode()&os.ModeSymlink != 0 {
+				t.Fatal("a link was placed over it")
+			}
+			if steps(r)[filepath.Join(in.prefix, "share", "kton", "recorder.sh")].Did != "placed" {
+				t.Fatalf("the rest is placed: %+v", r.Steps)
+			}
+		})
+	}
+}
+
+// anELF is a file install takes as the shim: an ELF of this machine (the test binary); the probe is faked.
+func anELF(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("install places files on Linux only")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+// The recorder preset's cockpit, installed: bin/ktonwatch is a link to it, and started through the link it runs
+// its ktonwatch verb (its help is the ktonwatch module's), while started as cockpit it is the cockpit. Under the
+// shim, the link starts no shell: the script install placed before showed up as an sh exec in every recording.
+func TestInstallKtonwatchLinkRunsTheVerbWithoutAShell(t *testing.T) {
+	shim := realShim(t)
+	cockpitBin := theCockpit(t)
+	home := t.TempDir()
+	prefix := filepath.Join(home, ".local")
+	env := append(probeEnviron(), "HOME="+home, "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "IPYTHONDIR="+filepath.Join(home, ".ipython"), "KTON_PREFIX=")
+	run := func(extra []string, prog string, args ...string) (string, error) {
+		cmd := exec.Command(prog, args...)
+		cmd.Dir = home
+		cmd.Env = append(slices.Clone(env), extra...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(nil, cockpitBin, "recorder", "install", "--prefix", prefix, "--shim", shim); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	kw := filepath.Join(prefix, "bin", "ktonwatch")
+	self, _ := filepath.EvalSymlinks(cockpitBin)
+	if l, err := os.Readlink(kw); err != nil || l != self {
+		t.Fatalf("bin/ktonwatch -> %q (%v), want a link to %s", l, err, self)
+	}
+	const verbHelp = "cockpit ktonwatch — operator commands of the ktonwatch module"
+	if out, err := run(nil, kw, "--help"); err != nil || !strings.Contains(out, verbHelp) || !strings.Contains(out, "serve") {
+		t.Fatalf("ktonwatch --help: %v\n%s", err, out)
+	}
+	if out, err := run(nil, cockpitBin, "--help"); err != nil || strings.Contains(out, verbHelp) || !strings.Contains(out, "publish") {
+		t.Fatalf("cockpit --help: %v\n%s", err, out)
+	}
+
+	// what the shim records of starting ktonwatch: the link, and the script it replaced
+	shellExecs := func(prog string) int {
+		t.Helper()
+		logs := t.TempDir()
+		if out, err := run([]string{"LD_PRELOAD=" + shim, "KTON_TRACE_LOG=" + filepath.Join(logs, "t-%p.tsv")}, prog, "--help"); err != nil {
+			t.Fatalf("%s --help under the shim: %v\n%s", prog, err, out)
+		}
+		files, _ := filepath.Glob(filepath.Join(logs, "*.tsv"))
+		n := 0
+		for _, f := range files {
+			b, _ := os.ReadFile(f)
+			for _, line := range strings.Split(string(b), "\n") {
+				c := strings.Split(line, "\t")
+				if len(c) >= 10 && c[3] == "exec" {
+					if p := strings.Fields(strings.Trim(c[9], "'")); len(p) > 0 && slices.Contains([]string{"sh", "dash", "bash"}, filepath.Base(strings.Trim(p[0], "'"))) {
+						n++
+					}
+				}
+			}
+		}
+		return n
+	}
+	if n := shellExecs(kw); n != 0 {
+		t.Errorf("starting the ktonwatch link, the shim saw %d shell execs", n)
+	}
+	script := filepath.Join(t.TempDir(), "ktonwatch")
+	if err := os.WriteFile(script, []byte(watchScriptMark+"\nexec "+shQuote(self)+" ktonwatch \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if n := shellExecs(script); n == 0 {
+		t.Errorf("the old script under the shim recorded no shell exec: this check sees nothing")
 	}
 }
