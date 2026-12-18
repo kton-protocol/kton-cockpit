@@ -281,6 +281,9 @@ func (s *Session) Handle(e Event) {
 		c.closeTS[e.Path] = e.TS
 		if h := e.KV("sha256"); h != "" {
 			s.known[e.Path] = h
+			if !c.written[e.Path] {
+				s.closedLater(e.Path, h, e.TS)
+			}
 		}
 	case "rename":
 		src, dst := e.Extra, e.Path
@@ -589,6 +592,43 @@ func (s *Session) forget(c *taskState) {
 		}
 	}
 	s.seenFiles = kept
+}
+
+// closedLater: a file a finished task opened for writing is closed in a later task (R's png() opens gof.png in
+// the plot's step, dev.off() in the next writes and closes it). That task ended without a closew, so the watcher
+// hashed the file itself, and what it read depends on when it read the log: before the close it is still empty,
+// the output was noise and the file had no producer (A.11 of the recorded flow, a 404 for gof.png about one run
+// in three). The shim's hash at the close is what the file became: it replaces the watcher's own reading.
+func (s *Session) closedLater(p, h string, ts int64) {
+	prev, ok := s.lastOutput[p]
+	if !ok || prev.Status != "hashed-by-watcher" || prev.SHA256 == h {
+		return
+	}
+	var by *Task
+	for i := len(s.Tasks) - 1; i >= 0 && by == nil; i-- {
+		for _, o := range s.Tasks[i].Outputs {
+			if o == prev {
+				by = s.Tasks[i]
+				break
+			}
+		}
+	}
+	if by == nil {
+		return
+	}
+	if old := s.producedBy[prev.SHA256]; len(old) > 0 {
+		kept := old[:0]
+		for _, r := range old {
+			if r != (Ref{Task: by.ID, Path: p}) {
+				kept = append(kept, r)
+			}
+		}
+		s.producedBy[prev.SHA256] = kept
+	}
+	prev.SHA256, prev.Status, prev.WrittenAt = h, "observed", ts
+	if h != EmptySHA256 {
+		s.producedBy[h] = append(s.producedBy[h], Ref{Task: by.ID, Path: p})
+	}
 }
 
 func (s *Session) finish() {

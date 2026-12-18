@@ -122,6 +122,48 @@ func TestSession_TempFileRenamedIntoPlace(t *testing.T) {
 	}
 }
 
+// Regression (recorded flow A.11, 18.12.): gof.R's png() opens gof.png in the plot's step, dev.off() in the next
+// step writes and closes it. When the watcher reads the log between the plot's TASK line and the closew, the file
+// on disk is still empty: the plot's output was the empty hash (noise), gof.png had no producer and /api/story
+// answered 404. The shim's hash at the close is the output's.
+func TestSession_OutputClosedInALaterTaskTakesTheCloseHash(t *testing.T) {
+	l := (&logb{}).
+		task(4, "ok", `png("gof.png")`).
+		ev(100, "open", "w", "/p/gof.png", "new=1").
+		task(5, "ok", "plot(d$TIME, d$DV)").
+		ev(100, "closew", "w", "/p/gof.png", "sha256=png").
+		task(6, "ok", "invisible(dev.off())")
+	s := sess(t, l, map[string]string{"/p/gof.png": EmptySHA256}) // what the watcher read before the close
+	o := task(t, s, "5").Outputs
+	if len(o) != 1 || o[0].SHA256 != "png" || o[0].Status != "observed" {
+		t.Fatalf("task 5 outputs %+v", o)
+	}
+	if o := task(t, s, "6").Outputs; len(o) != 0 {
+		t.Fatalf("task 6 outputs %+v", o)
+	}
+	if r := s.producedBy["png"]; len(r) != 1 || r[0] != (Ref{Task: "5", Path: "/p/gof.png"}) {
+		t.Fatalf("producedBy %+v", s.producedBy)
+	}
+	tasks := (Filter{HideNoise: true}).View(s)
+	for _, x := range tasks {
+		x.Session = "t"
+	}
+	if r := recipeOf(tasks, proj, "/p/gof.png", ""); r == nil || r.Target.SHA256 != "png" {
+		t.Fatalf("no recipe of gof.png: %+v", r)
+	}
+	// a hash the watcher read from a closed file is not touched by a later close of the same path in another
+	// step that did not open it (nothing to correct): the read already was the file
+	l2 := (&logb{}).
+		ev(100, "open", "w", "/p/a.csv", "new=1").
+		ev(100, "closew", "w", "/p/a.csv", "sha256=aaa").
+		task(1, "ok", "write").
+		ev(100, "closew", "w", "/p/a.csv", "sha256=zzz").
+		task(2, "ok", "other")
+	if o := task(t, sess(t, l2, nil), "1").Outputs; len(o) != 1 || o[0].SHA256 != "aaa" {
+		t.Fatalf("a closew output was replaced: %+v", o)
+	}
+}
+
 // Regression (S3): the next command renamed the file before the watcher looked; the output
 // must come from the events, not from the file system.
 func TestSession_OutputSurvivesARenameInTheNextTask(t *testing.T) {

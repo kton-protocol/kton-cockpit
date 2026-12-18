@@ -87,7 +87,8 @@ type stepFile struct {
 
 type newStep struct {
 	ID string `json:"id"`
-	// Key is how --describe and note name the step: the script it ran, else its command.
+	// Key is how --describe and note name the step: the script it ran, else its command; own among the new steps
+	// (ownKeys), so --describe KEY selects exactly this step.
 	Key         string     `json:"key"`
 	Command     string     `json:"command"`
 	Cwd         string     `json:"cwd,omitempty"`
@@ -320,6 +321,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		}
 		a.New = append(a.New, n)
 	}
+	ownKeys(a.New)
 	for _, f := range origins {
 		f.NotCommitted = ignored[f.Path]
 		a.Origins = append(a.Origins, f)
@@ -591,7 +593,9 @@ func heading(n newStep, desc, who string) string {
 }
 
 // byStep reads KEY=TEXT arguments into texts per new step; the arguments whose key no new step answers to are
-// given back in rest (checkInWords tries them on the checked-in steps).
+// given back in rest (checkInWords tries them on the checked-in steps). A key that is a new step's own (its id,
+// the key check-in --json prints for it, or its command) names that step; any other key is a file and names the
+// new step that wrote it, never one that only read it. Two new steps that wrote the file are refused, named.
 func byStep(steps []newStep, args []string, flagName string) (out map[string]string, rest []string, err error) {
 	out = map[string]string{}
 	for _, arg := range args {
@@ -599,11 +603,9 @@ func byStep(steps []newStep, args []string, flagName string) (out map[string]str
 		if !ok || strings.TrimSpace(key) == "" {
 			return nil, nil, fmt.Errorf("recorder check-in: %s wants <script>=<text>, got %q", flagName, arg)
 		}
-		var hit []newStep
-		for _, n := range steps {
-			if n.answers(key) {
-				hit = append(hit, n)
-			}
+		hit, how := stepsNamed(steps, key), "are named so"
+		if len(hit) == 0 {
+			hit, how = stepsWriting(steps, key), "wrote it"
 		}
 		switch len(hit) {
 		case 0:
@@ -611,30 +613,59 @@ func byStep(steps []newStep, args []string, flagName string) (out map[string]str
 		case 1:
 			out[hit[0].ID] = text
 		default:
-			var cmds []string
+			var named []string
 			for _, n := range hit {
-				cmds = append(cmds, n.Command)
+				named = append(named, n.Command+" [key "+n.Key+"]")
 			}
-			return nil, nil, fmt.Errorf("recorder check-in: %s %s: several new steps answer to it (%s); name the file only one of them writes", flagName, key, strings.Join(cmds, "; "))
+			return nil, nil, fmt.Errorf("recorder check-in: %s %s: several new steps %s (%s); name one of them by its key", flagName, key, how, strings.Join(named, "; "))
 		}
 	}
 	return out, rest, nil
 }
 
-// answers says whether key names the step: its id, its key, a file its command names, or a file it wrote.
-func (n newStep) answers(key string) bool {
-	if key == n.ID || key == n.Key || key == n.Command {
-		return true
-	}
-	if n.step != nil && n.step.names(key) {
-		return true
-	}
-	for _, f := range n.Outputs {
-		if f.Path == filepath.ToSlash(filepath.Clean(key)) {
-			return true
+// stepsNamed are the new steps key is the own name of: their id, their key or their command.
+func stepsNamed(steps []newStep, key string) []newStep {
+	var hit []newStep
+	for _, n := range steps {
+		if key == n.ID || key == n.Key || key == n.Command {
+			hit = append(hit, n)
 		}
 	}
-	return false
+	return hit
+}
+
+// stepsWriting are the new steps that wrote the file key.
+func stepsWriting(steps []newStep, key string) []newStep {
+	clean := filepath.ToSlash(filepath.Clean(key))
+	var hit []newStep
+	for _, n := range steps {
+		for _, f := range n.Outputs {
+			if f.Path == clean {
+				hit = append(hit, n)
+				break
+			}
+		}
+	}
+	return hit
+}
+
+// ownKeys makes each new step's key its own, so the key check-in --json prints is the one --describe takes: a key
+// several new steps share (one script run twice) becomes each one's command, and where those are shared too, its id.
+func ownKeys(steps []newStep) {
+	for _, next := range []func(n newStep) string{
+		func(n newStep) string { return n.Command },
+		func(n newStep) string { return n.ID },
+	} {
+		count := map[string]int{}
+		for _, n := range steps {
+			count[n.Key]++
+		}
+		for i, n := range steps {
+			if count[n.Key] > 1 {
+				steps[i].Key = next(n)
+			}
+		}
+	}
 }
 
 // stepKey is the script the step ran (the first file of the checkout its command names and it read), else its

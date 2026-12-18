@@ -372,10 +372,10 @@ jobs:
 
   recorded-flow:
     name: the recorded flow, as a person gets it (git)
-    # acceptance/recorded-flow/run.sh on the git backend: the recorder installed as a person (variant A
-    # recorder/install.sh, variant B the beta cockpit + `cockpit recorder install`), a new login shell with only
-    # what install wrote, R and a stand-in NONMEM run as usual, then check-in, a colleague's check-out and
-    # reproduce. Nothing declared, no trace variables set by the test (README.md there).
+    # acceptance/recorded-flow/run.sh on the git backend: the recorder installed as a person (variant A the
+    # recorder preset built from this tree, variant B the beta cockpit; both then `cockpit recorder install`), a
+    # new login shell with only what install wrote, R and a stand-in NONMEM run as usual, then check-in, a
+    # colleague's check-out and reproduce. Nothing declared, no trace variables set by the test (README.md there).
     # A failing row fails the job (RECORDED_FLOW_REQUIRED: "yes", since all 28 rows pass on main, 16.12.): the job
     # runs the gate, puts RESULTS.md into the job summary and the artifact, and exits with the gate. It is not a
     # required check in branch protection: a red run is seen by every lane, but does not by itself block a merge.

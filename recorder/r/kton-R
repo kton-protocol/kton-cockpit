@@ -6,7 +6,7 @@
 export R_PROFILE_USER="${R_PROFILE_USER:-$(dirname "$0")/Rprofile-kton.R}"
 export KTON_R_HOME="${KTON_R_HOME:-$(cd "$(dirname "$0")" && pwd)}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-# installed (install.sh): <prefix>/share/kton/r/kton-R next to <prefix>/lib/kton; in the repo: recorder/.build
+# installed (cockpit recorder install): <prefix>/share/kton/r/kton-R next to <prefix>/lib/kton; in the repo: recorder/.build
 SHIM=${KTON_SHIM:-}
 for c in "$HERE/../../lib/kton/libktontrace.so" "$HERE/.build/libktontrace.so"; do
   [ -z "$SHIM" ] && [ -f "$c" ] && SHIM=$(cd "$(dirname "$c")" && pwd)/libktontrace.so
