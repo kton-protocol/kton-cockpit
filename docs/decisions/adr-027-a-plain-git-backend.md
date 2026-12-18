@@ -123,6 +123,13 @@ outside the repository; SPEC §5.4 names it as not caught. init (item 8) writes 
 keeps `get-url`, as before; the GitHub token decision keeps the effective push URLs, since that is where a token
 would go.
 
+## Amendment (build, cockpit-runtime's fresh container, 18.12.)
+
+Item 8's "No origin: `remote` empty, and doctor asks for it" did not hold: a configuration with an empty `remote`
+fails to load, so doctor, keygen and `cockpit config` all refused it, and adding the origin afterwards did not repair
+it. init in a working tree without an origin now refuses and writes nothing, naming `git remote add origin <url>`
+(SPEC §5.2). Local mode is not proposed there instead: it is refused once the origin is added (SPEC §5.3).
+
 ## Compatibility
 
 - `{"owner", "name"}` configurations: the same guard, permalinks, raw fetch and token push as before, now through

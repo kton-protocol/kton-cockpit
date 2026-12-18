@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -50,5 +51,22 @@ func TestSparql_AnIndexBusyIsNotAQueryTimeout(t *testing.T) {
 		if got := refusalCode(t, freeRefusal(c.err)); got != c.code {
 			t.Errorf("%v: code %s, want %s", c.err, got, c.code)
 		}
+	}
+}
+
+// index.url names a daemon for index.kind oxigraph only. Without that kind and without query.image there is no engine
+// to run a free query on: it is refused query.not-configured, naming index.kind, not sent to a container with no image.
+func TestSparql_AnIndexURLWithoutTheOxigraphKindIsNoEngine(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	raw := r.Config(t).Raw
+	raw.Index.URL = "http://127.0.0.1:1"
+	r.WriteConfig(t, raw)
+	_, err := cockpit.New(cockpit.Start{}).Ask(context.Background(), cockpit.AskRequest{Query: "sparql", Sparql: `ASK { ?s ?p ?o }`})
+	if got := refusalCode(t, err); got != "query.not-configured" {
+		t.Fatalf("index.url without index.kind oxigraph: refused as %s (%v), want query.not-configured", got, err)
+	}
+	if !strings.Contains(err.Error(), "index.kind") {
+		t.Errorf("the refusal does not name index.kind: %v", err)
 	}
 }

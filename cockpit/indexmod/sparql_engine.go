@@ -26,7 +26,12 @@ import (
 // graphs narrow it as a query run's (ADR-020 section 1): scopes by name or seed, loaded files by hash; the
 // steps and the unscoped claims stay in. The answer names what it was narrowed to (SPEC §9.9).
 func runSparql(ctx context.Context, cfg *config.Config, q, dataset string, graphs []string, timeout time.Duration) (*answer, error) {
-	if cfg.Raw.Query.Image == "" && cfg.Raw.Index.URL == "" {
+	// index.url is a daemon for index.kind oxigraph only; under another kind it is no engine (SPEC §9.9).
+	if cfg.Raw.Query.Image == "" && (cfg.Raw.Index.URL == "" || cfg.Raw.Index.Kind != "oxigraph") {
+		if cfg.Raw.Index.URL != "" {
+			return nil, refuse("query.not-configured", "SPEC §9.9", "no SPARQL engine configured: index.url is used only with "+
+				"index.kind \"oxigraph\" (it is %q), and there is no query.image", cfg.Raw.Index.KindOrDefault())
+		}
 		return nil, refuse("query.not-configured", "SPEC §9.9", "no SPARQL engine configured (query.image in cockpit.config.json)")
 	}
 	form, err := index.CheckFreeQuery(q)
