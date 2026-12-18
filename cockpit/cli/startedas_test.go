@@ -13,7 +13,7 @@ import (
 // under every other name, its arguments are as they came.
 func TestStartedAs_KtonwatchIsTheKtonwatchVerb(t *testing.T) {
 	for _, c := range []struct{ in, want []string }{
-		{[]string{"/home/u/.local/bin/ktonwatch", "serve", "-listen", "127.0.0.1:0"}, []string{"/home/u/.local/bin/ktonwatch", "ktonwatch", "serve", "-listen", "127.0.0.1:0"}},
+		{[]string{"/srv/u/.local/bin/ktonwatch", "serve", "-listen", "127.0.0.1:0"}, []string{"/srv/u/.local/bin/ktonwatch", "ktonwatch", "serve", "-listen", "127.0.0.1:0"}},
 		{[]string{"ktonwatch"}, []string{"ktonwatch", "ktonwatch"}},
 		{[]string{"ktonwatch", "--help"}, []string{"ktonwatch", "ktonwatch", "--help"}},
 		// every other name: unchanged

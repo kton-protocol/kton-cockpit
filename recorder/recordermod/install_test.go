@@ -308,7 +308,7 @@ func TestInstallLinksKtonwatchReplacingOnlyOurs(t *testing.T) {
 	for name, before := range map[string]func(kw string){
 		"nothing": func(string) {},
 		"the old script": func(kw string) {
-			put(t, kw, watchScriptMark+"\nexec '/home/u/old place/it'\\''s/cockpit' ktonwatch \"$@\"\n")
+			put(t, kw, watchScriptMark+"\nexec '/srv/u/old place/it'\\''s/cockpit' ktonwatch \"$@\"\n")
 		},
 		"a link to another cockpit": func(kw string) {
 			os.MkdirAll(filepath.Dir(kw), 0o755)
