@@ -4,6 +4,18 @@
 
 ### Added
 
+- **No new script outside tests, examples and docs: `internal/noscripts`** (MH 18.12.: go on the no-scripts
+  order, step 1). A Go test, stdlib only, reads the repository from the git index (or walks the directory when
+  there is no git) and fails on a script outside `.github/`, `acceptance/`, `docs/`, `examples/`,
+  `extension/test/`, `recorder/demo/`, `recorder/shimtest/`, `uat/`, `testdata/` folders and test files. A file
+  is a script by its extension, a shebang, git's executable mode on a text file, a JSON `argv` that runs a shell or
+  interpreter (past `env`, `sudo` and other wrappers; or a `sh -c` string outside prose keys), or a make file. A
+  name exempts only test-runner files (`*_test.go`, `test_*.py`, `*.test.js|ts|mjs|cjs`); any other script needs
+  an exempt place, `test/` and `tests/` folders included. The 13 scripts still elsewhere
+  on `main` are listed with the reason each is there (install path, R and Python hooks, maintainer tooling, the
+  retired workgroup extension); an entry whose file is gone or no script any more fails too, so the list only
+  shrinks. Each rule has a mutant test on a fixture tree. The rule is in `CONTRIBUTING.md`.
+
 - **`cockpit session config`** (cockpit-runtime; MH 18.12.: a setup step that needs a hand-edited file is a fault of
   the cockpit): the session home's `config.json` read and set one setting at a time, as `cockpit config` does for
   `cockpit.config.json`. `session config` prints every setting, `session config <key>` one as JSON, `session config
