@@ -17,7 +17,8 @@
 - **docs/lanes-from-a-fresh-machine.md** (MH 18.12.): the lane system set up from a clean ubuntu:24.04 machine,
   step by step, as run with release v0.5.39 (lead, two lanes with Claude Code sessions, two persona users, the
   listener, a VS Code window), plus the workflow a run has to show. Steps that need more than the released cockpit,
-  git, tmux and the documented installers are listed as open faults with the PR that fixes each (#868, #875, #876);
+  git, tmux and the documented installers are listed as open faults with the PR that fixes each (#866, #867, #868,
+  #875, #876);
   a fix to a fault changes this page in the same PR. Linked from the README.
 - **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
   release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as

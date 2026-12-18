@@ -16,7 +16,9 @@ each. The PR that fixes a fault changes this page too.
 |---|---|---|
 | 2.3 | The index needs a separate Oxigraph program without Docker | open |
 | 2.12 | The listener's key needs a hand edit of `.kton/local/identity.json` (`keyring`) | #868 (`keygen --agent`) |
+| 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2) |
 | 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`) |
+| 3.4 | `workgroup@1` installs only from an unreleased source checkout | the next release's package assets (#866) |
 | 3.5 | The window's `.kton/local/host.json` (Sessions pane) has no cockpit command | #875 (`cockpit session host-config`) |
 
 ## 1 The machine
@@ -110,9 +112,10 @@ git add -A && git commit -q -m "lanes scope, listen rules, session module, index
 ### 2.7 Persona users (root, then each persona)
 ```sh
 for u in persona-a persona-b; do useradd -m -s /bin/bash -G lanes $u; done
-# for x in a b, as root; each persona installs the released cockpit and makes its own key on its own branch:
-su - persona-$x -c 'mkdir -p ~/dl && cd ~/dl && B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.39 && curl -fsSLO $B/SHA256SUMS && curl -fsSLO $B/cockpit-lanes-linux-amd64 && sha256sum -c --ignore-missing SHA256SUMS && mkdir -p ~/.local/bin && install -m 0755 cockpit-lanes-linux-amd64 ~/.local/bin/cockpit'
-su - persona-$x -c 'git config --global user.name persona-$x && git config --global user.email persona-$x@example.invalid && git clone -q <origin> ~/work && cd ~/work && git checkout -q -b persona/$x && cockpit keygen persona-$x && git add -A && git commit -q -m "persona-$x keys" && git push -q -u origin persona/$x'
+for x in a b; do   # as root; each persona installs the released cockpit and makes its own key on its own branch
+  su - persona-$x -c "mkdir -p ~/dl && cd ~/dl && B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.39 && curl -fsSLO \$B/SHA256SUMS && curl -fsSLO \$B/cockpit-lanes-linux-amd64 && sha256sum -c --ignore-missing SHA256SUMS && mkdir -p ~/.local/bin && install -m 0755 cockpit-lanes-linux-amd64 ~/.local/bin/cockpit"
+  su - persona-$x -c "git config --global user.name persona-$x && git config --global user.email persona-$x@example.invalid && git clone -q <origin> ~/work && cd ~/work && git checkout -q -b persona/$x && cockpit keygen persona-$x && git add -A && git commit -q -m 'persona-$x keys' && git push -q -u origin persona/$x"
+done
 ```
 Never merge `main` into a persona branch later: it brings the lead's copy of the persona's public key into
 the persona's checkout beside its own, and every command then fails with "one key is in two trust tiers".
@@ -184,7 +187,8 @@ Then, until `cockpit session config` (#876), write `~/.local/state/kton-session/
 `tmux` (`kton-session`), `lanes` (`/home/tester/lanes`), `lanesTier` (`self`), `sessions` (as adopt wrote
 them) and `look`. `look` is typed as written into every woken session, and v0.5.39 has no placeholder for
 the session's name. It has to say where to run the query, or a session looks in its own folder and finds
-nothing:
+nothing. With v0.5.39's `lane@1` (revision 1), `new-for` also lists the listener's own `listen-ran` rows (FAULT,
+fixed by #867, `lane@1` revision 2), so a session may see rows that are not messages:
 ```text
 new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self
 ```
@@ -232,8 +236,11 @@ The same throwaway-checkout way as 2.12: `cockpit keygen window-agent` in `~/key
 cd ~/lanes
 cockpit install ~/kton-cockpit-v0.5.39/packages/decisions@1 --allow
 cockpit install ~/kton-cockpit-v0.5.39/packages/member@1 --allow
-cockpit install <a kton-cockpit checkout at 474680ef or later>/packages/workgroup@1 --allow
+cockpit install <a kton-cockpit checkout at 474680ef or later>/packages/workgroup@1 --allow   # FAULT, see below
 ```
+**FAULT:** `workgroup@1` is on main but in no release yet, so this line needs an unreleased source checkout.
+Fixed by the next release's package assets (#866): download `package-workgroup-1.tar.gz`, check it against
+`SHA256SUMS`, extract, install.
 Decisions shows "No decisions waiting for you". A lane that proposes needs `decisions@1` in its own folder
 too: its branch does not get the lead's packages.
 
