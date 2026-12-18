@@ -57,6 +57,14 @@ func TestReproduceRunsTheNormaliserAsItsOwnProgram(t *testing.T) {
 		t.Errorf("the project's normaliser changed mode: %v %v", st.Mode(), err)
 	}
 
+	// its own program, not sh (kton-review #894 F3): a #! naming awk, which no shell can read, still normalises;
+	// run through sh it would fail and the listing would differs, wherever sh points
+	r.Write(t, "tools/nonmem/normalize-nonmem.sh", "#!/usr/bin/awk -f\nBEGIN { out = ARGV[2]; ARGV[2] = \"\" }\n!/^started/ { print > out }\n")
+	a = reproJSON(t, id, "--into", filepath.Join(t.TempDir(), "repro-awk"))
+	if s := a.Steps[0]; s.Result != "same" || !slices.Equal(s.Normalized, []string{"out/run.lst"}) {
+		t.Errorf("#!/usr/bin/awk -f: result %s normalized %v (%q); want same: the normaliser runs as its own program, not under sh", s.Result, s.Normalized, s.Reason)
+	}
+
 	r.Write(t, "tools/nonmem/normalize-nonmem.sh", "grep -v '^started' \"$1\" > \"$2\"\n")
 	a = reproJSON(t, id, "--into", filepath.Join(t.TempDir(), "repro2"))
 	s := a.Steps[0]
