@@ -39,6 +39,17 @@
 
 ### Fixed
 
+- **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
+  container). The README's Install names tmux, which the session module runs each session in, and the index's
+  SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,
+  the daemon started from it, or the server `index.url` names) and how to run without Docker: an Oxigraph you
+  start yourself, with `index.url` set before `index.kind oxigraph`, since `cockpit config` loads the whole
+  configuration after each key and refuses `oxigraph` with neither `query.image` nor `index.url`.
+  `packages/listen/README.md` describes `on-field` as it is read (`NAME=VALUE`, the field's exact value; it said
+  "carrying this field") and gives the rules that wake a lane's session by area (`on=opens on-field=area=<area>`)
+  and by addressee (`on=posts on-field=to=<label>`). `packages/lane/README.md` says that a lane claim's `key` is
+  the claims key (`<name>-claims.pub`, as `cockpit trust list` prints it), not the records key, and what `new-for`
+  and the session module do otherwise; SPEC §12.9 names the claims key where it said "the key the folder signs as".
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
   them was accepted and then shadowed by the core's command. The list now holds exactly the words the core

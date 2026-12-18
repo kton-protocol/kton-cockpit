@@ -18,8 +18,49 @@ answer as a SPARQL 1.1 Query Results JSON document, where every value keeps its 
 `bnode`), datatype and language. `cockpit ask sparql query.rq --results-json` prints that document
 alone, for a tool that reads it.
 
-It needs a SPARQL engine: `query.image`, or `index.kind: oxigraph`. The projection below is kton's
-K8, released in kton 0.3.0.
+It needs a SPARQL engine (below). The projection below is kton's K8, released in kton 0.3.0.
+
+## Where it runs, and without Docker
+
+Every SPARQL answer, a query you wrote and a package's named query alike (the lanes' `lane`, `routes` and
+`new-for` among them), is evaluated by Oxigraph, in one of three places:
+
+| configuration | where it runs | needs |
+|---|---|---|
+| `query.image` (pinned by digest), `index.kind` not `oxigraph` | a container started for this query alone | Docker (or another engine, `execution.engine`) |
+| `index.kind: oxigraph` and `query.image` | one long-running daemon per machine, which the cockpit starts from that image | Docker (or another engine) |
+| `index.kind: oxigraph` and `index.url` | the Oxigraph server at that URL, which you run; the cockpit starts nothing | no container engine |
+
+With neither `query.image` nor `index.url`, a query is refused with `query.not-configured`. `index.url` is read
+only where `index.kind` is `oxigraph`. A query run (`--reproducible`, ADR-020) always runs in a container of
+its own from `query.image`, whatever the index is.
+
+**Without Docker** run Oxigraph yourself and point the cockpit at it. Oxigraph's own release binary will do;
+the daemon the cockpit starts runs 0.5.11, and `--timeout-s` needs at least that version. Run `serve`, not
+`serve-read-only`, since the cockpit writes the view it reads into the store:
+
+```sh
+oxigraph serve --location ~/.cache/kton-oxigraph --bind 127.0.0.1:7878 --timeout-s 120
+```
+
+Then, in the repository, set `index.url` first and `index.kind` after it:
+
+```sh
+cockpit config index.url http://127.0.0.1:7878
+cockpit config index.kind oxigraph
+cockpit index status
+```
+
+The order matters. `cockpit config` sets one key at a time and loads the whole configuration after each, and
+a configuration with `index.kind` `oxigraph` and neither `query.image` nor `index.url` is refused ("index.kind
+\"oxigraph\" needs query.image … or index.url …"; the file stays unchanged). `index.kind` first is therefore
+refused until one of the two is there.
+
+A server the cockpit did not start is not its to stop: `index stop` and `index sweep` refuse for `index.url` and
+say to do it where the server runs, and `index flush` leaves it alone; `index rebuild` still empties it. With
+`index.url` and `query.image` both set, the cockpit connects to the URL and uses the image only for a query run,
+or for a query when the server does not answer. The store is a cache (PRINCIPLES.md 6): another Oxigraph
+version may not open it, and deleting its directory loses nothing that the next query does not build again.
 
 ## What is in the dataset
 

@@ -4570,7 +4570,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `lanesTier`: ADR-035 fixes no lead tier, so the module does not guess one and asks nothing; a wake refused for
   unreadable claims is not kept (checked by `TestLane_UnreadableRefuses`, `TestLane_WithoutTheIndexModuleRefuses`,
   `TestLane_TwoClaimsRefuse`, `TestLane_MissingTierRefuses`). A claim whose key is not the key the session's folder
-  signs as (its `.kton/local/identity.json`), or a folder whose identity cannot be read, MUST be reported and never
+  signs claims with (the claims key its `.kton/local/identity.json` names, `<name>-claims.pub`, not the records
+  key), or a folder whose identity cannot be read, MUST be reported and never
   refused: start goes ahead with the warning `session.key: <name>: …; started anyway`, `session list`
   marks the session `⚠ key` with a line below the table saying why, and `session lanes` reports it (checked by
   `TestLane_KeyMismatchReported`, `TestLane_SignedClaimsInARepository`). `session lanes` MUST list each session with
