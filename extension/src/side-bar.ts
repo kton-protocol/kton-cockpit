@@ -337,10 +337,11 @@ function waitingSummary(rows: readonly Row[], o: CountOptions): { waiting: numbe
 
 /**
  * A reviews-waiting view's description: the commits waiting and, only when a repository cannot be read, how many cannot
- * ("3 waiting · 2 cannot be read"); no lane count (each lane node keeps its own warning). None when nothing is waiting.
+ * ("3 waiting · 2 cannot be read"); no lane count (each lane node keeps its own warning). Nothing waiting over repositories that
+ * cannot be read is not a real 0 (no data is not nothing open), so the view says "2 cannot be read" alone; a real 0 has no description.
  */
 export function reviewsDescription(w: { readonly waiting: number; readonly unreadable: number }): string | undefined {
-  if (!w.waiting) return undefined;
+  if (!w.waiting) return w.unreadable ? `${w.unreadable} cannot be read` : undefined;
   return w.unreadable ? `${w.waiting} waiting · ${w.unreadable} cannot be read` : `${w.waiting} waiting`;
 }
 

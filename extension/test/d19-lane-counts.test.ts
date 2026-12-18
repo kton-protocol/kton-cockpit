@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 /** the count the view's description says ("3 waiting · 1 cannot be read" → 3; no description → undefined); a slot tree has no badge */
-const shownN = (b: { description?: string }): number | undefined => (b.description ? Number(/^(\d+) /.exec(b.description)?.[1]) : undefined);
+const shownN = (b: { description?: string }): number | undefined => { const n = /^(\d+) waiting/.exec(b.description ?? "")?.[1]; return n === undefined ? undefined : Number(n); };
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildTree, reviewsDescription, treeDeclOf, type PlacedTree } from "../src/side-bar.js";
@@ -62,9 +62,9 @@ test("an unreadable repository: the lane says \"can't be read\" with the warning
   assert.equal("badge" in b, false);
   const one = build([down("lane-a", "app-a", "x"), row("lane-b", ago(1))]);
   assert.equal(one.description, "1 waiting · 1 cannot be read");
-  // only unreadable rows: no total, but the lane says so
+  // only unreadable rows: no total, but not an empty view either (no data is not nothing open), and the lane says so
   const none = build([down("lane-a", "app-a", "x")]);
-  assert.equal(none.description, undefined);
+  assert.equal(none.description, "1 cannot be read");
   assert.equal(none.nodes[0]?.description, "can't be read");
 });
 
@@ -205,11 +205,14 @@ test("L4: a lane whose only rows are repositories that cannot be read is a leaf 
   assert.ok(![...b.rows.values()].some((r) => r["lane"] === "lane-a"));
 });
 
-test("the reviews-waiting view's description: the commits waiting, then how many repositories cannot be read only when any; no lane count; none when nothing waits", () => {
+test("the reviews-waiting view's description: the commits waiting, then how many repositories cannot be read only when any; no lane count; nothing waiting over unreadable repositories says only those; none at a real 0", () => {
   assert.equal(reviewsDescription({ waiting: 3, unreadable: 0 }), "3 waiting");
   assert.equal(reviewsDescription({ waiting: 3, unreadable: 2 }), "3 waiting · 2 cannot be read");
   assert.equal(reviewsDescription({ waiting: 1, unreadable: 1 }), "1 waiting · 1 cannot be read");
-  assert.equal(reviewsDescription({ waiting: 0, unreadable: 0 }), undefined);
+  assert.equal(reviewsDescription({ waiting: 0, unreadable: 0 }), undefined, "a real 0, every repository readable: no description");
+  assert.equal(reviewsDescription({ waiting: 0, unreadable: 2 }), "2 cannot be read", "not a real 0: the view must not look empty");
+  assert.equal(reviewsDescription({ waiting: 0, unreadable: 1 }), "1 cannot be read");
+  assert.equal(build([down("lane-z", "app-z", "x"), down("lane-w", "app-w", "y")]).description, "2 cannot be read");
   // built: three commits in lane-x and lane-y and two unreadable repositories; no lane count in the description
   const b = build([row("lane-x", ago(6)), row("lane-x", ago(2)), row("lane-y", ago(1)), down("lane-z", "app-z", "x"), down("lane-w", "app-w", "y")]);
   assert.equal(b.description, "3 waiting · 2 cannot be read");
