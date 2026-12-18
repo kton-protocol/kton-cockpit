@@ -337,7 +337,9 @@ func cmdHandover(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return h.Handover(pos[0], o.waitPID)
+	err = h.Handover(pos[0], o.waitPID)
+	warn(h)
+	return err
 }
 
 // WakesRequest is session/wakes' parameter: one wake by its id, or every wake when empty.

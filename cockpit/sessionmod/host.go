@@ -586,7 +586,8 @@ func (h *Host) Attach(name string) ([]string, error) {
 }
 
 // Handover continues a session in tmux unless a live process holds it (the panel closed). waitPID, when
-// set, is the panel's process: it goes first, so two never run one session.
+// set, is the panel's process: it goes first, so two never run one session. It returns once the resumed
+// program shows an empty prompt, or after handoverReady seconds with a session.notready warning.
 func (h *Host) Handover(name string, waitPID int) error {
 	defer h.refresh("", nil)
 	s, err := h.session(name)
@@ -605,7 +606,36 @@ func (h *Host) Handover(name string, waitPID int) error {
 	if s.ID == "" {
 		return fmt.Errorf("session.noid: %s has no program session to continue", name)
 	}
-	return h.run(name, *s, true)
+	if err := h.run(name, *s, true); err != nil {
+		return err
+	}
+	// a caller that opens the session right after its handover must not meet the program still drawing: before
+	// it shows its prompt the pane reads as typed input, and open refused it (ui-shell 17.12.: 0.07 s later)
+	if why := h.settle(name); why != "" {
+		h.Warnings = append(h.Warnings, fmt.Sprintf("session.notready: %s %s; handed over anyway", name, why))
+	}
+	return nil
+}
+
+// handoverReady is how long, in seconds, a handover waits for the resumed program to be ready.
+const handoverReady = 10.0
+
+// settle waits, up to handoverReady, until the session's program is ready for open's check: no turn running and
+// an empty input line. It answers why not when it is not.
+func (h *Host) settle(name string) string {
+	for waited := 0.0; ; waited += 0.25 {
+		if _, _, up := h.pane(name); !up {
+			return "ended as it resumed"
+		}
+		scr := h.screen(name)
+		if !h.Adapter.Working(scr) && h.Adapter.InputEmpty(scr) {
+			return ""
+		}
+		if waited >= handoverReady {
+			return fmt.Sprintf("shows no empty prompt after %gs (still drawing, a dialog, a turn or typed input)", handoverReady)
+		}
+		h.wait(0.25)
+	}
 }
 
 // Wake brings text to the session: typed when it runs idle in tmux with nobody watching, otherwise kept for

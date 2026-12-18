@@ -4453,9 +4453,13 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   home's env; it MUST refuse a session in a turn or with typed input, one a person has in a terminal
   (`session.attached`), one a panel holds (`session.held`) and one with no program session id (`session.noid`); a
   protected session can be opened. `session handover` MUST continue it in tmux, and with `--wait-pid P` only after the
-  process P has ended (checked
+  process P has ended; it MUST return only once the resumed program shows an empty prompt with no turn running (the
+  readiness `open` checks: a pane still drawing reads as typed input, a dimmed suggestion does not), or after at most
+  10 seconds, still with success and a `session.notready` warning on stderr (checked
   by `TestHandoverWaitsForThePanelsProcess`,
-  `TestOpenHandsTheConversationToAWindow`, `TestOpenRefusesAttachedHeldAndNoID`, `TestOpenAnswersTheResumingCommand`).
+  `TestOpenHandsTheConversationToAWindow`, `TestOpenRefusesAttachedHeldAndNoID`, `TestOpenAnswersTheResumingCommand`,
+  `TestHandoverReturnsOnceThePromptIsDrawn`, `TestHandoverWaitsBoundedForAProgramThatNeverSettles`,
+  `TestInputEmptyReadsTheDrawnPromptsSuggestionAsEmpty`).
 - **In a window.** With `KTON_SESSION_NO_START` set (not `0`), the cockpit runs in a window: `start`, `fresh` and
   `handover` MUST refuse with `session.nostart` unless the host's tmux server is up, and then MUST start the session
   in that server; a refused fresh start MUST leave the session's id as it was; a wake there is kept for the host's
