@@ -23,6 +23,7 @@ import { sourceRef, sourceTarget } from "./sources.js";
 import { artifactRef, artifactTarget } from "./artifacts.js";
 import { pickItems, REMOVED_NOTE, runLabel, type ActPick } from "./evidence.js";
 import { Problems, problemDetails, problemItem, problemsForSupport, problemsText, PROBLEMS_TOOLTIP } from "../problems.js";
+import { syncHostProblems } from "../host-actions.js";
 import { archTargetOf } from "../arch/reveal.js";
 import { PackagesArea, SLOT_CMD, type ActInto, type BatchItem, type BatchOutcome, type ExpectRevision } from "../composition/area.js";
 import type { AskEach } from "../composition/host.js";
@@ -505,6 +506,14 @@ export class Workbench {
         },
         () => undefined,
       );
+    }
+    // a host.json entry that runs a shell or interpreter is refused at the parse: one workbench problem per key, now and after each change
+    if (host.hostActions) {
+      const hb = host.hostActions;
+      syncHostProblems(this.problems, hb.config());
+      hb.onChange(() => {
+        if (!this.stopped) syncHostProblems(this.problems, hb.config());
+      });
     }
     const terminals = this.terminals;
     const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string, title?: string) => terminals.attach(s, lane, title), detach: (s: string) => terminals.detach(s) } : undefined;
