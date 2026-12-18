@@ -11,6 +11,15 @@
 
 ### Added
 
+- **workgroup@1 sealed in `packages/`, installable from a clone** (cockpit-runtime; ADR-033 1.3): the workbench's
+  Sessions view needs the workgroup package's revision 4 (the Sessions composition with `tree.bySurface`), which a
+  tag had only as sources (`recorder/workgroup/package/workgroup@4`, "nekton is missing" on install). Its sources move
+  to `packages/workgroup/` and the sealed build is `packages/workgroup@1/` (package
+  `sha256:c4b569ad9689a5da09d7d1ff0623d8c2c6e17b293ac9c54eba147005a8701fe1`, revision 4
+  `sha256:5512fd1bb6c827919d3445db8ca0bc00dac61c53099b6b1658fd5330bfc057d5`), sealed with the package key
+  `f0e3240cff7089ab` like every package there: `cockpit install packages/workgroup@1 --allow`. The sealed-builds test
+  covers it, its composition and host source byte for byte. A window that allowed a workgroup build sealed elsewhere
+  allows this package id instead.
 - **`cockpit anchor <record id>` and `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]`, moved here
   from kton** (kton #103/#104, MH 17.12.): the kernel repository imports no network package any more and keeps
   only the verification halves. `cockpit anchor` is a command of the anchor module (`cockpit/anchormod`, now a
