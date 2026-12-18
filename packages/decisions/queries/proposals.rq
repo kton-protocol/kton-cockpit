@@ -3,7 +3,7 @@ PREFIX dc:   <https://kton.dev/v/decisions/>
 PREFIX lab:  <https://kton.dev/v/lab/>
 PREFIX dct:  <http://purl.org/dc/terms/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-# Every proposal its own signer has not withdrawn, oldest first, decided or not: which decision counts is the
+# Every proposal its own signer has not withdrawn, newest first, decided or not: which decision counts is the
 # reader's call (decides, open). ?thread is the thread root it is asked on, ?area that thread's area (read as the
 # field term, whatever template opened the thread). ?s is the signer's IRI, ?from its label, ?fromTier its tier.
 # ?type is the row's claim's predicate (dc:proposes), what a slot entry's when.type matches.
@@ -18,4 +18,4 @@ SELECT ?msg ?thread ?area ?title ?text ?why ?options ?recommended ?decider ?from
   OPTIONAL { ?msg lab:fullText ?fullText }
   OPTIONAL { ?s rdfs:label ?from }
   OPTIONAL { ?s nk:tier ?fromTier }
-} ORDER BY ?when ?msg
+} ORDER BY DESC(?when) ?msg

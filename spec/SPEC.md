@@ -1834,8 +1834,9 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 at revision 3, decisions@1 at 4, member@1 at 2, lane@1 at 1; decisions@1's revision 4 is
-`sha256:158b13733bbc5eddf266802a0b90f434e66b8a3c9c29b813495091860d15fae9`; member@1's revision 2 is
+allowed stays (threads@1 at revision 4, decisions@1 at 5, member@1 at 2, lane@1 at 1; threads@1's revision 4 is
+`sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; decisions@1's revision 5 is
+`sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key alone and carrying only its public
 key, and MUST pass ktonpkg's check without a
@@ -1878,6 +1879,10 @@ sets `answers` on, and an end a row of `answers`.
 From revision 2 every query of threads@1 and decisions@1 whose rows are claims MUST return `type`, the predicate IRI
 of the row's claim, and decisions@1's `decides` and `withdraws` MUST declare that they answer `proposes` (ktonpkg's
 template field `answers`).
+threads@1's `messages`, `answers` and `threads` (from revision 4) and decisions@1's `proposals`, `decides`, `open`,
+`withdrawals` (from revision 5) and `decided` MUST return their rows newest first (by `when`; `threads` by `opened`),
+so an ask cut at its limit (§9.9: default 1000 rows) keeps the newest rows and leaves out the oldest; `thread` stays
+oldest first, one thread read in order.
 `routes` MUST match an area as a whole name of the comma-separated `areas` (spaces around a name ignored), leave
 out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
@@ -1885,7 +1890,7 @@ whose `to` names its key, each until the lane's key says something later on that
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
-> `TestNeutralPackages_ClaimRowsSayTheirType`,
+> `TestNeutralPackages_ClaimRowsSayTheirType`, `TestNeutralPackages_ACutKeepsTheNewest`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ThreadsMessagesAndAnswers`,
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
