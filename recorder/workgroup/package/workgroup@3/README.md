@@ -15,7 +15,7 @@ script; both are gone in this revision.
 |---|---|
 | `ui/host/sessions.json` | rows of `cockpit session list`: name, state, dir, owner, attached, pending, waiting, wakes; read on open, focus, after an act, refresh, every 10 s while visible |
 | `ui/compositions/sessions.json` | side-bar tree **Sessions**: key and label name, description state · wakes ("3 waiting"), tooltip dir and owner, badge = sessions with a wake waiting. Acts: **Start** (stopped), **Stop** (confirm; idle, busy, attached, held, prompt), **Attach** (terminal; same states) |
-| `host-config.sh <session home> <cockpit-session>` | prints a window's host.json. Host acts run where the window runs, so each path must exist there (in a window container: mounted) |
+| (no file) | a window's host.json: `cockpit session host-config [--home <session home>] [--cockpit <cockpit>]` writes it (host-config.sh is gone, MH 18.12.: no scripts in the lane system). Host acts run where the window runs, so each path must exist there (in a window container: mounted) |
 
 **A read-only window** (no tmux socket in it) maps `workgroup/sessions` to a file a host job writes, e.g.
 `{"argv": ["cat", "<mounted folder>/list.json"]}`, and maps no acts. The file has the shape of `session list`,

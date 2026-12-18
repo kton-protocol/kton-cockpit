@@ -271,12 +271,19 @@ configured, so every reader finds the registries and files of any repository at 
 | `blobs/<hh>/<hex>` | bytes by hash | yes |
 | `kept/<hh>/<hex>.json` | what a say kept, per claim: the files git tracks (§8) | yes |
 | `templates/`, `aliases.json` | the repository's own vocabulary | yes |
-| `packages/<name>@<rev>/` | installed packages; `packages/<name>/`, a ray extracted and not installed (§5.9) | yes |
+| `packages/<name>@<rev>/` | installed packages (`packages/<publisher>/<tool>@<rev>/` for a name `<publisher>/<tool>`); `packages/<name>/`, a ray extracted and not installed (§5.9) | yes |
 | `local/` | this checkout's own: `identity.json`, tool-shim streams, the jobs journal, `blobs/` and `kept/` | **never** |
 | `.gitignore` | lists `local/` | yes |
 
 These names are reserved. Any other name under `.kton/` belongs to another tool (`.kton/<tool>/`),
 which the cockpit MUST NOT read or write.
+
+A package name with a publisher is a folder: ktonpkg names a package `<publisher>/<tool>`, so it is installed
+at `packages/<publisher>/<tool>@<rev>/`, and a name without one at `packages/<name>@<rev>/`. Every reader of the
+installed packages (`workflow show`, the admitted vocabulary whose query `workflow list` asks) MUST find an
+installation at either depth, and names it `<name>@<rev>`, publisher included.
+
+> **Checked by:** `TestWorkflow_APackageUnderItsPublisherFolderIsFound`.
 
 - **Nothing under `local/` is shared.** A cockpit MUST refuse to persist a path under `.kton/local/`,
   or `.kton/` as a whole, through any backend, and the git backend MUST refuse to sync while a commit
@@ -1340,6 +1347,13 @@ normalizer, which an L0 policy then rejects.
 > **Checked by:** `TestSay_ReproducesRecordsL0ForIdenticalBytes`,
 > `TestSay_ReproducesRefusesWhenTheOutputsDoNotMatch`, `examples/04-claim-ceiling`.
 
+The answer's `level` (and say's `level` line on the command line) MUST be the level say measured for a
+`reproduces` claim and nothing else. For any other template it MUST be empty, even when the template has a field
+named `level`: that field is the caller's, signed as given, and is not a reproduction.
+
+> **Checked by:** `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`,
+> `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
+
 If the outputs do not reproduce, **no `reproduces` claim is written.** Where the repository admits a
 `differs` template (steps@1, §8.12: allowed, with the fields `reproducedBy` and `differs`), say MUST sign a
 `differs` claim instead (ADR-037 section 4), filled from its own comparison and never from fields a caller
@@ -1848,7 +1862,7 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 1; threads@1's revision 4 is
+allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 2; threads@1's revision 4 is
 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; threads@1's revision 5 is
 `sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
@@ -1909,6 +1923,8 @@ first, and nothing when either is unbound. Where decisions@1 is admitted too, bo
 out a closed lane, and return a clash as two rows and a gap as none, resolving neither. `new-for` MUST find a
 lane's messages from its current, open lane claim alone: those on threads in its areas (whole names) and those
 whose `to` names its key, each until the lane's key says something later on that thread, never the lane's own.
+From lane@1's revision 2 `new-for` MUST NOT list a listen@1 `listen-ran` (§12.7): it is a listener's record that it
+ran a rule for a message, not a message, and a wake would otherwise bring one such row each.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
@@ -1917,7 +1933,7 @@ whose `to` names its key, each until the lane's key says something later on that
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
-> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`,
+> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
 ### 8.12 Step words *([ADR-037](../docs/decisions/adr-037-one-neutral-package-for-step-words.md))*
@@ -4414,7 +4430,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each), the
   lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
   `sweep.log`. These are machine-local and unsigned. Its verbs and its hook MUST write nothing outside the home
-  but the program's own files (the trust flag adopt sets, the program's transcript) (checked by
+  but the program's own files (the trust flag adopt sets, the program's transcript) and the window config
+  `host-config` is run for (**The window's host config**, below) (checked by
   `TestTheVerbsWriteNothingOutsideTheSessionHome`).
 - **Adopt and start.** `session adopt <name> <dir> [id]` MUST refuse a name that is not plain (letters, digits,
   `_`, `-`) with `session.name` (checked by `TestPlainNamesAndFlatWakes`); without an id it MUST take the folder's
@@ -4526,6 +4543,18 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestReadOnlyReaderShowsTheHostsList`, `TestWritableInstance`, `TestTwoWritersOneReader`).
 - **serve** MUST offer `session/list`, `session/tree` and `session/wakes`, read only, on the serve process's own
   instance, as module methods, not core ones, with the JSON the commands print (checked by `TestServeMethods`).
+- **The window's host config.** `session host-config [--home H] [--cockpit P] [--dir D] [--print]` MUST write the
+  window config `.kton/local/host.json` of the kton checkout at or above D (the nearest folder with
+  `.kton/cockpit.config.json`), mapping the workgroup package's host source `workgroup/sessions` to
+  `P session list --json` and its acts `workgroup/start`, `workgroup/stop`, `workgroup/attach` to
+  `P session start|stop|attach ${name}`, each as argv with `KTON_SESSION_HOME` = H in its env; P is the running
+  cockpit unless named, H and a P with a path are written absolute. It MUST keep every other entry of the file, MUST
+  NOT rewrite a file that already says so, MUST refuse a file that is not a JSON object (or whose `sources` or
+  `actions` is not one) and a folder outside a kton checkout, writing nothing; `--print` prints the file and writes
+  nothing. It needs no script: the window's acts need only the cockpit, the extension, git and tmux (checked by
+  `TestHostConfig_WritesTheWorkgroupLines`, `TestHostConfig_KeepsForeignEntries`,
+  `TestHostConfig_SecondRunChangesNothing`, `TestHostConfig_PathsWithSpaces`, `TestHostConfig_Refuses`,
+  `TestHostConfig_TheMappedLinesRun`).
 - **The control tree.** `session tree` MUST print the root first, parents before their children in the
   configuration's order, and the sessions no node names under the root; without a `tree` the root `local` and the
   sessions; a session node MUST carry the folder `open` answers, a group none; `attrs` pass through as given. Every

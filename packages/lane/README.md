@@ -54,4 +54,5 @@ lane's `areas` as a whole name (`via` = `area`), or when its `to` names the lane
 reader's trust configuration gives that key (`via` = `to`). It is new until the lane's key signs anything on that
 thread later (claim times are whole seconds), and the lane's own messages are never new. `closed` is true when a
 claim about the root carries an `outcome` (a threads `closes`). `when` is the signing time: every row is unhandled,
-however old it looks.
+however old it looks. From revision 2 a listen@1 `listen-ran` about the root is never listed: it is a listener's
+record that it ran a rule for the message (one per wake), not a message.

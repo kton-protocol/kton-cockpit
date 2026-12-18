@@ -15,6 +15,17 @@
 
 ### Changed
 
+- **The cockpit writes the window's host config: `cockpit session host-config`** (cockpit-runtime; MH 18.12.: no
+  scripts in the lane system). It writes `.kton/local/host.json` of the kton checkout it runs in, mapping the
+  workgroup package's `workgroup/sessions` source and `workgroup/start`, `workgroup/stop`, `workgroup/attach` acts
+  to `<cockpit> session list --json` and `<cockpit> session start|stop|attach ${name}` with `KTON_SESSION_HOME` set
+  (`--home`, default the module's own; `--cockpit`, default the running cockpit), the same lines
+  `packages/workgroup/host-config.sh` printed. It keeps the file's other entries, rewrites nothing when the file
+  already says so, refuses a file that is not a JSON object and a folder outside a kton checkout; `--print` shows the
+  file without writing it (SPEC §12.9, The window's host config). `packages/workgroup/host-config.sh` (bash with inline
+  python3) and the old copies in `recorder/workgroup/package/workgroup@2` and `@3` are removed; the sealed
+  `packages/workgroup@1` never carried the script and is unchanged. workgroup@2's `--kw` and `--status` lines are
+  not written by the command: a window that still wants them maps them by hand.
 - **The SPEC's header names the cockpit release** (MH 17.12., from comms-review's editorial review): `### Cockpit
   release: vX.Y.Z` instead of a document version of its own; who decided what and when stays in this CHANGELOG.
   `TestSpec_TheHeaderNamesTheNewestRelease` fails when the header and the newest release heading here differ,
@@ -59,6 +70,18 @@
 
 ### Fixed
 
+- **workflow show, workflow list and the admitted vocabulary see a package under its publisher's folder**
+  (SPEC §5.6; tool-gap 8 of 18.12., part of the tool-package build). ktonpkg names a package `<publisher>/<tool>`, so
+  install puts it at `.kton/packages/<publisher>/<tool>@<label>/`, but the listing of installed packages read one
+  folder level only: such a package was installed and then found by nothing (`workflow show` said nothing is
+  installed, its queries and templates were never offered). The listing now also reads the publisher's folder;
+  a template's or query's source and `ray export`'s `<name>@<revision>` name it with the publisher.
+  `TestWorkflow_APackageUnderItsPublisherFolderIsFound`.
+- **say prints a level only for a reproduction it measured** (SPEC §8.2; tool-gap 9 of 18.12., part of the
+  tool-package build). The answer's `level` was read from the claim's fields, so any template with a field named
+  `level` made say answer that level and print "level L1 (measured here, not stated)". It now comes only from
+  the reproduction say ran; the claim's own field is signed as given and not echoed as measured.
+  `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`, `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
 - **A rerun after `cockpit recorder base-on` with other arguments is based on the step** (cockpit-runtime, from
   the federation-branches example, step 5): the check-in linked it to nothing, since the recorder's rerun rule
   matched only the step's own command, so `normalise.R --exclude-columns 1,12` after base-on of the normalise step
@@ -100,6 +123,12 @@
 - **The session module's setup is written down** (`cockpit/sessionmod/README.md`): tmux, the program it runs
   (`claude --session-id` for a new conversation, `--resume` for one that exists), its hook, transcript and folder
   trust, and the `config.json` settings set by hand: `look`, `lanes`, `lanesTier`.
+- **lane@1 revision 2: `new-for` leaves out the listener's `listen-ran`** (SPEC §8.11). A listener records each rule
+  it ran with a `listen-ran` about the message, so on a thread's root it counted as a claim about the root, and a lane
+  reading `new-for` saw one bookkeeping row per wake (cockpit-runtime's fresh container, 18.12.). The query now
+  leaves out the predicate `https://kton.dev/v/listen/listen-ran`. The sources are changed; revision 2 is built with
+  `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab`: revision `sha256:c0912849e65cf7692e616e526d3bbfaa5a92d29c9b7809a2935ea162719b7670`.
+  Checked by `TestNeutralPackages_LaneNewForLeavesOutListenRan`.
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
   them was accepted and then shadowed by the core's command. The list now holds exactly the words the core
@@ -134,6 +163,21 @@
 - **The `shim` alias** (decision 10 kept it for one release; MH 17.12.). `cockpit shim …` is now an unknown
   command and prints the usage; the dispatcher is `cockpit asif serve` (SPEC §10.4, ADR-014). `cockpit-asif`
   no longer answers to the binary name `cockpit-shim`, and `shim` is no longer a reserved module name.
+
+### Docs
+
+- **ADR-038 accepted (MH 18.12.): tool packages** (`docs/decisions/adr-038-tool-packages.md`). A tool is anything a
+  run is made with that a content hash names (image, binary, closure, install manifest); a run's tool is
+  `descriptor.envRef`, else the trusted producer's `kton-env/v1` statement, and its class is
+  `descriptor.environment`. Each test is a ray whose last foton's output is compared by bytes: no tolerances and no
+  `level` in a spectrum, a package or a claim; a tolerance is a fixed input of a comparator foton, and L0/L1/L2 are a
+  reader's names for how a ray ends. A tool-wide normaliser runs in every member ray and in say's reproductions, no
+  member opting out; a test-specific one stays in its ray. A candidate ray must start with a run in the identity
+  being qualified, each step reading the previous one's output, and its comparator must compare against the
+  reference's bytes; `tool qualify` refuses otherwise and a reader re-checks both. The per-test result is a
+  `spectrum-check` foton over every candidate ray's fotons, which `qualifies-as` names. The words go into a neutral package `tools@1`; composed spectra are flattened files with a
+  `composed-of` claim. ADR-015 sections 2 and 4 carry amendment notes. Nothing is built yet: the SPEC follows with
+  the build steps B1–B14 the ADR lists.
 
 ## v0.5.39 — 2026-12-17
 

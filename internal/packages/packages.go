@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -47,24 +48,46 @@ type Entry struct {
 // ListEach returns every installed package directory, sorted, each with its package or its error. A
 // directory that is not a package in the scope format — a source package of this repo's own, an
 // old-format one — is skipped, as List skips it.
+//
+// A package is installed at <name>@<label>, and ktonpkg names a package <publisher>/<tool>, so most
+// sit one folder down, in their publisher's folder (<publisher>/<tool>@<label>); a name from before
+// that rule sits at the top. Both are read (SPEC §5.6).
 func ListEach(repoRoot string) ([]Entry, error) {
-	entries, err := os.ReadDir(filepath.Join(repoRoot, Dir))
+	root := filepath.Join(repoRoot, Dir)
+	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var out []Entry
+	var names []string
 	for _, e := range entries {
-		if !e.IsDir() || !strings.Contains(e.Name(), "@") {
+		if !e.IsDir() {
 			continue
 		}
-		abs := filepath.Join(repoRoot, Dir, e.Name())
+		if strings.Contains(e.Name(), "@") {
+			names = append(names, e.Name())
+			continue
+		}
+		// A publisher's folder, or a source package (no label), whose folders hold no installation.
+		sub, err := os.ReadDir(filepath.Join(root, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range sub {
+			if s.IsDir() && strings.Contains(s.Name(), "@") {
+				names = append(names, e.Name()+"/"+s.Name())
+			}
+		}
+	}
+	var out []Entry
+	for _, name := range names {
+		abs := filepath.Join(root, filepath.FromSlash(name))
 		if _, err := os.Stat(filepath.Join(abs, scope.NektonDir)); err != nil {
 			continue
 		}
-		rel := filepath.ToSlash(filepath.Join(Dir, e.Name()))
+		rel := Dir + "/" + name
 		entry := Entry{Dir: rel}
 		p, err := scope.Open(abs)
 		if err != nil {
@@ -84,6 +107,17 @@ func ListEach(repoRoot string) ([]Entry, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Dir < out[j].Dir })
 	return out, nil
+}
+
+// At is how an installation is named where a person reads or types it: its directory under Dir,
+// <name>@<label>, with the publisher's folder when the name has one (org.example/r@4.4.3). dir is
+// repo-relative or absolute; one not under Dir is named by its last element.
+func At(dir string) string {
+	d := filepath.ToSlash(dir)
+	if i := strings.LastIndex(d, Dir+"/"); i >= 0 {
+		return d[i+len(Dir)+1:]
+	}
+	return path.Base(d)
 }
 
 // List returns the installed packages, sorted by directory, and fails on the first one that cannot
@@ -195,7 +229,7 @@ type Collision struct {
 // module's name for a module. Graphic characters only: a package declares its own name.
 func (s Source) Display() string {
 	if base := filepath.Base(s.Dir); strings.Contains(base, "@") {
-		return termsafe.Graphic(base)
+		return termsafe.Graphic(At(s.Dir))
 	}
 	return termsafe.Graphic(s.Name)
 }
