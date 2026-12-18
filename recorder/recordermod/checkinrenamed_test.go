@@ -90,6 +90,20 @@ func TestCheckInTakesTheSameRunAgainAsCheckedIn(t *testing.T) {
 	}
 }
 
+// The same command on the same path after the input's bytes changed is another record (a foton names its files
+// by path and hash), even when the output's bytes stay the same: check-in offers it (kton-review on #874).
+func TestCheckInTakesTheSameCommandOnChangedInputBytesAsNew(t *testing.T) {
+	run := renamedCopyWorld(t)
+	if err := os.WriteFile("data/data.csv", []byte("id,dv\n1,6\n2,8\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("data/data.csv")
+	if a := checkInJSON(t, "out/summary.txt"); len(a.New) != 1 || len(a.CheckedIn) != 0 {
+		t.Fatalf("%s\nnew %+v, checked in %+v; want the run on the changed data/data.csv as new", a.Says, a.New,
+			a.CheckedIn)
+	}
+}
+
 func hasInput(n newStep, path string) bool {
 	for _, f := range n.Inputs {
 		if f.Path == path {
