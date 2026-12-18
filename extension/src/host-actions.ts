@@ -72,7 +72,8 @@ const INTERPRETERS = new Set([
   "python", "python2", "python3", "perl", "ruby", "node", "Rscript", "R", "pwsh", "powershell", "cmd", "cmd.exe",
 ]);
 const isInterpreter = (name: string): boolean => INTERPRETERS.has(name) || /^python[23]\.\d+$/.test(name);
-const isScriptFile = (path: string): boolean => /\.(sh|py)$/i.test(path);
+/** script file extensions, in step with internal/noscripts' scriptExt (any case) */
+const isScriptFile = (path: string): boolean => /\.(sh|bash|zsh|ksh|py|r|pl|rb|ps1|psm1|bat|cmd|mjs|cjs)$/i.test(path);
 /** programs that run the program named after them (the repository's no-scripts rule has the same wrappers), and busybox, which runs its applet */
 const WRAPPERS = new Set(["env", "sudo", "doas", "nice", "ionice", "nohup", "setsid", "stdbuf", "exec", "command", "time", "timeout", "busybox"]);
 /** wrapper options that take the next argument as their value */
@@ -80,7 +81,7 @@ const VALUE_OPTS = new Set(["-u", "--unset", "-C", "--chdir", "-g", "--group", "
 
 /**
  * What a mapped line runs when it is a shell or interpreter (its name), or undefined for a plain program. Refused: the program
- * named sh, bash, ..., python3.N, perl, ruby, node, Rscript, pwsh, cmd (any folder) or ending in .sh or .py (any case), whether
+ * named sh, bash, ..., python3.N, perl, ruby, node, Rscript, pwsh, cmd (any folder) or ending in a script extension (.sh, .py, .pl, .rb, .ps1, .bat, .mjs and the rest of internal/noscripts' list, any case), whether
  * it is argv[0] or comes after wrappers (env, sudo, nice, nohup, time, timeout, exec, command, busybox, ...), their options,
  * NAME=value items and a wrapper's number or duration (nice -n 5, timeout 5s); env -S's string is read as its own line.
  */

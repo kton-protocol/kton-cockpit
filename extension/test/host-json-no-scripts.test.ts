@@ -40,6 +40,12 @@ const REFUSED: ReadonlyArray<{ argv: string[]; runs: string }> = [
   { argv: ["mksh", "-c", "x"], runs: "mksh" },
   // a script name in any case
   { argv: ["./tool.SH"], runs: "tool.SH" },
+  // the other script extensions internal/noscripts counts
+  { argv: ["./deploy.pl"], runs: "deploy.pl" },
+  { argv: ["/opt/run.ps1"], runs: "run.ps1" },
+  { argv: ["tools/gen.mjs"], runs: "gen.mjs" },
+  { argv: ["setup.BAT"], runs: "setup.BAT" },
+  { argv: ["env", "A=1", "./x.rb"], runs: "x.rb" },
 ];
 const ALLOWED: ReadonlyArray<string[]> = [
   ["cockpit", "session", "list", "--json"],
@@ -53,9 +59,9 @@ const ALLOWED: ReadonlyArray<string[]> = [
 const MSG_TAIL = "(no scripts: a host action runs a program, not a shell or interpreter)";
 
 /** host.json with each line as a source and as an act, under keys p/s<i> and p/a<i> */
-function both(lines: ReadonlyArray<readonly string[]>): string {
-  const sources = Object.fromEntries(lines.map((argv, i) => [`p/s${i}`, { argv }]));
-  const actions = Object.fromEntries(lines.map((argv, i) => [`p/a${i}`, { argv }]));
+function both(lines: ReadonlyArray<readonly string[]>, from = 0): string {
+  const sources = Object.fromEntries(lines.map((argv, i) => [`p/s${from + i}`, { argv }]));
+  const actions = Object.fromEntries(lines.map((argv, i) => [`p/a${from + i}`, { argv }]));
   return JSON.stringify({ sources, actions });
 }
 
@@ -63,11 +69,16 @@ test("each refused form (bash x.sh, /usr/bin/python3 -c, env FOO=1 python3, ./se
   const r = parseHostConfig(both(REFUSED.map((x) => x.argv)));
   assert.equal(r.config.actions.size, 0, "no act mapped");
   assert.equal(r.config.sources?.size, 0, "no source mapped");
-  const problems = new Problems();
-  syncHostProblems(problems, r.config);
-  const shown = problems.visible();
-  assert.equal(shown.length, REFUSED.length * 2, "one problem per refused key");
+  assert.equal(r.config.refused?.size, REFUSED.length * 2, "every refused key is kept as refused");
+  // the problems list keeps a bounded number of entries: checked in chunks of 20 rows (40 keys), each its own list
   REFUSED.forEach(({ runs }, i) => {
+    const chunk = Math.floor(i / 20);
+    const rows = REFUSED.slice(chunk * 20, chunk * 20 + 20);
+    const sub = parseHostConfig(both(rows.map((x) => x.argv), chunk * 20));
+    const problems = new Problems();
+    syncHostProblems(problems, sub.config);
+    const shown = problems.visible();
+    assert.equal(shown.length, rows.length * 2, "one problem per refused key");
     for (const key of [`p/s${i}`, `p/a${i}`]) {
       const p = shown.find((x) => x.key === `host:${key}`);
       assert.ok(p, `a problem for ${key}`);
