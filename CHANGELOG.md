@@ -4,6 +4,14 @@
 
 ### Added
 
+- **`cockpit index install [--from FILE]`: the pinned Oxigraph binary** (MH 18.12.: "pinned Oxigraph from the release
+  asset, else upstream, one compiled-in sha256 list"). One list of pins in the source (`internal/index/oxibin`):
+  Oxigraph 0.5.11, and per release platform upstream's asset name and its sha256 as upstream's release page lists it.
+  The command places this platform's binary in `<user cache>/kton-cockpit/oxigraph/0.5.11/`: from `--from FILE`,
+  else the running cockpit's release asset `oxigraph-0.5.11-<os>-<arch>`, else upstream's release, each checked
+  against the same compiled-in sha256; other bytes are refused from any source, and an unknown platform is refused
+  naming `index.url` and `query.image`. Go's HTTP client, no curl. SPEC §12.4. The daemon does not use it yet; the
+  process daemon follows in its own PR.
 - **No new script outside tests, examples and docs: `internal/noscripts`** (MH 18.12.: go on the no-scripts
   order, step 1). A Go test, stdlib only, reads the repository from the git index (or walks the directory when
   there is no git) and fails on a script outside `.github/`, `acceptance/`, `docs/`, `examples/`,

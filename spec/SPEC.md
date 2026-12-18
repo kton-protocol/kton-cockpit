@@ -3717,6 +3717,21 @@ written under another schema is emptied first.
 > `TestCheckQuery_RefusesServiceAndOnlyService`, `TestConfig_QueryImageIsPinnedByDigest`,
 > `TestQuery_TheIndexAnswersAsAContainerForTheQueryDoes` (both `-tags docker`).
 
+**The pinned Oxigraph binary** (MH 18.12.). The cockpit compiles in one list of pins: the Oxigraph version the
+daemon runs (0.5.11) and, for each platform a cockpit is released for, upstream's asset name and its sha256 as
+upstream's release lists it (`internal/index/oxibin`). `cockpit index install` places that platform's binary in the
+machine's cache (`<user cache>/kton-cockpit/oxigraph/<version>/`). With `--from FILE` it takes the file; without,
+it tries the asset `oxigraph-<version>-<os>-<arch>` of the running cockpit's own release (when the cockpit is a
+release), then upstream's release. Every source MUST be checked against the same compiled-in sha256, and bytes that
+differ MUST be refused and not placed, from whichever source; the next source is tried only for one that could not
+be fetched. A platform with no pin MUST be refused, naming what to do instead (`index.url`, `query.image`). The pin
+is for traceability, not a guard: it names which bytes run, however they arrived. Network access is the cockpit's
+own (Go's HTTP client); a binary already there with the pinned bytes is kept.
+
+> **Checked by:** `TestPins_EveryReleasedPlatformIsPinned`, `TestInstall_TheReleaseAssetFirst`,
+> `TestInstall_FallsBackToUpstream`, `TestInstall_AMismatchIsRefused`, `TestInstall_FromAFile`,
+> `TestInstalled_ChecksTheBytes`, `TestInstall_AnUnknownPlatformIsRefused`, `TestIndexInstall_AWrongFileIsRefused`.
+
 In `oxigraph`, the names and tiers a claims query reads (`rdfs:label` and `nk:tier` of a signer, §9.11) are written from
 the calling configuration into the view's reader graph (`urn:kton:view:<slot>:labels`), listed as one more
 default graph beside the records and the union of the claims, and only for the keys that sign a claim node of
