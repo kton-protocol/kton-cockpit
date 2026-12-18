@@ -59,6 +59,19 @@
 
 ### Fixed
 
+- **workflow show, workflow list and the admitted vocabulary see a package under its publisher's folder**
+  (SPEC §5.6; tool-gap 8 of 18.12., part of the tool-package build). ktonpkg names a package `<publisher>/<tool>`, so
+  install puts it at `.kton/packages/<publisher>/<tool>@<label>/`, but the listing of installed packages read one
+  folder level only: such a package was installed and then found by nothing (`workflow show` said nothing is
+  installed, its queries and templates were never offered). The listing now also reads the publisher's folder;
+  a template's or query's source and `ray export`'s `<name>@<revision>` name it with the publisher.
+  `TestWorkflow_APackageUnderItsPublisherFolderIsFound`.
+- **say prints a level only for a reproduction it measured** (SPEC §8.2; tool-gap 9 of 18.12., part of the
+  tool-package build). The answer's `level` was read from the claim's fields, so any template with a field named
+  `level` made say answer that level and print "level L1 (measured here, not stated)". It now comes only from
+  the reproduction say ran; the claim's own field is signed as given and not echoed as measured.
+  `TestSay_ALevelFieldOfAnotherTemplateIsNotTheReproductionLevel`, `TestShellSay_ALevelFieldIsNotPrintedAsMeasured`.
+
 - **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
   container). The README's Install names tmux, which the session module runs each session in, and the index's
   SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,
