@@ -350,6 +350,29 @@ func TestInstallLinksKtonwatchReplacingOnlyOurs(t *testing.T) {
 			}
 		})
 	}
+
+	// a person's own link to a ktonwatch program (built from a checkout, say) is theirs: left, install fails, the
+	// link still points where it did (kton-review on #889)
+	t.Run("a link to a ktonwatch program", func(t *testing.T) {
+		in := testInstaller(t)
+		in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+		kw := filepath.Join(in.prefix, "bin", "ktonwatch")
+		own := filepath.Join(t.TempDir(), "src", "ktonwatch")
+		put(t, own, "\x7fELF a ktonwatch built from a checkout")
+		if err := os.MkdirAll(filepath.Dir(kw), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(own, kw); err != nil {
+			t.Fatal(err)
+		}
+		r, err := in.install(context.Background(), anELF(t), false)
+		if s := steps(r)[kw]; err == nil || s.Did != "skipped" || !strings.Contains(s.Why, "which is not a cockpit") {
+			t.Fatalf("%v %+v", err, s)
+		}
+		if l, err := os.Readlink(kw); err != nil || l != own {
+			t.Fatalf("ktonwatch -> %q (%v), want the person's %s", l, err, own)
+		}
+	})
 }
 
 // anELF is a file install takes as the shim: an ELF of this machine (the test binary); the probe is faked.

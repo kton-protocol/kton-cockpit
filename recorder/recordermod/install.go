@@ -291,8 +291,14 @@ func linkIfOurs(p, target string) (string, error) {
 	case err != nil:
 		return "", err
 	case st.Mode()&fs.ModeSymlink != 0:
-		if t, err := os.Readlink(p); err == nil && t == target {
+		t, err := os.Readlink(p)
+		if err == nil && t == target {
 			return "unchanged", nil
+		}
+		// ours: an earlier install's link, to a cockpit; a link to a ktonwatch program is the person's (built from a
+		// checkout, say) and is left
+		if err != nil || filepath.Base(t) == "ktonwatch" {
+			return "", fmt.Errorf("%s links to %s, which is not a cockpit; it is left as it is: move it away and run install again", p, t)
 		}
 	default:
 		old, err := os.ReadFile(p)
