@@ -3756,8 +3756,8 @@ query run (`--reproducible`, ADR-020) still runs in a container from `query.imag
 > **Checked by:** `TestProcessDaemon_ServeArgsCarryTheQueryTimeout`, `TestProcessDaemon_TheBinaryIsTheDaemonsImage`,
 > `TestProcessDaemon_AMissingBinaryIsRefusedNamingInstall`, `TestConfig_OxigraphNeedsNeitherImageNorURL`,
 > `TestSparql_TheProcessDaemonWithoutItsBinaryNamesInstall`, `TestProcessDaemon_AReusedPidIsNotStopped`,
-> `TestProcessDaemon_WhichPidServesTheStore`; with the binary on the machine (`KTON_TEST_OXIGRAPH`
-> or an installed one, else skipped), `TestProcessDaemon_StartsStopsAndStartsAgainOnItsStore`,
+> `TestProcessDaemon_WhichPidServesTheStore`; with the binary (`-tags docker`, `KTON_TEST_OXIGRAPH` or
+> an installed one; CI fetches it with `cmd/oxipins`), `TestProcessDaemon_StartsStopsAndStartsAgainOnItsStore`,
 > `TestProcessDaemon_OneDaemonForTwoConfigurations`, `TestProcessDaemon_AFlushRestartsItOnItsStore`,
 > `TestSparql_TheProcessDaemonAnswersAPackageQuery`, `TestProcessDaemon_AnotherPlatformsPinIsRefused`.
 
