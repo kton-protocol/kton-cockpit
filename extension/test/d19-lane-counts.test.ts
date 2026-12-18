@@ -50,7 +50,7 @@ test("nothing waiting: no view description, no badge, no '0' on a lane node, 'no
   assert.equal(build([]).description, undefined);
 });
 
-test("an unreadable repository: the lane says \"can't be read\" with the warning icon and the reason in its tooltip, never a number, last among the lanes; nothing is counted for it", () => {
+test("an unreadable repository: the lane says \"can't be read\" with the warning icon and the reason in its tooltip, never a number, last; nothing is counted for it", () => {
   const b = build([down("lane-a", "app-a", "main is no branch of app-a"), row("lane-b", ago(3)), down("lane-c", "app-c", "app-c has no remote origin"), row("lane-d", ago(1))]);
   assert.deepEqual(b.nodes.map((n) => n.label), ["lane-b", "lane-d", "lane-a", "lane-c"], "the readable lanes first, the others last, each group in the source's order");
   const a = b.nodes.find((n) => n.label === "lane-a");

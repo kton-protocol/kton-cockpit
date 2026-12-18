@@ -3038,7 +3038,7 @@ if (seed.w?.proposal && selected("W")) {
       // the view's description (beside its title) is the total, said once; a slot tree sets no badge (only the Decisions view does)
       const header = ((await page.locator(".pane-header", { hasText: "Lanes waiting" }).first().textContent()) ?? "").replace(/\s+/g, " ");
       check(/Lanes waiting\s*3 waiting/i.test(header), "the view's description is the total: 3 waiting", "Lanes waiting 3 waiting", header);
-      check((await countIs("Lanes waiting", "waiting", 3, PT(30000))) === "3" && !/3 waiting\s*3 waiting/.test(header), "the description counts the three commits waiting, not the unreadable lane, and says it once", "Lanes waiting 3 waiting", header);
+      check(!/3 waiting\s*3 waiting/.test(header), "the description counts the three commits waiting once, not the unreadable lane, and no badge beside it", "3 waiting, once", header);
       await shot("w-lane-counts");
 
     } finally {

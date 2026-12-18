@@ -68,7 +68,7 @@ export interface TreeDecl {
   readonly bySurface?: string;
   /**
    * `"waiting"`: the tree is a reviews-waiting source's (src/reviews-waiting.ts): its lane nodes say "2 waiting · oldest 6 d" (nothing waiting: no number, "nothing waiting" on
-   * hover; a repository that cannot be read: "can't be read" with a warning icon, last among the lanes), the view's description says the total waiting (never a badge).
+   * hover; a repository that cannot be read: "can't be read" with a warning icon, last), the view's description says the total waiting (never a badge).
    * A literal, so a package's plan carries it as any literal option.
    */
   readonly count?: "waiting";
