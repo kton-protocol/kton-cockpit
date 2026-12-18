@@ -876,14 +876,15 @@ export class Workbench {
     };
     // the old path's answers stop at the cockpit's default limit: a cut answer is said (one problem per package and query), never raised
     const cut = new Set<string>();
-    const ask = async (pkg: string, name: string, opts: { binds?: Readonly<Record<string, BoundTerm>>; cut?: boolean } = {}): Promise<Row[]> => {
+    const ask = async (pkg: string, name: string, opts: { binds?: Readonly<Record<string, BoundTerm>>; cut?: boolean; newestFirst?: boolean } = {}): Promise<Row[]> => {
       const { rows, truncated } = await this.namedAnswer(this.packages.queryNameFor(pkg, name), opts.binds);
       if (opts.cut) {
         const key = `cut:${pkg}:${name}`;
         const where = pkg || name;
         if (truncated) {
           cut.add(key);
-          const message = `${where}: ${name} answered only its first ${rows.length} rows; newer ones are not shown`;
+          // the old queries order oldest first (the newest are cut); the open threads newest first (the oldest are cut)
+          const message = `${where}: ${name} answered only its first ${rows.length} rows; ${opts.newestFirst ? "older" : "newer"} ones are not shown`;
           this.problems.report({ key, kind: "package", where, message, lines: [message] });
         } else this.problems.clear(key);
       }
@@ -914,7 +915,8 @@ export class Workbench {
       this.host.log(`decided: not read (${describe(e)}); a decides counts only when a person signed it`);
       return [] as Row[];
     });
-    const open = Promise.all([...openPkgs].map((pkg) => ask(pkg, "open"))).then((r) => r.flat());
+    // the open threads stop at the cockpit's default limit too: a cut is said, never silent (a window with more open messages than that)
+    const open = Promise.all([...openPkgs].map((pkg) => ask(pkg, "open", { cut: true, newestFirst: true }))).then((r) => r.flat());
     const since = this.readSince(openPkgs, ask);
     const [proposals, decides, msgs, answers, gone, byDecider, openRows, sinceRows] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, msgMissing, openPkgs, true), read(q.answers, msgMissing, openPkgs, true), withdrawals, decided, open, since]);
     this.problems.sync("cut:", cut);
