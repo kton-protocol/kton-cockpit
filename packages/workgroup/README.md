@@ -40,10 +40,24 @@ workgroup@3's. Nothing else changed.
 |---|---|
 | `ui/host/sessions.json` | rows of `cockpit session list`: name, state, dir, owner, attached, pending, waiting, wakes; read on open, focus, after an act, refresh, every 10 s while visible |
 | `ui/compositions/sessions.json` | side-bar tree **Sessions**: key and label name, session column for the surface switch name, description state · wakes ("3 waiting"), tooltip dir and owner, badge = sessions with a wake waiting. Acts: **Start** (stopped), **Stop** (confirm; idle, busy, attached, held, prompt), **Attach** (terminal; same states) |
-| `host-config.sh <session home> <cockpit-session>` | prints a window's host.json. Host acts run where the window runs, so each path must exist there (in a window container: mounted) |
+
+**The window's host config** is written by the cockpit itself, in the window's checkout (no script, no python):
+
+```
+cockpit session host-config [--home <session home>] [--cockpit <cockpit>]
+```
+
+It maps `workgroup/sessions` to `<cockpit> session list --json` and the acts `workgroup/start`, `workgroup/stop`
+and `workgroup/attach` to `<cockpit> session start|stop|attach ${name}`, each with `KTON_SESSION_HOME` set to the
+session home (default: the module's own, `$KTON_SESSION_HOME` or `~/.local/state/kton-session`); `<cockpit>` is the
+cockpit that runs the command unless `--cockpit` names another. Host acts run where the window runs, so each path
+must exist there (in a window container: mounted, and named with `--home` and `--cockpit` as the container sees
+them). Every other entry of `.kton/local/host.json` stays; a second run changes nothing; `--print` shows the file
+without writing it; outside a kton checkout it refuses. `cockpit session --help` has the usage line.
 
 **A read-only window** (no tmux socket in it) maps `workgroup/sessions` to a file a host job writes, e.g.
-`{"argv": ["cat", "<mounted folder>/list.json"]}`, and maps no acts. The file has the shape of `session list --json`,
+`{"argv": ["cat", "<mounted folder>/list.json"]}`, and maps no acts: its host.json is written by hand, not by
+`session host-config`, which maps the acts. The file has the shape of `session list --json`,
 possibly with fewer fields; a missing tooltip field leaves the tooltip empty. Mount the folder, not the file: a
 job that replaces the file by rename gives it a new inode, which a single-file mount never sees.
 

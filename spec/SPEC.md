@@ -4414,7 +4414,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each), the
   lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
   `sweep.log`. These are machine-local and unsigned. Its verbs and its hook MUST write nothing outside the home
-  but the program's own files (the trust flag adopt sets, the program's transcript) (checked by
+  but the program's own files (the trust flag adopt sets, the program's transcript) and the window config
+  `host-config` is run for (**The window's host config**, below) (checked by
   `TestTheVerbsWriteNothingOutsideTheSessionHome`).
 - **Adopt and start.** `session adopt <name> <dir> [id]` MUST refuse a name that is not plain (letters, digits,
   `_`, `-`) with `session.name` (checked by `TestPlainNamesAndFlatWakes`); without an id it MUST take the folder's
@@ -4523,6 +4524,18 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestReadOnlyReaderShowsTheHostsList`, `TestWritableInstance`, `TestTwoWritersOneReader`).
 - **serve** MUST offer `session/list`, `session/tree` and `session/wakes`, read only, on the serve process's own
   instance, as module methods, not core ones, with the JSON the commands print (checked by `TestServeMethods`).
+- **The window's host config.** `session host-config [--home H] [--cockpit P] [--dir D] [--print]` MUST write the
+  window config `.kton/local/host.json` of the kton checkout at or above D (the nearest folder with
+  `.kton/cockpit.config.json`), mapping the workgroup package's host source `workgroup/sessions` to
+  `P session list --json` and its acts `workgroup/start`, `workgroup/stop`, `workgroup/attach` to
+  `P session start|stop|attach ${name}`, each as argv with `KTON_SESSION_HOME` = H in its env; P is the running
+  cockpit unless named, H and a P with a path are written absolute. It MUST keep every other entry of the file, MUST
+  NOT rewrite a file that already says so, MUST refuse a file that is not a JSON object (or whose `sources` or
+  `actions` is not one) and a folder outside a kton checkout, writing nothing; `--print` prints the file and writes
+  nothing. It needs no script: the window's acts need only the cockpit, the extension, git and tmux (checked by
+  `TestHostConfig_WritesTheWorkgroupLines`, `TestHostConfig_KeepsForeignEntries`,
+  `TestHostConfig_SecondRunChangesNothing`, `TestHostConfig_PathsWithSpaces`, `TestHostConfig_Refuses`,
+  `TestHostConfig_TheMappedLinesRun`).
 - **The control tree.** `session tree` MUST print the root first, parents before their children in the
   configuration's order, and the sessions no node names under the root; without a `tree` the root `local` and the
   sessions; a session node MUST carry the folder `open` answers, a group none; `attrs` pass through as given. Every
