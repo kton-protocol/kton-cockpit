@@ -20,7 +20,7 @@ import (
 )
 
 // `cockpit recorder install` puts the recording layer in place from the cockpit binary alone, without a
-// source checkout (what recorder/install.sh does from one, less the programs a released cockpit already is):
+// source checkout (from one, build the cockpit first: recorder/README.md, Install and use):
 //
 //	<prefix>/lib/kton/libktontrace.so    the shim (L1): --shim FILE, else libktontrace-linux-<arch>.so beside
 //	                                     this program or in the current folder (the release assets), else
@@ -217,7 +217,7 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 	default:
 		script := []byte(watchScriptMark + "\nexec " + shQuote(in.self) + " ktonwatch \"$@\"\n")
 		if old, err := os.ReadFile(kw); err == nil && !bytes.HasPrefix(old, []byte(watchScriptMark)) {
-			step(kw, "kept", "a ktonwatch program is there (recorder/install.sh); it is left as it is")
+			step(kw, "kept", "a ktonwatch program is there (built from a checkout); it is left as it is")
 		} else {
 			place(kw, script, 0o755)
 		}
@@ -346,7 +346,7 @@ func (in installer) buildShim(ctx context.Context) ([]byte, string, error) {
 
 // recorderEnv is share/kton/recorder.sh: sourced by a shell, the programs it starts are recorded into the
 // folder ktonwatch follows, hashed under the folders it records (the file ktonwatch writes), and bin (where
-// ktonwatch, and with recorder/install.sh the cockpit, lie) is on the PATH. Sourced twice, it changes nothing more.
+// ktonwatch, and the cockpit built as the README says, lie) is on the PATH. Sourced twice, it changes nothing more.
 func recorderEnv(shim, share, bin string) string {
 	return `# kton recorder (cockpit recorder install): source this in a shell to record the programs it starts.
 # ktonwatch (cockpit ktonwatch serve, or the kton-recorder extension) shows what was recorded.
