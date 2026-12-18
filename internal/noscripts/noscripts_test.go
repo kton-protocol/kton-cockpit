@@ -52,7 +52,7 @@ var allowed = map[string]string{
 	"recorder/python/ktonrec.py":     "Python hook; embedded (recorder/sources.go)",
 	"recorder/python/ktonpharmpy.py": "pharmpy hook; embedded (recorder/sources.go)",
 	// (B) maintainer tooling outside .github
-	"extension/scripts/vendor-kton-web.mjs": "vendors kton-web into the extension; maintainer only",
+	"extension/scripts/vendor-kton-web.mjs": "build tooling of the npm-built extension (node is its toolchain already): re-vendors kton-web at a pinned commit and checks PIN.json, run only by a developer (npm run vendor:kton-web); on no install or run path, the release carries the vendored files; ui-shell 18.12.",
 	"recorder/shim/probe.sh":                "the L1 probe for ci.yml; moves under .github or into a Go test",
 	"recorder/workgroup/pack.py":            "packs the retired workgroup extension; delete with it",
 	// (C) a walkthrough in a package folder
