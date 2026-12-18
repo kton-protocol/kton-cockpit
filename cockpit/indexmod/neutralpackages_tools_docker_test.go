@@ -1,0 +1,184 @@
+//go:build docker
+
+package indexmod
+
+import (
+	"context"
+	"testing"
+
+	"kton.dev/plankton/core"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit"
+)
+
+// publishIn publishes one run with the given envRef and class (either may be empty) and returns its id.
+func publishIn(t *testing.T, n *neutralRepo, name, envRef, class string) cockpit.PublishResult {
+	t.Helper()
+	n.r.Write(t, "data/"+name+".in", name+" in\n")
+	n.r.Write(t, "data/"+name+".out", name+" out\n")
+	_, out, err := Publish(context.Background(), nil, cockpit.PublishRequest{Inputs: []string{"data/" + name + ".in"},
+		Outputs: []string{"data/" + name + ".out"}, Cmd: "run " + name, EnvRef: envRef, Environment: class})
+	if err != nil || out.FotonID == "" {
+		t.Fatalf("publish %s (envRef %q, class %q): %v", name, envRef, class, err)
+	}
+	return out
+}
+
+// tools@1's tool-of-run: the tool is the record's envRef (an oci digest or a bare sha256); state is trusted for a
+// standing qualification by a key of TIER, untrusted when only other keys qualify it, not-qualified when it is
+// withdrawn, objected to or absent; a run whose envRef pins no digest has no tool, and a run without envRef is no
+// row, nor is a run that declares a class, whose tool travels in its kton-env/v1 statement (a later step).
+func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newToolsRepo(t, oxigraphImage)
+	img, bare, other := sha('1'), sha('2'), sha('3')
+	class, class2 := sha('4'), sha('5')
+	inImage := publishIn(t, n, "a", "oci://registry.invalid/r@"+img, "").FotonID
+	onBare := publishIn(t, n, "b", bare, "").FotonID
+	onHost := publishIn(t, n, "c", "host:somewhere", "").FotonID
+	noEnv := publishIn(t, n, "d", "", "").FotonID
+	inOther := publishIn(t, n, "e", other, "").FotonID
+	publishIn(t, n, "f", other, class) // a v1 run in a class: its envRef is a kton-env/v1 statement, not in the index
+
+	tc := n.say(t, "lead", "tool", img, map[string]string{"name": "r", "version": "4.4.3", "type": "image", "normaliser": noEnv})
+	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "v", "value": "qualifies"})
+	// bare: qualified only by the peer, then by the lead for another class.
+	n.say(t, "peer", "qualifies-as", bare, map[string]string{"spectrum": class2, "check": sha('6'), "verdict": "v", "value": "q"})
+	// other: qualified by the lead and objected to by the peer.
+	q := n.say(t, "lead", "qualifies-as", other, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "v", "value": "q"})
+	n.say(t, "peer", "objects-to", q, map[string]string{"why": "not connected"})
+
+	rows := n.ask(t, "tool-of-run", nil, nil)
+	want(t, "tool-of-run: every run with an envRef", colOf(rows, "run"), sortedOf(iriOf(inImage), iriOf(onBare), iriOf(onHost), iriOf(inOther)))
+	for _, r := range rows {
+		switch r["run"] {
+		case iriOf(inImage):
+			if r["tool"] != iriOf(img) || r["class"] != "" || r["envRef"] != "oci://registry.invalid/r@"+img ||
+				r["state"] != "trusted" || r["name"] != "r" || r["version"] != "4.4.3" || r["type"] != "image" ||
+				r["normaliser"] != iriOf(noEnv) || r["t"] != iriOf(tc) || r["tier"] != "leads" || r["objected"] != "false" {
+				t.Errorf("the run in the qualified image: %v", r)
+			}
+		case iriOf(onBare):
+			if r["tool"] != iriOf(bare) || r["class"] != "" || r["state"] != "trusted" || r["t"] != "" {
+				t.Errorf("a run on a bare digest, no class, qualified by the peer (any tier): %v", r)
+			}
+		case iriOf(onHost):
+			if r["tool"] != "" || r["envRef"] != "host:somewhere" || r["state"] != "not-qualified" {
+				t.Errorf("a run on a host pins no tool: %v", r)
+			}
+		case iriOf(inOther):
+			if r["tool"] != iriOf(other) || r["state"] != "not-qualified" || r["objected"] != "true" {
+				t.Errorf("a run in an identity whose qualification a trusted key objected to: %v", r)
+			}
+		}
+	}
+	one := n.ask(t, "tool-of-run", map[string]string{"TIER": "leads"}, map[string]string{"RUN": iriOf(onBare)})
+	if len(one) != 1 || one[0]["state"] != "untrusted" {
+		t.Errorf("RUN on the bare digest, TIER leads: only the peer qualifies it: %v", one)
+	}
+	if o := n.ask(t, "tool-of-run", map[string]string{"TIER": "leads"}, map[string]string{"RUN": iriOf(inOther)}); len(o) != 1 || o[0]["state"] != "trusted" || o[0]["objected"] != "false" {
+		t.Errorf("RUN in the objected identity, TIER leads: the peer's objection is not the leads': %v", o)
+	}
+	// The lead withdraws its qualification of the image by replacing its own claim.
+	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "withdrawn", "value": "taken back"})
+	if w := n.ask(t, "tool-of-run", nil, map[string]string{"RUN": iriOf(inImage)}); len(w) != 1 || w[0]["state"] != "not-qualified" {
+		t.Errorf("after the qualifier withdrew: %v", w)
+	}
+}
+
+// tools@1's qualification lists each qualifies-as with its check foton's report and each objection; a replaced
+// claim is not standing, a withdrawn one says so. CLAIM and TOOL narrow it.
+func TestNeutralPackages_ToolsQualification(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newToolsRepo(t, oxigraphImage)
+	tool, class := sha('1'), sha('4')
+	check := publishIn(t, n, "check", "", "")
+	report := check.OutputHashes["data/check.out"]
+	if report == "" {
+		report = core.HashBytes([]byte("check out\n"))
+	}
+	first := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": class, "check": check.FotonID, "verdict": "v", "value": "qualifies", "class": class})
+	second := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": class, "check": check.FotonID, "verdict": "withdrawn", "value": "taken back"})
+	o := n.say(t, "peer", "objects-to", first, map[string]string{"why": "fed twice", "evidence": check.FotonID})
+	n.say(t, "", "qualifies-as", sha('2'), map[string]string{"spectrum": class, "check": sha('9'), "verdict": "v", "value": "another"})
+
+	rows := n.ask(t, "qualification", nil, map[string]string{"TOOL": iriOf(tool)})
+	want(t, "qualification TOOL: both claims about it", colOf(rows, "q"), sortedOf(iriOf(first), iriOf(second)))
+	for _, r := range rows {
+		// A string that is a whole sha256:... is projected as its IRI.
+		if r["checkRun"] != iriOf(check.FotonID) || r["check"] != iriOf(check.FotonID) || r["report"] != iriOf(report) ||
+			r["spectrum"] != iriOf(class) || r["tier"] != "leads" {
+			t.Errorf("a qualification with its check foton and report: %v", r)
+		}
+		switch r["q"] {
+		case iriOf(first):
+			if r["standing"] != "false" || r["withdrawn"] != "false" || r["class"] != iriOf(class) || r["o"] != iriOf(o) ||
+				r["why"] != "fed twice" || r["evidence"] != iriOf(check.FotonID) || r["oTier"] != "peers" {
+				t.Errorf("the first, replaced and objected to: %v", r)
+			}
+		case iriOf(second):
+			if r["standing"] != "true" || r["withdrawn"] != "true" || r["o"] != "" {
+				t.Errorf("the withdrawal: %v", r)
+			}
+		}
+	}
+	if one := n.ask(t, "qualification", nil, map[string]string{"CLAIM": iriOf(second)}); len(one) != 1 {
+		t.Errorf("qualification CLAIM: one row: %v", one)
+	}
+	if all := n.ask(t, "qualification", nil, nil); len(all) != 3 {
+		t.Errorf("qualification: every claim, its objection a row of its own: %v", all)
+	}
+}
+
+// tools@1's class, steps-described and parts: the standing installs of a class with its parts, the standing
+// normaliser and comparator claims, and a composed spectrum's parts and the composed spectra a part is in.
+func TestNeutralPackages_ToolsClassStepsDescribedParts(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newToolsRepo(t, oxigraphImage)
+	tool, class, base, ext, rev := sha('1'), sha('4'), sha('5'), sha('6'), sha('7')
+	n.say(t, "lead", "installed", rev, map[string]string{"class": class, "identity": tool, "programs": `["Rscript"]`})
+	gone := n.say(t, "lead", "installed", sha('8'), map[string]string{"class": class, "identity": tool, "programs": `["R"]`, "state": "removed"})
+	n.say(t, "", "installed", sha('9'), map[string]string{"class": base, "identity": tool, "programs": `["R"]`})
+	n.say(t, "", "composed-of", class, map[string]string{"parts": `["` + base + `","` + ext + `"]`, "revision": rev})
+
+	cls := n.ask(t, "class", nil, map[string]string{"CLASS": iriOf(class)})
+	want(t, "class: its installs", colOf(cls, "revision"), sortedOf(iriOf(rev), iriOf(sha('8'))))
+	for _, r := range cls {
+		if r["identity"] != iriOf(tool) || r["parts"] != `["`+base+`","`+ext+`"]` || r["tier"] != "leads" ||
+			(r["i"] == iriOf(gone)) != (r["state"] == "removed") {
+			t.Errorf("an install of the class, with its parts: %v", r)
+		}
+	}
+	want(t, "class TIER self", colOf(n.ask(t, "class", map[string]string{"TIER": "self"}, nil), "class"), sortedOf(iriOf(base)))
+
+	step := publishIn(t, n, "norm", "", "").FotonID
+	cmp := publishIn(t, n, "cmp", "", "").FotonID
+	n.say(t, "", "normaliser", step, map[string]string{"description": "first", "rationale": "r", "scope": "test"})
+	n.say(t, "", "normaliser", step, map[string]string{"description": "drops the header", "rationale": "it holds the time", "scope": "tool-wide", "removes": "the header"})
+	c := n.say(t, "peer", "comparator", cmp, map[string]string{"description": "compares", "rationale": "rounding", "verdicts": `["within","outside"]`, "for": "test-mc", "spectrum": base})
+	steps := n.ask(t, "steps-described", nil, nil)
+	want(t, "steps-described: the standing claims", colOf(steps, "kind"), sortedOf("comparator", "normaliser"))
+	for _, r := range steps {
+		if (r["kind"] == "normaliser" && (r["step"] != iriOf(step) || r["scope"] != "tool-wide" || r["removes"] != "the header")) ||
+			(r["kind"] == "comparator" && (r["c"] != iriOf(c) || r["verdicts"] != `["within","outside"]` || r["spectrum"] != iriOf(base) || r["tier"] != "peers")) {
+			t.Errorf("a described step: %v", r)
+		}
+	}
+	if one := n.ask(t, "steps-described", nil, map[string]string{"STEP": iriOf(cmp)}); len(one) != 1 || one[0]["kind"] != "comparator" {
+		t.Errorf("steps-described STEP: %v", one)
+	}
+
+	n.say(t, "", "composed-of", sha('a'), map[string]string{"parts": `["` + base + `"]`})
+	want(t, "parts: every composed spectrum", colOf(n.ask(t, "parts", nil, nil), "composed"), sortedOf(iriOf(class), iriOf(sha('a'))))
+	of := n.ask(t, "parts", nil, map[string]string{"SPECTRUM": iriOf(base)})
+	want(t, "parts SPECTRUM base: the composed spectra it is in", colOf(of, "composed"), sortedOf(iriOf(class), iriOf(sha('a'))))
+	for _, r := range of {
+		if r["relation"] != "part-of" {
+			t.Errorf("base is a part: %v", r)
+		}
+	}
+	mine := n.ask(t, "parts", nil, map[string]string{"SPECTRUM": iriOf(class)})
+	if len(mine) != 1 || mine[0]["relation"] != "composed-of" || mine[0]["revision"] != iriOf(rev) {
+		t.Errorf("parts SPECTRUM the composed one: its own claim: %v", mine)
+	}
+}

@@ -1,0 +1,15 @@
+{
+  "name": "qualifies-as",
+  "target": "either",
+  "predicate": "https://kton.dev/v/qualifies-as",
+  "replace": "previous",
+  "note": "A tool identity qualifies for a spectrum: the subject is the identity, bare (sha256:...). spectrum is the spectrum id; check the spectrum-check foton, whose inputs are the spectrum file and every foton of each candidate ray and whose output is the report by test (test, reference, candidate, ray, ending, step, part); verdict the hash or word the qualifier signs as the outcome, withdrawn when the qualifier takes it back by replacing their own claim; value the qualification in words; class the spectrum id as a ref; revision the tool package revision. No level and no tolerance are said here; anyone else objects with objects-to.",
+  "fields": {
+    "spectrum": {"type": "string", "required": true},
+    "check": {"type": "string", "required": true},
+    "verdict": {"type": "string", "required": true},
+    "value": {"type": "string", "required": true},
+    "class": {"type": "ref", "required": false},
+    "revision": {"type": "ref", "required": false}
+  }
+}
