@@ -8,6 +8,22 @@ needs revision 4 (`tree.bySurface`); a tag clone installs it with:
 cockpit install packages/workgroup@1 --allow
 ```
 
+**A repository that installed an earlier workgroup** (a revision 2 to 4 sealed elsewhere, with its own key) has a
+second package named workgroup under another id, and its revision 4 lies in the same folder,
+`.kton/packages/workgroup@4`. Remove it first; there is no uninstall command:
+
+```
+cockpit config claims.allowedPackages
+cockpit config claims.allowedPackages '[<the ids it printed, without the earlier workgroup>]'
+git rm -r -q .kton/packages/workgroup@<its revision>
+rm -r .kton/packages/workgroup@<its revision>
+git commit -q -am "workgroup: the earlier revision removed"
+cockpit install packages/workgroup@1 --allow
+```
+
+`git rm` leaves the empty folders behind, which install refuses ("exists and is not a package"); `rm -r` takes
+them. `cockpit ui list --json` then shows one workgroup, allowed and usable.
+
 cockpit-runtime's package for the workbench MVP (formats: ui-shell FORMATS-host.md). It carries **ids and shapes
 only**: no command line is in the package. The window's own `.kton/local/host.json` maps each id to a command
 line; an id the window does not map is not offered.
