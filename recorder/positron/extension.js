@@ -25,6 +25,7 @@ const { spawn, execFile } = require('child_process');
 const verbs = require('./recorderverbs');
 const si = require('./improvesignin');
 const words = require('./words');
+const runsteps = require('./runsteps');
 const storystate = require('./storystate');
 const tokenfile = require('./tokenfile');
 
@@ -338,32 +339,26 @@ async function publish(repo, text, onProgress = () => {}) {
   const cockpit = bin('cockpit');
   const improve = repoMode(repo) === 'improve';
   // an improve-mode repository runs its lines as improve commands (`cockpit improve publish …` in the beta build)
-  const c = improve ? (await improveCmd(['publish'], cockpit)).prefix : JSON.stringify(cockpit);
-  const cs = improve ? (await improveCmd(['say'], cockpit)).prefix : JSON.stringify(cockpit); // say: a core verb
-  const mc = (await improveCmd(['model-claims'])).prefix;
+  const c = improve ? await improveCmd(['publish'], cockpit) : { exe: cockpit, args: ['publish'] };
+  const cs = improve ? await improveCmd(['say'], cockpit) : { exe: cockpit, args: ['say'] }; // say: a core verb
+  const mc = await improveCmd(['model-claims']);
   // `cockpit claim <template> '<text>'` is ours: a say with that template, its field "value", about the foton
-  // the publish before it returned (words.js); the lines as POSIX shell, for bash, whose quoting they are written for
-  const steps = words.shellSteps(text, c, cs, mc);
+  // the publish before it returned (words.js); each line one call of the cockpit with its arguments, no shell
+  let steps;
+  try { steps = words.steps(text, c, cs, mc); } catch (e) { vscode.window.showErrorMessage(e.message); return { ok: false, error: e.message }; }
   if (improve) return publishImprove(repo, steps, onProgress);
   // git: one commit per step for the foton and its claims (MH 15.12.): in the publish where the cockpit takes
   // them (publish.claims, kton-cockpit #671), else as one say batch right after it; says about a foton already
   // in kton in a row, as one batch too
   const inPublish = await verbs.has(cockpit, 'publish.claims');
-  const modelClaims = steps.find((x) => x.kind === 'claim' && x.cmd.includes('model-claims'));
+  const modelClaims = steps.find((x) => x.what === 'model-claims');
   const withHeading = inPublish && (await verbs.has(cockpit, 'publish.heading'));
-  const gitSteps = verbs.commands(verbs.groupLines(text, inPublish, withHeading), c)
+  const gitSteps = verbs.commands(verbs.groupLines(text, inPublish, withHeading), cockpit)
     .map((x) => (x.kind === 'model-claims' ? modelClaims : x)).filter(Boolean);
-  steps.splice(0, steps.length, ...gitSteps);
-  // a "kton cockpit" terminal an older version opened in another shell is not reused
-  const term = vscode.window.terminals.find((t) => t.name === 'kton cockpit' && (t.creationOptions || {}).shellPath === '/bin/bash') ||
-    vscode.window.createTerminal({ name: 'kton cockpit', cwd: repo, shellPath: '/bin/bash' });
-  term.show();
-  term.sendText(`cd ${JSON.stringify(repo)}`);
-  for (const st of steps) {
-    if (st.kind === 'publish') term.sendText(`KTON_OUT=; KTON_OUT=$(${st.cmd}) && printf '%s\\n' "$KTON_OUT"`);
-    else term.sendText(st.cmd); // comments: shown, ignored by the shell
-  }
-  return { ok: true, inTerminal: true }; // the typed terminal runs on its own; the story looks again
+  // the person sees each call and what it says in the "kton cockpit" terminal; as when its lines were typed into
+  // bash, a line that fails does not stop the ones after it (a claim about a foton not made is not run)
+  stepsTerminal('kton cockpit', repo, gitSteps, false, onProgress);
+  return { ok: true, inTerminal: true }; // the terminal runs on its own; the story looks again
 }
 
 // publishImprove runs the lines for a repository in improve mode, one after the other, in a terminal this
@@ -371,44 +366,30 @@ async function publish(repo, text, onProgress = () => {}) {
 // reads the person's sign-in itself (`cockpit-improve login`); a person not signed in is asked to sign in first.
 async function publishImprove(repo, steps, onProgress = () => {}) {
   if (!(await improveReady(repo, 'publish'))) return { ok: false, error: 'not signed in to improve' };
-  for (const t of vscode.window.terminals) if (t.name === 'kton cockpit (improve)') t.dispose();
+  const r = await stepsTerminal('kton cockpit (improve)', repo, steps, true, onProgress);
+  if (r.ok) return { ok: true };
+  if (r.closed) return { ok: false, error: 'the terminal was closed' };
+  return { ok: false, error: `line ${r.at} of ${r.n} exited with ${r.code} (see the terminal "kton cockpit (improve)")` };
+}
+
+// stepsTerminal runs the steps (runsteps.js: each an execFile of the cockpit, no shell) in a terminal of that name
+// this extension drives: it shows each call and what it says; closing it stops the call that runs. With
+// stopOnFailure the first failing step ends it. The answer: runsteps' {ok, code, at, n} or {closed}.
+function stepsTerminal(name, repo, steps, stopOnFailure, onProgress = () => {}) {
+  for (const t of vscode.window.terminals) if (t.name === name) t.dispose();
   let finish;
   const finished = new Promise((r) => { finish = r; });
-  const work = steps.filter((x) => x.kind !== 'comment');
-  let at = 0;
   const out = new vscode.EventEmitter();
   const say = (x) => out.fire(String(x).replace(/\r?\n/g, '\r\n'));
   let closed = false, child = null;
   const runAll = async () => {
     say(`cd ${repo}\n`);
-    let last = '';
-    for (const st of steps) {
-      if (closed) return;
-      say(`$ ${st.cmd}\n`);
-      if (st.kind === 'comment') continue;
-      at++;
-      onProgress({ i: at, n: work.length, kind: st.kind, cmd: st.cmd });
-      const code = await new Promise((resolve) => {
-        child = spawn('/bin/bash', ['-c', st.cmd], { cwd: repo, env: { ...process.env, KTON_OUT: last } });
-        let stdout = '';
-        child.stdout.on('data', (d) => { stdout += d; say(d); });
-        child.stderr.on('data', (d) => say(d));
-        child.on('error', (e) => { say(e.message + '\n'); resolve(1); });
-        child.on('close', (code) => { if (st.kind === 'publish') last = code === 0 ? stdout.trim() : ''; resolve(code); });
-      });
-      child = null;
-      // the parent sent with the publish (parentStep): the step is under its parent, but the parent-step claim was refused
-      if (st.kind === 'publish' && last) {
-        try { const j = JSON.parse(last); if (j.parentStepError) say(`kton: the step is under its parent in improve, but the parent-step claim was not signed: ${j.parentStepError}\n`); }
-        catch (e) { /* not JSON: nothing to read */ }
-      }
-      if (code !== 0) { say(`kton: stopped, that line exited with ${code}\n`); finish({ ok: false, error: `line ${at} of ${work.length} exited with ${code} (see the terminal "kton cockpit (improve)")` }); return; }
-    }
-    say('kton: done\n');
-    finish({ ok: true });
+    const r = await runsteps.run(steps, { cwd: repo, env: process.env, say, onProgress, stopOnFailure, closed: () => closed,
+      onChild: (ch) => { child = ch; ch.on('close', () => { if (child === ch) child = null; }); } });
+    finish(r);
   };
-  const pty = { onDidWrite: out.event, open: () => { runAll(); }, close: () => { closed = true; if (child) child.kill(); finish({ ok: false, error: 'the terminal was closed' }); } };
-  const term = vscode.window.createTerminal({ name: 'kton cockpit (improve)', pty });
+  const pty = { onDidWrite: out.event, open: () => { runAll(); }, close: () => { closed = true; if (child) child.kill(); finish({ ok: false, closed: true }); } };
+  const term = vscode.window.createTerminal({ name, pty });
   term.show();
   return finished;
 }
@@ -418,12 +399,16 @@ const sha256File = (p) => new Promise((resolve) => {
   const h = crypto.createHash('sha256'), s = fs.createReadStream(p);
   s.on('data', (c) => h.update(c)); s.on('end', () => resolve(h.digest('hex'))); s.on('error', () => resolve(null));
 });
+// run: kton-R (installed executable, its #! line) with the arguments: execFile, no shell; resolves to the exit code
 const run = (args, cwd, env) => new Promise((resolve) => {
   out.appendLine(`$ (${cwd}) ${args.join(' ')}`);
-  const p = spawn('sh', args, { cwd, env });
+  const p = execFile(args[0], args.slice(1), { cwd, env, maxBuffer: Infinity }, (err) => {
+    if (err && typeof err.code !== 'number' && !err.signal) out.appendLine(err.message);
+    resolve(!err ? 0 : typeof err.code === 'number' ? err.code : err.signal ? 1 : 127);
+  });
   p.stdout.on('data', (d) => out.append(d.toString()));
   p.stderr.on('data', (d) => out.append(d.toString()));
-  p.on('close', (code) => resolve(code));
+  p.stdin.end();
 });
 
 // Only what the recipe starts from goes into an empty directory, and the recipe runs there.

@@ -9,7 +9,6 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const words = require('./words');
 
 // ---- words.js on its own
@@ -28,6 +27,77 @@ const words = require('./words');
   assert.match(msg, /describes and rationale/);
   assert.match(msg, /cockpit recorder record on/);
 }
+
+// ---- words.steps: each line one call of the cockpit with its arguments, no shell, no python3
+{
+  const c = { exe: '/c/cockpit', args: ['improve', 'publish'] }, cs = { exe: '/c/cockpit', args: ['say'] }, mc = { exe: '/c/ci', args: ['model-claims'] };
+  const req = { inputs: ['qc.R'], outputs: ['nm_data.csv'], cmd: "Rscript qc.R # it's" };
+  const said = { template: 'describes', subject: 'sha256:bb', fields: { value: 'b' } };
+  const text = ['# a comment', 'cockpit publish ' + words.sq(JSON.stringify(req)), ...words.claimLines({ description: "It's the QC step", rationale: 'r' }, { describes: true, rationale: true }).lines,
+    'cockpit claim based-on ' + words.sq(JSON.stringify({ 'based-on': 'sha256:aa', why: 'w' })), 'cockpit model-claims', 'cockpit say ' + words.sq(JSON.stringify(said))].join('\n');
+  const st = words.steps(text, c, cs, mc);
+  assert.deepStrictEqual(st.map((x) => x.kind), ['comment', 'publish', 'claim', 'claim', 'claim', 'claim', 'say']);
+  assert.deepStrictEqual([st[1].exe, ...st[1].args], ['/c/cockpit', 'improve', 'publish', JSON.stringify(req)], 'the request one argument, apostrophe and all');
+  assert.deepStrictEqual([st[2].exe, ...st[2].args('sha256:ff')], ['/c/cockpit', 'say', JSON.stringify({ template: 'describes', subject: 'sha256:ff', fields: { value: "It's the QC step" } })]);
+  assert.deepStrictEqual(JSON.parse(st[4].args('sha256:ff')[1]), { template: 'based-on', subject: 'sha256:ff', fields: { 'based-on': 'sha256:aa', why: 'w' } }, 'an object is the fields');
+  assert.ok(st[2].none === 'fail' && /no foton to say describes about/.test(st[2].noneSays), 'a claim without a foton fails loudly');
+  assert.deepStrictEqual([st[5].exe, ...st[5].args('sha256:ff')], ['/c/ci', 'model-claims', 'sha256:ff']);
+  assert.ok(st[5].none === 'skip' && st[5].mayFail, 'model-claims: skipped without a foton, its failure stops nothing');
+  assert.deepStrictEqual(st[5].env({ LD_PRELOAD: '/x.so', KTON_TRACE_LOG: '/log', A: '1' }), { KTON_TRACE_LOG: '', A: '1' }, 'not recorded');
+  assert.deepStrictEqual([st[6].exe, ...st[6].args], ['/c/cockpit', 'say', JSON.stringify(said)]);
+  assert.throws(() => words.steps("cockpit publish '{}' ; rm -rf x", c, cs, mc), /not a quoted argument/, 'shell syntax is refused, not run');
+}
+
+// ---- runsteps: the steps as execFile of the cockpit (argv, no shell option), the claims about the publish's foton
+const runsteps = require('./runsteps');
+const fakeExec = (answers) => {
+  const calls = [];
+  const f = (file, args, opts, cb) => {
+    const { EventEmitter } = require('events');
+    const ch = new EventEmitter();
+    let input = '';
+    ch.stdout = new EventEmitter(); ch.stderr = new EventEmitter();
+    ch.stdin = { on() {}, end: (x) => { input = x || ''; } };
+    const a = answers(file, args);
+    setImmediate(() => { calls.push({ file, args, opts, stdin: input }); ch.stdout.emit('data', a.out || ''); cb(a.code ? Object.assign(new Error('exit'), { code: a.code }) : null, a.out || '', ''); });
+    return ch;
+  };
+  return { calls, f };
+};
+const runOf = async (steps, answers, o = {}) => {
+  const fx = fakeExec(answers); let text = '';
+  const r = await runsteps.run(steps, { cwd: '/repo', env: { PATH: '/bin', LD_PRELOAD: '/s.so' }, say: (x) => { text += x; }, execFile: fx.f, ...o });
+  return { r, calls: fx.calls, text };
+};
+(async () => {
+  const c = { exe: '/c/cockpit', args: ['publish'] }, cs = { exe: '/c/cockpit', args: ['say'] }, mc = { exe: '/c/cockpit', args: ['model-claims'] };
+  const text = ['# step', "cockpit publish '{\"cmd\":\"x\"}'", "cockpit claim describes '\"d\"'", 'cockpit model-claims'].join('\n');
+  let { r, calls, text: shownText } = await runOf(words.steps(text, c, cs, mc), (f, a) => (a[0] === 'publish' ? { out: '{"fotonId":"sha256:ab"}\n' } : { out: '' }));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepStrictEqual(calls.map((x) => [x.file, ...x.args]), [['/c/cockpit', 'publish', '{"cmd":"x"}'],
+    ['/c/cockpit', 'say', JSON.stringify({ template: 'describes', subject: 'sha256:ab', fields: { value: 'd' } })], ['/c/cockpit', 'model-claims', 'sha256:ab']]);
+  for (const x of calls) assert.ok(!x.opts.shell && x.opts.cwd === '/repo', 'no shell: ' + JSON.stringify(x.opts));
+  assert.strictEqual(calls[0].opts.env.LD_PRELOAD, '/s.so');
+  assert.ok(!('LD_PRELOAD' in calls[2].opts.env) && calls[2].opts.env.KTON_TRACE_LOG === '', 'model-claims not recorded');
+  assert.match(shownText, /\$ # step\n\$ "\/c\/cockpit" publish '\{"cmd":"x"\}'\n/, 'the person sees each call: ' + shownText);
+  assert.match(shownText, /kton: done/);
+  // a refused publish: improve stops there; the claim is not said
+  ({ r, calls } = await runOf(words.steps(text, c, cs, mc), () => ({ code: 2 }), { stopOnFailure: true }));
+  assert.deepStrictEqual([r.ok, r.code, r.at, r.n, calls.length], [false, 2, 1, 3, 1]);
+  // git goes on past a failed line as the typed lines did; a claim without a foton fails, model-claims is skipped
+  ({ r, calls, text: shownText } = await runOf(words.steps(text, c, cs, mc), () => ({ code: 2 })));
+  assert.deepStrictEqual([r.ok, r.code, r.at, calls.length], [false, 2, 1, 1]);
+  assert.match(shownText, /kton: no foton to say describes about/);
+  assert.match(shownText, /kton: model-claims not run: the publish before it gave no foton/);
+  // the say batch (git without publish.claims): its requests on stdin
+  const v = require('./recorderverbs');
+  const batch = v.commands(v.groupLines("cockpit publish '{\"cmd\":\"x\"}'\ncockpit claim describes '\"d\"'", false), '/c/cockpit');
+  ({ r, calls } = await runOf(batch, (f, a) => (a[0] === 'publish' ? { out: '{"fotonId":"sha256:ab"}' } : {})));
+  assert.deepStrictEqual(calls.map((x) => [x.file, ...x.args]), [['/c/cockpit', 'publish', '{"cmd":"x"}'], ['/c/cockpit', 'say', '--batch', '-']]);
+  assert.deepStrictEqual(JSON.parse(calls[1].stdin), { template: 'describes', subject: 'sha256:ab', fields: { value: 'd' } });
+  assert.strictEqual(calls[0].stdin, '', 'stdin closed for a call that reads none');
+  console.log('words: runsteps ok');
+})().catch((e) => { console.error(e); process.exitCode = 1; });
 
 // ---- a stand-in vscode: what the extension shows, the terminals it opens, its settings
 const { shown, config, terminals } = require('./testvscode').install();
@@ -130,14 +200,17 @@ server.listen(0, '127.0.0.1', async () => {
     assert.ok(!calls().some((a) => a.includes('publish')));
 
     // 5 git, admitted, a cockpit that takes the claims in the publish: the words are in the publish request the
-    // terminal runs (run here with bash against the stand-in)
+    // terminal runs (the extension's own terminal, which calls the cockpit; nothing is typed into a shell)
     config.cockpitPath = gitCockpit;
     reset();
     const gr = repoWith('git-ok', 'git', ['reproduces', 'describes', 'rationale']);
     r = await publishOf(gr, [step('s1', 'Rscript qc.R')]);
     assert.deepStrictEqual(r, { ok: true, inTerminal: true });
     const t = terminals.find((x) => x.name === 'kton cockpit');
-    execFileSync('/bin/bash', ['-c', t.sent.join('\n')], { cwd: gr, stdio: 'pipe' });
+    assert.ok(t && t.creationOptions.pty && !t.creationOptions.shellPath, 'a terminal the extension drives, no shell');
+    assert.deepStrictEqual(t.sent, [], 'nothing typed');
+    for (let i = 0; i < 200 && !t.written.includes('kton: done'); i++) await new Promise((ok) => setTimeout(ok, 25));
+    assert.ok(t.written.includes('kton: done'), t.written);
     const pub = calls().find((a) => a[0] === 'publish');
     assert.ok(pub, 'the terminal ran publish: ' + JSON.stringify(calls()));
     const req = JSON.parse(pub[1]);

@@ -44,25 +44,38 @@ function refusal(unsaid, repo) {
   return `nothing was published: ${parts.join('; ')}`;
 }
 
-// claimPy prints the say request for `cockpit claim <template> '<json>'`: about the foton the publish before it
-// returned (its JSON answer, in KTON_OUT); a JSON object is the fields themselves (based-on names a foton).
-const claimPy = "import json,sys; o=json.loads(sys.argv[1]); v=json.loads(sys.argv[3]); print(json.dumps({'template':sys.argv[2],'subject':o['fotonId'],'fields':v if isinstance(v,dict) else {'value':v}}))";
-
-// shellSteps: the story's publish lines as bash steps, run one after the other with KTON_OUT = the last
-// publish's answer. c runs publish, cs runs say (a core verb), mc runs model-claims (quoted prefixes).
-function shellSteps(text, c, cs, mc) {
-  const steps = [];
-  for (const line of String(text).split('\n')) {
-    if (line.startsWith('cockpit publish ')) steps.push({ kind: 'publish', cmd: c + line.slice('cockpit'.length) });
-    else if (line.startsWith('cockpit say ')) steps.push({ kind: 'say', cmd: cs + line.slice('cockpit'.length) }); // about a foton already in kton
-    else if (line === 'cockpit model-claims') steps.push({ kind: 'claim', cmd: `[ -n "$KTON_OUT" ] && env -u LD_PRELOAD KTON_TRACE_LOG= ${mc} model-claims "$(python3 -c ${sq("import json,sys; print(json.loads(sys.argv[1])['fotonId'])")} "$KTON_OUT")" || true` });
-    else if (line.startsWith('cockpit claim ')) {
-      const [, template, t] = line.match(/^cockpit claim (\S+) (.*)$/s);
-      // a claim needs the foton the publish made: without one it fails loudly, it does not skip
-      steps.push({ kind: 'claim', cmd: `if [ -z "$KTON_OUT" ]; then echo "kton: no foton to say ${template} about (the publish gave no answer)" >&2; exit 3; fi; ${cs} say "$(python3 -c ${sq(claimPy)} "$KTON_OUT" ${template} ${t})"` });
-    } else if (line.trim()) steps.push({ kind: 'comment', cmd: line });
-  }
-  return steps;
+// unsq: the text a line quotes for the shell ('…', an apostrophe as '\''), as the lines are written (sq);
+// anything else is refused: the lines are run without a shell, so no other shell syntax can be meant
+function unsq(s) {
+  if (!/^'(?:[^']|'\\'')*'$/.test(s)) throw new Error(`kton: not a quoted argument, refused (the lines run without a shell): ${s}`);
+  return s.slice(1, -1).replace(/'\\''/g, "'");
 }
 
-module.exports = { sq, wordsOf, claimLines, unsaidOf, refusal, claimPy, shellSteps };
+// sayRequest: the say request for `cockpit claim <template> '<json>'` about foton: a JSON object is the fields
+// themselves (based-on names a foton), anything else the field "value"
+const sayRequest = (template, v, foton) => JSON.stringify({ template, subject: foton, fields: v && typeof v === 'object' && !Array.isArray(v) ? v : { value: v } });
+
+// steps: the story's publish lines as calls of the cockpit (runsteps.js), run one after the other; a claim and
+// model-claims are about the foton the last publish made. c runs publish, cs runs say (a core verb), mc runs
+// model-claims: each {exe, args} with the command word last in args (improveCmd), the line's argument after it.
+function steps(text, c, cs, mc) {
+  const out = [];
+  for (const line of String(text).split('\n')) {
+    if (line.startsWith('cockpit publish ')) out.push({ kind: 'publish', exe: c.exe, args: [...c.args, unsq(line.slice('cockpit publish '.length))] });
+    else if (line.startsWith('cockpit say ')) out.push({ kind: 'say', exe: cs.exe, args: [...cs.args, unsq(line.slice('cockpit say '.length))] }); // about a foton already in kton
+    else if (line === 'cockpit model-claims') {
+      // not recorded (no shim, no trace log), and its failure stops nothing
+      out.push({ kind: 'claim', what: 'model-claims', about: true, none: 'skip', mayFail: true, exe: mc.exe, args: (f) => [...mc.args, f],
+        env: (e) => { delete e.LD_PRELOAD; e.KTON_TRACE_LOG = ''; return e; } });
+    } else if (line.startsWith('cockpit claim ')) {
+      const [, template, t] = line.match(/^cockpit claim (\S+) (.*)$/s);
+      const v = JSON.parse(unsq(t));
+      // a claim needs the foton the publish made: without one it fails loudly, it does not skip
+      out.push({ kind: 'claim', what: template, about: true, none: 'fail', noneSays: `no foton to say ${template} about (the publish gave no answer)`,
+        exe: cs.exe, args: (f) => [...cs.args, sayRequest(template, v, f)] });
+    } else if (line.trim()) out.push({ kind: 'comment', text: line });
+  }
+  return out;
+}
+
+module.exports = { sq, unsq, wordsOf, claimLines, unsaidOf, refusal, sayRequest, steps };

@@ -61,6 +61,21 @@
   two-line script an earlier install wrote and an earlier link; any other file there is refused, named, and left as
   it is. The shim no longer records an `sh` exec each time the watcher starts. SPEC §12.10, `recorder/README.md`.
 
+- **The recorder's Positron extension runs no shell and no python3** (cockpit-runtime; MH 18.12.: no scripts, step 3;
+  kton-cockpit's inventory rows 18–21). kton-recorder 0.7.2. The story's publish no longer types lines into a bash
+  terminal: each line is one `execFile` of the cockpit with its arguments, in a "kton cockpit" terminal the extension
+  drives (as improve mode already did), which shows each call, the say requests it sends and what the cockpit says.
+  The words' claims and model-claims take the foton id from the publish's JSON answer in JS, not through inline
+  `python3 -c`; a say batch gets its requests on stdin. What is published is the same requests; a git-mode publish
+  still goes on past a failing line as the typed lines did, and improve mode still stops at the first. A line that
+  is not the extension's own quoting is refused, not run. The local reproduction of a lineage (`reprolocal.js`)
+  runs each recorded call as its program and arguments (the recorder writes the call as its argv joined for the
+  shell, which is read back), and the project's NONMEM normaliser as the program it is; a call that needs a shell
+  (`|`, `>`, `$` …, edited by hand) is a failed step that says so. The recipe's reproduction runs kton-R itself
+  (installed executable) instead of `sh kton-R`. `noshell.test.js` watches every child process of these paths.
+  `cockpit recorder reproduce` runs the normaliser the same way (its copy in the folder, made executable; no `sh` in
+  front): one without a `#!` line is not run in either place, and the step says so ("has no #! line, so it cannot
+  run as a program") instead of a silent byte comparison.
 - **The cockpit writes the window's host config: `cockpit session host-config`** (cockpit-runtime; MH 18.12.: no
   scripts in the lane system). It writes `.kton/local/host.json` of the kton checkout it runs in, mapping the
   workgroup package's `workgroup/sessions` source and `workgroup/start`, `workgroup/stop`, `workgroup/attach` acts
@@ -158,6 +173,17 @@
   amended). SPEC §12.4 and ADR-012 section 1 no longer say the index stores no trust tier: it stores none as a fact
   about a record, and the asking configuration's tiers as labels of its view. Checked by
   `TestShared_TwoConfigurationsOfOneViewReadTheirOwnNamesAndTiers`.
+
+- **recorder check-in: a run on a renamed copy of its input is a new step** (seen in the examples world's recorder
+  variant and comms-review's reader test). `sh scripts/summarise.sh data/data.csv out/summary.txt`, checked in,
+  then the same script on `data/measurements.csv` (the same bytes under another name) wrote the same output bytes,
+  and check-in said "0 new, 1 already checked in": a published step of another command holding the output's
+  bytes was taken as the run itself, whatever it had read. A foton names its files by path and hash, so such a
+  published step now counts only when the run read each of its inputs by path and hash; the run on the copy is
+  offered as new. And a run that is the same step as one checked in from this folder (the same command, run where
+  it ran, reading and writing the same files by path and hash) is now shown as that checked-in step instead of
+  new. Tests with the real shim: `TestCheckInOffersTheRunOnARenamedCopyAsNew`,
+  `TestCheckInTakesTheSameRunAgainAsCheckedIn`.
 - **A rerun after `cockpit recorder base-on` with other arguments is based on the step** (cockpit-runtime, from
   the federation-branches example, step 5): the check-in linked it to nothing, since the recorder's rerun rule
   matched only the step's own command, so `normalise.R --exclude-columns 1,12` after base-on of the normalise step
