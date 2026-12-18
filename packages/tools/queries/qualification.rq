@@ -6,27 +6,32 @@ PREFIX prov: <http://www.w3.org/ns/prov#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # Every qualifies-as claim, newest first: ?q the claim, ?tool its subject (the tool identity), ?spectrum, ?check,
 # ?verdict and ?value as projected (a string that is a whole sha256:... comes back as its IRI), ?class and ?revision when given, ?s its signer, ?by the label, ?tier the tier.
-# ?standing is true when no later claim of its signer replaces it, ?withdrawn true when its verdict is withdrawn,
-# ?qualified true when its verdict is qualified: the only verdict a reader counts, standing and not objected to.
+# ?standing is true when no later claim of its signer replaces it, ?withdrawn true when its verdict is withdrawn.
+# ?checkReads is true when the check names a foton in view that read the spectrum the claim names (the spectrum id
+# among its inputs); ?qualified true when the verdict is qualified, the only verdict a reader counts, and ?checkReads.
+# Whether it stands and who objected are their own columns.
 # ?checkRun is the IRI of the check (the spectrum-check foton), ?report each output of that foton in view (the report
 # by test: test, reference, candidate, ray, ending, step, part), ?rayStep each foton the check read, its inputs
 # beside the spectrum file: every foton of each candidate ray. The report's rows are a file's content, not in the index.
 # Each objects-to about the claim is its own row: ?o, ?why, ?evidence, ?oBy, ?oTier.
 # $CLAIM (an IRI, optional) keeps one claim, $TOOL (an IRI, optional) one identity's.
-SELECT ?q ?tool ?spectrum ?check ?verdict ?value ?class ?revision ?standing ?withdrawn ?qualified ?checkRun ?report ?rayStep ?s ?by ?tier ?when ?o ?why ?evidence ?oBy ?oTier WHERE {
+SELECT ?q ?tool ?spectrum ?check ?verdict ?value ?class ?revision ?standing ?withdrawn ?qualified ?checkReads ?checkRun ?report ?rayStep ?s ?by ?tier ?when ?o ?why ?evidence ?oBy ?oTier WHERE {
   ?q nk:predicate nk:qualifies-as ; nk:about ?tool ; lab:spectrum ?spectrum ; lab:check ?check ; lab:verdict ?verdict ;
      lab:value ?value ; nk:signer ?s ; dct:created ?when .
   FILTER (!BOUND(?CLAIM) || ?q = ?CLAIM)
   FILTER (!BOUND(?TOOL) || ?tool = ?TOOL)
   BIND (NOT EXISTS { ?q nk:replacedBy ?later } AS ?standing)
   BIND (STR(?verdict) = "withdrawn" AS ?withdrawn)
-  BIND (STR(?verdict) = "qualified" AS ?qualified)
   OPTIONAL { ?q lab:class ?class }
   OPTIONAL { ?q lab:revision ?revision }
   OPTIONAL { ?s rdfs:label ?by }
   OPTIONAL { ?s nk:tier ?tier }
   BIND (IF(isIRI(?check), ?check, IF(REGEX(STR(?check), "^sha256:[0-9a-f]{64}$"),
            IRI(CONCAT("https://kton.dev/o/", STRAFTER(STR(?check), "sha256:"))), ?none)) AS ?checkRun)
+  BIND (IF(isIRI(?spectrum), ?spectrum, IF(REGEX(STR(?spectrum), "^sha256:[0-9a-f]{64}$"),
+           IRI(CONCAT("https://kton.dev/o/", STRAFTER(STR(?spectrum), "sha256:"))), ?none)) AS ?spectrumIri)
+  BIND (IF(BOUND(?checkRun) && BOUND(?spectrumIri), EXISTS { ?checkRun a prov:Activity ; prov:used ?spectrumIri }, false) AS ?checkReads)
+  BIND (STR(?verdict) = "qualified" && ?checkReads AS ?qualified)
   OPTIONAL { ?report prov:wasGeneratedBy ?cr . FILTER (?cr = ?checkRun) }
   OPTIONAL { ?cu prov:used ?rayStep . ?rayStep a prov:Activity . FILTER (?cu = ?checkRun) }
   OPTIONAL {

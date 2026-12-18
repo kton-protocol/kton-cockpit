@@ -2006,15 +2006,17 @@ person's name. `installed` MUST also take the fields `cockpit install` fills (`p
 `tool-of-run` MUST read a run's tool from its record alone: the class from `descriptor.environment`, the tool from
 `descriptor.envRef` (the digest of `oci://…@sha256:…` or a bare `sha256:…`; none for an envRef that pins no digest).
 Its `state` MUST be `trusted` for a standing `qualifies-as` about the tool whose `verdict` is `qualified`, for the
-run's class when it has one, objected to by no key of `TIER`, whose `check` names a foton in view, and signed by a key
-of `TIER` (any tier, unbound); `untrusted` when such a qualification is signed only by other keys; `check-missing`
-when a qualification would count but its `check` names no foton in view; `not-qualified` otherwise. A run whose tool
-is carried only in a producer's `kton-env/v1` statement is not yet a row (the README's later steps). A `qualifies-as`
-with another verdict, whatever template signed it, MUST NOT count. `qualification` MUST return every `qualifies-as`
-with whether it is standing, withdrawn and `qualified`, its check foton's outputs and each `objects-to` about it;
-`class` every standing `installed` naming a class, with the class's `composed-of` parts; `steps-described` every
-standing `normaliser` and `comparator`; `parts` every standing `composed-of`, and with `SPECTRUM` bound the composed
-spectra whose parts name it.
+run's class when it has one, objected to by no key of `TIER`, whose `check` names a foton in view that read the
+spectrum the claim names (the spectrum id among that foton's inputs), and signed by a key of `TIER` (any tier,
+unbound); `untrusted` when such a qualification is signed only by other keys; `check-unread` when a qualification
+would count but its check foton, in view, did not read the spectrum it names; `check-missing` when its `check` names
+no foton in view; `not-qualified` otherwise. A run whose tool is carried only in a producer's `kton-env/v1` statement
+is not yet a row (the README's later steps). A `qualifies-as` with another verdict, whatever template signed it, MUST
+NOT count. `qualification` MUST return every `qualifies-as` with whether it is standing and withdrawn, whether its
+check foton read the spectrum it names (`checkReads`) and whether it is `qualified` (the verdict `qualified` and
+`checkReads`), its check foton's outputs and each `objects-to` about it; `class` every standing `installed` naming a
+class, with the class's `composed-of` parts; `steps-described` every standing `normaliser` and `comparator`; `parts`
+every standing `composed-of`, and with `SPECTRUM` bound the composed spectra whose parts name it.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`,
 > `TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate`, `TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName`,

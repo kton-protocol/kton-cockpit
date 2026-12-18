@@ -68,8 +68,8 @@ are a reader's names for how a ray ends: its last step claimed as a comparator L
 
 | query | binds | columns |
 |---|---|---|
-| `tool-of-run` | `RUN` (an IRI, optional), `TIER` (optional) | run, class, envRef, tool, state (`trusted`, `untrusted`, `check-missing`, `not-qualified`), objected, name, version, type, description, normaliser, t, by, tier, when: a run's tool by ADR-038 section 2's rule and its standing `tool` claims, one row per claim (below) |
-| `qualification` | `CLAIM`, `TOOL` (IRIs, optional) | q, tool, spectrum, check, verdict, value, class, revision, standing, withdrawn, qualified, checkRun, report, rayStep, s, by, tier, when, o, why, evidence, oBy, oTier: every `qualifies-as`, newest first, with its check foton, the check's outputs (the report), the fotons the check read (each candidate ray's) and each objection |
+| `tool-of-run` | `RUN` (an IRI, optional), `TIER` (optional) | run, class, envRef, tool, state (`trusted`, `untrusted`, `check-unread`, `check-missing`, `not-qualified`), objected, name, version, type, description, normaliser, t, by, tier, when: a run's tool by ADR-038 section 2's rule and its standing `tool` claims, one row per claim (below) |
+| `qualification` | `CLAIM`, `TOOL` (IRIs, optional) | q, tool, spectrum, check, verdict, value, class, revision, standing, withdrawn, qualified, checkReads, checkRun, report, rayStep, s, by, tier, when, o, why, evidence, oBy, oTier: every `qualifies-as`, newest first, with its check foton, whether that foton read the named spectrum (`checkReads`; `qualified` is the verdict `qualified` and `checkReads`), the check's outputs (the report), the fotons the check read (each candidate ray's) and each objection |
 | `class` | `CLASS` (an IRI, optional), `TIER` (optional) | class, revision, identity, programs, state, replaces, parts, i, s, by, tier, when: every standing `installed` claim of a class, and its parts when a `composed-of` says it is composed |
 | `steps-described` | `STEP` (an IRI, optional) | step, kind (`normaliser`, `comparator`), description, rationale, scope, removes, verdicts, decides, for, spectrum, s, by, tier, when, c: every standing `normaliser` and `comparator` claim |
 | `parts` | `SPECTRUM` (an IRI, optional) | composed, relation (`composed-of`, `part-of`), parts, revision, c, s, by, tier, when: every standing `composed-of`; with `SPECTRUM` bound, its parts and the composed spectra whose parts name it |
@@ -83,10 +83,12 @@ as the hash's IRI, `https://kton.dev/o/<hex>`, as a ref is; the queries compare 
 `tool` the identity that envRef pins: the IRI of the digest of `oci://<image>@sha256:<digest>` or of a bare
 `sha256:…`, empty when it pins none (`host:<name>`). `state` is `trusted` when a standing `qualifies-as` about the
 tool with `verdict` `qualified`, for the run's class (any spectrum when the run has none) objected to by no key of
-`TIER` and whose `check` names a foton in view (the spectrum-check foton, as `qualification`'s `checkRun`), is signed
-by a key of `TIER` (any tier when unbound); `untrusted` when such a qualification is signed only by other keys;
-`check-missing` when a qualification would count but its `check` names no foton in view; `not-qualified` otherwise.
-`objected` is true when a key of `TIER` objected to a qualification of the tool for that class.
+`TIER` and whose `check` names a foton in view (the spectrum-check foton, as `qualification`'s `checkRun`) that read
+the spectrum the claim names (the spectrum id among the foton's inputs), is signed by a key of `TIER` (any tier when
+unbound); `untrusted` when such a qualification is signed only by other keys; `check-unread` when a qualification
+would count but its check foton, in view, did not read the spectrum it names; `check-missing` when its `check` names
+no foton in view; `not-qualified` otherwise. `objected` is true when a key of `TIER` objected to a qualification of
+the tool for that class.
 
 ## Later steps
 

@@ -24,6 +24,21 @@ func publishIn(t *testing.T, n *neutralRepo, name, envRef, class string) cockpit
 	return out
 }
 
+// publishCheck publishes a spectrum-check foton that reads a spectrum file of its own and writes a report, and returns
+// the foton and the spectrum's id (the file's hash, the id a qualifies-as names).
+func publishCheck(t *testing.T, n *neutralRepo, name string) (cockpit.PublishResult, string) {
+	t.Helper()
+	spectrum := `{"spectrum":"` + name + `","members":[]}` + "\n"
+	n.r.Write(t, "data/"+name+".spectrum.json", spectrum)
+	n.r.Write(t, "data/"+name+".report.json", `[]`+"\n")
+	_, out, err := Publish(context.Background(), nil, cockpit.PublishRequest{Inputs: []string{"data/" + name + ".spectrum.json"},
+		Outputs: []string{"data/" + name + ".report.json"}, Cmd: "check " + name})
+	if err != nil || out.FotonID == "" {
+		t.Fatalf("publish the check %s: %v", name, err)
+	}
+	return out, core.HashBytes([]byte(spectrum))
+}
+
 // tools@1's tool-of-run: the tool is the record's envRef (an oci digest or a bare sha256); state is trusted for a
 // standing qualification by a key of TIER, untrusted when only other keys qualify it, not-qualified when it is
 // withdrawn, objected to or absent; a run whose envRef pins no digest has no tool, and a run without envRef is no
@@ -41,20 +56,25 @@ func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
 	publishIn(t, n, "f", other, class) // a v1 run in a class: its envRef is a kton-env/v1 statement, not in the index
 	made := sha('8')                   // its qualification's check names no foton in view
 	onMade := publishIn(t, n, "g", made, "").FotonID
-	check := publishIn(t, n, "check", "", "").FotonID // the spectrum-check foton the qualifications name
+	checked, spectrum := publishCheck(t, n, "check") // the spectrum-check foton the qualifications name, and what it read
+	check := checked.FotonID
+	unread := sha('9') // its qualification names a spectrum its check did not read
+	onUnread := publishIn(t, n, "h", unread, "").FotonID
 
 	tc := n.say(t, "lead", "tool", img, map[string]string{"name": "r", "version": "4.4.3", "type": "image", "normaliser": noEnv})
-	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": check, "verdict": "qualified", "value": "qualifies"})
-	// bare: qualified only by the peer, then by the lead for another class.
-	n.say(t, "peer", "qualifies-as", bare, map[string]string{"spectrum": class2, "check": check, "verdict": "qualified", "value": "q"})
+	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": spectrum, "check": check, "verdict": "qualified", "value": "qualifies"})
+	// bare: qualified only by the peer.
+	n.say(t, "peer", "qualifies-as", bare, map[string]string{"spectrum": spectrum, "check": check, "verdict": "qualified", "value": "q"})
 	// other: qualified by the lead and objected to by the peer.
-	q := n.say(t, "lead", "qualifies-as", other, map[string]string{"spectrum": class, "check": check, "verdict": "qualified", "value": "q"})
+	q := n.say(t, "lead", "qualifies-as", other, map[string]string{"spectrum": spectrum, "check": check, "verdict": "qualified", "value": "q"})
 	n.say(t, "peer", "objects-to", q, map[string]string{"why": "not connected"})
 	// made: qualified by the lead, its check a made-up hash.
-	n.say(t, "lead", "qualifies-as", made, map[string]string{"spectrum": class, "check": sha('6'), "verdict": "qualified", "value": "q"})
+	// unread: qualified by the lead with a real check foton that read another spectrum than the one named.
+	n.say(t, "lead", "qualifies-as", unread, map[string]string{"spectrum": class2, "check": check, "verdict": "qualified", "value": "q"})
+	n.say(t, "lead", "qualifies-as", made, map[string]string{"spectrum": spectrum, "check": sha('6'), "verdict": "qualified", "value": "q"})
 
 	rows := n.ask(t, "tool-of-run", nil, nil)
-	want(t, "tool-of-run: every run with an envRef", colOf(rows, "run"), sortedOf(iriOf(inImage), iriOf(onBare), iriOf(onHost), iriOf(inOther), iriOf(onMade)))
+	want(t, "tool-of-run: every run with an envRef", colOf(rows, "run"), sortedOf(iriOf(inImage), iriOf(onBare), iriOf(onHost), iriOf(inOther), iriOf(onMade), iriOf(onUnread)))
 	for _, r := range rows {
 		switch r["run"] {
 		case iriOf(inImage):
@@ -75,6 +95,10 @@ func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
 			if r["tool"] != iriOf(made) || r["state"] != "check-missing" {
 				t.Errorf("a qualification whose check names no foton in view is not trusted: %v", r)
 			}
+		case iriOf(onUnread):
+			if r["tool"] != iriOf(unread) || r["state"] != "check-unread" {
+				t.Errorf("a qualification whose check did not read the spectrum it names is not trusted: %v", r)
+			}
 		case iriOf(inOther):
 			if r["tool"] != iriOf(other) || r["state"] != "not-qualified" || r["objected"] != "true" {
 				t.Errorf("a run in an identity whose qualification a trusted key objected to: %v", r)
@@ -89,7 +113,7 @@ func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
 		t.Errorf("RUN in the objected identity, TIER leads: the peer's objection is not the leads': %v", o)
 	}
 	// The lead withdraws its qualification of the image by replacing its own claim.
-	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": class, "check": check, "verdict": "withdrawn", "value": "taken back"})
+	n.say(t, "lead", "qualifies-as", img, map[string]string{"spectrum": spectrum, "check": check, "verdict": "withdrawn", "value": "taken back"})
 	if w := n.ask(t, "tool-of-run", nil, map[string]string{"RUN": iriOf(inImage)}); len(w) != 1 || w[0]["state"] != "not-qualified" {
 		t.Errorf("after the qualifier withdrew: %v", w)
 	}
@@ -100,16 +124,15 @@ func TestNeutralPackages_ToolsToolOfRun(t *testing.T) {
 func TestNeutralPackages_ToolsQualification(t *testing.T) {
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	n := newToolsRepo(t, oxigraphImage)
-	tool, class := sha('1'), sha('4')
-	check := publishIn(t, n, "check", "", "")
-	report := check.OutputHashes["data/check.out"]
-	if report == "" {
-		report = core.HashBytes([]byte("check out\n"))
-	}
+	tool := sha('1')
+	check, class := publishCheck(t, n, "check")
+	report := core.HashBytes([]byte("[]\n"))
+	other, _ := publishCheck(t, n, "other") // a real check foton that read another spectrum
 	first := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": class, "check": check.FotonID, "verdict": "qualified", "value": "qualifies", "class": class})
 	second := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": class, "check": check.FotonID, "verdict": "withdrawn", "value": "taken back"})
 	o := n.say(t, "peer", "objects-to", first, map[string]string{"why": "fed twice", "evidence": check.FotonID})
 	n.say(t, "", "qualifies-as", sha('2'), map[string]string{"spectrum": class, "check": sha('9'), "verdict": "qualified", "value": "another"})
+	unread := n.say(t, "", "qualifies-as", sha('3'), map[string]string{"spectrum": class, "check": other.FotonID, "verdict": "qualified", "value": "unread"})
 
 	rows := n.ask(t, "qualification", nil, map[string]string{"TOOL": iriOf(tool)})
 	want(t, "qualification TOOL: both claims about it", colOf(rows, "q"), sortedOf(iriOf(first), iriOf(second)))
@@ -121,12 +144,13 @@ func TestNeutralPackages_ToolsQualification(t *testing.T) {
 		}
 		switch r["q"] {
 		case iriOf(first):
-			if r["standing"] != "false" || r["withdrawn"] != "false" || r["class"] != iriOf(class) || r["o"] != iriOf(o) ||
+			if r["standing"] != "false" || r["withdrawn"] != "false" || r["checkReads"] != "true" || r["qualified"] != "true" ||
+				r["class"] != iriOf(class) || r["o"] != iriOf(o) ||
 				r["why"] != "fed twice" || r["evidence"] != iriOf(check.FotonID) || r["oTier"] != "peers" {
 				t.Errorf("the first, replaced and objected to: %v", r)
 			}
 		case iriOf(second):
-			if r["standing"] != "true" || r["withdrawn"] != "true" || r["o"] != "" {
+			if r["standing"] != "true" || r["withdrawn"] != "true" || r["checkReads"] != "true" || r["qualified"] != "false" || r["o"] != "" {
 				t.Errorf("the withdrawal: %v", r)
 			}
 		}
@@ -134,7 +158,14 @@ func TestNeutralPackages_ToolsQualification(t *testing.T) {
 	if one := n.ask(t, "qualification", nil, map[string]string{"CLAIM": iriOf(second)}); len(one) != 1 {
 		t.Errorf("qualification CLAIM: one row: %v", one)
 	}
-	if all := n.ask(t, "qualification", nil, nil); len(all) != 3 {
+	if u := n.ask(t, "qualification", nil, map[string]string{"CLAIM": iriOf(unread)}); len(u) != 1 ||
+		u[0]["checkRun"] != iriOf(other.FotonID) || u[0]["checkReads"] != "false" || u[0]["qualified"] != "false" {
+		t.Errorf("a qualification whose check foton did not read the spectrum it names is not qualified: %v", u)
+	}
+	if m := n.ask(t, "qualification", nil, map[string]string{"TOOL": iriOf(sha('2'))}); len(m) != 1 || m[0]["checkReads"] != "false" || m[0]["qualified"] != "false" {
+		t.Errorf("a qualification whose check names no foton in view is not qualified: %v", m)
+	}
+	if all := n.ask(t, "qualification", nil, nil); len(all) != 4 {
 		t.Errorf("qualification: every claim, its objection a row of its own: %v", all)
 	}
 }
@@ -224,9 +255,10 @@ func TestNeutralPackages_ToolsCountOnlyTheVerdictQualified(t *testing.T) {
 	n.r.WriteConfig(t, raw)
 	tool := sha('1')
 	run := publishIn(t, n, "a", tool, "").FotonID
-	check := publishIn(t, n, "check", "", "").FotonID // a real check foton: only the verdict keeps them from counting
-	hashed := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": check, "verdict": sha('7'), "value": "a hash as the verdict"})
-	worded := n.say(t, "peer", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": check, "verdict": "passed", "value": "another word"})
+	checked, spectrum := publishCheck(t, n, "check") // a real check foton that read the spectrum: only the verdict keeps them from counting
+	check := checked.FotonID
+	hashed := n.say(t, "lead", "qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": check, "verdict": sha('7'), "value": "a hash as the verdict"})
+	worded := n.say(t, "peer", "qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": check, "verdict": "passed", "value": "another word"})
 
 	if r := n.ask(t, "tool-of-run", nil, map[string]string{"RUN": iriOf(run)}); len(r) != 1 || r[0]["state"] != "not-qualified" {
 		t.Errorf("tool-of-run with only other verdicts: want not-qualified, got %v", r)
@@ -238,7 +270,7 @@ func TestNeutralPackages_ToolsCountOnlyTheVerdictQualified(t *testing.T) {
 			t.Errorf("a claim whose verdict is not qualified: %v", r)
 		}
 	}
-	good := n.say(t, "", "qualifies-as", tool, map[string]string{"spectrum": sha('4'), "check": check, "verdict": "qualified", "value": "q"})
+	good := n.say(t, "", "qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": check, "verdict": "qualified", "value": "q"})
 	if r := n.ask(t, "tool-of-run", nil, map[string]string{"RUN": iriOf(run)}); len(r) != 1 || r[0]["state"] != "trusted" {
 		t.Errorf("tool-of-run after a verdict qualified: want trusted, got %v", r)
 	}

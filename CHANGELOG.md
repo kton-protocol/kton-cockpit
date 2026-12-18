@@ -66,7 +66,8 @@
   `qualified` and `withdrawn`, and only `qualified` counts, as kton-review asked on #65), `objects-to`, `composed-of`;
   every other predicate under `https://kton.dev/v/tools/`; no `level` and no tolerance anywhere. Queries
   `tool-of-run` (the tool from the record's `envRef`, the class from its `environment`, and whether a key of `TIER`
-  qualifies it with a check foton in view: trusted, untrusted, check-missing, not-qualified), `qualification` (with the check foton's report and each
+  qualifies it with a check foton in view that read the spectrum it names: trusted, untrusted, check-unread,
+  check-missing, not-qualified), `qualification` (with the check foton's report and each
   objection), `class`, `steps-described`, `parts` (one level). `installed` also takes the six fields `cockpit
   install` fills, so installing any package still signs where tools@1 is allowed; ADR-038's required `class`,
   `identity` and `programs` are left to `tool install` (B3). What the index does not hold yet (a tool carried only
