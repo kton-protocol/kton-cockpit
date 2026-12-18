@@ -33,6 +33,8 @@ test("lane messages: nothing for the first read; a new one is a toast '<lane>: <
   assert.equal(h.toasts.length, 1, "never twice");
   assert.ok(h.logs.some((l) => /lane message for core-1: t2 \(2\): toast/.test(l)));
   assert.equal(noticeText("a", {}), "a: (no title) (from ?)");
+  // a reply post without a title is told by its text's first line
+  assert.equal(noticeText("a", { text: "Merged it.\nDetails below", from: "helper" }), "a: Merged it. (from helper)");
 });
 
 test("lane messages: a lane in bringForward opens its terminal at once (once per lane), no toast", () => {

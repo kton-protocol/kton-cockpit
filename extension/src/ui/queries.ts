@@ -59,3 +59,12 @@ export function idOf(iri: string): string {
 export function kindOf(iri: string): string {
   return iri.replace(/[#/]$/, "").split(/[#/]/).pop() ?? iri;
 }
+
+/** The words a message row shows: its title; a message without one (a reply post) by its text's first line, cut at 80 characters. */
+export function messageLabel(m: Readonly<Record<string, string | undefined>>): string {
+  const title = (m["title"] ?? "").trim();
+  if (title) return title;
+  const line = (m["text"] ?? "").trim().split("\n")[0] ?? "";
+  if (!line) return "(no title)";
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+}

@@ -36,7 +36,8 @@ import { ALL_PACKAGES } from "../jobs/model.js";
 import { firstClause, type PullResult } from "../transport/pull.js";
 import { FILE_HEX, isFullSha, commitSectionHtml, isCommitField, checkCommitRef, commitLabel, commitPickItems, commitPickTitle, FREE_HEX, openedCommits, parseCommitRef, type CommitCand, type CommitFacts } from "./commits.js";
 import { OpenedRefs, insertionOf, isProseField, isRefField, refLinesHtml, refPickItems, resolveFieldRefs, resolveRefs, type Known, type RefCandidate } from "./refs.js";
-import { idOf, kindOf, rowsOf } from "./queries.js";
+import { idOf, kindOf, rowsOf, messageLabel } from "./queries.js";
+export { messageLabel };
 import { ageText, isNoted, isThisWindow, namedForMe, notedOf, oldestFirst, waitingAnswers, waitingSince } from "./waiting.js";
 import { observed, TransportWatch } from "../transport-watch.js";
 import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, workingState, type KeptNote } from "./signed.js";
@@ -3657,14 +3658,6 @@ function firstLine(s: string): string {
   return s.trim().split("\n")[0] ?? "";
 }
 
-/** The words a message row shows: its title; a message without one (a reply post) by its text's first line, cut at 80 characters. */
-export function messageLabel(m: Readonly<Record<string, string | undefined>>): string {
-  const title = (m["title"] ?? "").trim();
-  if (title) return title;
-  const line = firstLine(m["text"] ?? "");
-  if (!line) return "(no title)";
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
-}
 
 function time(d: Date | undefined): string {
   return d ? d.toISOString().slice(11, 19) : "?";
