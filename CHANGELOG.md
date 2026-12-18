@@ -80,6 +80,16 @@
 
 ### Fixed
 
+- **recorder check-in: `--describe`/`--rationale` take the key `--json` prints for a step** (examples
+  git-and-kton, recorder step 2, v0.5.39). After `cp ../edits/plot.sh scripts/plot.sh`, `sh scripts/plot.sh …` and
+  a report that reads `out/plot.txt`, check-in listed the plot step with key `scripts/plot.sh` but refused
+  `--describe scripts/plot.sh=…` ("several new steps answer to it"), since the cp step names and writes that file,
+  and refused `out/plot.txt` too, since the report's command names it. A key that is a new step's own (its id,
+  its key, its command) now selects that step; any other key is a file and selects the new step that wrote it,
+  never one that only reads it; a file two new steps wrote is still refused, naming both with their keys. Keys
+  are each step's own: a script run twice gives each run its command as key (its id where the commands are the
+  same too). `TestCheckInDescribeSelectsAStepByItsKeyAndAFileByItsWriter`,
+  `TestCheckInDescribeRefusesAFileTwoNewStepsWroteAndKeysAreOwn`.
 - **workflow show, workflow list and the admitted vocabulary see a package under its publisher's folder**
   (SPEC §5.6; tool-gap 8 of 18.12., part of the tool-package build). ktonpkg names a package `<publisher>/<tool>`, so
   install puts it at `.kton/packages/<publisher>/<tool>@<label>/`, but the listing of installed packages read one
