@@ -122,6 +122,11 @@ func ToolName(m Module, t Tool) string { return m.Name + "_" + t.Name }
 func VerbName(m Module, t Tool) string { return m.Name + "." + t.Name }
 
 // toolWord is the shape of a tool's name.
+// CockpitVersion is the running cockpit's version, as `cockpit version` says it (cli.Version): the command line sets
+// it before any command runs. A module that fetches something of its own release (`cockpit index install`) reads it
+// here, since a module cannot import the command line.
+var CockpitVersion = "(devel)"
+
 var toolWord = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // checkTools refuses a tool without a plain name or Call, one named twice, and one whose Input is not a

@@ -11,6 +11,7 @@ package indexmod
 //	cockpit index registries  which registries it holds, how current, and which repositories read them
 //	cockpit index ls [--json]                 every index container on the engine's host, and which are leftovers (containerscmd.go)
 //	cockpit index prune [--idle <d>] [--dry-run]  remove the leftover containers (containerscmd.go)
+//	cockpit index install [--from FILE] [--json]  place the pinned Oxigraph binary in the machine's cache (installcmd.go)
 
 import (
 	"context"
@@ -185,6 +186,9 @@ func runIndex(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "prune" {
 		return runIndexPrune(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "install" {
+		return runIndexInstall(ctx, args[1:])
 	}
 	asJSON := len(args) == 2 && (args[0] == "status" || args[0] == "registries") && args[1] == "--json"
 	if len(args) != 1 && !asJSON {

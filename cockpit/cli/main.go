@@ -44,6 +44,7 @@ func Main() {
 	keys.TakeEnvPassphrase()
 	defer keyload.Forget()
 	os.Args = asStarted(os.Args)
+	module.CockpitVersion = Version
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
