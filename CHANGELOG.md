@@ -96,7 +96,7 @@
   it ran with a `listen-ran` about the message, so on a thread's root it counted as a claim about the root, and a lane
   reading `new-for` saw one bookkeeping row per wake (cockpit-runtime's fresh container, 18.12.). The query now
   leaves out the predicate `https://kton.dev/v/listen/listen-ran`. The sources are changed; revision 2 is built with
-  `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab` (its id once sealed).
+  `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab`: revision `sha256:c0912849e65cf7692e616e526d3bbfaa5a92d29c9b7809a2935ea162719b7670`.
   Checked by `TestNeutralPackages_LaneNewForLeavesOutListenRan`.
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
