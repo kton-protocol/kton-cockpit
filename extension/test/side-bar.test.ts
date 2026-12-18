@@ -1110,3 +1110,9 @@ test("kton-review 858: a lane open in a tab here that the module lists stopped i
   await b.sb.startLane("d");
   assert.deepEqual(b.runs, [], "Start ran a second process of the lane");
 });
+
+test("kton-review 859: the row tooltip lists an untitled open message by its text's first line", () => {
+  const msgs = [{ text: "Merged it.\nDetails below", from: "lane-x", area: "qa" }];
+  const b = sessionTree({ openFor: (s) => (s === "a" ? msgs : []), attach: attachOf().a });
+  assert.ok((b.nodes[0]?.tooltip ?? "").includes("1 open message:\n  Merged it. · from lane-x · qa"), b.nodes[0]?.tooltip);
+});
