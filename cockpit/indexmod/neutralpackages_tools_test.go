@@ -36,7 +36,7 @@ func TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate(t *testing.T) {
 	n := newToolsRepo(t, "")
 	ctx := context.Background()
 	tool, spectrum, potential, revision := sha('a'), sha('b'), publishOne(t, n.r).FotonID, sha('c')
-	q := n.say(t, "", "qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": sha('d'), "verdict": sha('e'), "value": "qualifies"})
+	q := n.say(t, "", "qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": sha('d'), "verdict": "qualified", "value": "qualifies"})
 	for _, c := range []struct {
 		template, subject string
 		fields            map[string]string
@@ -71,7 +71,9 @@ func TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate(t *testing.T) {
 		{"normaliser", potential, map[string]string{"description": "d", "rationale": "r", "scope": "everything"}},
 		{"comparator", potential, map[string]string{"description": "d", "rationale": "r"}},
 		{"installed", revision, map[string]string{"class": spectrum, "identity": tool, "programs": "[]", "state": "gone"}},
-		{"qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": sha('d'), "verdict": "v"}},
+		{"qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": sha('d'), "verdict": "qualified"}},
+		{"qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": sha('d'), "verdict": sha('e'), "value": "a hash"}},
+		{"qualifies-as", tool, map[string]string{"spectrum": spectrum, "check": sha('d'), "verdict": "passed", "value": "another word"}},
 		{"objects-to", q, map[string]string{"evidence": potential}},
 		{"composed-of", sha('f'), map[string]string{"revision": revision}},
 	} {
@@ -82,7 +84,8 @@ func TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate(t *testing.T) {
 }
 
 // tools@1's templates carry no level and no tolerance field (ADR-038 section 3); qualifies-as keeps the field names
-// and types of the qualified-environments example's template; every predicate is under https://kton.dev/v/tools/
+// of the qualified-environments example's template, spectrum, check and value as strings and verdict pinned to
+// qualified or withdrawn; every predicate is under https://kton.dev/v/tools/
 // but qualifies-as, which keeps kton's https://kton.dev/v/qualifies-as; and the package names no IRI outside the
 // neutral namespaces, no company and no person.
 func TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName(t *testing.T) {
@@ -123,7 +126,10 @@ func TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName(t *testing.T) 
 			t.Errorf("tools@1's %s signs %s, want https://kton.dev/v/tools/%s", name, m[1], name)
 		}
 	}
-	for _, f := range []string{"spectrum", "check", "verdict", "value"} {
+	if !regexp.MustCompile(`"verdict":\s*\{"type":\s*"enum",\s*"required":\s*true,\s*"values":\s*\["qualified",\s*"withdrawn"\]\}`).Match(ts["qualifies-as"]) {
+		t.Errorf("qualifies-as: want verdict a required enum of qualified and withdrawn, the only verdict a reader counts being qualified")
+	}
+	for _, f := range []string{"spectrum", "check", "value"} {
 		if !regexp.MustCompile(`"` + f + `":\s*\{"type":\s*"string",\s*"required":\s*true\}`).Match(ts["qualifies-as"]) {
 			t.Errorf("qualifies-as: want %s a required string, as the example's template has it", f)
 		}

@@ -33,7 +33,7 @@ are a reader's names for how a ray ends: its last step claimed as a comparator L
 | `normaliser` | foton: the step's potential id | `https://kton.dev/v/tools/normaliser` | `description`, `rationale`, `scope` (enum `tool-wide`, `test`); `removes`, `spectrum` (ref: its own spectrum) | previous |
 | `comparator` | foton: the step's potential id | `https://kton.dev/v/tools/comparator` | `description`, `rationale`, `verdicts` (a JSON array of the verdicts it prints); `decides`, `for`, `spectrum` (ref: its own spectrum) | previous |
 | `installed` | either: the package revision | `https://kton.dev/v/tools/installed` | all optional: `class` (ref: the spectrum id), `identity` (ref: the tool identity), `programs` (a JSON array of program names), `state` (enum `installed`, `removed`; absent is installed), `replaces` (ref: the core's reserved field); `package`, `seal`, `head`, `ray` (refs), `name`, `label` | previous |
-| `qualifies-as` | either: the tool identity | `https://kton.dev/v/qualifies-as` | `spectrum`, `check`, `verdict`, `value` (strings, as the qualified-environments example signs them); `class` (ref), `revision` (ref: the tool package revision) | previous |
+| `qualifies-as` | either: the tool identity | `https://kton.dev/v/qualifies-as` | `spectrum`, `check`, `value` (strings, as the qualified-environments example signs them), `verdict` (enum `qualified`, `withdrawn`); `class` (ref), `revision` (ref: the tool package revision) | previous |
 | `objects-to` | claim: a `qualifies-as` | `https://kton.dev/v/tools/objects-to` | `why`; `evidence` (ref) | none: objections stand side by side |
 | `composed-of` | either: a composed spectrum's id | `https://kton.dev/v/tools/composed-of` | `parts` (a JSON array of the parts' spectrum ids, sorted); `revision` (ref: its package revision) | previous |
 
@@ -43,10 +43,14 @@ are a reader's names for how a ray ends: its last step claimed as a comparator L
 - **`normaliser`, `comparator`**: a step is a normaliser or a comparator because such a claim says so about the
   step's potential id (`protocol.kind` stays a free string). `description` says what the step does, `rationale`
   why it may erase or tolerate what it does. Each is qualified at L0 by its own `spectrum`, with counter-cases.
-- **`qualifies-as`**: `spectrum` is the spectrum id (the class); `check` the `spectrum-check` foton (ADR-038
+- **`qualifies-as`**: `verdict` is `qualified` or `withdrawn`, nothing else (kton-review on #65: a reader counts a
+  qualification only when its verdict is `qualified`; ADR-038 section 6 names `withdrawn` for taking it back). The
+  qualified-environments example signs a hash as its verdict with its own template of the same predicate: such a
+  claim reads as a row of `qualification` with `qualified` false and never makes a tool `trusted` or `untrusted`.
+  The rest of the claim: `spectrum` is the spectrum id (the class); `check` the `spectrum-check` foton (ADR-038
   section 5), whose inputs are the spectrum file and **every foton of each candidate ray** by id, and whose output
   is the report by test, `{test, reference, candidate, ray, ending, step, part}`, `ray` being the candidate's
-  fotons in order; `verdict` what the qualifier signs as the outcome; `value` the qualification in words. A reader
+  fotons in order; `verdict` `qualified`, the only verdict a reader counts; `value` the qualification in words. A reader
   re-checks from the report: the pairs by hash, each candidate ray connected to the identity, each comparator's
   reference input the reference's (section 3, rules 9 and 10). A qualifier withdraws by replacing their own claim
   with `verdict` `withdrawn`; anyone else objects with `objects-to`; the reader's tiers decide.
@@ -65,20 +69,20 @@ are a reader's names for how a ray ends: its last step claimed as a comparator L
 | query | binds | columns |
 |---|---|---|
 | `tool-of-run` | `RUN` (an IRI, optional), `TIER` (optional) | run, class, envRef, tool, state, objected, name, version, type, description, normaliser, t, by, tier, when: a run's tool by ADR-038 section 2's rule and its standing `tool` claims, one row per claim (below) |
-| `qualification` | `CLAIM`, `TOOL` (IRIs, optional) | q, tool, spectrum, check, verdict, value, class, revision, standing, withdrawn, checkRun, report, rayStep, s, by, tier, when, o, why, evidence, oBy, oTier: every `qualifies-as`, newest first, with its check foton, the check's outputs (the report), the fotons the check read (each candidate ray's) and each objection |
+| `qualification` | `CLAIM`, `TOOL` (IRIs, optional) | q, tool, spectrum, check, verdict, value, class, revision, standing, withdrawn, qualified, checkRun, report, rayStep, s, by, tier, when, o, why, evidence, oBy, oTier: every `qualifies-as`, newest first, with its check foton, the check's outputs (the report), the fotons the check read (each candidate ray's) and each objection |
 | `class` | `CLASS` (an IRI, optional), `TIER` (optional) | class, revision, identity, programs, state, replaces, parts, i, s, by, tier, when: every standing `installed` claim of a class, and its parts when a `composed-of` says it is composed |
 | `steps-described` | `STEP` (an IRI, optional) | step, kind (`normaliser`, `comparator`), description, rationale, scope, removes, verdicts, decides, for, spectrum, s, by, tier, when, c: every standing `normaliser` and `comparator` claim |
 | `parts` | `SPECTRUM` (an IRI, optional) | composed, relation (`composed-of`, `part-of`), parts, revision, c, s, by, tier, when: every standing `composed-of`; with `SPECTRUM` bound, its parts and the composed spectra whose parts name it |
 
 A claim is standing when no later claim of its signer replaces it.
 
-A string field whose value is a whole `sha256:…` (`qualifies-as`'s `spectrum`, `check`, often `verdict`) is projected
+A string field whose value is a whole `sha256:…` (`qualifies-as`'s `spectrum`, `check`, the example's `verdict`) is projected
 as the hash's IRI, `https://kton.dev/o/<hex>`, as a ref is; the queries compare such values by their hex digits.
 
 **`tool-of-run`.** `class` is the record's `descriptor.environment`, `envRef` its `descriptor.envRef` as recorded,
 and `tool` the identity that envRef pins: the IRI of the digest of `oci://<image>@sha256:<digest>` or of a bare
 `sha256:…`, empty when it pins none (`host:<name>`). `state` is `trusted` when a standing `qualifies-as` about the
-tool, not withdrawn, for the run's class (any spectrum when the run has none) and objected to by no key of `TIER`,
+tool with `verdict` `qualified`, for the run's class (any spectrum when the run has none) and objected to by no key of `TIER`,
 is signed by a key of `TIER` (any tier when unbound); `untrusted` when such a qualification is signed only by other
 keys; `not-qualified` otherwise. `objected` is true when a key of `TIER` objected to a qualification of the tool for
 that class.

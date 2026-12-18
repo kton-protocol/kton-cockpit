@@ -1997,18 +1997,20 @@ kton-cockpit ships `tools@1`, the words for tools (ADR-038 section 6): templates
 key alone and carrying only its public key, and MUST pass ktonpkg's check, as §8.11's are. Each template MUST sign,
 and a missing required field or a value outside an enum MUST be refused. Its predicates MUST be under
 `https://kton.dev/v/tools/`, except `qualifies-as`, which MUST keep kton's `https://kton.dev/v/qualifies-as` with
-the required string fields `spectrum`, `check`, `verdict` and `value`; no template MAY carry a `level` or a tolerance
+the required string fields `spectrum`, `check` and `value` and the required `verdict`, an enum of `qualified` and
+`withdrawn`; no template MAY carry a `level` or a tolerance
 field, and its files MUST NOT carry an IRI outside kton.dev and the standard vocabularies, or a company's or a
 person's name. `installed` MUST also take the fields `cockpit install` fills (`package`, `seal`, `head`, `ray`,
 `name`, `label`), so a package installs where tools@1 is allowed.
 
 `tool-of-run` MUST read a run's tool from its record alone: the class from `descriptor.environment`, the tool from
 `descriptor.envRef` (the digest of `oci://…@sha256:…` or a bare `sha256:…`; none for an envRef that pins no digest).
-Its `state` MUST be `trusted` for a standing, not withdrawn `qualifies-as` about the tool, for the run's class when
-it has one, objected to by no key of `TIER` and signed by a key of `TIER` (any tier, unbound); `untrusted` when such
-a qualification is signed only by other keys; `not-qualified` otherwise. A run whose tool is carried only in a
-producer's `kton-env/v1` statement is not yet a row (the README's later steps). `qualification` MUST return every
-`qualifies-as` with whether it is standing and withdrawn, its check foton's outputs and each `objects-to` about it;
+Its `state` MUST be `trusted` for a standing `qualifies-as` about the tool whose `verdict` is `qualified`, for the
+run's class when it has one, objected to by no key of `TIER` and signed by a key of `TIER` (any tier, unbound);
+`untrusted` when such a qualification is signed only by other keys; `not-qualified` otherwise. A run whose tool is
+carried only in a producer's `kton-env/v1` statement is not yet a row (the README's later steps). A `qualifies-as`
+with another verdict, whatever template signed it, MUST NOT count. `qualification` MUST return every `qualifies-as`
+with whether it is standing, withdrawn and `qualified`, its check foton's outputs and each `objects-to` about it;
 `class` every standing `installed` naming a class, with the class's `composed-of` parts; `steps-described` every
 standing `normaliser` and `comparator`; `parts` every standing `composed-of`, and with `SPECTRUM` bound the composed
 spectra whose parts name it.
@@ -2016,7 +2018,7 @@ spectra whose parts name it.
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`,
 > `TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate`, `TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName`,
 > `TestNeutralPackages_ToolsToolOfRun`, `TestNeutralPackages_ToolsQualification`,
-> `TestNeutralPackages_ToolsClassStepsDescribedParts`.
+> `TestNeutralPackages_ToolsClassStepsDescribedParts`, `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`.
 
 ## 9 ask
 
