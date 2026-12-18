@@ -80,6 +80,10 @@ type prepared struct {
 	// repository read through before this one, "" when the same (superseded.go). done does both.
 	release    func()
 	superseded string
+	// epoch is the store's epoch the view was found or built in (epoch.go), "" for none: a query that reads the
+	// view is answered only while the store still has it (FreeIn), so a rebuild that empties the store under the
+	// query refuses it rather than answering from what was left.
+	epoch string
 	// pending says this build let a shared graph go that no reader lists any more: done empties it once no query
 	// reads it (shared.go, dropPending).
 	pending bool
@@ -121,9 +125,10 @@ func (d *Daemon) prepare(ctx context.Context, cfg *config.Config, keys []ed25519
 	}
 	tr.Mark("hold the view (readers' lock)")
 	// A build the store was emptied under is done again (epoch.go): its registries are then read in full. So is
-	// one whose write a flush's restart dropped (flush.go): nothing of it is marked current.
+	// one whose write a flush's restart dropped (flush.go): nothing of it is marked current. So is a kept view another
+	// process replaced while this one wrote its labels (labels.go).
 	ds, err := d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
-	for try := 0; (errors.Is(err, errEpochMoved) || errors.Is(err, errDropped)) && try < 2; try++ {
+	for try := 0; (errors.Is(err, errEpochMoved) || errors.Is(err, errDropped) || errors.Is(err, errViewMoved)) && try < 2; try++ {
 		ds, err = d.prepareView(ctx, cfg, keys, inputs, vc, slot, key)
 	}
 	if err != nil {
@@ -145,7 +150,7 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	tr.Mark("position check (kept view)")
 	if ok {
 		// A rename or a changed tier is one small update of the label graph, not a build (ADR-025 D1).
-		if err := d.ensureLabels(ctx, slot, key, labels, vc); err != nil {
+		if err := d.ensureLabels(ctx, ds, key, labels, vc); err != nil {
 			return nil, fmt.Errorf("writing the signers' names and tiers: %w", err)
 		}
 		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
@@ -161,7 +166,7 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 	}
 	defer unlockView()
 	if ds, labels, ok := d.keptDataset(ctx, slot, key); ok {
-		if err := d.ensureLabels(ctx, slot, key, labels, vc); err != nil {
+		if err := d.ensureLabels(ctx, ds, key, labels, vc); err != nil {
 			return nil, fmt.Errorf("writing the signers' names and tiers: %w", err)
 		}
 		_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
@@ -274,6 +279,7 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 			// Kept says nothing was read into the store for this query: a patch of what arrived never is; a
 			// view seeded from the root's predecessor is when its registries were current (ADR-025 D3).
 			ds.kept = ds.kept && kept
+			ds.epoch = epoch
 			d.keepDataset(slot, key, ds)
 			_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 			tr.Mark("keep the view, note the read")
@@ -330,6 +336,7 @@ func (d *Daemon) prepareView(ctx context.Context, cfg *config.Config, keys []ed2
 		return nil, err
 	}
 	ds.kept = kept
+	ds.epoch = epoch
 	d.keepDataset(slot, key, ds)
 	_ = d.noteRead(ctx, slot, cfg.RepoRoot, inputs, readClock())
 	tr.Mark("keep the view, note the read")

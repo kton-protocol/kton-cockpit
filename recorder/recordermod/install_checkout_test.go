@@ -28,6 +28,12 @@ func TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords(t *testing.T)
 		}
 	}
 	in := testInstaller(t) // self lies in a folder with no release asset beside it; cwd is empty
+	// a program there, so the bin/ktonwatch link to it is found on the PATH
+	in.self = filepath.Join(t.TempDir(), "cockpit")
+	put(t, in.self, "#!/bin/sh\n")
+	if err := os.Chmod(in.self, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	home := in.home
 	if _, err := os.Stat("/etc/skel/.profile"); err == nil {
 		if out, err := exec.Command("cp", "-r", "/etc/skel/.", home+"/").CombinedOutput(); err != nil {

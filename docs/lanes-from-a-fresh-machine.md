@@ -15,7 +15,7 @@ each. The PR that fixes a fault changes this page too.
 | Step | Fault | Fixed by |
 |---|---|---|
 | 2.3 | The index needs a separate Oxigraph program without Docker | open |
-| 2.12 | The listener's key needs a hand edit of `.kton/local/identity.json` (`keyring`) | #868 (`keygen --agent`) |
+| 2.12 | The listener's key needs a throwaway checkout and a hand edit of `.kton/local/identity.json` (`keyring`) | #868 (`cockpit keygen --agent`; in the next release) |
 | 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2, merged; in the next release) |
 | 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`, merged; in the next release) |
 | 3.4 | `workgroup@1` installs only from an unreleased source checkout | the next release's package assets (#866) |
@@ -161,9 +161,16 @@ cockpit say listen-rule urn:kton:lane:lane-b on=opens on-field=area=review actio
 cockpit listen rules     # 4 rule(s) in force
 ```
 
-### 2.12 The listener's key — FAULT: a hand edit (fixed by #868)
-The listener signs as an agent key. Until `keygen --agent` (#868), a key is made in a throwaway checkout
-and the keyring is added to the identity by hand:
+### 2.12 The listener's key — FAULT: a hand edit (fixed by #868; in the next release)
+The listener signs as an agent key. `keygen --agent` makes it without a checkout of its own. Run in `~/lanes`,
+it writes both halves to `~/.kton-keys`, names that keyring in `.kton/local/identity.json`, and with `--tier`
+puts the public halves into tier `agents` and names the tier in `trust.tiers`:
+```sh
+cd ~/lanes && cockpit keygen --agent lanes-listener --tier agents
+git add -A && git commit -q -m "trust tier agents: the listener key" && git push -q
+```
+With v0.5.39, which has no `keygen --agent`, the key is made in a throwaway checkout and the keyring is added
+to the identity by hand:
 ```sh
 mkdir -p ~/keygen-listener && cd ~/keygen-listener && git init -q -b main && git remote add origin /nonexistent.git
 cockpit init >/dev/null && cockpit keygen lanes-listener
@@ -228,8 +235,9 @@ code-server --install-extension kton-workbench.vsix
 ```
 
 ### 3.2 The window's agent key
-The same throwaway-checkout way as 2.12: `cockpit keygen window-agent` in `~/keygen-window`, then in
-`~/lanes`: `cockpit trust add agents ~/keygen-window --yes`, commit, push.
+The same way as 2.12: in `~/lanes`, `cockpit keygen --agent window-agent --tier agents`, commit, push. With
+v0.5.39, 2.12's throwaway-checkout way: `cockpit keygen window-agent` in `~/keygen-window`, then in `~/lanes`
+`cockpit trust add agents ~/keygen-window --yes`, commit, push.
 
 ### 3.3 Settings and start
 - `~/.local/share/code-server/User/settings.json`: `kton.cockpit.path` `/usr/local/bin/cockpit`,

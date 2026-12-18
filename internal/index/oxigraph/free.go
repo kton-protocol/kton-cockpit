@@ -123,7 +123,27 @@ func (ds *prepared) narrowed(n *Narrow) (def, named, sides []string, graphs []Cl
 	return def, named, sides, graphs, nil
 }
 
+// ErrRebuilt is a free query the store was emptied under (`cockpit index rebuild`, epoch.go) between the view it
+// read being found and its answer, twice: what it read may have been nothing, or part of the view, and is not an
+// answer. The command line and MCP refuse it as the index being busy (index.busy).
+var ErrRebuilt = errors.New("the index was rebuilt (cockpit index rebuild) while this query read it, and again when it was asked once more; ask again")
+
+// errRebuiltUnder is one such query, which FreeIn asks once more.
+var errRebuiltUnder = errors.New("the index was rebuilt while this query read it")
+
+// beforeFreeQuery runs once a free query's view is prepared and held, before the query is sent, for a test.
+var beforeFreeQuery func(slot string)
+
+// rebuiltRetries counts the free queries asked once more because the store was emptied under them, for a test.
+var rebuiltRetries atomic.Int64
+
 // FreeIn is Free bounded by narrow (nil: the whole view), in the claims dataset only.
+//
+// A rebuild (Clear) takes no lock a query takes (epoch.go), so it can empty the store while a query of any
+// configuration reads its view: the engine would then answer from an empty or half-emptied store, as if that
+// were the answer. A query is answered only while the store's epoch is still the one its view was found or built
+// in, read after the answer: one the store was emptied under is asked once more, which builds the view again,
+// and refused with ErrRebuilt when that one is emptied under too.
 func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.PublicKey, query, dataset string, timeout time.Duration, narrow *Narrow) (*FreeAnswer, error) {
 	if _, err := index.CheckFreeQuery(query); err != nil {
 		return nil, err
@@ -131,6 +151,19 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 	if narrow != nil && dataset == DatasetNanopub {
 		return nil, fmt.Errorf("a query of the nanopub dataset cannot be narrowed to graphs")
 	}
+	ans, err := d.freeOnce(ctx, cfg, keys, query, dataset, timeout, narrow)
+	if errors.Is(err, errRebuiltUnder) {
+		rebuiltRetries.Add(1)
+		ans, err = d.freeOnce(ctx, cfg, keys, query, dataset, timeout, narrow)
+	}
+	if errors.Is(err, errRebuiltUnder) {
+		return nil, ErrRebuilt
+	}
+	return ans, err
+}
+
+// freeOnce is one try of FreeIn: errRebuiltUnder when the store was emptied under it.
+func (d *Daemon) freeOnce(ctx context.Context, cfg *config.Config, keys []ed25519.PublicKey, query, dataset string, timeout time.Duration, narrow *Narrow) (*FreeAnswer, error) {
 	tr := trace.From(ctx)
 	ds, err := d.prepare(ctx, cfg, keys)
 	if err != nil {
@@ -189,10 +222,23 @@ func FreeIn(ctx context.Context, d *Daemon, cfg *config.Config, keys []ed25519.P
 		read = graphs
 	}
 	tr.Mark("the dataset's graphs")
+	if beforeFreeQuery != nil {
+		beforeFreeQuery(ds.slot)
+	}
 	body, err := d.query(ctx, form, timeout)
 	tr.Mark("query (the engine)")
 	if err != nil {
 		return nil, err
+	}
+	// The answer is one only while the store is the one the view was found or built in: a rebuild since may
+	// have emptied it under the query, wholly or in part (FreeIn).
+	if ds.epoch != "" {
+		if err := d.sameEpoch(ctx, ds.epoch); errors.Is(err, errEpochMoved) {
+			return nil, errRebuiltUnder
+		} else if err != nil {
+			return nil, err
+		}
+		tr.Mark("the store's epoch after the query")
 	}
 	res, err := ParseResults(body)
 	if err != nil {

@@ -748,3 +748,27 @@ func SetProjectEveryLine(on bool) func() {
 	projectEveryLine = on
 	return func() { projectEveryLine = old }
 }
+
+// SetBeforeFreeQuery runs f once a free query's view is prepared and held, before the query is sent; it returns the
+// undo.
+func SetBeforeFreeQuery(f func(slot string)) func() {
+	was := beforeFreeQuery
+	beforeFreeQuery = f
+	return func() { beforeFreeQuery = was }
+}
+
+// RebuiltRetries counts the free queries asked once more because a rebuild emptied the store under them, for a test.
+func RebuiltRetries() int64 { return rebuiltRetries.Load() }
+
+// ReaderGenerations are the reader graph generations of slot the store holds, for a test.
+func (d *Daemon) ReaderGenerations(ctx context.Context, slot string) ([]string, error) {
+	rows, err := d.selectCSV(ctx, url.Values{"query": {`SELECT DISTINCT ?g WHERE { GRAPH ?g { } FILTER(STRSTARTS(STR(?g), "` + labelsIRI(slot) + `")) }`}})
+	var out []string
+	for _, r := range rows {
+		out = append(out, r["g"])
+	}
+	return out, err
+}
+
+// Slot is the view the held query reads.
+func (h *HeldView) Slot() string { return h.ds.slot }
