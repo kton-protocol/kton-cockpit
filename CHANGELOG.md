@@ -92,6 +92,12 @@
 - **The session module's setup is written down** (`cockpit/sessionmod/README.md`): tmux, the program it runs
   (`claude --session-id` for a new conversation, `--resume` for one that exists), its hook, transcript and folder
   trust, and the `config.json` settings set by hand: `look`, `lanes`, `lanesTier`.
+- **lane@1 revision 2: `new-for` leaves out the listener's `listen-ran`** (SPEC §8.11). A listener records each rule
+  it ran with a `listen-ran` about the message, so on a thread's root it counted as a claim about the root, and a lane
+  reading `new-for` saw one bookkeeping row per wake (cockpit-runtime's fresh container, 18.12.). The query now
+  leaves out the predicate `https://kton.dev/v/listen/listen-ran`. The sources are changed; revision 2 is built with
+  `scope verticle` onto `packages/lane@1` and sealed with the package key `f0e3240cff7089ab` (its id once sealed).
+  Checked by `TestNeutralPackages_LaneNewForLeavesOutListenRan`.
 - **`module.Reserved` is the core's commands.** The names a module cannot take had fallen behind the core's
   command table: `serve`, `identity`, `asif`, `load` and `reproduce` were missing, so a module registering one of
   them was accepted and then shadowed by the core's command. The list now holds exactly the words the core
