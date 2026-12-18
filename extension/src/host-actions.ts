@@ -102,6 +102,88 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
   return { config: { actions: out.actions, sources: out.sources, ...(rw.size ? { reviewsWaiting: rw } : {}) }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
 }
 
+// ---- the built-in mapping of the session module's package
+
+/** The package whose source and acts a window with the session module maps to its own cockpit. */
+export const SESSION_PACKAGE = "workgroup";
+const SESSION_SOURCE = `${SESSION_PACKAGE}/sessions`;
+const SESSION_ACTS = ["start", "stop", "attach"] as const;
+
+/** The cockpit as the window runs it (the one `session attach` runs in a terminal): executable, env and folder. */
+export interface SessionCockpit {
+  readonly executable: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly cwd?: string;
+}
+
+/** What the window maps the workgroup package to: its cockpit, only when that cockpit has the session module (else nothing). */
+export function sessionCockpitOf(cockpit: SessionCockpit | undefined, ok: boolean): SessionCockpit | undefined {
+  return ok && cockpit ? { executable: cockpit.executable, env: { ...(cockpit.env ?? {}) }, ...(cockpit.cwd !== undefined ? { cwd: cockpit.cwd } : {}) } : undefined;
+}
+
+/**
+ * The window config with the session package mapped to the window's own cockpit, when that cockpit has the session module
+ * (`cockpit` undefined: it has none, the config stays as read). host.json wins: a window that maps `workgroup/sessions`
+ * owns the package's mapping (a read-only window maps the source and no acts), so nothing is added; otherwise every key it
+ * does not map gets `<cockpit> session list --json` / `session start|stop|attach ${name}`, with the cockpit's env and folder.
+ * `added`: the keys mapped here (empty: the built-in mapping is not used).
+ */
+export function withSessionCockpit(config: HostConfig, cockpit: SessionCockpit | undefined): { config: HostConfig; added: readonly string[] } {
+  if (!cockpit || config.sources?.has(SESSION_SOURCE) || config.reviewsWaiting?.has(SESSION_SOURCE)) return { config, added: [] };
+  const line = (...args: string[]): HostAction => ({ argv: [cockpit.executable, "session", ...args], env: { ...(cockpit.env ?? {}) }, ...(cockpit.cwd !== undefined ? { cwd: cockpit.cwd } : {}) });
+  const sources = new Map(config.sources ?? []);
+  const actions = new Map(config.actions);
+  const added: string[] = [SESSION_SOURCE];
+  sources.set(SESSION_SOURCE, line("list", "--json"));
+  for (const act of SESSION_ACTS) {
+    const key = `${SESSION_PACKAGE}/${act}`;
+    if (actions.has(key)) continue;
+    actions.set(key, line(act, "${name}"));
+    added.push(key);
+  }
+  return { config: { ...config, actions, sources }, added };
+}
+
+/** The one log line when the built-in mapping is used. */
+export function sessionCockpitLog(added: readonly string[]): string {
+  const what = added.length === 1 + SESSION_ACTS.length ? `${SESSION_SOURCE} and its acts` : added.join(", ");
+  return `host config: ${what} mapped to this window's cockpit (no ${HOST_CONFIG_PATH} entry)`;
+}
+
+/**
+ * The window config as the window uses it: the file as read, plus the built-in session mapping while the window's cockpit
+ * has the session module. The built-in line is logged once per change of what it adds, not on every read.
+ */
+export class WindowHostConfig {
+  private read: HostConfig = NO_HOST_CONFIG;
+  private cockpit: SessionCockpit | undefined;
+  private cfg: HostConfig = NO_HOST_CONFIG;
+  private lastAdded = "";
+  constructor(private readonly log: (line: string) => void) {}
+  config(): HostConfig {
+    return this.cfg;
+  }
+  /** the file as read (NO_HOST_CONFIG: none) */
+  setRead(config: HostConfig): void {
+    this.read = config;
+    this.apply();
+  }
+  /** the cockpit with the session module, or undefined; true when the config may have changed (a built-in mapping before or after) */
+  setCockpit(cockpit: SessionCockpit | undefined): boolean {
+    const before = this.lastAdded;
+    this.cockpit = cockpit;
+    this.apply();
+    return before !== "" || this.lastAdded !== "";
+  }
+  private apply(): void {
+    const r = withSessionCockpit(this.read, this.cockpit);
+    this.cfg = r.config;
+    const k = r.added.join(",");
+    if (k && k !== this.lastAdded) this.log(sessionCockpitLog(r.added));
+    this.lastAdded = k;
+  }
+}
+
 // ---- filling and showing a command
 
 const HOLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -267,4 +349,6 @@ export interface HostBackend {
   onChange(cb: () => void): void;
   /** host sources: the window's readers (absent on a host without them) */
   readonly sources?: import("./host-sources.js").HostSources;
+  /** the window's cockpit when it has the session module (undefined: it has none): see withSessionCockpit */
+  setSessionCockpit?(cockpit: SessionCockpit | undefined): void;
 }
