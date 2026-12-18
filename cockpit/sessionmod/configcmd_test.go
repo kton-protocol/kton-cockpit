@@ -281,7 +281,7 @@ func TestSessionConfigRoundTripsThroughTheLoader(t *testing.T) {
 		{"lanes", "lanes"},
 		{"lanesTier", "leads"},
 		{"protected", `["a"]`},
-		{"env", `{"HOME":"/home/rt"}`},
+		{"env", `{"HOME":"/srv/rt"}`},
 		{"tree", `{"root":"rt"}`},
 		{"sessions.a.args", `["--model","opus"]`},
 	} {
@@ -293,13 +293,13 @@ func TestSessionConfigRoundTripsThroughTheLoader(t *testing.T) {
 	}
 	c := h.Config
 	if c.Tmux != "kton-rt" || c.Look != "look: rt" || c.Lanes != "lanes" || c.LanesTier != "leads" ||
-		!c.protected("a") || c.Env["HOME"] != "/home/rt" || c.Tree == nil || c.Tree.Root != "rt" {
+		!c.protected("a") || c.Env["HOME"] != "/srv/rt" || c.Tree == nil || c.Tree.Root != "rt" {
 		t.Errorf("Open read %+v", c)
 	}
 	if h.lanesDir() != filepath.Join(home, "lanes") {
 		t.Errorf("lanes read as %s", h.lanesDir())
 	}
-	if a, ok := h.Adapter.(ClaudeAdapter); !ok || a.Home != "/home/rt" {
+	if a, ok := h.Adapter.(ClaudeAdapter); !ok || a.Home != "/srv/rt" {
 		t.Errorf("the adapter does not look under env's HOME: %+v", h.Adapter)
 	}
 	cmd := h.Adapter.Command(*c.Sessions["a"], true)
