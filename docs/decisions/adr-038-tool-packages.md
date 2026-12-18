@@ -96,6 +96,15 @@ the identity.
 7. ktonpkg writes the member's **ray id into its `model`** (Q2). `model` is opaque to the check but part of the
    spectrum's canonical form, so a new tolerance, normaliser or comparator is a new class id.
 8. The spectrum-wide `normalizer` is **deprecated, not removed**: readers keep accepting it, writers stop writing it.
+9. **A candidate's comparator compares against the reference.** The candidate's comparator foton MUST have, as its
+   *reference* input, the bytes the reference ray gave its own comparator (the package's fixed reference output), by
+   hash. Otherwise a comparator fed the candidate twice prints the reference's verdict for any candidate: a
+   candidate `9.9999` against itself says `within 0.02`, just as the reference `3.1400` against itself does.
+10. **A candidate ray is connected.** Its first step is a run whose `envRef` is the identity *I* being qualified, and
+    each later step reads the previous step's output as its hole. Otherwise a normaliser or comparator foton fed
+    any bytes could end in the reference's output.
+11. `tool qualify` refuses a candidate that breaks 9 or 10, and a reader re-checking a qualification checks both
+    (section 5).
 
 **Why:** the kernel needs nothing new, a result is re-checkable by comparing two hashes, and what a tolerance or a
 normaliser forgives is a signed, qualified step instead of a number inside a check.
@@ -119,9 +128,12 @@ that. An opt-out would give one tool two meanings of "its output".
 ### 5 The per-test result is a check foton
 
 `tool qualify` records the spectrum check as a foton of kind `spectrum-check`. Its inputs are the spectrum file and
-each candidate's last output. Its output is a JSON report ordered by test: `{test, reference, candidate, ending (run |
-normaliser | comparator), step, part}`, each of `reference` and `candidate` a last foton and its output hash, `part`
-the spectrum id that defines the member or `own` (section 7). `qualifies-as` names it in `check`.
+**every foton of each candidate ray** (by id), not only the last outputs, so the hash the qualifier signs covers each
+chain. Its output is a JSON report ordered by test: `{test, reference, candidate, ray, ending (run | normaliser |
+comparator), step, part}`, each of `reference` and `candidate` a last foton and its output hash, `ray` the
+candidate's fotons in order, `part` the spectrum id that defines the member or `own` (section 7). `qualifies-as`
+names it in `check`. A reader re-checks from the report alone: the pairs by hash, each candidate ray connected to *I*
+(section 3, rule 10), and each comparator's reference input (rule 9).
 
 **Why:** one hash the qualifier signs against; the pairs are a record's output that anyone can re-check, not the
 signer's prose. Rejected: one claim per test (n claims, collected and ordered by a query) and a JSON list inside the
@@ -164,7 +176,8 @@ plus a library's tests) is the case with one part.
 - **Order**: parts in the order of their ids, each part's members in its order, a recurring member dropped, then own
   members in source order. The same parts and own members always give the same id.
 - **Names**: own members keep theirs; a part's member is `<defining spectrum's name>#<member>`, the defining spectrum
-  being the one where it is an own member, so prefixes never stack. Names are unique in a file.
+  being the one where it is an own member, so prefixes never stack. Names are unique in a file. This is the plan's
+  rule (kton confirmed the separator); MH has not yet answered Q11, so it stands pending his answer.
 - **Conflicts, refused at build**: the same ray with a different output in two parts; an own member with a part
   member's ray; tool-wide normalisers that are not the same potential (or all absent); a part that sets the deprecated
   `normalizer`. A shared member (same ray, same output) counts once.
@@ -195,7 +208,7 @@ conditional and can qualify through comparator rays.
 | section 2 installation, replacement, uninstall claims | `tools@1 installed` with `state` and `replaces`; `tool install` refuses without `tools@1` admitted; `Locate` checks the bytes for pins that are not images |
 | T2 `tool.Binding`, class from the program | stays; `envRef` is the identity of section 1, not only an image |
 | T3 hidden configuration | stays |
-| T4 `tool qualify` | realises each member's ray through the executor (each step a foton in its pinned environment, rays with `--env-ref`), runs `SpectrumCheck` as is, records the check foton, and if fulfilled says `tools@1 qualifies-as` with `--as <person>`. No tolerances, no `level`, no spectrum-wide normaliser. A failure says nothing and the report lists it |
+| T4 `tool qualify` | realises each member's ray through the executor (each step a foton in its pinned environment, rays with `--env-ref`), refuses a candidate ray that is not connected to the identity or whose comparator does not compare against the reference (section 3, rules 9 and 10), runs `SpectrumCheck` as is, records the check foton over every candidate ray's fotons, and if fulfilled says `tools@1 qualifies-as` with `--as <person>`. No tolerances, no `level`, no spectrum-wide normaliser. A failure says nothing and the report lists it |
 | T5 reuse gate | stays, reading `qualifies-as`, `objects-to` and the implication of section 7 through `tools@1` |
 | `runs-on`, `located-at` | the repository backend's package (ADR-037 section 6) |
 | T6 the reference qualification | the example's cockpit variant (B10) |
@@ -217,8 +230,9 @@ with two members of one name.
   into the spectrum.
 - **P2** pins beyond `oci://`: config digest, binary, closure, install manifest, each with a `ToolProblems` rule and
   its locators.
-- **P3** `MemberInvocation` renders each ray step; an optional reader-side chain check (a candidate's last foton
-  descends from a run of the member's first step in the pinned tool).
+- **P3** `MemberInvocation` renders each ray step, with the comparator's *reference* hole bound to the reference
+  ray's comparator input. The chain check (section 3, rules 9 and 10) is not optional: ktonpkg offers it as the
+  reader's re-check of a qualification, the same check `tool qualify` makes before it says anything.
 - **P4** `ToolProblems` refuses a normaliser or comparator step without a counter-case in its own spectrum.
 - **P5** the spectrum stored in canonical bytes, so the file's hash is the class id; the member's ray id in `model`.
 - **P6** composed spectra: `tool.json` `parts` (`{package, at, head}`, also recorded as `requires`), flattened by

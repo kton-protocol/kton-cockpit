@@ -104,8 +104,10 @@
   `descriptor.environment`. Each test is a ray whose last foton's output is compared by bytes: no tolerances and no
   `level` in a spectrum, a package or a claim; a tolerance is a fixed input of a comparator foton, and L0/L1/L2 are a
   reader's names for how a ray ends. A tool-wide normaliser runs in every member ray and in say's reproductions, no
-  member opting out; a test-specific one stays in its ray. The per-test result is a `spectrum-check` foton that
-  `qualifies-as` names. The words go into a neutral package `tools@1`; composed spectra are flattened files with a
+  member opting out; a test-specific one stays in its ray. A candidate ray must start with a run in the identity
+  being qualified, each step reading the previous one's output, and its comparator must compare against the
+  reference's bytes; `tool qualify` refuses otherwise and a reader re-checks both. The per-test result is a
+  `spectrum-check` foton over every candidate ray's fotons, which `qualifies-as` names. The words go into a neutral package `tools@1`; composed spectra are flattened files with a
   `composed-of` claim. ADR-015 sections 2 and 4 carry amendment notes. Nothing is built yet: the SPEC follows with
   the build steps B1–B14 the ADR lists.
 
