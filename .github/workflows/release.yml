@@ -169,7 +169,9 @@ jobs:
           # workflow over an older tag, whose tree may not have a test main has since added
           n=0; for t in *.test.js; do [ -e "$t" ] || continue; node "$t"; n=$((n+1)); done
           [ "$n" -gt 0 ] || { echo "::error::no *.test.js in recorder/positron"; exit 1; }
-          cp "$(python3 pack.py)" "$DIST"/
+          # packed in Go (cmd/packvsix); a workflow_dispatch over a tag from before it still has pack.py
+          if [ -d ../cmd/packvsix ]; then vsix=$(go run ../cmd/packvsix .); else vsix=$(python3 pack.py); fi
+          cp "$vsix" "$DIST"/
 
       # The tarballs are reproducible (cmd/pkgtar's tests build them twice): anyone can check one against a
       # checkout of the tag with `go run ./cmd/pkgtar -o DIR` and sha256sum. A workflow_dispatch over a tag from

@@ -53,6 +53,16 @@
 
 ### Changed
 
+- **The recorder VSIX is packed in Go, and `recorder/build.sh` and `recorder/positron/pack.py` are gone**
+  (cockpit-runtime; MH 18.12.: no scripts, step 4). `go run ./cmd/packvsix` in `recorder/` (or
+  `go run ../cmd/packvsix .` in `recorder/positron/`) writes `.build/kton-recorder-<version>.vsix` and prints its
+  absolute path: the same entries in the same order, each with the same bytes, date (1980-01-01) and mode (0644) as
+  pack.py's; only the compressed bytes differ (Go's deflate). Still byte-reproducible (its test packs twice with a
+  touch between). `ci.yml` and `release.yml` call it (pack.py only for a tag from before it). `build.sh` ran two
+  lines: the shim is built by `cockpit recorder install`, ktonwatch is `cockpit ktonwatch`; the demos run the gcc
+  and `go build` lines themselves, and `kton-R` without a shim says to run `cockpit recorder install` (or set
+  `KTON_SHIM`) instead of building one. `internal/noscripts` allows neither file any more.
+
 - **`~/.local/bin/ktonwatch` is a link to the cockpit, no longer a script** (cockpit-runtime; MH 18.12.: no scripts
   on the install or run path). A cockpit started under the name `ktonwatch` (argv[0]'s base name exactly that) runs
   its `ktonwatch` verb, so `ktonwatch serve …` is `cockpit ktonwatch serve …`; under every other name nothing

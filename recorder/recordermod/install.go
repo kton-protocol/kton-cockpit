@@ -359,7 +359,7 @@ func (in installer) shimBytes(ctx context.Context, given, installed string) ([]b
 	return b, "built here with " + cc + " from the source this program carries", nil
 }
 
-// buildShim compiles the carried ktontrace.c as recorder/build.sh does.
+// buildShim compiles the carried ktontrace.c (the one compiler line; the demos under recorder/demo use it too).
 func (in installer) buildShim(ctx context.Context) ([]byte, string, error) {
 	cc := ""
 	for _, c := range []string{"cc", "gcc"} {

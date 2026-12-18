@@ -4,7 +4,9 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-$(mktemp -d)}
 command -v R >/dev/null || { echo "R is not installed" >&2; exit 1; }
-sh "$ROOT/build.sh"
+mkdir -p "$ROOT/.build"
+gcc -shared -fPIC -O2 -Wall -Wno-format-truncation -o "$ROOT/.build/libktontrace.so" "$ROOT/shim/ktontrace.c" -ldl
+(cd "$ROOT" && go build -o "$ROOT/.build/ktonwatch" ./cmd/ktonwatch)
 P="$WORK/project"; mkdir -p "$P/data"
 printf 'id,time,conc\n1,0,0\n1,1,4.2\n2,1,5.0\n' > "$P/data/pk.csv"
 printf 'id,dose\n1,100\n2,200\n' > "$P/data/dose.csv"
