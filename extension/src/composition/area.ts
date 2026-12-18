@@ -1872,12 +1872,12 @@ export class PackagesArea {
     return host;
   }
 
+  /** the side-bar trees whose unmapped host source the log has named (once each, until it is mapped) */
+  private readonly unmappedLogged = new Set<string>();
   /**
    * The compositions placed in the side bar (options.place "sidebar"), each planned for the window's own place as subject.
    * A package that is not admitted is not loaded, so it is not here; a plan the library refuses is left out with one log line.
    */
-  /** the side-bar trees whose unmapped host source the log has named (once each, until it is mapped) */
-  private readonly unmappedLogged = new Set<string>();
   async placedTrees(): Promise<readonly PlacedTree[]> {
     const loaded = this.loaded;
     if (!loaded) return [];
