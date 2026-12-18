@@ -21,7 +21,9 @@ import (
 //     the step that made run1's results as they are here.
 //  2. A rerun of the same call that writes the same outputs rests on the version of those outputs it
 //     replaces: the one the check-out brought (a rerun of an imported run2), else the newest earlier step of
-//     that call that wrote them with other bytes than the rerun's (EDA v2 on EDA v1).
+//     that call that wrote them with other bytes than the rerun's (EDA v2 on EDA v1). A run after base-on
+//     that reads, unchanged, what base-on brought is a rerun of that step whatever its arguments and outputs
+//     (BaseOf: the step changed and rerun, like a child step in improve), and rests on it.
 
 // corpusHook answers the core's ask before a publish signs (ADR-032): the entries the rules find, or a
 // refusal naming the candidates when a rule finds two.
@@ -93,12 +95,26 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 		}
 		checked = lastCheckedOut(man, in, cmd)
 	}
-	local, after := earlierRun(ctx, c, root, cmd, outputs, checkedAt(checked))
+	// else the step a base-on brought these inputs of, the run's command and outputs its own (a change of
+	// arguments, another output file): it changes and reruns that step
+	var based *entry
+	if checked == nil {
+		if b, ok := BaseOf(root, inputs); ok {
+			based = &entry{Version: b, FeedAt: baseFeedAt(man, b)}
+		}
+	}
+	at := checked
+	if at == nil {
+		at = based
+	}
+	local, after := earlierRun(ctx, c, root, cmd, outputs, checkedAt(at))
 	switch {
-	case local != "" && (checked == nil || after):
+	case local != "" && (at == nil || after):
 		add(local, "rerun", "based on "+short(local)+" (the version these outputs replace)")
 	case checked != nil:
 		add(checked.Version, "rerun", "based on "+short(checked.Version)+" (the checked-out version this reruns)")
+	case based != nil:
+		add(based.Version, "rerun", "based on "+short(based.Version)+" (the step base-on brought these inputs of, rerun)")
 	}
 	return out, nil
 }
@@ -161,6 +177,17 @@ func lastCheckedOut(man []entry, p, cmd string) *entry {
 		}
 	}
 	return nil
+}
+
+// baseFeedAt is where the base-on of foton stands in the feed: the FeedAt of the lines it marked.
+func baseFeedAt(man []entry, foton string) string {
+	at := ""
+	for _, e := range man {
+		if e.Base == foton && e.FeedAt != "" {
+			at = e.FeedAt
+		}
+	}
+	return at
 }
 
 // checkedAt is where a check-out stands in the feed: its FeedAt; "" for none or a line from before FeedAt.

@@ -59,6 +59,14 @@
 
 ### Fixed
 
+- **A rerun after `cockpit recorder base-on` with other arguments is based on the step** (cockpit-runtime, from
+  the federation-branches example, step 5): the check-in linked it to nothing, since the recorder's rerun rule
+  matched only the step's own command, so `normalise.R --exclude-columns 1,12` after base-on of the normalise step
+  had no corpus and the story no "based on". A run that reads, unchanged, inputs base-on brought (the mark
+  `BaseOf` reads) now rests on that step whatever its arguments and output paths; a run not after a base-on, or
+  after a plain check-out with another command, stays unlinked. Tests:
+  `TestARerunAfterBaseOnWithOtherArgumentsIsBasedOnTheStep`, `TestTheSameRunNotAfterBaseOnIsBasedOnNothing`.
+
 - **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
   container). The README's Install names tmux, which the session module runs each session in, and the index's
   SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,
