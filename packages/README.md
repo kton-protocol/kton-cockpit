@@ -2,7 +2,8 @@
 
 Neutral packages kton-cockpit ships as files, not compiled in (ADR-035, SPEC §8.11), sealed with the
 kton-cockpit package key `f0e3240cff7089ab`. Install one and
-admit it like any other package: `cockpit install packages/lane@1 --allow` (`claims.allowedPackages`).
+admit it like any other package: `cockpit install packages/lane@1 --allow` (`claims.allowedPackages`). The workbench's
+Sessions view needs workgroup@1 (revision 4): `cockpit install packages/workgroup@1 --allow`.
 Predicates under `https://kton.dev/v/<package>/`, no person, product, company or workgroup in them.
 
 Each package sits the same way: its sources in `packages/<name>/` (`templates/`, `queries/` and, for
@@ -19,12 +20,14 @@ installs its latest revision.
 | [`steps/`](steps/README.md) | `steps@1/` | package `sha256:3da81c9e1c682d64daf84f961cb8a4683586dd77fd8a2f93d29fc5151f4d681a`; revision 1 `sha256:d7bda718b9f1d76e6b9a026d6b1df82188175242eafb8c634fae092aa87b27c7`, revision 2 `sha256:d5b86c66a443d54e081a10e52c4d488c640e276e15609141e71cdcfe5cbb294d` (`reviews`) | the step words a recorder and a repository backend share (ADR-037): `based-on`, `parent-step`, the marks, `describes`, `rationale`, `reproduces`, `differs`, `reviews` | `marks`, `edges` |
 | [`listen/`](listen/README.md) | `listen@1/` | package `sha256:09d72a545103e3958182a1e9024136f9dc7e23dd660bc232bf2d1e8bc15cc9de`; revision 1 `sha256:5d73fe1d2911c1afa14e6a901a1bb7a713766ff52832ee09ba764d1a75174466`, revision 2 `sha256:7fd6fd989c6cf9ed1aabf25f19c83e51478996fa2280d3e2e4522afdebd73330` (`listen-ran` gains `result` and `result-note`) | the listener's words (SPEC §12.7, ADR-026): a rule, and the link from a run back to its rule and claim; moved here from `examples/13-listen` with its bytes and ids unchanged | none |
 | [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`; revision 1 `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461`, revision 2 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` (`key`, `keys`) | a member and the branch they write on: the read list for recorder users; from revision 2 the keys of one person, each link signed by both keys | `members`, `member`, `keys` |
+| [`workgroup/`](workgroup/README.md) | `workgroup@1/` | package `sha256:c4b569ad9689a5da09d7d1ff0623d8c2c6e17b293ac9c54eba147005a8701fe1`; revision 4 `sha256:5512fd1bb6c827919d3445db8ca0bc00dac61c53099b6b1658fd5330bfc057d5` (its first: the sources of the former `recorder/workgroup/package/workgroup@4`) | the workbench's Sessions view: the composition `sessions` (a side-bar tree over the session module's `session list`, following the chosen surface by `tree.bySurface`) and its host source `sessions`; ids and shapes only, the window's `.kton/local/host.json` maps them to command lines | none |
 
 steps@1 (ADR-037, accepted 16.12.) keeps the predicates already signed (`https://kton.dev/v/pmx/…` and the core's)
 instead of `https://kton.dev/v/steps/`; `cockpit/indexmod/steps*_test.go` check its words.
 
 The tests in `cockpit/indexmod/neutralpackages*_test.go` check that each sealed build's latest revision is its
-sources, byte for byte, every revision sealed by `f0e3240cff7089ab` (steps@1 and listen@1 included); install every sealed build; sign with each template; and ask each query.
+sources, byte for byte, every revision sealed by `f0e3240cff7089ab` (steps@1, listen@1 and workgroup@1 included, workgroup's
+composition and host source too); install every sealed build; sign with each template; and ask each query.
 
 ## Building and sealing
 
@@ -103,4 +106,12 @@ revision 4:
 
 ```sh
 bin/scope verticle packages/threads@1 threads 5 --src packages/threads --key <package key>
+```
+
+workgroup@1 was built into a new folder from revision 4 of the workgroup sources (moved from
+`recorder/workgroup/package/workgroup@4`, the revision the workbench's Sessions view needs; revisions 2 and 3 were never
+sealed with the package key), with `verticle` for its composition and host source:
+
+```sh
+bin/scope verticle packages/workgroup@1 workgroup 4 --src packages/workgroup --key <package key>
 ```

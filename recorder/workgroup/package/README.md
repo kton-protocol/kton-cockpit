@@ -28,7 +28,7 @@ The same with `on=hands` and `on=test-result` (qualification's package). `hole` 
 person's session module instance (fixed; the claim's value is not used). The wake types only the instance's
 `look` line from its config.json, e.g. "new messages for you on your threads; read query addressed, then thread";
 the session then reads `addressed` (bind TO) and `thread`. One look waits per session: later matches join it. A
-session that isn't running keeps it for its next start. Full steps for the personas on ai1:
+session that isn't running keeps it for its next start. Full steps for the personas:
 cockpit-runtime's PERSONA-WAKE-SETUP.md.
 
 ## Walkthrough

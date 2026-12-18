@@ -135,6 +135,12 @@ installed with `cockpit install <package> --allow` (`claims.allowedPackages`). N
 checkout is used for them. A window where no admitted package brings one of them says so in the view
 that needs it. `decides` must return the signer IRI `?s` and its tier `?byTier`.
 
+The Sessions view is a package's side-bar tree too: the composition `sessions` of the repository's
+`packages/workgroup@1` (revision 4, the one with `tree.bySurface`), installed with
+`cockpit install packages/workgroup@1 --allow`, and its host source and acts mapped in the window's
+`.kton/local/host.json` (`packages/workgroup/host-config.sh` prints one). The window has no Sessions tree without an
+installed composition whose `tree.bySurface` names the session column.
+
 The command palette's "ask" still lists the SPARQL texts in `kton.queries.dir` (default
 `<workspace>/.kton/queries`), for display only.
 
