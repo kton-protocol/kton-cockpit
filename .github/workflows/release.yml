@@ -13,6 +13,9 @@ name: release assets
 #   libktontrace-linux-<arch>.so  the recorder's shim (L1, LD_PRELOAD) for amd64 and arm64, built in a glibc 2.28
 #                              image (loads on RHEL 8, Debian 10, Ubuntu 20.04 and newer) and probed on the
 #                              runner; `cockpit recorder install` places it from beside the binary or --shim
+#   package-<name>-<n>.tar.gz  each sealed package folder packages/<name>@<n>/ (lane@1, threads@1, listen@1, …),
+#                              packed by cmd/pkgtar so the same tag gives the same bytes; extracting one gives the
+#                              folder `cockpit install` takes. No '@' in the name: GitHub renames such an asset
 #   SHA256SUMS                 for all of the above
 #
 # After the assets, the job checks the recorder module's tag, recorder/<tag> on the same commit (AGENTS.md,
@@ -167,6 +170,15 @@ jobs:
           n=0; for t in *.test.js; do [ -e "$t" ] || continue; node "$t"; n=$((n+1)); done
           [ "$n" -gt 0 ] || { echo "::error::no *.test.js in recorder/positron"; exit 1; }
           cp "$(python3 pack.py)" "$DIST"/
+
+      # The tarballs are reproducible (cmd/pkgtar's tests build them twice): anyone can check one against a
+      # checkout of the tag with `go run ./cmd/pkgtar -o DIR` and sha256sum. A workflow_dispatch over a tag from
+      # before cmd/pkgtar attaches no packages, as that release had none.
+      - name: the sealed packages, one tarball each
+        run: |
+          set -eu
+          if [ ! -d cmd/pkgtar ]; then echo "::notice::$TAG has no cmd/pkgtar: no package tarballs"; exit 0; fi
+          go run ./cmd/pkgtar -o "$DIST"
 
       - name: the shims the shim job attached, into SHA256SUMS
         env:

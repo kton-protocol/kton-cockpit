@@ -75,6 +75,21 @@ Any other combination is one build away, with Go: `cockpit build --with listen,p
 a checkout `go run ./cmd/buildgen --from . --preset lanes --with push -o cockpit`. The unqualified
 `cockpit-<os>-<arch>` of a release is `full` for one release more and then goes.
 
+A release also carries each sealed package of [`packages/`](packages/README.md) (lane, threads, listen, decisions,
+steps, member) as `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing one needs no clone of
+kton-cockpit. `cockpit install` takes a folder: download the tarball and `SHA256SUMS`, check the tarball's line,
+extract it to the folder `<name>@<n>/`, and install that (here lane@1 from v0.5.40, in a repository set up as below):
+
+```sh
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40/package-lane-1.tar.gz
+curl -fsSLO https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf package-lane-1.tar.gz
+cockpit install lane@1 --allow
+```
+
+The tarballs are reproducible: `go run ./cmd/pkgtar -o DIR` in a checkout of the tag writes the same bytes.
+
 Needs Go and git; Docker (or another engine, `execution.engine`) to run commands in a pinned image.
 The `lanes` preset needs two more things on the machine:
 
