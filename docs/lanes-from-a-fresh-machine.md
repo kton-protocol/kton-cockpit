@@ -78,13 +78,29 @@ second one's index cannot bind its port, and its cockpit silently uses the first
 Paths: the lead's repository `~tester/lanes`, lane folders `~tester/lane-work/lane-{a,b}`, persona users
 `persona-a` and `persona-b` with checkouts `~/work`. `<origin>` is the git remote all of them push to.
 
+The page sets everything up on one machine. The personas can as well live on a second machine, so that every
+message travels through the remote: there, do section 1 as root without the tester user, then 2.7 for each persona
+(its own cockpit install is part of 2.7), with each persona's own copy of the remote's key as 2.1 says. Nothing
+else changes: the lead's machine reads the personas only through `<origin>` (2.9).
+
+The branch names on this page (`main`, `persona/a`, `lane/a`, …) assume a remote of their own. On a remote
+shared with other runs, give every branch one prefix, for example `run1/main`, `run1/persona/a`, `run1/lane/a`,
+and use the prefixed name wherever the page names a branch: `checkout -b`, `push`, `branch=` in 2.10 and
+`federation add --branch` in 2.9. The lead's clone in 2.2 starts the branch: after `git clone`, run
+`git switch -q --orphan run1/main` before `cockpit init` (an empty folder, even over another run's `main`), and
+push it with `git push -q -u origin run1/main`. Every later clone (2.7, 2.8) takes `-b run1/main`.
+
+For a hosted remote over ssh, `<origin>` is the ssh address the host gives for the repository today; a host
+that moved its ssh address refuses the old one.
+
 ### 2.1 A remote everyone can push to
 
 Any git remote works. Each user who pushes needs their own access to it. For ssh, each user needs their own
 copy of the key with mode 600: ssh refuses a key that other users can read, so one shared key file
 (for example, one mounted read-only into a container) has to be copied per user.
 
-On a single machine, a shared bare repository is enough (as root):
+On a single machine, a shared bare repository is enough (as root; the group `lanes` and `safe.directory` below
+are for this shared repository only, a hosted remote needs neither):
 ```sh
 mkdir -p /srv/origin
 git init -q --bare -b main /srv/origin/lanes.git
@@ -280,14 +296,15 @@ cockpit session adopt lane-b ~/lane-work/lane-b 22222222-2222-4222-8222-22222222
 cockpit session config tmux kton-session
 cockpit session config lanes ~/lanes
 cockpit session config lanesTier self
-cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push'
+cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked: the 16 hex digits after the last / of the s column>, then git push'
 cockpit session config
 cockpit session lanes
 ```
 `session config` sets the home's `config.json` (`~/.local/state/kton-session/config.json`) one setting at a
 time; the sessions are adopt's. `look` is typed as written into every woken session, the same line for each:
 it has to say where to run the query and how a session finds its own lane name, or a session looks in its own
-folder and finds nothing, and how to answer, or a session reads its message and stops. Only a `posts` with
+folder and finds nothing, and how to answer and how to propose, or a session reads its message and stops (or
+answers a request for a decision with a post). Only a `posts` with
 `kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: v0.5.40's `lane@1` leaves out the listener's own
 `listen-ran` rows. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
 
@@ -378,7 +395,7 @@ A run counts when each of these is shown with the branch and commit it produced:
 2. **Wake:** the listener types `look` into the woken lane's session within seconds (`cockpit session wakes`: "typed").
 3. **Answer:** the lane's session reads its messages and answers with `posts` of `kind=answer`, as `look` says,
    signed with its lane key and pushed to its lane branch; Home counts it under "Answers to your requests".
-4. **Propose and sign:** a lane proposes with `decider=<the lead's claims key id>` (the `lead-claims.pub`
+4. **Propose and sign:** asked for a decision, a lane proposes on its own, as `look` says, with `decider=<the lead's claims key id>` (the `lead-claims.pub`
    id from `trust list`); the lead signs an option in the window's Decisions view. The toast says
    "Signed sha256:…", the row leaves, and the `decides` commit is pushed to `main`.
 5. **Take and release:** `cockpit session take lane-a --as lead`; a message for lane-a is kept (the
