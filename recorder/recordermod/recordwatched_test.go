@@ -98,7 +98,7 @@ func TestRecordOnAddsTheProjectToTheWatchedFoldersAndOffTakesItOut(t *testing.T)
 	}
 }
 
-// End to end with the real shim, set up as recorder.sh sets it (KTON_TRACE_HASH=@<cache>/kton-cockpit/watched):
+// End to end with the real shim, set up as `cockpit recorder env` sets it (KTON_TRACE_HASH=@<cache>/kton-cockpit/watched):
 // before record on a program run in a new project leaves no hashed file access; after it, its read and its write are
 // there with their hashes (a write is hashed at its close).
 func TestAfterRecordOnTheShimRecordsFileAccessesInTheProject(t *testing.T) {

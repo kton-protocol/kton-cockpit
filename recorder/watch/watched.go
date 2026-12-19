@@ -43,7 +43,7 @@ func OpenWatched(store, hashFile string) *Watched {
 
 // WatchedIn is the list ktonwatch serve keeps with its default flags, under the user's cache folder (cache:
 // os.UserCacheDir): <cache>/kton-cockpit/observations for the store, <cache>/kton-cockpit/watched for the shim's
-// file (what recorder.sh and the editor settings name in KTON_TRACE_HASH=@…). `cockpit recorder record on` adds a
+// file (what `cockpit recorder env` and the editor settings name in KTON_TRACE_HASH=@…). `cockpit recorder record on` adds a
 // project to it, whether ktonwatch runs or not: a running one reads the file again (refresh).
 func WatchedIn(cache string) *Watched {
 	d := filepath.Join(cache, "kton-cockpit")

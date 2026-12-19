@@ -34,7 +34,10 @@ func commandList() []module.Command {
 		{Name: "record", Usage: "on|off [--json]: on turns the recorder on in this project: admit it in claims.allowedModules, so publish signs what results are based on; says what it changed. off stops recording this folder (changes no shared file)", Run: cmdRecord},
 		{Name: "check-in", Usage: "<file> [--json] [--describe '<script>=<text>']… [--rationale '<script>=<text>']… [--confirm-drafts]: keep a result with its story: publish the unpublished steps that made it, one each, with their words; words naming a checked-in step without them are said about it (--json: the new steps, the checked-in ones it rests on, the words for them, the files not part of it; writes nothing)", Run: cmdCheckIn},
 		{Name: "doctor", Usage: "[--probe] [--json]: how work can be recorded here, layer by layer (L1 process, L2 language hooks, L3 file analysis, L4 by hand); L1 is proved by a small program run under the shim, R and Python with --probe; changes none of your files", Run: cmdDoctor},
-		{Name: "install", Usage: "[--shim FILE] [--prefix DIR] [--profile] [--json]: put the recording layer in place from this program alone (Linux): the shim (a release asset, or built here with cc), the R and Python hooks, ktonwatch as this program's verb; then prove L1 with a probe; says per file what it did", Run: cmdInstall},
+		{Name: "install", Usage: "[--shim FILE] [--prefix DIR] [--profile] [--json]: put the recording layer in place from this program alone (Linux): the shim (a release asset, or built here with cc), the R and Python hooks, ktonwatch as this program's verb; --profile: one line in the shell's rc file that evaluates recorder env; then prove L1 with a probe; says per file what it did", Run: cmdInstall},
+		{Name: "env", Usage: "[--prefix DIR]: the export lines that record the programs a shell starts (the rc line install --profile writes evaluates them; twice changes nothing more)", Run: cmdEnv},
+		{Name: "exec", Usage: "[--prefix DIR] -- <cmd> [args]: start one program, no shell, recorded (the environment recorder env prints)", Run: cmdExec},
+		{Name: "r", Usage: "[--prefix DIR] [-- args]: start R ($KTON_R, radian say, else R) recorded, with the arguments; keeps a variable the caller set", Run: cmdR},
 		{Name: "note", Usage: "<foton> '<text>' [--edit] [--json] | <file|step> --draft --description '<text>' [--rationale '<text>'] [--json]: add a signed note on a published step; --edit replaces your own newest note until someone else has reviewed the step, then a note is only added (the earlier stays); --draft is an assistant's draft of a step's words, unsigned until the person checks it in", Run: cmdNote},
 		{Name: "review", Usage: "--hand-over <foton> [--to <user>]… [--comment T] | --approve <foton> [--comment T] | --refuse <foton> --comment T: the backend's own review of a step (improve); on git, refused with the git way (a review into main)", Run: cmdReview},
 		{Name: "compare", Usage: "<path> <foton> [--json]: the file here against the version that step recorded", Run: cmdCompare},
@@ -44,8 +47,9 @@ func commandList() []module.Command {
 }
 
 // Features are the recorder's feature words: story, reproduce (with --sign, and --unpublished), record on, base-on, note (signed),
-// install (the recording layer from the binary alone), check-in (--json says which steps of a result are checked in).
-var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.reproduce.unpublished", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install", "recorder.checkin"}
+// install (the recording layer from the binary alone), check-in (--json says which steps of a result are checked in),
+// env and exec (a shell or one program recorded), r (R recorded; it replaced kton-R).
+var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reproduce.sign", "recorder.reproduce.unpublished", "recorder.record", "recorder.baseon", "recorder.note", "recorder.install", "recorder.checkin", "recorder.env", "recorder.r"}
 
 func init() {
 	commands = commandList()

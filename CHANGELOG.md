@@ -96,6 +96,25 @@
 
 ### Changed
 
+- **A shell, a program and R are recorded through the cockpit; `recorder.sh` and `kton-R` are gone** (cockpit-runtime;
+  MH 19.12., step 5, D1–D4 (a)). `cockpit recorder env [--prefix DIR]` prints only `export` lines (the shim in
+  `LD_PRELOAD`, `KTON_TRACE_LOG`, `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`, `R_PROFILE_USER`, `KTON_R_HOME`,
+  `<prefix>/bin` on the `PATH`), computed in Go; evaluated twice it changes nothing more, and a library already in
+  `LD_PRELOAD` stays after the shim. `cockpit recorder exec [--prefix DIR] -- <cmd> [args]` becomes the program with
+  the same variables, no shell in between. `cockpit recorder r [--prefix DIR] [-- args]` replaces `kton-R`: it becomes
+  R (`$KTON_R`, radian say), keeps a variable the caller set, and refuses without an installed shim ("run cockpit
+  recorder install", nothing is built). R now hashes under the folders `record on` lists, like every recorded
+  program (not under `$PWD`), so record on and off control R too. One builder sets these variables for `env`,
+  `exec`, `r` and the doctor's probes. `install --profile` writes `[ -x '<cockpit>' ] && eval "$('<cockpit>'
+  recorder env)" # kton recorder (cockpit recorder install)` (the cockpit as it was started, a link on the `PATH`
+  such as `~/.local/bin/cockpit` say, so an upgrade that repoints the link keeps it working; else its resolved path;
+  the `bin/ktonwatch` link now names the same; `--prefix` added for another prefix) in place of the line that sourced `share/kton/recorder.sh`, by rename,
+  keeping the file's other lines and mode, also in the `~/.bash_profile` it writes to; it no longer writes
+  `recorder.sh`, and removes an earlier install's once no shell file names it (kept and said while one does; one it
+  did not write is never removed). Without `--profile` no rc file is touched, and install says which file still has
+  an old `recorder.sh` line. Install removes an earlier install's `share/kton/r/kton-R` (only ours, by its header).
+  The kton-recorder extension runs a reproduction's R as `<kton.recorder.cockpitPath> recorder r -- …`; the
+  `kton.recorder.ktonRPath` setting is retired (kton-recorder 0.7.3). Feature words `recorder.env`, `recorder.r`.
 - **docs/lanes-from-a-fresh-machine.md is for v0.5.40** (MH 18.12.): every step is a released command of v0.5.40.
   The cockpit, the package tarballs (`package-<name>-<n>.tar.gz`) and the workbench VSIX are downloaded from the
   release and checked against its `SHA256SUMS`; the packages are installed from the extracted tarballs (#866);

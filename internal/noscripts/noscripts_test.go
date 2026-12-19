@@ -40,8 +40,6 @@ var exemptDirs = []string{
 // Nothing is added here: a new script is work the cockpit does, or it moves to a test, an example or the docs.
 // A PR that deletes one of these files deletes its line in the same PR.
 var allowed = map[string]string{
-	// (A) install path, until the cockpit does it
-	"recorder/r/kton-R": "starts R under the shim; goes with `cockpit recorder r`",
 	// (A) language hooks: they run inside R and Python, so they stay in those languages; embedded in the cockpit
 	"recorder/r/Rprofile-kton.R":     "R hook, runs in the user's R; embedded (recorder/sources.go)",
 	"recorder/r/kton-trace.R":        "R hook, runs in the user's R; embedded (recorder/sources.go)",

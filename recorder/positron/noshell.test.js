@@ -1,6 +1,6 @@
 // node recorder/positron/noshell.test.js
 // The extension runs no shell and no interpreter (MH 18.12., no scripts): the story's publish, the local
-// reproduction of a lineage (reprolocal.js) and the recipe's reproduction through kton-R each call the program
+// reproduction of a lineage (reprolocal.js) and the recipe's reproduction through `cockpit recorder r` each call the program
 // itself with its arguments. Every child process is watched here (execFile and spawn): none is a shell or
 // python3, none has the shell option, and each replaced call has the argv it should.
 'use strict';
@@ -42,12 +42,13 @@ const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Pro
 const cockpit = exe('cockpit', `case "$1" in
   version) echo '{"cockpit":"test","features":["say.batch"]}';;
   publish) echo '{"fotonId":"sha256:ab12"}';;
+  recorder) echo "recorder $*";;
   *) echo '{}';;
 esac
 `);
 
 // a timeout: a broken refusal must fail here, not hang the run (kton-review #894)
-test('no shell, no interpreter: publish, local reproduction, kton-R', { timeout: 60000 }, async () => {
+test('no shell, no interpreter: publish, local reproduction, recorder r', { timeout: 60000 }, async () => {
   let server = null;
   try {
     // 1 the story's publish in a git repository: a terminal the extension drives, each line an execFile of the cockpit
@@ -141,19 +142,19 @@ test('no shell, no interpreter: publish, local reproduction, kton-R', { timeout:
     }
     assert.match(reprolocal.argvOf('A=1').error, /no program/);
 
-    // 3 the recipe reproduced through kton-R: kton-R itself with the arguments, no sh in front
-    const ktonR = exe('kton-R', 'echo "kton-R $*"\n');
-    config.ktonRPath = ktonR;
+    // 3 the recipe reproduced through the cockpit's recorder r (it replaced kton-R): the configured cockpit itself
+    // with recorder r -- and the arguments, no sh in front, the reproduction's hash folder in its environment
     config.viewerUrl = viewer;
     seen.length = 0;
     await ext.reproduce(project, path.join(project, 'out.txt'), sha('hello world\n'));
-    const k = seen.filter((x) => x.file === ktonR);
+    const k = seen.filter((x) => x.file === cockpit && x.args[0] === 'recorder');
     assert.strictEqual(k.length, 1, JSON.stringify(seen.map((x) => [x.via, x.file, x.args])));
     assert.strictEqual(k[0].via, 'execFile');
-    assert.deepStrictEqual(k[0].args, ['--no-save', '-q', '-f', 'a.R']);
+    assert.deepStrictEqual(k[0].args, ['recorder', 'r', '--', '--no-save', '-q', '-f', 'a.R']);
     assert.ok(k[0].opts.cwd.startsWith(path.join(process.env.HOME, '.cache', 'kton-cockpit', 'repro')), k[0].opts.cwd);
-    assert.ok(said.some((l) => l.includes('kton-R --no-save -q -f a.R')), 'what kton-R said is shown: ' + said.join(''));
-    noShell('kton-R');
+    assert.strictEqual(k[0].opts.env.KTON_TRACE_HASH, k[0].opts.cwd);
+    assert.ok(said.some((l) => l.includes('recorder r -- --no-save -q -f a.R')), 'what recorder r said is shown: ' + said.join(''));
+    noShell('recorder r');
     assert.deepStrictEqual(shown.errors, []);
   } finally {
     if (server) { server.close(); server.closeAllConnections(); } // an open server would keep a failed run alive

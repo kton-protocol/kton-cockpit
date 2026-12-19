@@ -12,7 +12,6 @@ SHARED=${SHARED:-$(dirname "$PROJ")/shared-drive}
 NM=${NM:-$HOME/.local/opt/nm751}
 PY=${PY:-$HOME/.local/opt/psn/PsN_5_7_2/pyvenv/bin/python}
 QUARTO=${QUARTO:-$(command -v quarto || ls "$HOME"/.positron-server/bin/*/quarto/bin/quarto 2>/dev/null | head -1)}
-KR="$HOME/.local/share/kton/r/kton-R"
 [ -x "$HOME/.local/lib/kton/libktontrace.so" ] || [ -f "$HOME/.local/lib/kton/libktontrace.so" ] || { echo "run cockpit recorder install first (recorder/README.md)" >&2; exit 1; }
 
 say() { printf '\n== %s\n' "$*"; }
@@ -80,7 +79,7 @@ Rscript -e 'if (!requireNamespace("jsonlite", quietly = TRUE)) quit(status = 1)'
 
 run() { # $1 label, $2 script: one R session under the recorder, like `Rscript $2`
   say "$1"
-  KTON_TRACE_HASH="$PROJ" SHARED="$SHARED" PY="$PY" QUARTO="$QUARTO" sh "$KR" --no-save -q -f "$2" > ".$(basename "$2").out" 2>&1 || true
+  KTON_TRACE_HASH="$PROJ" SHARED="$SHARED" PY="$PY" QUARTO="$QUARTO" "$COCKPIT" recorder r -- --no-save -q -f "$2" > ".$(basename "$2").out" 2>&1 || true
   tail -n 2 ".$(basename "$2").out"
 }
 
@@ -142,7 +141,7 @@ alt <- read.csv("tables/nca_alt.csv")
 top$AUC_h <- round(top$AUC / 24, 2)
 write.csv(top, "for_colleague.csv", row.names = FALSE)
 R
-KTON_TRACE_HASH="$PROJ" sh "$KR" --no-save -q --interactive < .adhoc.txt > .adhoc.out 2>&1 || true
+KTON_TRACE_HASH="$PROJ" "$COCKPIT" recorder r -- --no-save -q --interactive < .adhoc.txt > .adhoc.out 2>&1 || true
 tail -n 2 .adhoc.out
 
 say "done. Results:"

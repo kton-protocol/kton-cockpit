@@ -91,7 +91,7 @@ var traceCache = os.UserCacheDir
 
 // sharedTraceDirs are where the shim logs for every recorded folder: the folder of $KTON_TRACE_LOG when it is
 // set, and kton-cockpit/trace in the user's cache, where the documented editor and terminal settings (README),
-// r/kton-R and the extension's traceDir point it and ktonwatch reads it. The folder's own .kton/local is none of them.
+// `cockpit recorder env`, `exec` and `r`, and the extension's traceDir point it and ktonwatch reads it. The folder's own .kton/local is none of them.
 func sharedTraceDirs(root string) []string {
 	var cands []string
 	if l := os.Getenv("KTON_TRACE_LOG"); l != "" && filepath.IsAbs(l) {
