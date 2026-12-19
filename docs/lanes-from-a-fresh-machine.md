@@ -410,8 +410,8 @@ A run counts when each of these is shown with the branch and commit it produced:
 8. **Idle, nobody has it open:** a message for a lane that is idle and open nowhere is handed over: the listener
    types `look` into its session (`cockpit session wakes`: "typed"). The row says `idle`.
 9. **Open in terminal:** Open in terminal on a lane's row in the Sessions pane (or a click on the row) opens that
-   lane's session in a terminal: you see it working, and what you type reaches it. A message for it is typed into the
-   session as in 8. The row says `attached`.
+   lane's session in a terminal: you see it working, and what you type reaches it. A message for it is typed in as in
+   8 when the prompt is empty; while you are typing, it waits for your turn. The row says `attached`.
 10. **Open in editor:** Open in editor on the lane's row opens the lane's session in the Claude Code conversation
     view, with its history. Nothing is typed into it. When a message arrives, the window says the lane has something
     new (for example "lane-a: 2 new, type check"); typing `check` in the conversation gives the lane its messages.
