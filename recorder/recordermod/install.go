@@ -53,6 +53,7 @@ type installer struct {
 	ipython      string // $IPYTHONDIR, "" for <home>/.ipython
 	shell        string // $SHELL, for --profile
 	self         string // this program, links resolved
+	asRun        string // the path this program was started as (a link on the PATH, say), when it is self; "" for self
 	cwd          string
 	lookPath     func(string) (string, error)
 	probe        func(ctx context.Context, shim string) probeResult
@@ -77,9 +78,41 @@ func realInstaller() installer {
 	cwd, _ := os.Getwd()
 	return installer{
 		goos: runtime.GOOS, goarch: runtime.GOARCH, prefix: prefix, home: home, cache: cache,
-		ipython: os.Getenv("IPYTHONDIR"), shell: os.Getenv("SHELL"), self: self, cwd: cwd,
+		ipython: os.Getenv("IPYTHONDIR"), shell: os.Getenv("SHELL"), self: self, asRun: startedAs(os.Args[0], self), cwd: cwd,
 		lookPath: exec.LookPath, probe: probeShim,
 	}
+}
+
+// startedAs is the path this program was started as (arg0 found as the shell finds it, made absolute) when that
+// is the same file as self, else "". The rc line and the ktonwatch link name it: an upgrade that points a link
+// such as ~/.local/bin/cockpit at a new release (and deletes the old one) keeps them working, where the
+// resolved path would go stale and every new shell would stop recording without a word.
+func startedAs(arg0, self string) string {
+	p, err := exec.LookPath(arg0)
+	if err != nil {
+		return ""
+	}
+	if p, err = filepath.Abs(p); err != nil {
+		return ""
+	}
+	a, err := os.Stat(p)
+	if err != nil {
+		return ""
+	}
+	b, err := os.Stat(self)
+	if err != nil || !os.SameFile(a, b) {
+		return ""
+	}
+	return p
+}
+
+// cockpitPath is the path the rc line and the ktonwatch link name: the path this program was started as when
+// known, else its resolved path.
+func (in installer) cockpitPath() string {
+	if in.asRun != "" {
+		return in.asRun
+	}
+	return in.self
 }
 
 // installStep is one line of what install did.
@@ -218,7 +251,11 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 	case in.self == "":
 		step(kw, "skipped", "this program's path cannot be told")
 	default:
-		did, err := linkIfOurs(kw, in.self)
+		target := in.cockpitPath()
+		if target == kw { // started as the ktonwatch link itself: a link to itself would be no program
+			target = in.self
+		}
+		did, err := linkIfOurs(kw, target)
 		if err != nil {
 			step(kw, "skipped", err.Error())
 			fail(err)
@@ -299,7 +336,7 @@ const (
 // rcLine is the line --profile puts in an rc file: when this program is there, the shell evaluates what its
 // recorder env prints (only export lines). A prefix other than the default goes with it.
 func (in installer) rcLine() string {
-	c := shQuote(in.self)
+	c := shQuote(in.cockpitPath())
 	env := c + " recorder env"
 	if in.prefix != filepath.Join(in.home, ".local") {
 		env += " --prefix " + shQuote(in.prefix)

@@ -50,7 +50,8 @@ ktonwatch serve &                                             # follows ~/.cache
 prefix): the shim, the R and Python hooks, `share/kton/positron-settings.json` and `bin/ktonwatch`; `--profile`
 adds one line to `~/.bashrc` (`~/.zshrc`; also to a `~/.bash_profile` that sources neither `~/.bashrc` nor
 `~/.profile`), `[ -x '<cockpit>' ] && eval "$('<cockpit>' recorder env)" # kton recorder (cockpit recorder install)`
-with the path of the cockpit that ran install, so a new shell records. `cockpit recorder env` prints only `export`
+with the path the cockpit was started as (a link such as `~/.local/bin/cockpit` stays a link, so an upgrade that
+repoints it keeps the line working; `bin/ktonwatch` links to the same path), so a new shell records. `cockpit recorder env` prints only `export`
 lines (the shim in `LD_PRELOAD`, `KTON_TRACE_LOG`, `KTON_TRACE_HASH`, R's profile, `bin` on the `PATH`); evaluated
 twice it changes nothing more, and a library already in `LD_PRELOAD` stays. `cockpit recorder exec -- <cmd> [args]`
 starts one program with the same variables, no shell in between. Without `--profile` the rc files are left alone.

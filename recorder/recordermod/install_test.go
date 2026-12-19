@@ -578,3 +578,94 @@ func TestInstallRemovesOldKtonR(t *testing.T) {
 		})
 	}
 }
+
+// A dotfiles-managed ~/.bashrc is a link: install --profile writes the file it names, and the link stays a link
+// (kton-review on #905, F2).
+func TestInstallFollowsALinkedRcFile(t *testing.T) {
+	in := testInstaller(t)
+	in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+	dots := filepath.Join(in.home, "dots", "bashrc")
+	put(t, dots, "export A=1\n"+oldRcLine(in)+"\n")
+	rc := filepath.Join(in.home, ".bashrc")
+	if err := os.Symlink(filepath.Join("dots", "bashrc"), rc); err != nil {
+		t.Fatal(err)
+	}
+	r, err := in.install(context.Background(), anELF(t), true)
+	if err != nil || steps(r)[rc].Did != "replaced" {
+		t.Fatalf("%v %+v", err, steps(r)[rc])
+	}
+	if l, err := os.Readlink(rc); err != nil || l != filepath.Join("dots", "bashrc") {
+		t.Fatalf(".bashrc is no longer the link: %q %v", l, err)
+	}
+	if b, _ := os.ReadFile(dots); string(b) != "export A=1\n"+in.rcLine()+"\n" {
+		t.Errorf("dots/bashrc:\n%s", b)
+	}
+}
+
+// The rc line and the ktonwatch link name the cockpit as it was started: run through a link on the PATH (how an
+// upgrade repoints ~/.local/bin/cockpit), they name the link, so they still work once the release it pointed to is
+// gone; run by its own path, they name that (kton-review on #905, F1).
+func TestInstallNamesTheCockpitAsItWasStarted(t *testing.T) {
+	shim := realShim(t)
+	cockpitBin, err := filepath.EvalSymlinks(theCockpit(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(bin, "cockpit")
+	if err := os.Symlink(cockpitBin, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ prog, want string }{
+		"through the link on the PATH": {"cockpit", link},
+		"by its own path":              {cockpitBin, cockpitBin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			cmd := exec.Command(c.prog, "recorder", "install", "--profile", "--shim", shim)
+			cmd.Dir = home
+			cmd.Env = append(probeEnviron(), "HOME="+home, "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
+				"IPYTHONDIR="+filepath.Join(home, ".ipython"), "KTON_PREFIX=", "SHELL=/bin/bash", "PATH="+bin+":/usr/bin:/bin")
+			if c.prog == "cockpit" {
+				cmd.Path = link // exec.Command looked it up on the test's PATH; argv[0] stays "cockpit"
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("install: %v\n%s", err, out)
+			}
+			rc, _ := os.ReadFile(filepath.Join(home, ".bashrc"))
+			if want := "[ -x " + shQuote(c.want) + " ] && eval \"$(" + shQuote(c.want) + " recorder env)\" " + profileMark + "\n"; string(rc) != want {
+				t.Errorf("rc line:\n%s\nwant\n%s", rc, want)
+			}
+			if l, err := os.Readlink(filepath.Join(home, ".local", "bin", "ktonwatch")); err != nil || l != c.want {
+				t.Errorf("ktonwatch -> %q (%v), want %s", l, err, c.want)
+			}
+		})
+	}
+}
+
+// startedAs names the path started as only when it is this program: another program at that path (a link
+// repointed while install ran) gives "", and the resolved path is used.
+func TestStartedAsIsOnlyThisProgram(t *testing.T) {
+	dir := t.TempDir()
+	self, other := filepath.Join(dir, "self"), filepath.Join(dir, "other")
+	put(t, self, "a")
+	put(t, other, "b")
+	os.Chmod(self, 0o755)
+	os.Chmod(other, 0o755)
+	link := filepath.Join(dir, "cockpit")
+	if err := os.Symlink(self, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := startedAs(link, self); got != link {
+		t.Errorf("through the link: %q", got)
+	}
+	if got := startedAs(other, self); got != "" {
+		t.Errorf("another program: %q", got)
+	}
+	if got := (installer{self: self}).cockpitPath(); got != self {
+		t.Errorf("not known: %q", got)
+	}
+}

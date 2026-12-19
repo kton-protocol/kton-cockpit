@@ -88,8 +88,9 @@
   recorder install", nothing is built). R now hashes under the folders `record on` lists, like every recorded
   program (not under `$PWD`), so record on and off control R too. One builder sets these variables for `env`,
   `exec`, `r` and the doctor's probes. `install --profile` writes `[ -x '<cockpit>' ] && eval "$('<cockpit>'
-  recorder env)" # kton recorder (cockpit recorder install)` (the cockpit that ran install, as the ktonwatch link's
-  target; `--prefix` added for another prefix) in place of the line that sourced `share/kton/recorder.sh`, by rename,
+  recorder env)" # kton recorder (cockpit recorder install)` (the cockpit as it was started, a link on the `PATH`
+  such as `~/.local/bin/cockpit` say, so an upgrade that repoints the link keeps it working; else its resolved path;
+  the `bin/ktonwatch` link now names the same; `--prefix` added for another prefix) in place of the line that sourced `share/kton/recorder.sh`, by rename,
   keeping the file's other lines and mode, also in the `~/.bash_profile` it writes to; it no longer writes
   `recorder.sh`, and removes an earlier install's once no shell file names it (kept and said while one does; one it
   did not write is never removed). Without `--profile` no rc file is touched, and install says which file still has
