@@ -51,9 +51,11 @@ the C compiler if there is one. To record:
 
 - **Positron's R console and terminals:** paste `~/.local/share/kton/positron-settings.json` into Positron's
   settings (with R in WSL: the "Remote [WSL: …]" settings), then run "Developer: Reload Window".
-- **A shell:** `. ~/.local/share/kton/recorder.sh` records the programs that shell starts.
-  `cockpit recorder install --profile` adds that line to your `~/.bashrc` (or `~/.zshrc`).
-- **R in a terminal:** `~/.local/share/kton/r/kton-R` in the project folder.
+- **A shell:** `eval "$(cockpit recorder env)"` records the programs that shell starts.
+  `cockpit recorder install --profile` adds a line that does this to your `~/.bashrc` (or `~/.zshrc`), with the
+  cockpit that ran install; it replaces such a line an earlier install wrote.
+- **One program:** `cockpit recorder exec -- <cmd>` starts it recorded.
+- **R in a terminal:** `cockpit recorder r` in the project folder (`KTON_R=radian` for radian).
 
 What is recorded is shown by the watcher, which the extension starts (or `ktonwatch serve`).
 
