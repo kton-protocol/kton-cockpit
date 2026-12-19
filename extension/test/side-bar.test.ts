@@ -1247,3 +1247,14 @@ test("kton-review 859: the row tooltip lists an untitled open message by its tex
   const b = sessionTree({ openFor: (s) => (s === "a" ? msgs : []), attach: attachOf().a });
   assert.ok((b.nodes[0]?.tooltip ?? "").includes("1 open message:\n  Merged it. · from lane-x · qa"), b.nodes[0]?.tooltip);
 });
+
+test("kton-review 926: Stop opens nothing after it: no conversation is opened, even where tabs are offered", async () => {
+  const opened: string[] = [];
+  const tabs = { ...tabsOf(), open: async (s: string) => { opened.push(s); } };
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", acts: SESSION_ACTS, mapped: MAPPED, picks: [1], tabs: tabs as never });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "stop");
+  assert.deepEqual(b.runs, [["run", "stop", "a"]]);
+  assert.deepEqual(opened, [], "Stop then nothing: no conversation opened");
+});

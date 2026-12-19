@@ -479,6 +479,8 @@ export class OpenTabs {
         this.closing.add(session);
         try {
           await this.endLeft(session, [p], "", "of this window's view (no window client)");
+          // said where a person who comes back looks, not only in the log
+          this.host.status(`${session}: its conversation view was closed after ${Math.round(limit / 60_000)} min without a window client; open it again with a click`);
         } finally {
           this.forget(session);
           this.open.delete(session);
