@@ -641,8 +641,8 @@ func (h *Host) settle(name string) string {
 	}
 }
 
-// Wake brings text to the session: typed when it runs idle in tmux with nobody watching, otherwise kept for
-// its next turn. A session that doesn't run is started first. The answer is "arrived" (the text is in the
+// Wake brings text to the session: typed when it runs idle in tmux at an empty prompt (also with a terminal
+// attached), otherwise kept for its next turn. A session that doesn't run is started first. The answer is "arrived" (the text is in the
 // transcript), "typed, turn started" (typed while a turn began: it starts or follows that turn, unconfirmed),
 // or "queued: <why>".
 func (h *Host) Wake(name, text string) (string, error) {
@@ -692,7 +692,11 @@ func (h *Host) wake(name, text string, joins []string) (string, error) {
 		return keep(whyDialog)
 	case h.busy(name, m):
 		return keep(whyBusy)
-	case h.clients(name) > 0:
+	case h.clients(name) > 0 && !h.Adapter.InputEmpty(h.screen(name)):
+		// a terminal attached to an idle program at an empty prompt is typed into: a closed editor window keeps
+		// its terminal attached, and its lane would keep every wake (ui-dryrun bb2 S4; MH 19.12.: closing a
+		// window leaves lanes running and woken). Typed input there is the person's: the wake waits for their
+		// turn (its UserPromptSubmit carries it) or for the next flush at an empty prompt.
 		h.tmux("display-message", "-t", "="+name+":", "kton: a wake-up waits for your next turn")
 		return keep(whyAttached)
 	}
@@ -791,7 +795,7 @@ func (h *Host) flush(name string, settle bool) (string, error) {
 	if len(p) == 0 {
 		return "nothing pending", nil
 	}
-	// only a running session takes them, when idle and unwatched; one a person stopped keeps them for its next
+	// only a running session takes them, when idle; one a person stopped keeps them for its next
 	// start (stop is a person's word: no wake starts it again)
 	// a session below a held node gets no autonomous wake: the person who holds it decides (tree.go); release
 	// flushes again
@@ -804,7 +808,8 @@ func (h *Host) flush(name string, settle bool) (string, error) {
 			return fmt.Sprintf("kept: %d pending, %s", len(p), why), nil
 		}
 	}
-	if m == nil || !alive(m.PID) || m.Owner == "panel" || h.busy(name, m) || h.clients(name) > 0 {
+	// a person attached does not keep them: wake types at an empty prompt and keeps them at typed input
+	if m == nil || !alive(m.PID) || m.Owner == "panel" || h.busy(name, m) {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}
 	h.take(name) // a hook that takes them at the same moment may deliver them twice; rare, and harmless

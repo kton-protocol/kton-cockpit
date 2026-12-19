@@ -4594,20 +4594,24 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestAWakeStartsAStoppedSession`); when that start is refused, the wake MUST be kept and answered
   `queued: could not start: …` (checked by `TestAWindowNeverStartsASession`). It MUST type the text, flattened to
   one line, only into a session that runs
-  idle in tmux with nobody attached, and answer `arrived` only when the text shows in the program's transcript (the
+  idle in tmux at an empty prompt, also one a terminal is attached to, and answer `arrived` only when the text shows in the program's transcript (the
   path its hook reported); otherwise the wake MUST be kept for the session's next turn and the answer says why
   (`queued: …`) (checked by `TestStartWakeArrives`, `TestPlainNamesAndFlatWakes`, `TestWakeNotArrivedIsKept`,
-  `TestArrivalUsesTheProgramsTranscript`). It MUST NOT type into a session a person is attached to, one a panel
+  `TestArrivalUsesTheProgramsTranscript`). It MUST type into a session a terminal is attached to when its program shows an empty input line with no turn
+  running (the readiness `handover` waits for: a closed editor window keeps its terminal attached), and MUST NOT
+  type into one with typed input in its input line, which keeps the wake for the person's turn, nor into one a panel
   holds, one with no pane, one in a turn (a turn the screen shows counts before its hook marked it; a busy marker
   with an idle, empty prompt on screen does not), or one at a dialog a person must answer, and into a dialog it MUST
-  press nothing (checked by `TestWakeKeptWhileAttached`, `TestWakeKeptWhenPanelOrNoPane`,
+  press nothing (checked by `TestWakeTypesIntoAnAttachedSessionAtAnEmptyPrompt`,
+  `TestWakeKeptWhileAttachedWithTypedInput`, `TestWakeKeptWhileAttachedInATurn`, `TestWakeKeptWhenPanelOrNoPane`,
   `TestBusyKeepsWakeUntilTurnOrFlush`, `TestWorkingScreenIsBusy`, `TestStaleBusyIsNotBusy`,
   `TestDialogGetsNothingTypedOrPressed`, `TestRetryPressesNothingIntoADialog`). Two wakes MUST NOT type at once; a
   lock older than two minutes is taken over (checked by `TestOneWakeTypesAtATime`). A retry MUST NOT press Escape
   into a turn that started meanwhile; text left in the input line gets one Enter, is never typed twice, and is kept
   as not sent when it still does not go (checked by `TestRetryNeverInterruptsATurn`, `TestUnsentTextGetsOneEnter`,
   `TestStillUnsentIsKeptNotRetyped`).
-- **Flush.** `session flush` MUST deliver the kept wakes as one, only to a session that runs idle and unwatched and
+- **Flush.** `session flush` MUST deliver the kept wakes as one, only to a session that runs idle, a terminal attached
+  or not (the wake's rule above decides whether it is typed), and
   is not held by a take; a stopped session MUST keep them for its next start (a flush, and so a rule's wake, never
   starts a session a person stopped; only `session wake` does), and a flush that fails MUST keep them again (checked by `TestBusyKeepsWakeUntilTurnOrFlush`,
   `TestFlushKeepsForStopped`, `TestFlushKeepsWakesOnError`, `TestTakeHoldsBelowAndRelease`). A flush typed into a
@@ -4791,7 +4795,8 @@ from a pane and writes to its settings.
 > `TestTheLanesPresetSaysSessionOpen`, `TestTakeRefreshIsAFeature`, `TestPlainNamesAndFlatWakes`,
 > `TestStartRefusesUnknownConversationsAndUntrusted`, `TestStartWakeArrives`, `TestAttachArgv`,
 > `TestTheHomesEnvGoesToTheSession`, `TestReview655_AHomesHOMEIsWhereTheAdapterLooks`, `TestFreshKeepsOldID`,
-> `TestWakeNotArrivedIsKept`, `TestArrivalUsesTheProgramsTranscript`, `TestWakeKeptWhileAttached`,
+> `TestWakeNotArrivedIsKept`, `TestArrivalUsesTheProgramsTranscript`, `TestWakeTypesIntoAnAttachedSessionAtAnEmptyPrompt`,
+> `TestWakeKeptWhileAttachedWithTypedInput`, `TestWakeKeptWhileAttachedInATurn`,
 > `TestWakeKeptWhenPanelOrNoPane`, `TestBusyKeepsWakeUntilTurnOrFlush`, `TestWorkingScreenIsBusy`,
 > `TestStaleBusyIsNotBusy`, `TestDialogGetsNothingTypedOrPressed`, `TestRetryPressesNothingIntoADialog`,
 > `TestOneWakeTypesAtATime`, `TestRetryNeverInterruptsATurn`, `TestUnsentTextGetsOneEnter`,

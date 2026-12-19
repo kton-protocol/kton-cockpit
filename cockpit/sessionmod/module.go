@@ -31,7 +31,7 @@ func init() {
 			{Name: "adopt", Usage: "<name> <dir> [id] [--hooks] [--home H]: record a session (newest conversation of dir if no id), trust the folder; --hooks writes its hook settings", Run: cmdAdopt},
 			{Name: "start", Usage: "<name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation", Run: cmdStart},
 			{Name: "attach", Usage: "<name> [--print] [--home H]: show it in this terminal (--print: the command line, JSON)", Run: cmdAttach},
-			{Name: "wake", Usage: "<name> <text> [--home H]: type text if it is idle and nobody is attached, else keep it for its next turn", Run: cmdWake},
+			{Name: "wake", Usage: "<name> <text> [--home H]: type text if it is idle at an empty prompt (also with a terminal attached), else keep it for its next turn", Run: cmdWake},
 			{Name: "flush", Usage: "<name> [--after S] [--settle] [--home H]: deliver the kept wakes as one, if it can take them now (a stopped one keeps them); --after waits S seconds first; --settle waits up to 10 s for an empty prompt with no turn running and keeps them when none comes", Run: cmdFlush},
 			{Name: "stop", Usage: "<name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: cmdStop},
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},

@@ -33,6 +33,9 @@ The module runs Claude Code through its adapter (`claude.go`):
   Wakes kept while a session was stopped or held go with its first prompt, as that turn's context; a session that
   starts in tmux gets them typed instead, once the program shows an empty prompt (`session flush <name> --settle`,
   started by the `SessionStart` hook; kept when no prompt comes within 10 s).
+- **Wakes and an attached terminal.** A wake is typed when the program is idle at an empty input line, also while a
+  terminal is attached (a closed editor window keeps its terminal attached). Text typed in the input line is the
+  person's: the wake is kept and goes with their next prompt, or is typed by the next flush at an empty prompt.
 - **Trust.** The program asks before it works in a folder it does not trust; a session there would stop at that
   question. `session adopt` marks the folder trusted in `~/.claude.json` (`projects.<dir>.hasTrustDialogAccepted`),
   keeping everything else in the file; `session start` refuses an untrusted folder (`session.untrusted`).
