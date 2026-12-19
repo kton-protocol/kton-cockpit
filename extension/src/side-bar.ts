@@ -38,7 +38,8 @@ export const ATTACH_CMD = "ktonWorkbench.treeAttach";
 /**
  * The inline buttons of a session row (a tree that names its session column), in the workgroup's order, each only where it applies:
  * Open in terminal (the lane runs; the same as the click), Background (this window's terminal of it is open: closing it detaches, the
- * lane keeps running), Start (not started), Open conversation (the lane has one). Nothing on the row stops a lane. VS Code gives an
+ * lane keeps running), Start (not started), Open conversation (the lane has one), Stop (it runs, and the package's `stop` act is
+ * offered: always asked first). Only Stop ends a lane. VS Code gives an
  * inline button a static title (its tooltip and aria-label), so each has its own command; the row's contextValue lists the tokens of
  * the buttons it shows, and the row's tooltip lists each button with its CLI line.
  */
@@ -47,6 +48,7 @@ export const ROW_BUTTONS = {
   background: { command: "ktonWorkbench.treeBackground", title: "Background", icon: "$(debug-disconnect)" },
   start: { command: "ktonWorkbench.treeStart", title: "Start", icon: "$(debug-start)" },
   conversation: { command: "ktonWorkbench.treeConversation", title: "Open conversation", icon: "$(comment-discussion)" },
+  stop: { command: "ktonWorkbench.treeStop", title: "Stop", icon: "$(debug-stop)" },
 } as const;
 export type ButtonToken = keyof typeof ROW_BUTTONS;
 /** Rows of a session tree are read again on view focus or window focus at most this often. */
@@ -177,7 +179,7 @@ export interface PickItem {
   readonly description?: string;
   readonly detail?: string;
 }
-/** One inline button of a session row: its token, its title (the command's), its CLI line (or what it does when no verb does it), and the act it runs (Start). */
+/** One inline button of a session row: its token, its title (the command's), its CLI line, what it does (when no verb does it, or beside the line), and the act it runs (Start, Stop). */
 export interface RowButton {
   readonly token: ButtonToken;
   readonly title: string;
@@ -194,7 +196,8 @@ export const hasConversation = (row: Row): boolean => !("id" in row) || (row["id
 /**
  * The buttons of a session row, in order: Open in terminal (it runs and the click can attach), Background (this window's terminal of
  * it is open), Start (not started, and the package's `start` act is offered), Open conversation (the cockpit can open a session, the
- * lane is up, the row has a conversation, and it is not open in a tab here). Nothing else: no act of the package but Start is on a session row.
+ * lane is up, the row has a conversation, and it is not open in a tab here), Stop (it runs, and the package's `stop` act is offered).
+ * Nothing else: no act of the package but Start and Stop is on a session row.
  */
 export function sessionButtons(offered: readonly Offered[], o: { readonly session: string; readonly row: Row; readonly clickAttaches: boolean; readonly ours: boolean; readonly tabs: boolean; readonly tabHere: boolean; readonly who: string }): RowButton[] {
   const out: RowButton[] = [];
@@ -207,7 +210,16 @@ export function sessionButtons(offered: readonly Offered[], o: { readonly sessio
   if (stopped && start && !o.tabHere) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
   // only on a lane that is up (a not-started one has nothing to hand over)
   if (o.tabs && !o.tabHere && !stopped && hasConversation(o.row)) out.push({ token: "conversation", title: ROW_BUTTONS.conversation.title, cli: tabCli(o.session, false, o.who) });
+  // the package's stop, where its `when` holds (the module refuses a busy, held or input-pending lane itself: its refusal is the act's failure)
+  const stop = offered.find((x) => x.act.id === "stop");
+  if (!stopped && stop) out.push({ token: "stop", title: ROW_BUTTONS.stop.title, cli: stop.cli, does: STOP_DOES, offered: stop });
   return out;
+}
+/** What Stop does, as the row's tooltip says beside its CLI line. */
+export const STOP_DOES = "ends the session (asks first)";
+/** Stop's confirm, always asked (Cancel first, so Enter alone never stops a lane): it names the lane and what ends. */
+export function stopPick(lane: string, act: TreeAct): { title: string; items: PickItem[] } {
+  return { title: `${act.label} ${lane}? Its session ends; its messages wait until it is started again.`, items: [{ label: "Cancel" }, { label: act.label }] };
 }
 /** What a click on a session row does, as its tooltip's last line says; a not-started row has no click (undefined). */
 export function clickLine(session: string, o: { readonly tabHere: boolean; readonly attach: boolean; readonly stopped: boolean; readonly taken?: string | undefined }): string | undefined {
@@ -424,7 +436,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
         })(),
         ...(attached ? [ATTACHED_MEANING] : []),
         ...(open.length ? [`${open.length} open ${open.length === 1 ? "message" : "messages"}:`, ...open.map((m) => `  ${messageLabel(m)} · from ${m["fromLabel"] || m["from"] || "?"}${m["area"] ? ` · ${m["area"]}` : ""}`)] : []),
-        ...buttons.map((b) => `${b.title}\n${b.cli !== undefined ? `CLI: ${b.cli}` : b.does ?? ""}`),
+        ...buttons.map((b) => (b.cli !== undefined ? `${b.title}${b.does ? `: ${b.does}` : ""}\nCLI: ${b.cli}` : `${b.title}\n${b.does ?? ""}`)),
         ...(click ? [click] : []),
       ];
       const clickable = click !== undefined && (tabHere || clickAttaches);
@@ -837,7 +849,7 @@ export class SideBar {
     return surface ? `${surface} · ${label}` : label;
   }
 
-  /** An inline button of a session row: open in terminal, background (close our terminal), start, or open its conversation. */
+  /** An inline button of a session row: open in terminal, background (close our terminal), start, stop, or open its conversation. */
   async button(slot: number, nodeId: string, token: ButtonToken): Promise<void> {
     const r = this.rowOf(slot, nodeId);
     if (!r || r.session === "") return;
@@ -855,6 +867,17 @@ export class SideBar {
       if (this.d.tabs?.isOpen(session)) return;
       const start = offeredActs(s.placed, row, this.d.host).find((x) => x.act.id === "start");
       if (start) await this.confirmAndRun(slot, nodeId, start, label, row);
+      return;
+    }
+    if (token === "stop") {
+      const stop = isStopped(row) ? undefined : offeredActs(s.placed, row, this.d.host).find((x) => x.act.id === "stop");
+      if (!stop) return;
+      // always asked, whatever the act declares: one confirm that names the lane; Cancel (or dismissing it) runs nothing
+      const ask = stopPick(label, stop.act);
+      if ((await this.d.port.pick(ask.title, ask.items)) !== 1) return;
+      // run once: a refusal (busy, held, waiting for input) shows as the act's Failed line and is never retried; the act's afterAct
+      // read shows the row not started, with Start. A terminal of the session here ends by itself when the session ends
+      await this.run(slot, nodeId, stop.index, row);
       return;
     }
     const tabs = this.d.tabs?.available() ? this.d.tabs : undefined;
