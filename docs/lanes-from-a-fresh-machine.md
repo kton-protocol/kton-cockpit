@@ -280,14 +280,15 @@ cockpit session adopt lane-b ~/lane-work/lane-b 22222222-2222-4222-8222-22222222
 cockpit session config tmux kton-session
 cockpit session config lanes ~/lanes
 cockpit session config lanesTier self
-cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push'
+cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked, from the s column>, then git push'
 cockpit session config
 cockpit session lanes
 ```
 `session config` sets the home's `config.json` (`~/.local/state/kton-session/config.json`) one setting at a
 time; the sessions are adopt's. `look` is typed as written into every woken session, the same line for each:
 it has to say where to run the query and how a session finds its own lane name, or a session looks in its own
-folder and finds nothing, and how to answer, or a session reads its message and stops. Only a `posts` with
+folder and finds nothing, and how to answer and how to propose, or a session reads its message and stops (or
+answers a request for a decision with a post). Only a `posts` with
 `kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: v0.5.40's `lane@1` leaves out the listener's own
 `listen-ran` rows. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
 
@@ -378,7 +379,7 @@ A run counts when each of these is shown with the branch and commit it produced:
 2. **Wake:** the listener types `look` into the woken lane's session within seconds (`cockpit session wakes`: "typed").
 3. **Answer:** the lane's session reads its messages and answers with `posts` of `kind=answer`, as `look` says,
    signed with its lane key and pushed to its lane branch; Home counts it under "Answers to your requests".
-4. **Propose and sign:** a lane proposes with `decider=<the lead's claims key id>` (the `lead-claims.pub`
+4. **Propose and sign:** asked for a decision, a lane proposes on its own, as `look` says, with `decider=<the lead's claims key id>` (the `lead-claims.pub`
    id from `trust list`); the lead signs an option in the window's Decisions view. The toast says
    "Signed sha256:…", the row leaves, and the `decides` commit is pushed to `main`.
 5. **Take and release:** `cockpit session take lane-a --as lead`; a message for lane-a is kept (the
