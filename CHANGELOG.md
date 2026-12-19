@@ -26,6 +26,14 @@
 
 ### Changed
 
+- **`federation pull` and `federation add` say that a `dir` source is read in place** (from comms' identity guide,
+  which read the bare "no source to pull" as a failure). With nothing to pull but `dir` sources configured, the text
+  form of `federation pull` names each, `<name> (dir): read in place, nothing to pull`, and its refusal says why;
+  the exit code, the refusal code `source.none` and the `--json` output are unchanged, and with no source at all the
+  text is as before. `federation add` of a `dir` source no longer points at `federation pull`; it says the folder is
+  read in place. No behaviour changes (SPEC §9.8 as it is). A new test checks that `ask reproductions` counts a `dir`
+  source in `repo.mode local`, signing with its own keys, also for what it publishes after `federation add` with
+  no pull (SPEC §9.3).
 - **A shell, a program and R are recorded through the cockpit; `recorder.sh` and `kton-R` are gone** (cockpit-runtime;
   MH 19.12., step 5, D1–D4 (a)). `cockpit recorder env [--prefix DIR]` prints only `export` lines (the shim in
   `LD_PRELOAD`, `KTON_TRACE_LOG`, `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`, `R_PROFILE_USER`, `KTON_R_HOME`,

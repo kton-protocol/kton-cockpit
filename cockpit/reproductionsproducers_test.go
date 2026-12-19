@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
@@ -113,5 +114,65 @@ func TestAsk_ReproductionsEntriesCarryEachProducersOwnTierAndKey(t *testing.T) {
 		if shown != 1 {
 			t.Errorf("%s: %d producer(s) kept, want the lab's only", name, shown)
 		}
+	}
+}
+
+// A dir source in repo.mode local, signing with keys of its own, is a producer in this repository's
+// reproductions once its key is trusted: for what it published before `federation add`, and for what it
+// publishes afterwards, with no pull in between, since a dir source is read in place (SPEC §9.3, SPEC §9.8).
+func TestAsk_ReproductionsCountsADirSourceInLocalMode(t *testing.T) {
+	r := testrepo.New(t)
+	theirs := testrepo.NewLocal(t)
+	publishAs := func(at *testrepo.Repo, out, content string) PublishResult {
+		t.Helper()
+		at.Use(t)
+		at.Write(t, "data/in.csv", "id,value\n1,42\n")
+		at.Write(t, out, content)
+		result, pub, err := Publish(context.Background(), nil, PublishRequest{
+			Inputs: []string{"data/in.csv"}, Outputs: []string{out}, Cmd: "double data/in.csv > " + out})
+		if err != nil || result.IsError {
+			t.Fatalf("publish %s in %s: %v %+v", out, at.Root, err, errText(result))
+		}
+		return pub
+	}
+	count := func(out string) int {
+		t.Helper()
+		r.Use(t)
+		result, ans, err := Ask(context.Background(), nil, AskRequest{Query: "reproductions", Ref: out})
+		if err != nil || result.IsError {
+			t.Fatalf("reproductions of %s: %v %+v", out, err, errText(result))
+		}
+		return ans.VerifiedSigners
+	}
+
+	// Before the source is added: both publish the same step.
+	before := publishAs(r, "data/before.csv", "id,result\n1,84\n")
+	if b := publishAs(theirs, "data/before.csv", "id,result\n1,84\n"); b.FotonID != before.FotonID {
+		t.Fatalf("the two repositories must publish the same foton: %s, %s", before.FotonID, b.FotonID)
+	}
+	if out, code := r.Cockpit(t, "federation", "add", "rcoon", theirs.Root); code != 0 || !strings.Contains(out, "(dir)") {
+		t.Fatalf("federation add (exit %d):\n%s", code, out)
+	}
+	// Trust the source's own signing key, as `cockpit trust add` would.
+	pub, err := os.ReadFile(filepath.Join(theirs.Keys, testrepo.SessionID+".pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Use(t)
+	cfg := r.Config(t)
+	testrepo.TrustPub(t, cfg, "rcoon", "rcoon", string(pub))
+	r.WriteConfig(t, cfg.Raw)
+	if n := count("data/before.csv"); n != 2 {
+		t.Errorf("published before federation add: want 2 verified producers, got %d", n)
+	}
+
+	// After it is added: ours first, then theirs, and no pull.
+	publishAs(r, "data/after.csv", "id,result\n1,85\n")
+	if n := count("data/after.csv"); n != 1 {
+		t.Fatalf("before the source publishes: want 1 verified producer, got %d", n)
+	}
+	publishAs(theirs, "data/after.csv", "id,result\n1,85\n")
+	if n := count("data/after.csv"); n != 2 {
+		t.Errorf("published after federation add, no pull: want 2 verified producers, got %d", n)
 	}
 }
