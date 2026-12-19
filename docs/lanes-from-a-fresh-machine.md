@@ -358,7 +358,9 @@ offered: its host source workgroup/sessions is not mapped in .kton/local/host.js
 ### 3.5 Settings and start
 - `~/.local/share/code-server/User/settings.json`: `kton.cockpit.path` `/usr/local/bin/cockpit`,
   `kton.identity.personKey` `lead`, `kton.identity.agentKey` `window-agent`, `kton.identity.personTiers`
-  `["self"]` (see the extension's readme, "Two keys per window"). In a test setup, add `kton.identity.testKeys` `true`.
+  `["self"]` (see the extension's readme, "Two keys per window"), and `security.workspace.trust.enabled` `false`:
+  without it the window opens `~/lanes` in Restricted Mode and the workbench extension does not run. In a test setup,
+  add `kton.identity.testKeys` `true`.
 - `~/.config/code-server/config.yaml`: `bind-addr`, `auth: password`, `cert: false`. In a container on its
   own network, bind `0.0.0.0:<port>` and open the container's address.
 
