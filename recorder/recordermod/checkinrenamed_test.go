@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
@@ -101,6 +103,48 @@ func TestCheckInTakesTheSameCommandOnChangedInputBytesAsNew(t *testing.T) {
 	if a := checkInJSON(t, "out/summary.txt"); len(a.New) != 1 || len(a.CheckedIn) != 0 {
 		t.Fatalf("%s\nnew %+v, checked in %+v; want the run on the changed data/data.csv as new", a.Says, a.New,
 			a.CheckedIn)
+	}
+}
+
+// The wall clock the shim stamps a run with can step back between two runs (an NTP step; WSL syncs its clock with
+// the host's): the run on the changed data/data.csv then starts "before" the one checked in, and check-in, taking
+// the latest run that left out/summary.txt with these bytes, credited them to the checked-in run (the flake in
+// TestCheckInTakesTheSameCommandOnChangedInputBytesAsNew, about 1 in 15 runs on WSL). The file's own size and mtime
+// name the run that wrote it last, whatever the clock did. The second run's log is moved an hour back here.
+func TestCheckInFindsTheRunThatWroteTheFileWhenTheClockSteppedBack(t *testing.T) {
+	run := renamedCopyWorld(t)
+	if err := os.WriteFile("data/data.csv", []byte("id,dv\n1,6\n2,8\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("data/data.csv")
+	cache, err := traceCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(cache, "kton-cockpit", "trace", "run2.tsv")
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, l := range lines {
+		ts, rest, ok := strings.Cut(l, "\t")
+		n, err := strconv.ParseInt(ts, 10, 64)
+		if !ok || err != nil {
+			continue // the header, the last empty line
+		}
+		lines[i] = strconv.FormatInt(n-int64(time.Hour), 10) + "\t" + rest
+	}
+	if err := os.WriteFile(log, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := checkInJSON(t, "out/summary.txt")
+	if len(a.New) != 1 || len(a.CheckedIn) != 0 {
+		t.Fatalf("%s\nnew %+v, checked in %+v; want the run on the changed data/data.csv as new", a.Says, a.New,
+			a.CheckedIn)
+	}
+	if !hasInput(a.New[0], "data/data.csv") {
+		t.Fatalf("new %+v", a.New[0])
 	}
 }
 

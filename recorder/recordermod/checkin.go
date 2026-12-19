@@ -210,14 +210,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			}
 			return true
 		}
-		var made *traceStep
-		for i := len(steps) - 1; i >= 0 && hash != ""; i-- {
-			if w, ok := steps[i].wrote(p); ok && sameHash(w, hash) {
-				made = steps[i]
-				break
-			}
-		}
-		if made != nil {
+		if made := madeBy(steps, root, p, hash); made != nil {
 			id := local.Steps[made.ID]
 			if id == "" {
 				// the same step as one checked in from here, run again: the same command on the same files by path
