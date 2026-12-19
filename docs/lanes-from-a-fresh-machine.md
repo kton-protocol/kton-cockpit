@@ -78,13 +78,27 @@ second one's index cannot bind its port, and its cockpit silently uses the first
 Paths: the lead's repository `~tester/lanes`, lane folders `~tester/lane-work/lane-{a,b}`, persona users
 `persona-a` and `persona-b` with checkouts `~/work`. `<origin>` is the git remote all of them push to.
 
+The page sets everything up on one machine. The personas can as well live on a second machine, so that every
+message travels through the remote: there, do section 1 as root without the tester user, then 2.7 for each persona
+(its own cockpit install is part of 2.7), with each persona's own copy of the remote's key as 2.1 says. Nothing
+else changes: the lead's machine reads the personas only through `<origin>` (2.9).
+
+The branch names on this page (`main`, `persona/a`, `lane/a`, …) assume a remote of their own. On a remote
+shared with other runs, give every branch one prefix, for example `run1/main`, `run1/persona/a`, `run1/lane/a`,
+and use the prefixed name wherever the page names a branch: in `clone -b` (every clone takes
+`-b run1/main`), `checkout -b`, `push`, `branch=` in 2.10 and `federation add --branch` in 2.9.
+
+For a hosted remote over ssh, `<origin>` is the host's ssh address as the host names it today (Bitbucket's is
+`git@ssh.bitbucket.org:<workspace>/<repo>.git`; `git@bitbucket.org:` is refused).
+
 ### 2.1 A remote everyone can push to
 
 Any git remote works. Each user who pushes needs their own access to it. For ssh, each user needs their own
 copy of the key with mode 600: ssh refuses a key that other users can read, so one shared key file
 (for example, one mounted read-only into a container) has to be copied per user.
 
-On a single machine, a shared bare repository is enough (as root):
+On a single machine, a shared bare repository is enough (as root; the group `lanes` and `safe.directory` below
+are for this shared repository only, a hosted remote needs neither):
 ```sh
 mkdir -p /srv/origin
 git init -q --bare -b main /srv/origin/lanes.git
