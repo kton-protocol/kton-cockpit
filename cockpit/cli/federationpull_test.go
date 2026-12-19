@@ -154,6 +154,12 @@ func TestFederationPull_NamesADirSourceAsReadInPlace(t *testing.T) {
 			t.Errorf("%v (exit %d):\nstdout:\n%s\nstderr:\n%s", args, code, stdout, stderr)
 		}
 	}
+	// A name that is no source does not name the dir source as read in place.
+	if stdout, stderr, code := r.CockpitSplit(t, "federation", "pull", "nosuch"); code == 0 ||
+		strings.Contains(stdout, "rcoon") || strings.Contains(stderr, "read in place") {
+		t.Errorf("pull nosuch (exit %d):\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+
 	// The JSON form is unchanged: the refusal source.none, nothing printed about the dir source.
 	stdout, _, code := r.CockpitSplit(t, "federation", "pull", "--json")
 	if code == 0 || !strings.Contains(stdout, cockpit.CodeSourceNone) || strings.Contains(stdout, "read in place") {
