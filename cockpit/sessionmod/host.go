@@ -205,8 +205,8 @@ type Pending struct {
 	// Joins are the ids of earlier entries this one carries on (a flush that could not deliver keeps them as one)
 	Joins []string `json:"joins,omitempty"`
 	// Area, Subject and Thread say what the wake is about, when its writer knows: session list shows the newest
-	// kept wake's as newest. Nothing in the module writes them yet (a rule wake knows the rule, the claim and the
-	// session, not these); a line that carries them is read as it is.
+	// kept wake's as newest. session.wake writes them from the matched claim's fields (a later call that joins
+	// the look gives it its own); a flush that keeps the wakes again as one keeps the newest's.
 	Area    string `json:"area,omitempty"`
 	Subject string `json:"subject,omitempty"`
 	Thread  string `json:"thread,omitempty"`
@@ -706,13 +706,15 @@ func (h *Host) settle(name string) string {
 // or "queued: <why>".
 func (h *Host) Wake(name, text string) (string, error) {
 	defer h.refresh("", nil)
-	return h.wake(name, text, nil)
+	return h.wake(name, text, nil, Newest{})
 }
 
-// wake is Wake for kept wakes with these ids: kept again, they keep their ids.
-func (h *Host) wake(name, text string, joins []string) (string, error) {
+// wake is Wake for kept wakes with these ids: kept again, they keep their ids and what the newest of them is
+// about (session list's newest).
+func (h *Host) wake(name, text string, joins []string, about Newest) (string, error) {
 	keep := func(why string) (string, error) {
-		return "queued: " + why, h.keepPending(name, Pending{Text: text, Why: why, At: now(), Joins: joins})
+		return "queued: " + why, h.keepPending(name, Pending{Text: text, Why: why, At: now(), Joins: joins,
+			Area: about.Area, Subject: about.Subject, Thread: about.Thread})
 	}
 	s, err := h.session(name)
 	if err != nil {
@@ -872,7 +874,11 @@ func (h *Host) flush(name string, settle bool) (string, error) {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}
 	h.take(name) // a hook that takes them at the same moment may deliver them twice; rare, and harmless
-	r, err := h.wake(name, joinPending(p), wakeIDs(p))
+	var about Newest
+	if n := newestOf(p); n != nil {
+		about = *n
+	}
+	r, err := h.wake(name, joinPending(p), wakeIDs(p), about)
 	if err != nil {
 		for _, x := range p { // never lose kept wakes
 			h.keepPending(name, x)
