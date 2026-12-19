@@ -180,6 +180,10 @@ type ActionInput struct {
 	Claim string `json:"claim"` // the id of the claim that matched
 	Hole  string `json:"hole,omitempty"`
 	Value string `json:"value"`
+	// Template and Fields are the matched claim as the listener decoded it: its template name and its field values
+	// (each as the statement holds it), so an action can name what arrived without reading the claim again.
+	Template string         `json:"template,omitempty"`
+	Fields   map[string]any `json:"fields,omitempty"`
 }
 
 // ActionResult is an action's answer: done, or queued (accepted, delivered later by the module). An action

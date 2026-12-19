@@ -66,8 +66,16 @@ func TestListen_ARuleRunsAModulesAction(t *testing.T) {
 	if ran.Action != "fakeact.poke" || ran.State != "queued" || ran.Joined != "delivery-1" || ran.Linked == "" {
 		t.Errorf("want the call queued, joined and linked: %+v", ran)
 	}
-	if len(fakeAction.calls) != 1 || fakeAction.calls[0] != (module.ActionInput{Rule: rule, Claim: claim, Value: "wake lane-a"}) {
-		t.Errorf("want the action called with the rule, the claim and the value: %+v", fakeAction.calls)
+	if len(fakeAction.calls) != 1 {
+		t.Fatalf("want one call: %+v", fakeAction.calls)
+	}
+	in := fakeAction.calls[0]
+	if in.Rule != rule || in.Claim != claim || in.Value != "wake lane-a" || in.Hole != "" {
+		t.Errorf("want the action called with the rule, the claim and the value: %+v", in)
+	}
+	// The matched claim travels decoded: its template and its fields, so an action needs no second read.
+	if v, _ := fieldString(in.Fields, "value"); in.Template != "describes" || v != "wake lane-a" {
+		t.Errorf("want the claim's template and fields handed over: template %q fields %+v", in.Template, in.Fields)
 	}
 	st, err := workflowmod.RunStatus(context.Background(), f.c, ran.RunID)
 	if err != nil || st.Kind != jobs.KindAction || st.State != jobs.Succeeded {

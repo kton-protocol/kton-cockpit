@@ -4410,7 +4410,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   workflow MUST name its hole. A rule naming an action MUST count only when a linked module brings the action,
   `claims.allowedModules` names that module, and the template `listen-ran` takes either target, declares
   `action` and `joined`, and offers the states `succeeded`, `queued` and `failed`; otherwise `listen rules` MUST list it with why. A match MUST call the action once per
-  rule and claim, with the rule's and the claim's ids and the value, under a jobs-journal line of kind
+  rule and claim, with the rule's and the claim's ids, the value, and the claim's template and field values as the
+  listener decoded them, under a jobs-journal line of kind
   `action` and the same origin, so once per claim, the oldest of two listeners and no retry hold as for a
   workflow. An answer `done` or `queued` MUST end the call succeeded (`queued`: the module delivers later);
   an error MUST end it failed. Every call MUST end with one `listen-ran` about the triggering claim, naming
