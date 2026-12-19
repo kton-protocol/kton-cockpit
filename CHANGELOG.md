@@ -67,7 +67,9 @@
   (#906); workspace trust off for the window, else the workbench does not run (#908); the `look` line says how a
   woken lane answers (`posts` with `kind=answer`, #909) and proposes (`proposes` with the asker's 16-hex key id as
   `decider`, #910); the personas on a second machine, one branch prefix on a shared remote, and 2.1's group for the
-  local bare repository only (#911), and 2.7 creates the personas without it, adding them only with that repository.
+  local bare repository only (#911), and 2.7 creates the personas without it, adding them only with that repository
+  (#915). Section 4 checks the Sessions pane: Open in terminal, Open conversation in an editor tab, Start and Stop,
+  the row's state after each click, and that closing a view or the window stops no lane (MH 19.12.).
 - **The recorder's shell, program and R in the docs and SPEC, after #905.** docs/BETA.md section 1 says
   `eval "$(cockpit recorder env)"` for a shell, the line `cockpit recorder install --profile` writes for it (with the
   cockpit that ran install; it replaces an earlier such line), `cockpit recorder exec -- <cmd>` for one program and

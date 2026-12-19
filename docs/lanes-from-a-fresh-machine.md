@@ -407,3 +407,20 @@ A run counts when each of these is shown with the branch and commit it produced:
    Sessions row says "1 open"); `cockpit session release lane-a` delivers it.
 6. **Push:** after `git fetch`, every checkout (lead, lanes, personas) equals its branch on the remote.
 7. **Window:** Home, Inbox, Decisions and Sessions show the lanes and their open messages.
+8. **Open in terminal:** Open in terminal on a lane's row in the Sessions pane (or a click on the row) opens that
+   lane's session in a terminal: you see it working, and what you type reaches it. The row then says `attached`.
+9. **Open conversation:** Open conversation on the lane's row opens the same session in an editor tab, and typing
+   works there too.
+10. **Start and Stop:** Stop on a lane's row (after its confirmation) stops the session, and Start starts it again.
+11. **Status:** after each click of 8 to 10 and 12, the Sessions row's state equals what `cockpit session list` says
+    for that lane at that moment.
+12. **Closing is not stopping:**
+    (a) Open in terminal, then close that terminal: the session keeps running, its row no longer says `attached`,
+    and Open in terminal again shows the same session with its earlier output, not a new one.
+    (b) Open conversation (it first closes this window's terminal of the lane), then close the tab: the
+    conversation goes back to its session, the row says it runs, and Open in terminal shows the same conversation.
+    (c) Close the whole window: the lanes keep running, a persona's message still wakes its lane (`cockpit session
+    wakes`: "typed"), and the reopened window shows every lane's state right.
+    Only Stop ends a session.
+
+Each of 1 to 12 has a screenshot. A step that fails is a FAULT, reported with its number.
