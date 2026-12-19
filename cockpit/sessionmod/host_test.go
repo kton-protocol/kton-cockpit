@@ -970,31 +970,6 @@ func TestServeMethods(t *testing.T) {
 	}
 }
 
-// What was kept for a stopped session reaches it as it starts, before any prompt (S8 D24).
-func TestStartTellsWhatWasKept(t *testing.T) {
-	h := host(t, fake{})
-	if err := h.Adopt("a", t.TempDir(), ""); err != nil {
-		t.Fatal(err)
-	}
-	h.keep("a", "look at thread 6cdb793c", whyRule) // kept while it was stopped
-	h.Config.Sessions["a"].ID = "s-start"
-	h.Start("a", false)
-	pane, pid, up := h.pane("a")
-	if !up {
-		t.Fatal("not running")
-	}
-	out := hook(t, h, pid, pane, "SessionStart")
-	if !strings.Contains(out, "look at thread 6cdb793c") || !strings.Contains(out, `"hookEventName":"SessionStart"`) {
-		t.Fatalf("start did not tell the kept wake: %q", out)
-	}
-	if p := h.pending("a"); len(p) != 0 {
-		t.Fatalf("still kept after start: %+v", p)
-	}
-	if out := hook(t, h, pid, pane, "UserPromptSubmit"); strings.Contains(out, "6cdb793c") {
-		t.Fatalf("told twice: %q", out)
-	}
-}
-
 // MH 11.12. (Claude tab): open hands a session's conversation to a window at a clean point, with the
 // reason when it can't, and says how to resume it; a protected session can be opened (it goes on in the tab).
 func TestOpenHandsTheConversationToAWindow(t *testing.T) {

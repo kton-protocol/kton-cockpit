@@ -63,6 +63,16 @@
 
 ### Fixed
 
+- **A wake kept while a session was held is typed when the session starts again, not handed over as context**
+  (cockpit-runtime; ui-dryrun run bb2 on v0.5.40). A take held lane-a while a window ran the program outside tmux,
+  and a wake was kept. When that process ended, the session module started lane-a again in tmux, and its
+  `SessionStart` hook handed the look line over as context and recorded it as delivered (`how: context`). Context
+  at `SessionStart` starts no turn: the resumed program sat at an empty prompt, the wake went unanswered, and
+  `session list` showed nothing open. Now `SessionStart` hands over nothing. A session in a tmux pane gets a
+  background `session flush <name> --settle`, which waits up to 10 s for an empty prompt with no turn running (the
+  readiness `handover` already waits for), then types the kept wakes as one (`how: typed`); when that prompt does not
+  come, they stay kept and `session list` shows them waiting. A session outside tmux keeps them for its first prompt,
+  where they go as context with the turn that starts. `session flush` takes `--settle`. SPEC §12.9 (the hook).
 - **A wake is typed into a session with a terminal attached when its program is idle at an empty prompt**
   (cockpit-runtime; ui-dryrun and ui-shell, run bb2 on v0.5.40, fault S4; MH 19.12.: closing a window leaves lanes
   running and woken). `session wake` typed only when nobody was attached, but a closed code-server window keeps its
@@ -78,7 +88,9 @@
   (#906); workspace trust off for the window, else the workbench does not run (#908); the `look` line says how a
   woken lane answers (`posts` with `kind=answer`, #909) and proposes (`proposes` with the asker's 16-hex key id as
   `decider`, #910); the personas on a second machine, one branch prefix on a shared remote, and 2.1's group for the
-  local bare repository only (#911), and 2.7 creates the personas without it, adding them only with that repository.
+  local bare repository only (#911), and 2.7 creates the personas without it, adding them only with that repository
+  (#915). Section 4 checks the Sessions pane: Open in terminal, Open conversation in an editor tab, Start and Stop,
+  the row's state after each click, and that closing a view or the window stops no lane (MH 19.12.).
 - **The recorder's shell, program and R in the docs and SPEC, after #905.** docs/BETA.md section 1 says
   `eval "$(cockpit recorder env)"` for a shell, the line `cockpit recorder install --profile` writes for it (with the
   cockpit that ran install; it replaces an earlier such line), `cockpit recorder exec -- <cmd>` for one program and

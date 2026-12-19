@@ -30,6 +30,9 @@ The module runs Claude Code through its adapter (`claude.go`):
   `<dir>/.claude/settings.local.json`, the command being `'<this cockpit>' session hook --home '<home>'`; it refuses
   a settings file that exists and prints the settings to add by hand. Without the hook a session never registers:
   its wakes stay kept, with no error (a hook for a conversation id the instance does not know does nothing).
+  Wakes kept while a session was stopped or held go with its first prompt, as that turn's context; a session that
+  starts in tmux gets them typed instead, once the program shows an empty prompt (`session flush <name> --settle`,
+  started by the `SessionStart` hook; kept when no prompt comes within 10 s).
 - **Wakes and an attached terminal.** A wake is typed when the program is idle at an empty input line, also while a
   terminal is attached (a closed editor window keeps its terminal attached). Text typed in the input line is the
   person's: the wake is kept and goes with their next prompt, or is typed by the next flush at an empty prompt.
