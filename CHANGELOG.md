@@ -76,6 +76,10 @@
 
 ### Docs
 
+- **ADR-039 proposed: everyone works on their branch** (`docs/decisions/adr-039-everyone-works-on-their-branch.md`,
+  MH 19.12.). A git source reads every branch of its remote; bringing chosen fotons to a branch (to `main` or any
+  other) brings their files, without a merge; ADR-034's records push becomes optional policy. The build waits for
+  MH's go.
 - **docs/lanes-from-a-fresh-machine.md after the v0.5.40 runs** (MH's finish line): `index status` after the first query
   (#906); workspace trust off for the window, else the workbench does not run (#908); the `look` line says how a
   woken lane answers (`posts` with `kind=answer`, #909) and proposes (`proposes` with the asker's 16-hex key id as
