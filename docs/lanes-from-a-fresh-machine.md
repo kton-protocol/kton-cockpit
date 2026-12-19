@@ -85,8 +85,10 @@ else changes: the lead's machine reads the personas only through `<origin>` (2.9
 
 The branch names on this page (`main`, `persona/a`, `lane/a`, …) assume a remote of their own. On a remote
 shared with other runs, give every branch one prefix, for example `run1/main`, `run1/persona/a`, `run1/lane/a`,
-and use the prefixed name wherever the page names a branch: in `clone -b` (every clone takes
-`-b run1/main`), `checkout -b`, `push`, `branch=` in 2.10 and `federation add --branch` in 2.9.
+and use the prefixed name wherever the page names a branch: `checkout -b`, `push`, `branch=` in 2.10 and
+`federation add --branch` in 2.9. The lead's clone in 2.2 starts the branch: after `git clone`, run
+`git switch -q --orphan run1/main` before `cockpit init` (an empty folder, even over another run's `main`), and
+push it with `git push -q -u origin run1/main`. Every later clone (2.7, 2.8) takes `-b run1/main`.
 
 For a hosted remote over ssh, `<origin>` is the ssh address the host gives for the repository today; a host
 that moved its ssh address refuses the old one.
