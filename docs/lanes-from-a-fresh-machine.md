@@ -1,9 +1,11 @@
 # Lanes from a fresh machine
 
+**This page is for release v0.5.40.** Every command on it is a released command of v0.5.40.
+
 This page sets up the lane system from nothing: a lead, two lanes with their own Claude Code sessions, two
-persona users, the listener that wakes the sessions, and a VS Code window over all of them. Every command
-was run in this order in a clean `ubuntu:24.04` container with release v0.5.39. A counting run names the
-commit of this page it ran from.
+persona users, the listener that wakes the sessions, and a VS Code window over all of them. The commands run
+in this order in a clean `ubuntu:24.04` container with release v0.5.40. A counting run names the commit of this
+page it ran from.
 
 The rule for this page: a step needs only the released cockpit (with its release assets), git, tmux and
 the documented installers (Claude Code, code-server). A step that needs anything else is a **fault** in
@@ -12,26 +14,60 @@ each. The PR that fixes a fault changes this page too.
 
 ## Open faults
 
-| Step | Fault | Fixed by |
-|---|---|---|
-| 2.3 | The index needs a separate Oxigraph program without Docker | #897 (`cockpit index install`, the daemon as a process; in the next release) |
-| 2.12 | The listener's key needs a throwaway checkout and a hand edit of `.kton/local/identity.json` (`keyring`) | #868 (`cockpit keygen --agent`; in the next release) |
-| 2.14 | v0.5.39's `lane@1` (revision 1): `new-for` also lists the listener's own `listen-ran` rows | #867 (`lane@1` revision 2, merged; in the next release) |
-| 2.14 | The session home's `config.json` is written by hand | #876 (`cockpit session config`, merged; in the next release) |
-| 3.4 | `workgroup@1` installs only from an unreleased source checkout | the next release's package assets (#866) |
-| 3.5 | The window's `.kton/local/host.json` (Sessions pane) has no cockpit command | #875 (`cockpit session host-config`, merged; in the next release) |
+v0.5.40 has none: every step below uses only released commands and release assets.
 
 ## 1 The machine
 
-- `ubuntu:24.04`, packages `ca-certificates curl git openssh-client tmux`.
-- The cockpit **`lanes` preset** (`cockpit-lanes-linux-amd64`) from the release, checked against the
-  release's `SHA256SUMS` and installed as `/usr/local/bin/cockpit`. The session, listen and index modules
-  are only in the `lanes` and `full` presets. Keep `kton-workbench.vsix` from the same release for section 4.
-- A non-root user, here `tester`: the lead. It runs the index, the session module, the listener and the window.
-- Claude Code for that user, with its installer: `curl -fsSL https://claude.ai/install.sh | bash` (puts
-  `claude` in `~/.local/bin`, which a login shell has on PATH).
-- **Sign Claude Code in by hand, once**, as that user: `claude`, then `/login`. No step can do this for you.
-  The sign-in lives in `~/.claude`; a new machine needs it again.
+As root, on `ubuntu:24.04`: the packages, the lead's user `tester`, and the cockpit **`lanes` preset**
+(`cockpit-lanes-linux-amd64`) from the release, checked against the release's `SHA256SUMS` and installed as
+`/usr/local/bin/cockpit`. The session, listen and index modules are only in the `lanes` and `full` presets.
+```sh
+apt-get update
+apt-get install -y ca-certificates curl git openssh-client tmux
+useradd -m -s /bin/bash tester
+mkdir -p /root/dl
+cd /root/dl
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40
+curl -fsSLO $B/SHA256SUMS
+curl -fsSLO $B/cockpit-lanes-linux-amd64
+sha256sum --check --ignore-missing SHA256SUMS
+install -m 0755 cockpit-lanes-linux-amd64 /usr/local/bin/cockpit
+cockpit version
+```
+`cockpit version` says `v0.5.40` and the preset `lanes`.
+
+`tester` is the lead: it runs the index, the session module, the listener and the window. As `tester`
+(`su - tester`), install Claude Code with its installer (it puts `claude` in `~/.local/bin`), and download
+the release's package tarballs and the workbench extension, checked against the same `SHA256SUMS`:
+```sh
+curl -fsSL https://claude.ai/install.sh | bash
+mkdir -p ~/dl
+cd ~/dl
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40
+curl -fsSLO $B/SHA256SUMS
+curl -fsSLO $B/package-lane-1.tar.gz
+curl -fsSLO $B/package-threads-1.tar.gz
+curl -fsSLO $B/package-listen-1.tar.gz
+curl -fsSLO $B/package-decisions-1.tar.gz
+curl -fsSLO $B/package-member-1.tar.gz
+curl -fsSLO $B/package-workgroup-1.tar.gz
+curl -fsSLO $B/kton-workbench.vsix
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf package-lane-1.tar.gz
+tar -xzf package-threads-1.tar.gz
+tar -xzf package-listen-1.tar.gz
+tar -xzf package-decisions-1.tar.gz
+tar -xzf package-member-1.tar.gz
+tar -xzf package-workgroup-1.tar.gz
+ls ~/dl
+```
+`sha256sum` prints `OK` for each of the seven files. Each tarball extracts to the folder `cockpit install`
+takes: `~/dl/lane@1`, `~/dl/threads@1`, `~/dl/listen@1`, `~/dl/decisions@1`, `~/dl/member@1`,
+`~/dl/workgroup@1`. The asset names have no `@` (GitHub renames such an asset); the folders do.
+
+**Sign Claude Code in by hand, once**, as `tester` in a new login shell (`exit`, then `su - tester`, so
+`~/.local/bin` is on PATH): `claude`, then `/login`. No step can do this for you. The sign-in lives in
+`~/.claude`; a new machine needs it again.
 
 In a container: run it with `--init` (otherwise ended tmux and program processes stay `<defunct>`) and on
 its **own network**, not `--network host`. With host networking, two such containers share `127.0.0.1`; the
@@ -50,25 +86,33 @@ copy of the key with mode 600: ssh refuses a key that other users can read, so o
 
 On a single machine, a shared bare repository is enough (as root):
 ```sh
-mkdir -p /srv/origin && git init -q --bare -b main /srv/origin/lanes.git
-groupadd lanes && usermod -aG lanes tester
-chgrp -R lanes /srv/origin/lanes.git && chmod -R g+rwX /srv/origin/lanes.git
+mkdir -p /srv/origin
+git init -q --bare -b main /srv/origin/lanes.git
+groupadd lanes
+usermod -aG lanes tester
+chgrp -R lanes /srv/origin/lanes.git
+chmod -R g+rwX /srv/origin/lanes.git
 git -C /srv/origin/lanes.git config core.sharedRepository group
 find /srv/origin/lanes.git -type d -exec chmod g+s {} +
 git config --system --add safe.directory /srv/origin/lanes.git
 ```
-Without `safe.directory`, git refuses the root-owned shared repository ("dubious ownership").
+Without `safe.directory`, git refuses the root-owned shared repository ("dubious ownership"). The group
+applies to a login after `usermod`: from here on, work as `tester` in a new login shell (`su - tester`).
 
 ### 2.2 The lead's repository
 ```sh
-git config --global user.name "Lead" && git config --global user.email lead@example.invalid
-git clone -q <origin> ~/lanes && cd ~/lanes
+git config --global user.name "Lead"
+git config --global user.email lead@example.invalid
+git clone -q <origin> ~/lanes
+cd ~/lanes
 cockpit init
 cockpit keygen lead
-git add -A && git commit -q -m "cockpit set up" && git push -q -u origin main
+git add -A
+git commit -q -m "cockpit set up"
+git push -q -u origin main
 ```
-The remote must exist before `init` (a clone gives it). From #865 on, `init` without an origin refuses and
-names `git remote add origin`; v0.5.39 wrote local mode, and `keygen` then failed.
+The remote must exist before `init` (a clone gives it). Without an origin, `init` refuses and names
+`git remote add origin`.
 
 ### 2.3 The index
 The session module, `listen` and `session lanes` need a SPARQL index. The cockpit runs the pinned Oxigraph
@@ -76,25 +120,23 @@ binary as a process; install it once per machine:
 ```sh
 cockpit index install
 ```
-It takes the release's asset `oxigraph-0.5.11-linux-amd64` (else upstream's binary), checks it against the
-sha256 compiled into the cockpit, and places it in `~/.cache/kton-cockpit/oxigraph/0.5.11/`. Bytes that are
-not the pinned ones are refused. Offline, download the asset beside the cockpit, check it against the
-release's `SHA256SUMS`, and give it:
-```sh
-cockpit index install --from oxigraph-0.5.11-linux-amd64
-```
+It downloads the v0.5.40 release's asset `oxigraph-0.5.11-linux-amd64` itself (else upstream's binary), checks
+it against the sha256 compiled into the cockpit, and places it in `~/.cache/kton-cockpit/oxigraph/0.5.11/`.
+Bytes that are not the pinned ones are refused. Offline, give it the same asset, downloaded and checked
+against `SHA256SUMS` as in section 1: `cockpit index install --from oxigraph-0.5.11-linux-amd64`.
 Nothing else runs it: the first query starts the daemon, and the next query after it ended starts it again.
-With Docker available, `query.image` works as before.
+With Docker available, `query.image` works too.
 
 ### 2.4 The neutral packages
-In v0.5.39, `lane@1`, `threads@1`, `listen@1`, `decisions@1`, `member@1` and `workgroup@1` are not release
-assets. From the next release they are (`package-<name>-<n>.tar.gz`, listed in `SHA256SUMS`: download, check,
-extract, install). With v0.5.39, take them from a checkout at the release tag:
+From the tarballs extracted in section 1:
 ```sh
-git clone -q --depth 1 --branch v0.5.39 https://github.com/kton-protocol/kton-cockpit.git ~/kton-cockpit-v0.5.39
-cd ~/lanes && for p in lane@1 threads@1 listen@1; do cockpit install ~/kton-cockpit-v0.5.39/packages/$p --allow; done
-cockpit ui list     # lane, listen, threads: all "allowed"
+cd ~/lanes
+cockpit install ~/dl/lane@1 --allow
+cockpit install ~/dl/threads@1 --allow
+cockpit install ~/dl/listen@1 --allow
+cockpit ui list
 ```
+`ui list` shows lane, listen and threads, all "allowed".
 
 ### 2.5 Turn the index on
 ```sh
@@ -111,45 +153,90 @@ RULES=$(cockpit scope seed lanes | grep -o 'sha256:[0-9a-f]\{64\}' | head -1)
 cockpit config claims.scopes "{\"lanes\":\"$RULES\"}"
 cockpit config listen.rules '["lanes"]'
 cockpit config claims.allowedModules '["session"]'
-git add -A && git commit -q -m "lanes scope, listen rules, session module, index" && git push -q
+git add -A
+git commit -q -m "lanes scope, listen rules, session module, index"
+git push -q
 ```
 `scope seed` prints the `claims.scopes` value and does not edit the config, so the next line sets it.
 
-### 2.7 Persona users (root, then each persona)
+### 2.7 Persona users
+As root:
 ```sh
-for u in persona-a persona-b; do useradd -m -s /bin/bash -G lanes $u; done
-for x in a b; do   # as root; each persona installs the released cockpit and makes its own key on its own branch
-  su - persona-$x -c "mkdir -p ~/dl && cd ~/dl && B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.39 && curl -fsSLO \$B/SHA256SUMS && curl -fsSLO \$B/cockpit-lanes-linux-amd64 && sha256sum -c --ignore-missing SHA256SUMS && mkdir -p ~/.local/bin && install -m 0755 cockpit-lanes-linux-amd64 ~/.local/bin/cockpit"
-  su - persona-$x -c "git config --global user.name persona-$x && git config --global user.email persona-$x@example.invalid && git clone -q <origin> ~/work && cd ~/work && git checkout -q -b persona/$x && cockpit keygen persona-$x && git add -A && git commit -q -m 'persona-$x keys' && git push -q -u origin persona/$x"
-done
+useradd -m -s /bin/bash -G lanes persona-a
+useradd -m -s /bin/bash -G lanes persona-b
+```
+Then for each persona, `X` being its letter (`a`, then `b`): as that persona (`su - persona-a`), install the
+released cockpit:
+```sh
+mkdir -p ~/dl ~/.local/bin
+cd ~/dl
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.40
+curl -fsSLO $B/SHA256SUMS
+curl -fsSLO $B/cockpit-lanes-linux-amd64
+sha256sum --check --ignore-missing SHA256SUMS
+install -m 0755 cockpit-lanes-linux-amd64 ~/.local/bin/cockpit
+exit
+```
+and in a new login shell as the same persona (`su - persona-a`; it has `~/.local/bin` on PATH), make its own
+key on its own branch:
+```sh
+X=a
+git config --global user.name persona-$X
+git config --global user.email persona-$X@example.invalid
+git clone -q <origin> ~/work
+cd ~/work
+git checkout -q -b persona/$X
+cockpit keygen persona-$X
+git add -A
+git commit -q -m "persona-$X keys"
+git push -q -u origin persona/$X
+exit
 ```
 Never merge `main` into a persona branch later: it brings the lead's copy of the persona's public key into
 the persona's checkout beside its own, and every command then fails with "one key is in two trust tiers".
 
 ### 2.8 The lane folders, each on its lane branch with its own key
+As `tester`. A lane that proposes (section 4, step 4) needs `decisions@1` in its own folder: the lead installs it
+only in 3.3, after the lane branches are cut. `cockpit install` commits each install itself.
 ```sh
+mkdir -p ~/lane-work
 for x in a b; do
-  mkdir -p ~/lane-work && git clone -q <origin> ~/lane-work/lane-$x && cd ~/lane-work/lane-$x
-  git checkout -q -b lane/$x && cockpit keygen lane-$x
+  git clone -q <origin> ~/lane-work/lane-$x
+  cd ~/lane-work/lane-$x
+  git checkout -q -b lane/$x
+  cockpit keygen lane-$x
+  cockpit install ~/dl/decisions@1 --allow
   echo /.claude/settings.local.json >> .gitignore
-  git add -A && git commit -q -m "lane-$x keys" && git push -q -u origin lane/$x
+  git add -A
+  git commit -q -m "lane-$x key and .gitignore"
+  git push -q -u origin lane/$x
 done
 ```
-The `.gitignore` line keeps out the per-machine hook settings that 2.15 writes.
+The `.gitignore` line keeps out the per-machine hook settings that 2.14 writes.
 
 ### 2.9 Read the persona and lane branches, trust their keys by tier
 ```sh
 cd ~/lanes
-for s in persona-a:persona/a persona-b:persona/b lane-a:lane/a lane-b:lane/b; do cockpit federation add ${s%%:*} <origin> --branch ${s#*:}; done
-cockpit trust add personas persona-a --yes; cockpit trust add personas persona-b --yes
-cockpit trust add lanes lane-a --yes;       cockpit trust add lanes lane-b --yes
-git add -A && git commit -q -m "federation sources and trust tiers personas, lanes" && git push -q
+cockpit federation add persona-a <origin> --branch persona/a
+cockpit federation add persona-b <origin> --branch persona/b
+cockpit federation add lane-a <origin> --branch lane/a
+cockpit federation add lane-b <origin> --branch lane/b
+cockpit trust add personas persona-a --yes
+cockpit trust add personas persona-b --yes
+cockpit trust add lanes lane-a --yes
+cockpit trust add lanes lane-b --yes
+git add -A
+git commit -q -m "federation sources and trust tiers personas, lanes"
+git push -q
 ```
 
 ### 2.10 The lane claims
 `key` is the id of the lane's **claims** key (`<name>-claims.pub`), as `trust list` prints it; the session
-module compares it with the folder's signing key.
+module compares it with the folder's signing key. `$RULES` is the lanes scope id from 2.6; in a shell that
+lost it (after 2.7's `su`), the first line sets it again (a second seed of `lanes` refuses, naming the same id).
 ```sh
+cd ~/lanes
+RULES=$(cockpit scope seed lanes 2>&1 | grep -o 'sha256:[0-9a-f]\{64\}' | head -1)
 KA=$(cockpit trust list | awk '/lane-a-claims.pub/{print $3}')
 KB=$(cockpit trust list | awk '/lane-b-claims.pub/{print $3}')
 cockpit say lane urn:kton:lane:lane-a session=lane-a key=$KA branch=lane/a areas=area-a rules=$RULES state=open --scope lanes
@@ -164,25 +251,20 @@ cockpit say listen-rule urn:kton:lane:lane-a on=opens on-field=area=area-a actio
 cockpit say listen-rule urn:kton:lane:lane-a on=posts on-field=to=lane-a-claims action=session.wake hole=lane-a value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=opens on-field=area=area-b action=session.wake hole=lane-b value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=opens on-field=area=review action=session.wake hole=lane-b value=id --scope lanes
-cockpit listen rules     # 4 rule(s) in force
+cockpit listen rules
 ```
+`listen rules` says "4 rule(s) in force".
 
-### 2.12 The listener's key — FAULT: a hand edit (fixed by #868; in the next release)
+### 2.12 The listener's key
 The listener signs as an agent key. `keygen --agent` makes it without a checkout of its own. Run in `~/lanes`,
 it writes both halves to `~/.kton-keys`, names that keyring in `.kton/local/identity.json`, and with `--tier`
 puts the public halves into tier `agents` and names the tier in `trust.tiers`:
 ```sh
-cd ~/lanes && cockpit keygen --agent lanes-listener --tier agents
-git add -A && git commit -q -m "trust tier agents: the listener key" && git push -q
-```
-With v0.5.39, which has no `keygen --agent`, the key is made in a throwaway checkout and the keyring is added
-to the identity by hand:
-```sh
-mkdir -p ~/keygen-listener && cd ~/keygen-listener && git init -q -b main && git remote add origin /nonexistent.git
-cockpit init >/dev/null && cockpit keygen lanes-listener
-cd ~/lanes && cockpit trust add agents ~/keygen-listener --yes
-# by hand: add "keyring": "/home/tester/.kton-keys" to .kton/local/identity.json
-git add -A && git commit -q -m "trust tier agents: the listener key" && git push -q
+cd ~/lanes
+cockpit keygen --agent lanes-listener --tier agents
+git add -A
+git commit -q -m "trust tier agents: the listener key"
+git push -q
 ```
 
 ### 2.13 What a session runs
@@ -191,89 +273,98 @@ The session module runs **`claude` from PATH**: `claude --session-id <id>` for a
 `.claude/settings.local.json` in the lane folder, so that Claude Code calls `cockpit session hook` itself.
 **Without `--hooks` a session never registers, and its wakes stay kept with no error.**
 
-### 2.14 The session home — FAULT: config.json by hand (fixed by #876, merged)
+### 2.14 The session home
 ```sh
 cockpit session adopt lane-a ~/lane-work/lane-a 11111111-1111-4111-8111-111111111111 --hooks
 cockpit session adopt lane-b ~/lane-work/lane-b 22222222-2222-4222-8222-222222222222 --hooks
-```
-From the release after v0.5.39 (#876), set the session home with the cockpit:
-```sh
 cockpit session config tmux kton-session
 cockpit session config lanes ~/lanes
 cockpit session config lanesTier self
-cockpit session config look '<the look line below>'
+cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self'
+cockpit session config
+cockpit session lanes
 ```
-With v0.5.39, write `~/.local/state/kton-session/config.json` by hand with
-`tmux` (`kton-session`), `lanes` (`/home/tester/lanes`), `lanesTier` (`self`), `sessions` (as adopt wrote
-them) and `look`. `look` is typed as written into every woken session, and v0.5.39 has no placeholder for
-the session's name. It has to say where to run the query, or a session looks in its own folder and finds
-nothing. With v0.5.39's `lane@1` (revision 1), `new-for` also lists the listener's own `listen-ran` rows, so a
-session may see rows that are not messages (FAULT; `lane@1` revision 2 from #867, merged, leaves them out, in
-the next release):
-```text
-new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self
-```
-```sh
-cockpit session lanes    # both "from": "claim", problems []
-```
+`session config` sets the home's `config.json` (`~/.local/state/kton-session/config.json`) one setting at a
+time; the sessions are adopt's. `look` is typed as written into every woken session, the same line for each:
+it has to say where to run the query and how a session finds its own lane name, or a session looks in its own
+folder and finds nothing. `new-for` lists messages only: v0.5.40's `lane@1` leaves out the listener's own
+`listen-ran` rows. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
 
 ### 2.15 Start the sessions and the listener
 ```sh
-cockpit session start lane-a; cockpit session start lane-b
-cockpit session list       # both "● running"
+cockpit session start lane-a
+cockpit session start lane-b
+cockpit session list
 tmux -L services new-session -d -s services -n listener -c ~/lanes "cockpit listen run --interval 5s --pull-every 5s --as lanes-listener >> ~/listen.log 2>> ~/listen.err"
 ```
-The listener's window starts the tmux server `services` (3.3 adds the window's server to it). Without systemd,
-nothing restarts the listener if it ends. The listener pulls the persona and lane branches
-every `--pull-every`.
+`session list` shows both "● running". The listener's window starts the tmux server `services` (3.5 adds the
+window's server to it). Without systemd, nothing restarts the listener if it ends. The listener pulls the
+persona and lane branches every `--pull-every`.
 
 ### 2.16 A persona sends; a lane wakes
+As `persona-b` (`su - persona-b`), with the lanes scope id from 2.6 (`echo $RULES` in the lead's shell, as set in 2.10):
 ```sh
-su - persona-b -c 'cd ~/work && cockpit say opens <the lanes scope id from 2.6> "title=…" area=area-a "text=…"'
-cockpit session wakes      # lane-a: "delivered", "typed"
+cd ~/work
+cockpit say opens <the lanes scope id from 2.6> "title=…" area=area-a "text=…"
 ```
+Then as `tester`:
+```sh
+cockpit session wakes
+```
+It shows lane-a's wake "delivered", "typed".
 
 ## 3 A window over the lanes
 
 ### 3.1 code-server and the extension
+As `tester`, with `kton-workbench.vsix` from section 1:
 ```sh
 curl -fsSL https://code-server.dev/install.sh | sh -s -- --method standalone --prefix ~/.local
-code-server --install-extension kton-workbench.vsix
+code-server --install-extension ~/dl/kton-workbench.vsix
 ```
 
 ### 3.2 The window's agent key
-The same way as 2.12: in `~/lanes`, `cockpit keygen --agent window-agent --tier agents`, commit, push. With
-v0.5.39, 2.12's throwaway-checkout way: `cockpit keygen window-agent` in `~/keygen-window`, then in `~/lanes`
-`cockpit trust add agents ~/keygen-window --yes`, commit, push.
+The same way as 2.12:
+```sh
+cd ~/lanes
+cockpit keygen --agent window-agent --tier agents
+git add -A
+git commit -q -m "trust tier agents: the window key"
+git push -q
+```
 
-### 3.3 Settings and start
+### 3.3 Packages the views need
+From the tarballs extracted in section 1:
+```sh
+cd ~/lanes
+cockpit install ~/dl/decisions@1 --allow
+cockpit install ~/dl/member@1 --allow
+cockpit install ~/dl/workgroup@1 --allow
+git push -q
+```
+Decisions shows "No decisions waiting for you".
+
+### 3.4 The Sessions pane
+The Sessions pane appears only when `.kton/local/host.json` maps the host source `workgroup/sessions`. The
+cockpit writes it, in `~/lanes`:
+```sh
+cd ~/lanes
+cockpit session host-config
+```
+It maps `workgroup/sessions` and the Start, Stop and Attach acts to `/usr/local/bin/cockpit session …` against
+the session home of 2.14, and keeps the file's other entries; `--print` shows the file without writing it.
+Without it, the window offers no pane and says once in its log: `side bar: workgroup/sessions is not
+offered: its host source workgroup/sessions is not mapped in .kton/local/host.json ("sources")`.
+
+### 3.5 Settings and start
 - `~/.local/share/code-server/User/settings.json`: `kton.cockpit.path` `/usr/local/bin/cockpit`,
   `kton.identity.personKey` `lead`, `kton.identity.agentKey` `window-agent`, `kton.identity.personTiers`
   `["self"]` (see the extension's readme, "Two keys per window"). In a test setup, add `kton.identity.testKeys` `true`.
 - `~/.config/code-server/config.yaml`: `bind-addr`, `auth: password`, `cert: false`. In a container on its
   own network, bind `0.0.0.0:<port>` and open the container's address.
-- `tmux -L services new-window -d -n window "code-server ~/lanes >> ~/code-server.log 2>&1"`.
 
-### 3.4 Packages the views need
+Then start the window:
 ```sh
-cd ~/lanes
-cockpit install ~/kton-cockpit-v0.5.39/packages/decisions@1 --allow
-cockpit install ~/kton-cockpit-v0.5.39/packages/member@1 --allow
-cockpit install <a kton-cockpit checkout at 474680ef or later>/packages/workgroup@1 --allow   # FAULT, see below
-```
-**FAULT:** `workgroup@1` is on main but in no release yet, so this line needs an unreleased source checkout.
-Fixed by the next release's package assets (#866): download `package-workgroup-1.tar.gz`, check it against
-`SHA256SUMS`, extract, install.
-Decisions shows "No decisions waiting for you". A lane that proposes needs `decisions@1` in its own folder
-too: its branch does not get the lead's packages.
-
-### 3.5 The Sessions pane — FAULT: no cockpit command (fixed by #875)
-The Sessions pane appears only when `.kton/local/host.json` maps the host source `workgroup/sessions`. Without
-it, the window offers no pane and says once in its log (from #869): `side bar: workgroup/sessions is not
-offered: its host source workgroup/sessions is not mapped in .kton/local/host.json ("sources")`. From the
-release after v0.5.39 (#875), the cockpit writes it, in `~/lanes`:
-```sh
-cockpit session host-config     # writes .kton/local/host.json (keeps other entries); --print shows it
+tmux -L services new-window -d -n window "code-server ~/lanes >> ~/code-server.log 2>&1"
 ```
 
 ## 4 The workflow to check
