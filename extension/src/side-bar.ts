@@ -15,7 +15,7 @@
 // else the first free) and the slot's view carries its title. A composition beyond the last slot logs one line and is
 // not shown.
 import { OPEN_HERE } from "./sessions/open-tabs.js";
-import { ATTACHED_MEANING, attachCli, type AttachWhere } from "./sessions/attach.js";
+import { ATTACHED_MEANING, attachCli } from "./sessions/attach.js";
 import type { TreeNode } from "./ui/host.js";
 import { programAsTyped, displayLine, holeValues, fillArgv, performHostAct, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
 import { realClock, type Clock, type SourceRef, type Watch } from "./host-sources.js";
@@ -37,17 +37,16 @@ export const ATTACH_CMD = "ktonWorkbench.treeAttach";
 
 /**
  * The inline buttons of a session row (a tree that names its session column), in the workgroup's order, each only where it applies:
- * Open in terminal (the lane runs; the same as the click), Open in editor (the same attach in a terminal in the editor area), Background
- * (this window's terminal of it is open: closing it detaches, the lane keeps running), Start (not started). Nothing on the row stops or
- * takes a lane: a terminal, in the panel or the editor, is a view of the lane's session, and closing it only detaches. VS Code gives an
+ * Open in terminal (the lane runs; the same as the click), Background (this window's terminal of it is open: closing it detaches, the
+ * lane keeps running), Start (not started), Open conversation (the lane has one). Nothing on the row stops a lane. VS Code gives an
  * inline button a static title (its tooltip and aria-label), so each has its own command; the row's contextValue lists the tokens of
  * the buttons it shows, and the row's tooltip lists each button with its CLI line.
  */
 export const ROW_BUTTONS = {
   "open-terminal": { command: "ktonWorkbench.treeOpenTerminal", title: "Open in terminal", icon: "$(terminal)" },
-  "open-editor": { command: "ktonWorkbench.treeOpenEditor", title: "Open in editor", icon: "$(window)" },
   background: { command: "ktonWorkbench.treeBackground", title: "Background", icon: "$(debug-disconnect)" },
   start: { command: "ktonWorkbench.treeStart", title: "Start", icon: "$(debug-start)" },
+  conversation: { command: "ktonWorkbench.treeConversation", title: "Open conversation", icon: "$(comment-discussion)" },
 } as const;
 export type ButtonToken = keyof typeof ROW_BUTTONS;
 /** Rows of a session tree are read again on view focus or window focus at most this often. */
@@ -193,22 +192,21 @@ export function tabCli(session: string, open: boolean, who: string): string {
 /** Whether the row has a conversation: its `id` column when the rows carry one, else assumed (the module answers it at the open). */
 export const hasConversation = (row: Row): boolean => !("id" in row) || (row["id"] ?? "").trim() !== "";
 /**
- * The buttons of a session row, in order: Open in terminal and Open in editor (it runs and the click can attach: the same attach, in the
- * panel or in the editor area), Background (this window's terminal of it is open), Start (not started, and the package's `start` act is
- * offered). Nothing else: no act of the package but Start is on a session row, and no button takes the lane (a take would hold its wakes).
+ * The buttons of a session row, in order: Open in terminal (it runs and the click can attach), Background (this window's terminal of
+ * it is open), Start (not started, and the package's `start` act is offered), Open conversation (the cockpit can open a session, the
+ * lane is up, the row has a conversation, and it is not open in a tab here). Nothing else: no act of the package but Start is on a session row.
  */
-export function sessionButtons(offered: readonly Offered[], o: { readonly session: string; readonly row: Row; readonly clickAttaches: boolean; readonly ours: boolean; readonly tabHere: boolean }): RowButton[] {
+export function sessionButtons(offered: readonly Offered[], o: { readonly session: string; readonly row: Row; readonly clickAttaches: boolean; readonly ours: boolean; readonly tabs: boolean; readonly tabHere: boolean; readonly who: string }): RowButton[] {
   const out: RowButton[] = [];
   const stopped = isStopped(o.row);
-  if (!stopped && o.clickAttaches) {
-    out.push({ token: "open-terminal", title: ROW_BUTTONS["open-terminal"].title, cli: attachCli(o.session) });
-    out.push({ token: "open-editor", title: ROW_BUTTONS["open-editor"].title, cli: attachCli(o.session) });
-  }
+  if (!stopped && o.clickAttaches) out.push({ token: "open-terminal", title: ROW_BUTTONS["open-terminal"].title, cli: attachCli(o.session) });
   if (o.ours) out.push({ token: "background", title: ROW_BUTTONS.background.title, does: "closes this window's terminal: the lane keeps running" });
   const start = offered.find((x) => x.act.id === "start");
   // never beside a conversation open in a tab here: a start would run a second process of the lane (the module may say stopped
   // while the tab holds it)
   if (stopped && start && !o.tabHere) out.push({ token: "start", title: ROW_BUTTONS.start.title, cli: start.cli, offered: start });
+  // only on a lane that is up (a not-started one has nothing to hand over)
+  if (o.tabs && !o.tabHere && !stopped && hasConversation(o.row)) out.push({ token: "conversation", title: ROW_BUTTONS.conversation.title, cli: tabCli(o.session, false, o.who) });
   return out;
 }
 /** What a click on a session row does, as its tooltip's last line says; a not-started row has no click (undefined). */
@@ -399,11 +397,12 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     // a session open in a tab here says so in place of "taken by you" (ui-design 11.12.)
     const session = p.tree.bySurface ? (row[p.tree.bySurface] ?? "") : "";
     const tabHere = session !== "" && (ctx.tabs?.isOpen(session) ?? false);
+    const tabOffered = session !== "" && (ctx.tabs?.available() ?? false);
     if (p.tree.bySurface && session !== "") {
       // a session row: a click opens it in a terminal (a not-started one has no click), its acts are the workgroup's buttons, each with its CLI line in the tooltip
       const clickAttaches = ctx.attach?.available() ?? false;
       const ours = ctx.attach?.isAttached(session) ?? false;
-      const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabHere });
+      const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, who: ctx.me });
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
       // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
@@ -535,8 +534,8 @@ export interface SideBarDeps {
 export interface SessionAttach {
   available(): boolean;
   isAttached(session: string): boolean;
-  /** `title`: the terminal's name, `<surface> · <lane>`; `where`: the panel (default) or the editor area (Open in editor) */
-  attach(session: string, lane: string, title?: string, where?: AttachWhere): Promise<void>;
+  /** `title`: the terminal's name, `<surface> · <lane>` */
+  attach(session: string, lane: string, title?: string): Promise<void>;
   /** close this window's terminal of the session (it detaches); false: none was open */
   detach(session: string): Promise<boolean>;
 }
@@ -838,16 +837,13 @@ export class SideBar {
     return surface ? `${surface} · ${label}` : label;
   }
 
-  /** An inline button of a session row: open in terminal, open in editor (the same attach in the editor area), background (close our terminal), or start. */
+  /** An inline button of a session row: open in terminal, background (close our terminal), start, or open its conversation. */
   async button(slot: number, nodeId: string, token: ButtonToken): Promise<void> {
     const r = this.rowOf(slot, nodeId);
     if (!r || r.session === "") return;
-    const { s, row, label } = r;
+    const { s, row, label, session } = r;
     this.clearFailed(s, nodeId);
     if (token === "open-terminal") return this.click(slot, nodeId);
-    // a view of the lane's session like the terminal's, never a take: closing it only detaches, the lane keeps running and is woken
-    if (token === "open-editor") return this.click(slot, nodeId, "editor");
-    const session = r.session;
     if (token === "background") {
       // closing the terminal detaches; the lane keeps running in tmux
       if (await this.d.attach?.detach(session)) this.d.log(`session ${session}: its terminal here was closed (background): the lane keeps running`);
@@ -859,17 +855,8 @@ export class SideBar {
       if (this.d.tabs?.isOpen(session)) return;
       const start = offeredActs(s.placed, row, this.d.host).find((x) => x.act.id === "start");
       if (start) await this.confirmAndRun(slot, nodeId, start, label, row);
+      return;
     }
-  }
-
-  /**
-   * The session open in a conversation tab here (take, then open). No row button calls it any more: a take holds the lane (its wakes
-   * are not delivered while a window that is gone keeps refreshing it), so the row offers Open in editor, an attach, instead.
-   */
-  async openInTab(slot: number, nodeId: string): Promise<void> {
-    const r = this.rowOf(slot, nodeId);
-    if (!r || r.session === "") return;
-    const { row, label, session } = r;
     const tabs = this.d.tabs?.available() ? this.d.tabs : undefined;
     if (!tabs || tabs.isOpen(session)) return;
     // the module refuses an open while a person is attached: checked here, before anything opens (a second window included).
@@ -984,7 +971,7 @@ export class SideBar {
    * A click (or Enter) on a session row: its tab when it is open in one here; else its terminal (the one attached here, or a new one
    * running the module's attach line). A stopped session is never started: the status bar says there is nothing to attach.
    */
-  async click(slot: number, nodeId: string, where?: AttachWhere): Promise<void> {
+  async click(slot: number, nodeId: string): Promise<void> {
     const r = this.rowOf(slot, nodeId);
     if (!r || r.session === "") return;
     const { row, label, session } = r;
@@ -1009,7 +996,7 @@ export class SideBar {
       this.render();
       return;
     }
-    await attach.attach(session, label, this.terminalTitle(session, label, row), where);
+    await attach.attach(session, label, this.terminalTitle(session, label, row));
     this.render();
   }
 
