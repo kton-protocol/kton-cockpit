@@ -76,7 +76,7 @@ a checkout `go run ./cmd/buildgen --from . --preset lanes --with push -o cockpit
 `cockpit-<os>-<arch>` of a release is `full` for one release more and then goes.
 
 A release also carries each sealed package of [`packages/`](packages/README.md) (lane, threads, listen, decisions,
-steps, member) as `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing one needs no clone of
+steps, member, workgroup) as `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing one needs no clone of
 kton-cockpit. `cockpit install` takes a folder: download the tarball and `SHA256SUMS`, check the tarball's line,
 extract it to the folder `<name>@<n>/`, and install that (here lane@1 from v0.5.40, in a repository set up as below):
 
