@@ -178,8 +178,13 @@ git push -q
 ### 2.7 Persona users
 As root:
 ```sh
-useradd -m -s /bin/bash -G lanes persona-a
-useradd -m -s /bin/bash -G lanes persona-b
+useradd -m -s /bin/bash persona-a
+useradd -m -s /bin/bash persona-b
+```
+With 2.1's shared bare repository on this machine, also put them in its group (a hosted remote needs no group):
+```sh
+usermod -aG lanes persona-a
+usermod -aG lanes persona-b
 ```
 Then for each persona, `X` being its letter (`a`, then `b`): as that persona (`su - persona-a`), install the
 released cockpit:
