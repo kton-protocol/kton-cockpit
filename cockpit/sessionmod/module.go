@@ -32,7 +32,7 @@ func init() {
 			{Name: "start", Usage: "<name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation", Run: cmdStart},
 			{Name: "attach", Usage: "<name> [--print] [--home H]: show it in this terminal (--print: the command line, JSON)", Run: cmdAttach},
 			{Name: "wake", Usage: "<name> <text> [--home H]: type text if it is idle and nobody is attached, else keep it for its next turn", Run: cmdWake},
-			{Name: "flush", Usage: "<name> [--after S] [--home H]: deliver the kept wakes as one, if it can take them now (a stopped one keeps them); --after waits S seconds first", Run: cmdFlush},
+			{Name: "flush", Usage: "<name> [--after S] [--settle] [--home H]: deliver the kept wakes as one, if it can take them now (a stopped one keeps them); --after waits S seconds first; --settle waits up to 10 s for an empty prompt with no turn running and keeps them when none comes", Run: cmdFlush},
 			{Name: "stop", Usage: "<name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: cmdStop},
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
 			{Name: "open", Usage: "<name> [--home H]: hand its conversation to a window: end it in tmux at a clean point (never busy, with typed input, background tasks or a person attached) (JSON: dir, id, program, args)", Run: cmdOpen},
@@ -66,6 +66,7 @@ type opts struct {
 	json    bool
 	refresh bool
 	ttl     int
+	settle  bool
 }
 
 // parse splits flags from positional arguments wherever they stand.
@@ -83,6 +84,7 @@ func parse(name string, args []string) (*Host, *opts, []string, error) {
 	fs.BoolVar(&o.json, "json", false, "")
 	fs.BoolVar(&o.refresh, "refresh", false, "")
 	fs.IntVar(&o.ttl, "ttl", 0, "")
+	fs.BoolVar(&o.settle, "settle", false, "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -272,7 +274,7 @@ func cmdFlush(_ context.Context, args []string) error {
 		return err
 	}
 	h.wait(o.after)
-	r, err := h.Flush(pos[0])
+	r, err := h.flush(pos[0], o.settle)
 	if err != nil {
 		return err
 	}

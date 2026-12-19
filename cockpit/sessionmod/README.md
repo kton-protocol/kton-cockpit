@@ -30,6 +30,9 @@ The module runs Claude Code through its adapter (`claude.go`):
   `<dir>/.claude/settings.local.json`, the command being `'<this cockpit>' session hook --home '<home>'`; it refuses
   a settings file that exists and prints the settings to add by hand. Without the hook a session never registers:
   its wakes stay kept, with no error (a hook for a conversation id the instance does not know does nothing).
+  Wakes kept while a session was stopped or held go with its first prompt, as that turn's context; a session that
+  starts in tmux gets them typed instead, once the program shows an empty prompt (`session flush <name> --settle`,
+  started by the `SessionStart` hook; kept when no prompt comes within 10 s).
 - **Trust.** The program asks before it works in a folder it does not trust; a session there would stop at that
   question. `session adopt` marks the folder trusted in `~/.claude.json` (`projects.<dir>.hasTrustDialogAccepted`),
   keeping everything else in the file; `session start` refuses an untrusted folder (`session.untrusted`).

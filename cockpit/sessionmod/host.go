@@ -781,7 +781,11 @@ func (h *Host) arrived(path, text string, offset int64) bool {
 }
 
 // Flush delivers the wakes kept for a session as one, if it can take them now; otherwise they stay.
-func (h *Host) Flush(name string) (string, error) {
+func (h *Host) Flush(name string) (string, error) { return h.flush(name, false) }
+
+// flush is Flush; settle first waits, up to handoverReady, for the program to show an empty prompt with no turn
+// running (a program that has just started is still drawing), and keeps the wakes when it does not.
+func (h *Host) flush(name string, settle bool) (string, error) {
 	defer h.refresh("", nil)
 	p := h.pending(name)
 	if len(p) == 0 {
@@ -795,6 +799,11 @@ func (h *Host) Flush(name string) (string, error) {
 		return fmt.Sprintf("kept: %d pending, held by take %s of %q", len(p), x.ID, x.Node), nil
 	}
 	m := h.marker(name)
+	if settle && m != nil && alive(m.PID) && m.Owner != "panel" && m.Pane != "" {
+		if why := h.settle(name); why != "" {
+			return fmt.Sprintf("kept: %d pending, %s", len(p), why), nil
+		}
+	}
 	if m == nil || !alive(m.PID) || m.Owner == "panel" || h.busy(name, m) || h.clients(name) > 0 {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}

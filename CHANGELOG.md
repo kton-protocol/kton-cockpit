@@ -61,6 +61,19 @@
   revisions 2 and 3, #867, #887); the Sessions pane's host config is `cockpit session host-config` (#875). The
   open faults table is empty, and the v0.5.39 ways are gone. One command per line.
 
+### Fixed
+
+- **A wake kept while a session was held is typed when the session starts again, not handed over as context**
+  (cockpit-runtime; ui-dryrun run bb2 on v0.5.40). A take held lane-a while a window ran the program outside tmux,
+  and a wake was kept. When that process ended, the session module started lane-a again in tmux, and its
+  `SessionStart` hook handed the look line over as context and recorded it as delivered (`how: context`). Context
+  at `SessionStart` starts no turn: the resumed program sat at an empty prompt, the wake went unanswered, and
+  `session list` showed nothing open. Now `SessionStart` hands over nothing. A session in a tmux pane gets a
+  background `session flush <name> --settle`, which waits up to 10 s for an empty prompt with no turn running (the
+  readiness `handover` already waits for), then types the kept wakes as one (`how: typed`); when that prompt does not
+  come, they stay kept and `session list` shows them waiting. A session outside tmux keeps them for its first prompt,
+  where they go as context with the turn that starts. `session flush` takes `--settle`. SPEC §12.9 (the hook).
+
 ### Docs
 
 - **docs/lanes-from-a-fresh-machine.md after the v0.5.40 runs** (MH's finish line): `index status` after the first query
