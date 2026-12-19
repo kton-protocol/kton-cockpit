@@ -26,6 +26,10 @@
 
 ### Changed
 
+- **A listen-rule's action gets the matched claim decoded** (`module.ActionInput.Template` and `Fields`; SPEC §12.7,
+  ADR-026 amendment A1): its template and its field values, as the listener read them, next to the rule's and the
+  claim's ids and the value. An action such as `session.wake` can name what arrived (area, subject, thread) without
+  reading the claim again (cockpit-runtime, for the lane notice, MH 19.12.).
 - **`federation pull` and `federation add` say that a `dir` source is read in place** (from comms' identity guide,
   which read the bare "no source to pull" as a failure). With nothing to pull but `dir` sources configured, the text
   form of `federation pull` names each, `<name> (dir): read in place, nothing to pull`, and its refusal says why;

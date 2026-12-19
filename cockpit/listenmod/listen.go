@@ -895,7 +895,7 @@ func (l *Listener) call(ctx context.Context, cfg *config.Config, r Rule, s said,
 	case !ok:
 		err = fmt.Errorf("no linked module brings the action %q", r.Action)
 	default:
-		res, err = act.Run(ctx, l.c.Dir(), module.ActionInput{Rule: r.ID, Claim: s.id, Hole: r.Hole, Value: value})
+		res, err = act.Run(ctx, l.c.Dir(), module.ActionInput{Rule: r.ID, Claim: s.id, Hole: r.Hole, Value: value, Template: s.template, Fields: s.fields})
 	}
 	end := jobs.Line{ID: id, Kind: jobs.KindAction, State: jobs.Succeeded}
 	switch {
