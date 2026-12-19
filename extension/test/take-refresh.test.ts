@@ -34,6 +34,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
   const logs: string[] = [];
   const warned: string[] = [];
   const infos: string[] = [];
+  const statuses: string[] = [];
   const tabs: Array<{ close: () => void }> = [];
   let records: TabRecords = over.records ?? {};
   const ended: number[] = [];
@@ -46,7 +47,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
   const host: TabHost = {
     openTab: () => tabOf(4242),
     warn: (s) => void warned.push(s),
-    status: () => undefined,
+    status: (s) => void statuses.push(s),
     info: (s) => void infos.push(s),
     log: (l) => void logs.push(l),
     endProcess: (pid) => (ended.push(pid), "ended"),
@@ -75,7 +76,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     await settle();
   };
   const refreshes = () => calls.filter((l) => l.startsWith("refresh "));
-  return { ct, calls, timers, running, tick, logs, warned, infos, tabs, refreshes, ended, changes: () => changes };
+  return { ct, calls, timers, running, tick, logs, warned, infos, statuses, tabs, refreshes, ended, changes: () => changes };
 }
 
 test("a take this window made is refreshed at once and then every 30 s, with --ttl 300 and the take's --as; one start line, no line per refresh", async () => {
@@ -473,6 +474,8 @@ test("watchdog: with no client for leftOpenMinutes an idle view's process is end
   const after = f.calls.slice(f.calls.indexOf("open s-a") + 1).filter((l) => !l.startsWith("refresh"));
   assert.deepEqual(after, ["handover s-a --wait-pid 4242", "release s-a"], "ended, then handed back once and released");
   assert.ok(f.logs.includes("session s-a: no window client for 11 min: ending the conversation view (process 4242)"));
+  // said where a person who comes back looks (kton-review 926 nit)
+  assert.ok(f.statuses.includes("s-a: its conversation view was closed after 10 min without a window client; open it again with a click"), f.statuses.join(" | "));
   assert.ok(!f.ct.isOpen("s-a"));
   assert.ok(!f.ct.isRefreshing("s-a"));
   assert.equal(f.running().length, 0, "no view left: no watchdog, no refresh");
@@ -528,4 +531,17 @@ test("watchdog: without any view there is no timer and no call; without the host
   assert.ok(!g.timers.some((t) => t.ms === WATCHDOG_MS), "no presence signal: no watchdog");
   await g.ct.presenceLook();
   assert.deepEqual(g.ended, []);
+});
+
+test("kton-review 926: watchdog: a client back during the busy look ends nothing", async () => {
+  const clock = { t: 1_000_000 };
+  let seen = 1_000_000;
+  // the busy look is where the window waits; a client that comes back meanwhile moves the last-seen time to now
+  const f = fake({ clock, lastPresent: () => seen, leftOpenMs: 10 * MIN, busy: () => { seen = clock.t; return false; }, states: { 4242: "runs" } });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  clock.t += 20 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [], "a client came back during the look: nothing ended");
+  assert.ok(f.ct.isOpen("s-a"));
 });

@@ -1305,3 +1305,14 @@ test("session rows: a lane open in this window's conversation view with new kept
   assert.equal(b.last()?.nodes[0]?.description, "● running · open in a tab here · 3 new");
   assert.equal(b.last()?.nodes[1]?.description, "● running · open in a conversation · 4 new");
 });
+
+test("kton-review 926: Stop opens nothing after it: no conversation is opened, even where tabs are offered", async () => {
+  const opened: string[] = [];
+  const tabs = { ...tabsOf(), open: async (s: string) => { opened.push(s); } };
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", acts: SESSION_ACTS, mapped: MAPPED, picks: [1], tabs: tabs as never });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "stop");
+  assert.deepEqual(b.runs, [["run", "stop", "a"]]);
+  assert.deepEqual(opened, [], "Stop then nothing: no conversation opened");
+});
