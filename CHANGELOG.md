@@ -93,8 +93,10 @@
   woken lane answers (`posts` with `kind=answer`, #909) and proposes (`proposes` with the asker's 16-hex key id as
   `decider`, #910); the personas on a second machine, one branch prefix on a shared remote, and 2.1's group for the
   local bare repository only (#911), and 2.7 creates the personas without it, adding them only with that repository
-  (#915). Section 4 checks the Sessions pane: Open in terminal, Open conversation in an editor tab, Start and Stop,
-  the row's state after each click, and that closing a view or the window stops no lane (MH 19.12.).
+  (#915). Section 4 checks how a lane behaves in each state of the Sessions pane (MH 19.12.): idle and
+  open nowhere, a message is typed in; Open in terminal, typed in too; Open in editor, the conversation view, where
+  the window says what is new and `check` hands it over; opening or closing a view or the window never stops or
+  holds a lane; only Stop ends one; and the row's state is right after each step.
 - **The recorder's shell, program and R in the docs and SPEC, after #905.** docs/BETA.md section 1 says
   `eval "$(cockpit recorder env)"` for a shell, the line `cockpit recorder install --profile` writes for it (with the
   cockpit that ran install; it replaces an earlier such line), `cockpit recorder exec -- <cmd>` for one program and
