@@ -4623,8 +4623,15 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   marker for this process; a second live owner MUST get a warning naming both processes, this one first, and the
   marker MUST stay, except that a panel opening a session that runs in the terminal ends the terminal side and owns
   it (checked by `TestHookConflictAndUnknown`, `TestPanelTakesBack`). The wakes kept for the session MUST be handed
-  over as the hook's context at the first `SessionStart` or `UserPromptSubmit`, once (checked by
-  `TestStartTellsWhatWasKept`, `TestBusyKeepsWakeUntilTurnOrFlush`). `Stop` and `StopFailure` from the process the
+  over as the hook's context at the first `UserPromptSubmit`, once (a turn starts with it) (checked by
+  `TestAStartOutsideTmuxKeepsTheWakeForItsFirstPrompt`, `TestBusyKeepsWakeUntilTurnOrFlush`). `SessionStart` MUST
+  NOT hand them over as context, since that starts no turn: for a session that runs in a tmux pane it MUST start
+  `session flush <name> --settle` in the background, which types them as one once the program shows an empty prompt
+  with no turn running (the readiness `handover` waits for), recorded as delivered, typed; when no such prompt comes
+  within 10 seconds they MUST stay kept, untouched, and `session list` shows them waiting; a session outside tmux
+  keeps them for its first prompt (checked by `TestAWakeKeptDuringATakeIsTypedOnceTheRestartedPromptIsDrawn`,
+  `TestAWakeAtARestartThatNeverSettlesStaysKept`, `TestAStartOutsideTmuxKeepsTheWakeForItsFirstPrompt`,
+  `TestTheFlushSettleCommandWaitsForThePrompt`). `Stop` and `StopFailure` from the process the
   marker names MUST mark the session idle and, when wakes that wait for a turn are kept, start a flush in the
   background; a wake typed that did not arrive MUST NOT be typed again from a `Stop`, and goes as context at the
   next prompt (checked by `TestStopHookFlushesKept`,
@@ -4790,7 +4797,9 @@ from a pane and writes to its settings.
 > `TestOneWakeTypesAtATime`, `TestRetryNeverInterruptsATurn`, `TestUnsentTextGetsOneEnter`,
 > `TestStillUnsentIsKeptNotRetyped`, `TestFlushKeepsForStopped`, `TestFlushKeepsWakesOnError`,
 > `TestFlushRecordsTypedUnconfirmed`, `TestStopRefusesAndStops`, `TestStopLeavesBackgroundTasks`,
-> `TestHookConflictAndUnknown`, `TestPanelTakesBack`, `TestStartTellsWhatWasKept`, `TestStopHookFlushesKept`,
+> `TestHookConflictAndUnknown`, `TestPanelTakesBack`, `TestAWakeKeptDuringATakeIsTypedOnceTheRestartedPromptIsDrawn`,
+> `TestAWakeAtARestartThatNeverSettlesStaysKept`, `TestAStartOutsideTmuxKeepsTheWakeForItsFirstPrompt`,
+> `TestTheFlushSettleCommandWaitsForThePrompt`, `TestStopHookFlushesKept`,
 > `TestATurnEndingOnAnAPIErrorFreesTheSession`, `TestNotArrivedIsNotRetypedEachTurn`, `TestDetachHookQuoting`,
 > `TestOpenHandsTheConversationToAWindow`, `TestOpenRefusesAttachedHeldAndNoID`, `TestOpenAnswersTheResumingCommand`,
 > `TestAWindowNeverStartsASession`, `TestAWindowHandsTheLaneBackWhileTheHostsServerRuns`,

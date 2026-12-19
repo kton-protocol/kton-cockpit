@@ -22,6 +22,8 @@ type HookEvent struct {
 //   - SessionStart, UserPromptSubmit: this process owns the session. A panel opening a session that runs in
 //     tmux ends the tmux side first; two live owners otherwise get a warning and nothing changes.
 //     UserPromptSubmit marks it busy and hands over the pending wakes as context of the turn that starts.
+//     SessionStart hands over none (no turn follows): a session in tmux gets them typed once its prompt is drawn
+//     (flush --settle), any other keeps them for its first prompt.
 //   - Stop, StopFailure (a turn that ended on an API error): idle.
 //   - SessionEnd: the marker goes; a panel that closed a session with a turn in it hands it to tmux.
 //
@@ -88,10 +90,19 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err
 		}
-		// what was kept while it was stopped reaches it as it starts, not only at its first prompt (S8 D24). The
-		// hook runs at every SessionStart (start, resume, /clear, compact, which may come mid-turn), so kept wakes
-		// arrive at whichever comes first; take() empties them, so they are told once.
-		return h.deliver(name, ev.Event, out)
+		if ev.Event == "UserPromptSubmit" { // a turn starts: it carries the kept wakes as its context
+			return h.deliver(name, ev.Event, out)
+		}
+		// what was kept while it was stopped or held reaches it as it starts, not only at its first prompt (S8
+		// D24). Context handed over at SessionStart starts no turn: the resumed program sat at its prompt and the
+		// wake, marked delivered, went unanswered and unseen (ui-dryrun bb2, 19.12.). So a session in tmux gets
+		// them typed, by a flush that waits for its prompt and keeps them when none comes; one outside tmux keeps
+		// them for its first prompt. Every SessionStart (start, resume, /clear, compact, which may come mid-turn)
+		// asks; a flush that finds a turn running keeps them for the Stop hook's.
+		if nm.Owner == "terminal" && nm.Pane != "" && len(h.pending(name)) > 0 {
+			return h.background("flush", name, "--settle")
+		}
+		return nil
 	case "SessionEnd":
 		if mine {
 			adjust = ended
