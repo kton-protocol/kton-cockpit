@@ -135,3 +135,38 @@ func cliOut(t *testing.T, r *testrepo.Repo, args ...string) string {
 	out, _, _ := r.CockpitSplit(t, args...)
 	return out
 }
+
+// With only dir sources, federation pull names each as read in place and still refuses, with the refusal
+// saying why there is nothing to pull; with no source at all the text is as before (SPEC §9.8).
+func TestFederationPull_NamesADirSourceAsReadInPlace(t *testing.T) {
+	r := testrepo.New(t)
+	if out, code := r.Cockpit(t, "federation", "pull"); code == 0 || !strings.Contains(out, "no source to pull") || strings.Contains(out, "read in place") {
+		t.Fatalf("no sources (exit %d):\n%s", code, out)
+	}
+	theirs := testrepo.NewLocal(t)
+	if out, code := r.Cockpit(t, "federation", "add", "rcoon", theirs.Root); code != 0 {
+		t.Fatalf("federation add (exit %d):\n%s", code, out)
+	}
+	for _, args := range [][]string{{"federation", "pull"}, {"federation", "pull", "rcoon"}} {
+		stdout, stderr, code := r.CockpitSplit(t, args...)
+		if code == 0 || !strings.Contains(stdout, "rcoon (dir): read in place, nothing to pull") ||
+			!strings.Contains(stderr, "no source to pull") || !strings.Contains(stderr, "read in place") {
+			t.Errorf("%v (exit %d):\nstdout:\n%s\nstderr:\n%s", args, code, stdout, stderr)
+		}
+	}
+	// The JSON form is unchanged: the refusal source.none, nothing printed about the dir source.
+	stdout, _, code := r.CockpitSplit(t, "federation", "pull", "--json")
+	if code == 0 || !strings.Contains(stdout, cockpit.CodeSourceNone) || strings.Contains(stdout, "read in place") {
+		t.Errorf("federation pull --json (exit %d):\n%s", code, stdout)
+	}
+}
+
+// federation add of a dir source does not point at federation pull, which has nothing to do for it; it
+// says the folder is read in place.
+func TestFederationAdd_ADirSourceIsNotToldToPull(t *testing.T) {
+	r := testrepo.New(t)
+	out, code := r.Cockpit(t, "federation", "add", "rcoon", testrepo.NewLocal(t).Root)
+	if code != 0 || strings.Contains(out, "federation pull") || !strings.Contains(out, "read in place") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+}

@@ -2130,7 +2130,8 @@ command line the answer prints one row per producer shown, and each row shows it
 
 > **Checked by:** `TestAsk_RefusesASelfDeclaredReproductionCount`,
 > `TestAsk_ReproductionsCountsTheVerifiedProducer`, `TestAsk_ReproductionsEntriesCarryEachProducersOwnTierAndKey`,
-> `TestShellAsk_ReproductionsRowsShowEachSignersTier`, `TestShellAsk_ReproductionsFiltersSelectEachProducersOwnKey`.
+> `TestShellAsk_ReproductionsRowsShowEachSignersTier`, `TestShellAsk_ReproductionsFiltersSelectEachProducersOwnKey`,
+> `TestAsk_ReproductionsCountsADirSourceInLocalMode`.
 
 A `reproduces` claim (`https://kton.dev/v/reproduces`) without its level, or at L1 without the normalizer it
 was compared under, is one a conforming reader rejects (kton §9). Reading warns and never refuses: an
@@ -2328,7 +2329,9 @@ lock exclusively, as a pull does, and fetches as before; what a read sees is the
 > **Checked by:** `TestInputs_ReadsOfAClonedSourceShareTheLockAndAFetchExcludes`, `TestGit_FetchReadWritesNothing`,
 > `TestGit_FetchReadOfABranchNotFetchedNeedsAWrite`, `TestGit_TwoBranchesOfOneRemoteShareOneFetch`, `TestGit_ABranchTheRemoteLacksIsSaid`,
 > `TestGit_ValidateTheBranchShape`, `TestFederation_BranchesOfOneRemoteAreReadDirectly`,
-> `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`.
+> `TestPullSources_PullsEveryPullableSourcePastAFailure`, `TestFederationPull_PrintsWhatPullSourcesDid`,
+> `TestFederationPull_NamesADirSourceAsReadInPlace`, `TestFederationAdd_ADirSourceIsNotToldToPull`,
+> `TestAsk_ReproductionsCountsADirSourceInLocalMode`.
 
 Where branches send their records to a plankton branch (§12.1, ADR-034), a source naming that branch,
 `{"remote": …, "branch": "main"}`, is how a branch reads the others' records; the union reads a record present in

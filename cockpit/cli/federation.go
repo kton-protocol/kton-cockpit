@@ -120,7 +120,11 @@ func federationAdd(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("source %s added (%s)\n", graphicOnly(name), graphicOnly(fmt.Sprint(block["kind"])))
 	describeSource(ctx, fresh, name)
-	fmt.Println("\ncommit .kton/cockpit.config.json to keep it; `cockpit federation pull` reads newer records")
+	if block["kind"] == "dir" {
+		fmt.Println("\ncommit .kton/cockpit.config.json to keep it; the folder is read in place, so ask reads its records as they are now")
+	} else {
+		fmt.Println("\ncommit .kton/cockpit.config.json to keep it; `cockpit federation pull` reads newer records")
+	}
 	return nil
 }
 
@@ -195,7 +199,22 @@ func federationPull(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(pulled) == 0 {
-		return fmt.Errorf("no source to pull%s", map[bool]string{true: " named " + name, false: ""}[name != ""])
+		named := map[bool]string{true: " named " + name, false: ""}[name != ""]
+		// A dir source is read in place (SPEC §9.8): it has nothing to pull, and saying so keeps the refusal
+		// from reading as a source that failed.
+		inPlace := 0
+		if cfg, err := config.Load(ctx, "."); err == nil {
+			for _, s := range cfg.Raw.Federation.Sources {
+				if s.Kind == "dir" && (name == "" || s.Name == name) {
+					fmt.Printf("%s (dir): read in place, nothing to pull\n", graphicOnly(s.Name))
+					inPlace++
+				}
+			}
+		}
+		if inPlace > 0 {
+			return fmt.Errorf("no source to pull%s: a dir source is read in place, so ask reads its records as they are now", named)
+		}
+		return fmt.Errorf("no source to pull%s", named)
 	}
 	return nil
 }
