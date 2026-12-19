@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -111,9 +110,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		// the panel closed: the session continues in tmux (not after /clear: that started a new one). A panel
 		// also starts and ends empty sessions on its own, so only one with a turn in it is handed over.
 		if owner == "panel" && ev.Reason != "clear" && hasTurn(ev.Transcript) {
-			cmd := exec.Command(h.exe(), "session", "handover", name, "--wait-pid", strconv.Itoa(pid), "--home", h.Home)
-			detach(cmd)
-			return cmd.Start()
+			return h.background("handover", name, "--wait-pid", strconv.Itoa(pid))
 		}
 	}
 	return nil
