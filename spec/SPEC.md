@@ -4686,14 +4686,15 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   running session a take holds (**Takes**, below), itself or through a node above it, as held, and as before once
   released; its state word in `--json` and `who` stays what the program does, and `session tree` names the take
   (checked by `TestListTableShowsATakenSessionAsHeld`). For a Sessions pane (MH 19.12.), `--json`, `who` and the
-  host's `state/list.json` MUST also give each session `status`, one of `stopped`, `editor` (a window's conversation
-  view, the panel, runs it; before a take, since opening in the editor holds one), `held` (a take holds it),
+  host's `state/list.json` MUST also give each session `status`, one of `stopped`, `conversation` (a window's conversation
+  view, the panel, runs it; before held: a window's view may also hold a take), `held` (a take holds it, before
+  attached: its wakes are kept),
   `attached`, `running` (in tmux, in a turn or at a dialog) or `idle`; `pending` counts its kept wakes; and `newest`,
   the `area`, `subject` and `thread` its newest kept wake's line carries, left out when there are no kept wakes or the
   line carries none of them (today no writer sets them: a rule wake knows its rule, claim, hole and value only).
   These fields are added: every existing field stays byte for byte (checked by `TestStatusIsTheWordAPaneRenders`,
   `TestListCarriesStatusPendingAndNewest`, `TestListTableShowsATakenSessionAsHeld`, `TestListJSONUnchanged`).
-- **A lane open in the editor.** A wake to a session a panel holds MUST be kept, never typed, and counted in
+- **A lane whose conversation is open.** A wake to a session a panel holds MUST be kept, never typed, and counted in
   `pending`; the panel's next `UserPromptSubmit` MUST carry it as context, once (checked by
   `TestAWakeToAnOpenViewIsKeptAndGivenAtTheNextPromptOnce`). Closing the view (`SessionEnd`) MUST hand the session
   back to tmux with its conversation, and the wakes kept meanwhile MUST be typed once the resumed program shows its
@@ -4749,7 +4750,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestSweepRecreatedContainer`). `session take <node> --ttl S` without `--refresh` MUST start that lease with the
   take, and a refresh by its owner extends it; a take with `--ttl 300` lapses only after 300 s without a refresh, and
   then the sweep ends the view's process, hands the session back and its kept wakes are typed once settled (checked
-  by `TestATakeWithTTL300LapsesIntoAHandback`). The sweep MUST also hand back a session whose panel marker records a
+  by `TestATakeWithTTL300LapsesIntoAHandback`); `--ttl` on a node held through a take above answers that take as it
+  is, unrefreshed (checked by `TestTakeTTLUnderATakeAboveAnswersThatTakeUnrefreshed`). The sweep MUST also hand back a session whose panel marker records a
   container and whose process is gone there (no `SessionEnd`: killed, or its window removed), when no take holds it:
   the marker goes, `handover` resumes it in tmux and the kept wakes are typed once settled; a panel whose process
   still runs, one with no container recorded and one a take holds MUST be left as they are; `--json` lists these as

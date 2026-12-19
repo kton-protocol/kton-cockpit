@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,7 @@ import (
 	"testing"
 )
 
-// MH 19.12.: a lane's row in the workbench's Sessions pane says idle, running, attached, open in editor, held, or
+// MH 19.12.: a lane's row in the workbench's Sessions pane says idle, running, attached, conversation open, held, or
 // stopped, and how many wakes wait. Status is that word, from the fields List already has; State keeps its words.
 func TestStatusIsTheWordAPaneRenders(t *testing.T) {
 	for _, c := range []struct {
@@ -21,9 +22,10 @@ func TestStatusIsTheWordAPaneRenders(t *testing.T) {
 	}{
 		{State{State: "stopped"}, "stopped"},
 		{State{Running: false, Owner: "panel", State: "held"}, "stopped"},
-		{State{Running: true, Owner: "panel", State: "held"}, "editor"},
-		{State{Running: true, Owner: "panel", State: "held", Taken: "t1"}, "editor"},
+		{State{Running: true, Owner: "panel", State: "held"}, "conversation"},
+		{State{Running: true, Owner: "panel", State: "held", Taken: "t1"}, "conversation"},
 		{State{Running: true, Owner: "terminal", State: "idle", Taken: "t1"}, "held"},
+		{State{Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t1"}, "held"},
 		{State{Running: true, Attached: 1, State: "attached"}, "attached"},
 		{State{Running: true, Attached: 1, State: "prompt"}, "attached"},
 		{State{Running: true, Busy: true, State: "busy"}, "running"},
@@ -80,21 +82,21 @@ func TestListCarriesStatusPendingAndNewest(t *testing.T) {
 	}
 }
 
-// (3) A lane open in the editor (its conversation view, the panel) gets nothing typed: a wake is kept, counted, and
-// its row says editor; the person's next prompt in the view carries it as context, once.
+// (3) A lane whose conversation is open (its conversation view, the panel) gets nothing typed: a wake is kept, counted, and
+// its row says conversation; the person's next prompt in the view carries it as context, once.
 func TestAWakeToAnOpenViewIsKeptAndGivenAtTheNextPromptOnce(t *testing.T) {
 	h := host(t, fake{panel: os.Getpid()})
 	if err := h.Adopt("a", t.TempDir(), "s-view"); err != nil {
 		t.Fatal(err)
 	}
 	hook(t, h, os.Getpid(), "", "SessionStart") // the view resumes the conversation
-	if st, _ := h.Who("a"); st.Status != "editor" || st.Owner != "panel" {
+	if st, _ := h.Who("a"); st.Status != "conversation" || st.Owner != "panel" {
 		t.Fatalf("open in the view: %+v", st)
 	}
 	if r, err := h.Wake("a", "look at thread 77aa"); err != nil || r != "queued: held by the panel" {
 		t.Fatalf("wake = %q, %v", r, err)
 	}
-	if st, _ := h.Who("a"); st.Status != "editor" || st.Pending != 1 || !st.Waiting {
+	if st, _ := h.Who("a"); st.Status != "conversation" || st.Pending != 1 || !st.Waiting {
 		t.Fatalf("after the wake: %+v", st)
 	}
 	out := hook(t, h, os.Getpid(), "", "UserPromptSubmit")
@@ -313,5 +315,38 @@ func TestATakeWithTTL300LapsesIntoAHandback(t *testing.T) {
 	b, _ := json.Marshal(r)
 	if !strings.Contains(string(b), `"gone":[]`) {
 		t.Fatalf("sweep --json: %s", b)
+	}
+}
+
+// take <child> --ttl S while a node above is taken: the child is held through that take, which is answered as it
+// is; the lease is never started or changed on a take of another node.
+func TestTakeTTLUnderATakeAboveAnswersThatTakeUnrefreshed(t *testing.T) {
+	h, _ := sweepHost(t)
+	above, _, err := h.TakeNode("g", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	err = cmdTake(context.Background(), []string{"h", "--ttl", "300", "--home", h.Home})
+	w.Close()
+	os.Stdout = old
+	out, _ := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("take h --ttl 300 under g's take: %v", err)
+	}
+	var got Take
+	if err := json.Unmarshal(out, &got); err != nil || got.ID != above.ID || got.Node != "g" || got.RefreshedAt != "" || got.TTL != 0 {
+		t.Fatalf("answer %s (%v), want g's take %s unrefreshed", out, err, above.ID)
+	}
+	if x, _ := takeOf(t, h, "g"); x.RefreshedAt != "" || x.TTL != 0 {
+		t.Fatalf("g's take was refreshed: %+v", x)
+	}
+	if _, ok := takeOf(t, h, "h"); ok {
+		t.Fatal("a take of h was made")
 	}
 }

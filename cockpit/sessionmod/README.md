@@ -36,7 +36,7 @@ The module runs Claude Code through its adapter (`claude.go`):
 - **Wakes and an attached terminal.** A wake is typed when the program is idle at an empty input line, also while a
   terminal is attached (a closed editor window keeps its terminal attached). Text typed in the input line is the
   person's: the wake is kept and goes with their next prompt, or is typed by the next flush at an empty prompt.
-- **Open in the editor, and back.** `session open` hands the conversation to a window's view (the panel); nothing
+- **Conversation open, and back.** `session open` hands the conversation to a window's view (the panel); nothing
   is typed into it: wakes are kept and the person's next prompt there carries them as context. Closing the view
   (`SessionEnd`) runs `session handover`, which resumes the conversation in tmux once the view's process has ended
   (never beside a live one: `session.held`), and the kept wakes are typed once the prompt is drawn. When the view's
@@ -51,13 +51,13 @@ The module runs Claude Code through its adapter (`claude.go`):
   with conversations the session does not know (`session.conversations`).
 
 `session list --json` gives each session, besides the fields it always had, `status` (what a Sessions pane shows:
-`stopped`, `editor`, `held`, `attached`, `running` or `idle`) and, when its newest kept wake says what it is about,
+`stopped`, `conversation`, `held`, `attached`, `running` or `idle`) and, when its newest kept wake says what it is about,
 `newest` (`area`, `subject`, `thread`); `pending` counts the kept wakes. `state` keeps its own words (`held` there is
 the panel's).
 
 ```json
 { "name": "lane-a", "running": true, "owner": "panel", "pid": 4242, "busy": false, "attached": 0, "pending": 2,
-  "state": "held", "waiting": true, "wakes": "2 waiting", "status": "editor",
+  "state": "held", "waiting": true, "wakes": "2 waiting", "status": "conversation",
   "newest": { "area": "runtime", "subject": "lane states", "thread": "6cdb793c" } }
 ```
 

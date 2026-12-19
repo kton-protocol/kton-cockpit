@@ -370,7 +370,7 @@ type State struct {
 	// KeyMismatch: the session's lane claim names a key its folder does not sign as, or the folder's identity
 	// can't be read (session list only, when config.json names a lanes repository; MH 16.12.).
 	KeyMismatch string `json:"keyMismatch,omitempty"`
-	// Status is the word a Sessions pane renders (MH 19.12.), one of statusWords: stopped, editor (a window's
+	// Status is the word a Sessions pane renders (MH 19.12.), one of statusWords: stopped, conversation (a window's
 	// conversation view, the panel, runs it), held (a take holds it), attached (a person has its terminal),
 	// running (in tmux, in a turn or at a dialog), idle. State keeps its own words byte for byte.
 	Status string `json:"status,omitempty"`
@@ -448,16 +448,17 @@ func (h *Host) who(name string) (State, error) {
 }
 
 // statusWords are the words State.Status takes.
-var statusWords = []string{"stopped", "editor", "held", "attached", "running", "idle"}
+var statusWords = []string{"stopped", "conversation", "held", "attached", "running", "idle"}
 
-// statusOf is a session's Status from its other fields: not running is stopped; a panel's is editor, before a take
-// (opening in the editor holds a take too); then held, attached, idle (State idle) and running (busy, a dialog).
+// statusOf is a session's Status from its other fields: not running is stopped; a panel's is conversation, before a take
+// (a window's view may also hold a take); then held (before attached: a held lane's wakes are kept, which the pane
+// must show), attached, idle (State idle) and running (busy, a dialog).
 func statusOf(st State) string {
 	switch {
 	case !st.Running || st.State == "stopped":
 		return "stopped"
 	case st.Owner == "panel" || st.State == "held":
-		return "editor"
+		return "conversation"
 	case st.Taken != "":
 		return "held"
 	case st.Attached > 0 || st.State == "attached":
