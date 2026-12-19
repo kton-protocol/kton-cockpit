@@ -68,6 +68,22 @@ test("attach: a second click shows the terminal already attached, never a second
   assert.equal(h.terms[0]?.shown, 1);
 });
 
+test("attach in the editor (Open in editor): the same attach line in a terminal with the editor location; one per session whichever is asked; its close detaches", async () => {
+  const h = harness({ sessionAttachAvailable: async () => true });
+  await h.t.init();
+  await h.t.attach("a", "a", "S · a", "editor");
+  assert.deepEqual(h.opened, [{ name: "S · a", argv: ["/opt/bin/cockpit", "session", "attach", "a"], env: { KTON_HOME: "/h" }, cwd: "/w", location: "editor" }]);
+  assert.ok(h.logs.includes("session a: attached in a terminal in the editor (/opt/bin/cockpit session attach a)"));
+  await h.t.attach("a", "a", "S · a");
+  assert.equal(h.opened.length, 1, "the click shows it, never a second");
+  assert.equal(h.terms[0]?.shown, 1);
+  assert.deepEqual(h.statuses, ["a is already open in a terminal in the editor here: shown"]);
+  h.terms[0]?.end({ by: "closed" });
+  assert.equal(h.t.isAttached("a"), false);
+  await h.t.attach("a", "a");
+  assert.equal(h.opened[1]?.location, undefined, "the panel: no location asked");
+});
+
 test("attach: a line that ends with an error (a stopped session: can't find session) says its error in the status bar and closes the terminal; a person closing it says nothing", async () => {
   const h = harness({ sessionAttachAvailable: async () => true });
   await h.t.init();
