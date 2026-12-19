@@ -7,6 +7,10 @@
 // line still names that conversation), hands the session back and releases the take. Every act and the tab's exit are logged.
 // With the feature session.take-refresh the window refreshes each take it holds every REFRESH_MS (ttl TAKE_TTL_S), from the take (or
 // its adoption after a reload) to its release: a window that is gone stops refreshing, and the host takes the session back itself.
+// PRESENCE. A window can live on with no client (code-server keeps the extension host after the browser closed). The take is refreshed
+// only while a client is present (`TabHost.lastPresent` within PRESENCE_MS): without one it lapses and the module hands the lane back.
+// And with no client for `kton.sessions.leftOpenMinutes`, the window ends its own idle conversation views itself, then hands back and
+// releases, as the sweep does for a closed window's (a busy one is looked at again at the next tick).
 
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
@@ -88,6 +92,13 @@ export interface TabHost {
   dirs?: { get(session: string): string | undefined; set(session: string, dir: string): void };
   /** A chat that runs on over a reload: watched again while its process `pid` (started at `start`) still resumes `id`. */
   adoptChat?(id: string, pid: number, start?: string): OpenedTab | undefined;
+  /**
+   * When a client last showed this window (ms since the epoch): now while it is focused or active, else the last window-state change.
+   * Absent: always present (no refresh is held back and no view is ended for want of a client).
+   */
+  lastPresent?(): number;
+  /** kton.sessions.leftOpenMinutes in ms: with no client this long, this window's idle conversation views are ended. Absent: never. */
+  leftOpenMs?(): number;
   /** Run `f` every `ms` until the returned stop is called (a take's refresh); default an unref'd interval timer. */
   every?(ms: number, f: () => void): () => void;
   /** An information message (a chat that did not start). */
@@ -110,7 +121,19 @@ export const IDLE_LOOKS = 2;
 /** A take this window holds is refreshed this often (feature session.take-refresh). */
 export const REFRESH_MS = 30_000;
 /** The ttl each refresh gives the take (seconds): the host takes the session back when no refresh came within it. */
-export const TAKE_TTL_S = 90;
+export const TAKE_TTL_S = 300;
+/** A client counts as present this long after the last window-state change (or while the window is focused or active). */
+export const PRESENCE_MS = 5 * 60_000;
+/** With conversation views open here, whether a client is still present is looked at this often. */
+export const WATCHDOG_MS = 60_000;
+
+/**
+ * When a client last showed the window: now while it is focused or active (VS Code's window.state), else the time of the last
+ * window-state change (`changedAt`, the start counts as one).
+ */
+export function lastPresentAt(state: { readonly focused: boolean; readonly active?: boolean }, changedAt: number, now: number): number {
+  return state.focused || state.active === true ? now : changedAt;
+}
 /** The refusals of a refresh that say the take is gone or no longer this window's: refreshing it stops. */
 const TAKE_GONE = new Set(["session.not-held", "session.take-other"]);
 
@@ -156,7 +179,7 @@ export class OpenTabs {
   private readonly chatWindows = new Map<string, { cw: ChatWindow; dir: string }>();
   private readonly since = new Map<string, number>();
   /** the takes refreshed now, by session: the owner they were taken as, the timer's stop, a refresh still running */
-  private readonly refreshing = new Map<string, { as: string; stop: () => void; busy: boolean }>();
+  private readonly refreshing = new Map<string, Refresh>();
   /** a refresh to start once the feature is known (the token of its start: a stop before the answer drops it) */
   private readonly refreshWanted = new Map<string, object>();
   constructor(
@@ -352,7 +375,66 @@ export class OpenTabs {
       this.host.log(`session ${session}: the ${chat ? "chat" : "tab"} runs as process ${pid}`);
     }, () => undefined);
     tab.onClosed((exit) => void this.handBack(session, lane, tab, exit));
+    this.startWatchdog();
     this.changed();
+  }
+
+  /** the presence watchdog's stop while it runs (only while views are open here) */
+  private watchdogStop: (() => void) | undefined;
+  private watchdogBusy = false;
+
+  /** Look every WATCHDOG_MS whether a client is still present, while a conversation view is open here (with the host's presence and setting). */
+  private startWatchdog(): void {
+    if (this.watchdogStop || !this.host.lastPresent || !this.host.leftOpenMs) return;
+    this.watchdogStop = (this.host.every ?? every)(WATCHDOG_MS, () => void this.presenceLook());
+  }
+  private stopWatchdog(): void {
+    this.watchdogStop?.();
+    this.watchdogStop = undefined;
+  }
+
+  /**
+   * One look of the watchdog: with no client for leftOpenMs, each view this window opened is ended when idle (as the sweep judges it:
+   * the busy row or two activity samples), then handed back and released; a busy one is looked at again at the next tick. A client
+   * back resets it (lastPresent moves on). An ended view stays ended: reopening it is a click.
+   */
+  async presenceLook(): Promise<void> {
+    if (this.open.size === 0) return this.stopWatchdog();
+    const limit = this.host.leftOpenMs?.();
+    const at = this.host.lastPresent?.();
+    if (limit === undefined || at === undefined || this.watchdogBusy) return;
+    const away = () => this.now() - at;
+    if (away() < limit) return;
+    this.watchdogBusy = true;
+    try {
+      for (const [session, tab] of [...this.open]) {
+        const p = this.procs.get(session);
+        if (!p || this.closing.has(session)) continue;
+        if (await this.looksBusy(session, p.pid, "; looked at again at the next tick", "its conversation view here")) continue;
+        // a client came back during the look, or the view closed meanwhile: nothing is ended
+        const now = this.host.lastPresent?.() ?? at;
+        if (this.open.get(session) !== tab || this.closing.has(session) || this.now() - now < limit) continue;
+        this.host.log(`session ${session}: no window client for ${Math.round(away() / 60_000)} min: ending the conversation view (process ${p.pid})`);
+        this.closing.add(session);
+        try {
+          await this.endLeft(session, [p], "", "of this window's view (no window client)");
+        } finally {
+          this.forget(session);
+          this.open.delete(session);
+          this.chats.delete(session);
+          this.chatWindows.delete(session);
+          this.procs.delete(session);
+          this.since.delete(session);
+          this.closing.delete(session);
+          // its terminal shows the ended process: closed too (its close hands nothing back: it is no longer this window's view)
+          tab.close();
+          this.changed();
+        }
+      }
+    } finally {
+      this.watchdogBusy = false;
+    }
+    if (this.open.size === 0) this.stopWatchdog();
   }
 
   /** Hand back to tmux (the act): closing the tab does the rest. */
@@ -362,7 +444,8 @@ export class OpenTabs {
 
   /** The tab closed: hand the session back to tmux and end the take; the kept wakes arrive as one look. */
   private async handBack(session: string, lane: string, tab: OpenedTab, exit: TabExit = { by: "closed" }): Promise<void> {
-    if (this.closing.has(session)) return;
+    // a view the watchdog ended (or another tab of the session since): nothing more to hand back
+    if (this.closing.has(session) || this.open.get(session) !== tab) return;
     this.closing.add(session);
     try {
       const seconds = Math.round((this.now() - (this.since.get(session) ?? this.now())) / 1000);
@@ -388,6 +471,7 @@ export class OpenTabs {
       this.procs.delete(session);
       this.since.delete(session);
       this.closing.delete(session);
+      if (this.open.size === 0) this.stopWatchdog();
       this.changed();
     }
   }
@@ -723,9 +807,9 @@ export class OpenTabs {
   }
 
   /** Whether a closed window's conversation is busy now: its row says busy, or its process tree over SAMPLE_GAP_MS (logged either way). */
-  private async looksBusy(session: string, pid: number, then: string): Promise<boolean> {
+  private async looksBusy(session: string, pid: number, then: string, whose = "left by a closed window"): Promise<boolean> {
     if (this.host.busy?.(session)) {
-      this.host.log(`session ${session}: waiting: busy (process ${pid}; its row says busy), left by a closed window${then}`);
+      this.host.log(`session ${session}: waiting: busy (process ${pid}; its row says busy), ${whose}${then}`);
       return true;
     }
     // what the process tree does over SAMPLE_GAP_MS: a turn reads, writes, computes or runs a tool
@@ -736,15 +820,15 @@ export class OpenTabs {
     if (!second) return false;
     const act = activityBetween(first, second);
     if (act.busy) {
-      this.host.log(`session ${session}: waiting: busy (process ${pid}; ${act.text}), left by a closed window${then}`);
+      this.host.log(`session ${session}: waiting: busy (process ${pid}; ${act.text}), ${whose}${then}`);
       return true;
     }
-    this.host.log(`session ${session}: idle (process ${pid}; ${act.text}), left by a closed window`);
+    this.host.log(`session ${session}: idle (process ${pid}; ${act.text}), ${whose}`);
     return false;
   }
 
   /** End a closed window's idle conversation processes (each only while it runs it), wait for them, then hand the session back once and release the take. */
-  private async endLeft(session: string, rs: ReadonlyArray<{ pid: number; mark: string; start?: string }>, why = ""): Promise<void> {
+  private async endLeft(session: string, rs: ReadonlyArray<{ pid: number; mark: string; start?: string }>, why = "", whose = "left by a closed window"): Promise<void> {
     let waitPid: number | undefined;
     for (const r of rs) {
       const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
@@ -753,7 +837,7 @@ export class OpenTabs {
     }
     await this.handover(session, waitPid);
     await this.release(session);
-    this.host.log(`session ${session}: ended a conversation left by a closed window (process ${rs.map((r) => r.pid).join(", ")}), handed back${why}`);
+    this.host.log(`session ${session}: ended a conversation ${whose} (process ${rs.map((r) => r.pid).join(", ")}), handed back${why}`);
   }
 
   /** Wait until an ended process no longer runs its conversation, at most END_WAIT_MS: false when it still does. */
@@ -779,7 +863,7 @@ export class OpenTabs {
       if (this.refreshWanted.get(session) !== token) return;
       this.refreshWanted.delete(session);
       if (!ok) return;
-      const r = { as, stop: () => undefined as void, busy: false };
+      const r: Refresh = { as, stop: () => undefined as void, busy: false, lapsed: false, unsure: false };
       this.refreshing.set(session, r);
       r.stop = (this.host.every ?? every)(REFRESH_MS, () => void this.refreshOnce(session, r));
       this.host.log(`session ${session}: refreshing its take every ${REFRESH_MS / 1000} s (ttl ${TAKE_TTL_S} s, as ${as})`);
@@ -787,10 +871,27 @@ export class OpenTabs {
     });
   }
 
-  /** One refresh: a take gone or another owner's stops refreshing and the rows are read again; any other failure is tried again at the next tick. */
-  private async refreshOnce(session: string, r: { as: string; stop: () => void; busy: boolean }): Promise<void> {
+  /** Whether a client shows this window now (a window-state change within PRESENCE_MS, or focused or active now); no signal: present. */
+  private present(): boolean {
+    const at = this.host.lastPresent?.();
+    return at === undefined || this.now() - at < PRESENCE_MS;
+  }
+
+  /**
+   * One refresh: a take gone or another owner's stops refreshing and the rows are read again; any other failure is tried again at the
+   * next tick. With no client present nothing is sent (the take lapses; said once per lapse); the first refresh after one that the
+   * module refuses says the view lost the lane, and refreshing stops (a click opens it again).
+   */
+  private async refreshOnce(session: string, r: Refresh): Promise<void> {
     const send = this.calls().sessionTakeRefresh;
     if (!send || r.busy || this.refreshing.get(session) !== r) return;
+    if (!this.present()) {
+      if (!r.lapsed) this.host.log(`session ${session}: no window client: the take is not refreshed and lapses`);
+      r.lapsed = true;
+      r.unsure = true;
+      return;
+    }
+    r.lapsed = false;
     r.busy = true;
     let out: Outcome<unknown>;
     try {
@@ -801,8 +902,20 @@ export class OpenTabs {
     } finally {
       r.busy = false;
     }
-    if (out.ok || this.refreshing.get(session) !== r) return;
+    if (this.refreshing.get(session) !== r) return;
+    if (out.ok) {
+      r.unsure = false;
+      return;
+    }
     const { code, reason } = out.refusal;
+    if (r.unsure && code !== SESSION_OPEN_UNAVAILABLE) {
+      // the take lapsed while no client was here, and the module handed the lane back meanwhile: said once, never asked again in a loop
+      this.host.log(`session ${session}: take refresh refused after the take lapsed (${code}): ${reason}`);
+      this.stopRefresh(session, "the take lapsed while no window client was present");
+      this.host.warn(`${session}'s conversation view lost the lane while no window client was present: it is back in its terminal. Open it again with a click.`);
+      this.changed();
+      return;
+    }
     if (TAKE_GONE.has(code)) {
       this.host.log(`session ${session}: take refresh refused (${code}): ${reason}`);
       this.stopRefresh(session, code === "session.not-held" ? "the take is gone" : "the take is another owner's");
@@ -845,6 +958,7 @@ export class OpenTabs {
    */
   dispose(): void {
     this.stopRefreshing("the workbench is rebuilt");
+    this.stopWatchdog();
     for (const [session, tab] of this.open) {
       // a chat stays: it runs in its own window (the next start takes it up again by its pid and start time)
       if (this.chats.has(session)) continue;
@@ -854,6 +968,15 @@ export class OpenTabs {
       tab.close();
     }
   }
+}
+
+/** A take refreshed now: its owner, the timer's stop, a refresh running, whether its lapse was said, and whether a lapse may have ended it. */
+interface Refresh {
+  as: string;
+  stop: () => void;
+  busy: boolean;
+  lapsed: boolean;
+  unsure: boolean;
 }
 
 /** An interval timer that does not keep the process alive; the returned function stops it. */

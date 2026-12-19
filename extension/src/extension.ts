@@ -1164,6 +1164,7 @@ async function build(host: VsHost): Promise<void> {
     hostName: hostname(),
     bringForward: (cfg.get<string[]>("sessions.bringForward") ?? []).filter((x) => typeof x === "string" && x !== ""),
     orphanLookSeconds: cfg.get<number>("sessions.orphanLookSeconds") ?? 60,
+    leftOpenMinutes: cfg.get<number>("sessions.leftOpenMinutes") ?? 10,
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
@@ -1190,7 +1191,7 @@ async function build(host: VsHost): Promise<void> {
   await wb.start(host.openPanels());
   void doctorSettled();
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
-  wb.setFocused(vscode.window.state.focused);
+  wb.setFocused(vscode.window.state.focused, vscode.window.state.active);
 }
 function guardRulesSetting(v: string | undefined): GuardMode {
   return GUARD_MODES.find((m) => m === v) ?? "onOpen";
@@ -1291,7 +1292,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       return v;
     })(),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
-    vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused)),
+    vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused, st.active)),
     ...statusTab((l) => host.log(l)),
     // an approved file edited, created or deleted: the approval markers are asked again once the changes stop (.kton/ and .git/ are the controller's to ignore)
     ...((): vscode.Disposable[] => {

@@ -427,6 +427,12 @@
           "minimum": 1,
           "description": "How often (seconds) the window looks again at what a closed window left running (a conversation or an attach terminal no window adopted): a conversation is ended and handed back after two idle looks in a row. Looks happen on the session tree's reads, so they come no more often than the poll."
         },
+        "kton.sessions.leftOpenMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "With no client showing this window for this many minutes (no focus, no activity, no window-state change: a browser closed while code-server keeps the window), the window ends its own idle conversation views (Open conversation) and hands their lanes back. A busy one is ended once it is idle. The take of a view is refreshed only while a client is present, so it lapses after 5 minutes without one."
+        },
         "kton.sessions.statusCommand": {
           "type": "array",
           "items": { "type": "string" },
