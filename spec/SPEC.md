@@ -4839,32 +4839,45 @@ there MUST be refused, named, and left as it is.
 
 **Recording a shell, a program and R.** The recorder's variables come from the cockpit itself; no script is
 sourced or started for them. Below, `<prefix>` is `--prefix`, else `$KTON_PREFIX`, else `~/.local`, and `<cache>`
-is the user's cache folder.
+is the user's cache folder. Two of the variables are lists that go in front of what is there: `<prefix>/bin` is put
+at the front of `PATH` unless it is an entry of `PATH` already (then `PATH` is kept as it is), and the shim
+(`<prefix>/lib/kton/libktontrace.so`) at the front of `LD_PRELOAD`, its other entries kept after it, unless an
+entry of `LD_PRELOAD` is a `libktontrace` already, ours or another's (then `LD_PRELOAD` is kept as it is). `env`,
+`exec` and `r` find the shim before anything else and create `<cache>/kton-cockpit/trace` when it is there.
 
-- (a) `cockpit recorder env [--prefix DIR]` MUST print only `export NAME=value` lines on stdout: `LD_PRELOAD` (the
-  shim first, unless an entry is a `libktontrace` already; other entries kept after it),
-  `KTON_TRACE_LOG=<cache>/kton-cockpit/trace/shell-%p.tsv`, `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`,
-  `R_PROFILE_USER`, `KTON_R_HOME`, and `<prefix>/bin` once at the front of `PATH`. Evaluating its output twice MUST
-  change nothing more. Without an installed shim it MUST print nothing and fail, naming `cockpit recorder install`
-  (checked by `TestRecorderEnvPrintsOnlyExports`, `TestRecorderEnvTwiceChangesNothing`,
-  `TestRecorderEnvKeepsForeignLDPreload`).
-- (b) `cockpit recorder exec [--prefix DIR] -- <cmd> [args]` MUST replace itself with `<cmd>`, found on that `PATH`,
-  with those variables and no shell (checked by `TestRecorderExecRecordsUnderShim`).
-- (c) `cockpit recorder r [--prefix DIR] [-- args]` MUST replace itself with `$KTON_R` (default `R`) with those
-  variables; a variable the caller already set is kept, except that the shim is put first in `LD_PRELOAD`; R hashes
-  the recorded folders (`KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`); without a shim it MUST refuse and build
-  nothing (checked by `TestRecorderRExecsRWithProfile`, `TestRecorderRHonoursKTON_R`,
-  `TestRecorderRKeepsGivenTraceHash`, `TestRecorderRRefusesWithoutShim`).
+- (a) `cockpit recorder env [--prefix DIR]` MUST print only `export NAME=value` lines on stdout: `LD_PRELOAD` and
+  `PATH` as above, and `KTON_TRACE_LOG=<cache>/kton-cockpit/trace/shell-%p.tsv`,
+  `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`, `R_PROFILE_USER` (`<prefix>/share/kton/r/Rprofile-kton.R`) and
+  `KTON_R_HOME` (`<prefix>/share/kton/r`), these four replacing any value the shell had. Evaluating its output
+  twice MUST change nothing more. Without an installed shim it MUST print nothing and fail, naming `cockpit recorder
+  install`. It MUST create the trace folder (checked by `TestRecorderEnvPrintsOnlyExports`,
+  `TestRecorderEnvTwiceChangesNothing`, `TestRecorderEnvKeepsForeignLDPreload`).
+- (b) `cockpit recorder exec [--prefix DIR] -- <cmd> [args]` MUST replace itself with `<cmd>`, found on the `PATH`
+  so built, with the variables `env` prints and no shell (checked by `TestRecorderExecRecordsUnderShim`).
+- (c) `cockpit recorder r [--prefix DIR] [-- args]` MUST replace itself with `$KTON_R` (default `R`), found on the
+  `PATH` so built, with the same variables except that `KTON_TRACE_LOG` is `<cache>/kton-cockpit/trace/r-%p.tsv`;
+  a variable the caller already set (not empty) is kept, except `PATH` and `LD_PRELOAD`, which are built as above.
+  So R hashes under the recorded folders (`KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`) unless the caller set
+  `KTON_TRACE_HASH`. Without a shim it MUST refuse and build nothing (checked by `TestRecorderRExecsRWithProfile`,
+  `TestRecorderRHonoursKTON_R`, `TestRecorderRKeepsGivenTraceHash`, `TestRecorderRRefusesWithoutShim`).
 - (d) `cockpit recorder install --profile` MUST write the line
-  `[ -x <cockpit> ] && eval "$(<cockpit> recorder env)" # kton recorder (cockpit recorder install)`, with `<cockpit>`
-  the cockpit that ran install (the `ktonwatch` link's target) and `--prefix <dir>` for a prefix other than
-  `~/.local`, into the shell's rc file and into a `.bash_profile` or `.bash_login` that sources neither `.bashrc`
-  nor `.profile`; it MUST replace a line carrying that mark by rename, keeping the other lines and the file's mode;
-  it MUST NOT write `share/kton/recorder.sh`; it MUST remove an earlier install's `recorder.sh` (known by its
-  header) only once no shell file names it, and MUST NOT remove one it did not write; it MUST remove an earlier
-  install's `share/kton/r/kton-R` only when it carries that header. Without `--profile` it MUST NOT change any rc
-  file and MUST report a shell file that still names `recorder.sh` (checked by `TestInstallReplacesOldRcLine`,
-  `TestInstallRemovesOnlyOurRecorderSh`, `TestInstallRemovesOldKtonR`).
+  `[ -x <cockpit> ] && eval "$(<cockpit> recorder env)" # kton recorder (cockpit recorder install)`, with
+  `--prefix <dir>` after `env` for a prefix other than `~/.local`. `<cockpit>` is the path the cockpit was started
+  as (`argv[0]` looked up as a shell finds it, made absolute) when that is the same file as the running cockpit,
+  else the running cockpit's path with links resolved. The `ktonwatch` link points to the same `<cockpit>`, except
+  that when `<cockpit>` is that link itself it points to the resolved path. The line MUST go into the shell's rc
+  file (`~/.zshrc` when `$SHELL` is zsh, else `~/.bashrc`) and, for bash, also into the first of
+  `~/.bash_profile` and `~/.bash_login` that exists, when that file sources neither `.bashrc` nor `.profile`; for
+  zsh only `~/.zshrc` is written. An rc file that is a link MUST be followed: the line is written into its target
+  and the link stays. Install MUST replace a line carrying that mark by rename, keeping the other lines and the
+  file's mode; it MUST NOT write `share/kton/recorder.sh`; it MUST remove an earlier install's `recorder.sh` (known
+  by its header) only once no shell file names it, and MUST NOT remove one it did not write; it MUST remove an
+  earlier install's `share/kton/r/kton-R` only when it carries that header. Without `--profile` it MUST NOT change
+  any rc file and MUST report a shell file that still names `recorder.sh` (checked by
+  `TestInstallPlacesTheRecordingLayerOnceAndThenNothing`, `TestInstallReplacesOldRcLine`,
+  `TestInstallRemovesOnlyOurRecorderSh`, `TestInstallRemovesOldKtonR`, `TestInstallFollowsALinkedRcFile`,
+  `TestInstallProfileReachesABashLoginFile`, `TestInstallBashProfileMentionIsNotSourcing`,
+  `TestInstallNamesTheCockpitAsItWasStarted`, `TestStartedAsIsOnlyThisProgram`).
 - A build that links the module MUST list the features `recorder.env` and `recorder.r` in `version --json`
   (checked by `TestVersionListsTheRecorderFeatures`).
 
