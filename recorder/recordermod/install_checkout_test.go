@@ -13,7 +13,8 @@ import (
 // A source checkout installs as the README says: the cockpit built from the tree, then its `recorder install
 // --profile` with no shim given and none beside it, so the shim is built with cc from the source the cockpit
 // carries. A new account (its /etc/skel files) then gets, in a new login shell and with nothing but what install
-// wrote, the shim preloaded, the trace variables set, and <prefix>/bin on the PATH. Without --profile the rc file
+// wrote (one rc line that evaluates the cockpit's recorder env), the shim preloaded, the trace variables set, and
+// <prefix>/bin on the PATH. Without --profile the rc file
 // is left alone; a second run adds no second line. (Was recorder/installsh_test.go, for the removed install.sh.)
 func TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -28,12 +29,8 @@ func TestInstallFromACheckoutBuildsTheShimAndANewLoginShellRecords(t *testing.T)
 		}
 	}
 	in := testInstaller(t) // self lies in a folder with no release asset beside it; cwd is empty
-	// a program there, so the bin/ktonwatch link to it is found on the PATH
-	in.self = filepath.Join(t.TempDir(), "cockpit")
-	put(t, in.self, "#!/bin/sh\n")
-	if err := os.Chmod(in.self, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// the recorder preset's cockpit: the rc line evaluates its recorder env, and bin/ktonwatch links to it
+	in.self = theCockpit(t)
 	home := in.home
 	if _, err := os.Stat("/etc/skel/.profile"); err == nil {
 		if out, err := exec.Command("cp", "-r", "/etc/skel/.", home+"/").CombinedOutput(); err != nil {

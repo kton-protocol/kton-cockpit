@@ -28,8 +28,7 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 | `watch/` | Go package: turns a log into tasks (`Session`), attaches Positron origins (`AttachOrigins`, Quarto chunk by code), filters (`Filter`, noise rules from the spikes), lineage, drafts for `cockpit publish` (`MakeDraft`), the follow-a-directory service and its read-only HTTP API and viewer. |
 | `ktonwatch/`, `cmd/ktonwatch/` | The watcher (package) and its program: `ktonwatch -log FILE` (one log, text report) and `ktonwatch serve` (all logs, viewer at `127.0.0.1:8378`); a released cockpit runs the same as `cockpit ktonwatch serve`. |
 | `r/ktonrec/` | R package: writes `TASK` after each top-level command (status `err` when `geterrmessage()` changed — Ark reports `ok` even after errors), `SOURCE` for `source()`/`sys.source()`, `ENV` (R home, library paths, the working directory as the project), `VARS` (global variables a command created or changed: name, class, shape). |
-| `r/kton-trace.R`, `r/Rprofile-kton.R` | Load `ktonrec` without installing it; the profile is what Positron's `R_PROFILE_USER` points to. |
-| `r/kton-R` | Starts R or radian under the recorder. |
+| `r/kton-trace.R`, `r/Rprofile-kton.R` | Load `ktonrec` without installing it; the profile is what Positron's `R_PROFILE_USER` points to, and what `cockpit recorder r` starts R with. |
 | `positron/` | Positron extension (kton-recorder), the recorder's UI: writes where each executed piece of code came from (`onDidExecuteCode`: file, lines; Quarto cells only name the file) into `positron-exec.jsonl`; recording on/off, the story editor, publish, reproduce; calls the recorder verbs when `version --json` lists them (`recorderverbs.js`). `go run ./cmd/packvsix` (in `recorder/`) builds the `.vsix` into `.build/`, byte-reproducibly; CI installs it in code-server 4.96.4; a release carries it. |
 | `shimtest/` | Tests of the shim (build with gcc, run scenarios, check the log). |
 | `cmd/packvsix/` | Packs `positron/` into `.build/kton-recorder-<v>.vsix` and prints its path; CI and the release run it. |
@@ -48,9 +47,16 @@ ktonwatch serve &                                             # follows ~/.cache
 ```
 
 `cockpit recorder install` writes into `~/.local` (`lib/kton`, `bin`, `share/kton`; `KTON_PREFIX` for another
-prefix): the shim, the R and Python hooks, `share/kton/recorder.sh`, `share/kton/positron-settings.json` and
-`bin/ktonwatch`; `--profile` adds a line to `~/.bashrc` (`~/.zshrc`; also to a `~/.bash_profile` that sources
-neither `~/.bashrc` nor `~/.profile`), so a new shell records. Without `--profile` the rc files are left alone.
+prefix): the shim, the R and Python hooks, `share/kton/positron-settings.json` and `bin/ktonwatch`; `--profile`
+adds one line to `~/.bashrc` (`~/.zshrc`; also to a `~/.bash_profile` that sources neither `~/.bashrc` nor
+`~/.profile`), `[ -x '<cockpit>' ] && eval "$('<cockpit>' recorder env)" # kton recorder (cockpit recorder install)`
+with the path of the cockpit that ran install, so a new shell records. `cockpit recorder env` prints only `export`
+lines (the shim in `LD_PRELOAD`, `KTON_TRACE_LOG`, `KTON_TRACE_HASH`, R's profile, `bin` on the `PATH`); evaluated
+twice it changes nothing more, and a library already in `LD_PRELOAD` stays. `cockpit recorder exec -- <cmd> [args]`
+starts one program with the same variables, no shell in between. Without `--profile` the rc files are left alone.
+An install before this one wrote `share/kton/recorder.sh` and an rc line that sourced it: `install --profile`
+replaces that line (only it; the file keeps its other lines and its mode) and removes `recorder.sh` once no shell
+file names it; without `--profile` install says which file still has the old line.
 Which preset (ADR-033, `presets/<preset>`): `recorder`, or `full` on a machine whose cockpit runs sessions, the
 index, the listener or push, so they are kept. Everything comes from the same tree, so the shim and the cockpit
 are of one commit. Not placed by it (yet): `kton-call` and its tool-name links
@@ -60,7 +66,7 @@ checkout the flow view draws with (`KTON_WEB=…` or `ktonwatch serve -web …`)
 
 **Without a source checkout** (a released cockpit, Linux): `cockpit recorder install [--shim libktontrace-linux-<arch>.so]`
 places the shim (the release asset given or lying beside the binary, else built with `cc` from the C source the
-cockpit carries), the R and Python hooks, `share/kton/recorder.sh` and
+cockpit carries), the R and Python hooks and
 `share/kton/positron-settings.json` (the variables below, with this machine's paths), and `bin/ktonwatch` as a
 link to the cockpit, which started under that name runs `cockpit ktonwatch` (the watcher is a module of the cockpit,
 package `ktonwatch/`; no script; a file there that is not an earlier install's is refused). It then runs
@@ -68,7 +74,7 @@ the doctor's L1 probe on the placed shim. `cockpit recorder doctor` proves L1 th
 A person's recorded flow in a terminal, nothing set by hand:
 
 ```sh
-cockpit recorder install && . ~/.local/share/kton/recorder.sh   # the shell records the programs it starts
+cockpit recorder install && eval "$(cockpit recorder env)"     # the shell records the programs it starts
 cockpit ktonwatch serve &                                      # optional for the CLI; the editor's live view needs it
 cd <project> && cockpit init && cockpit keygen <me> && cockpit recorder record on
 Rscript qc.R; nmfe75 run1.mod run1.lst; Rscript gof.R          # work as usual
@@ -78,7 +84,10 @@ cockpit recorder story gof.txt
 ```
 
 
-**R in a terminal:** `~/.local/share/kton/r/kton-R` in the project directory.
+**R in a terminal:** `cockpit recorder r` in the project directory (`-- <args>` for R's own; `KTON_R=radian` for
+radian). It starts R with the shim and R's profile and becomes R; a variable already set is kept. R hashes under
+the folders `cockpit recorder record on` lists, like every recorded program. Without an installed shim it refuses
+and says to run `cockpit recorder install`.
 
 **Positron (Windows, R in WSL):** connect to the WSL distribution, then put into the remote
 settings (`~/.positron-server/data/Machine/settings.json`, the "Remote [WSL: …]" tab):

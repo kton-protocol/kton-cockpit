@@ -80,7 +80,12 @@ func (s shimRun) run(ctx context.Context) probeResult {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.argv[0], s.argv[1:]...)
 	cmd.Dir = tmp
-	cmd.Env = append(append(probeEnviron(), "LD_PRELOAD="+s.shim, "KTON_TRACE_LOG="+logf, "KTON_TRACE_HASH="+tmp), s.env...)
+	// the recorder's environment builder (recorder env, exec, r) sets the shim, with the probe's own log and hash
+	cmd.Env = append(buildEnv(probeEnviron(), []envVar{
+		{name: "LD_PRELOAD", value: s.shim, prepend: true},
+		{name: "KTON_TRACE_LOG", value: logf},
+		{name: "KTON_TRACE_HASH", value: tmp},
+	}, false), s.env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = time.Second

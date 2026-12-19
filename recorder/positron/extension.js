@@ -60,7 +60,9 @@ const cfgFile = (repo) => path.join(repo, '.kton', 'cockpit.config.json');
 function repoMode(repo) {
   try { return (JSON.parse(fs.readFileSync(cfgFile(repo), 'utf8')).repo || {}).mode || ''; } catch (e) { return ''; }
 }
-const ktonR = () => cfg().get('ktonRPath') || path.join(home, '.local', 'share', 'kton', 'r', 'kton-R');
+// R under the recorder: `cockpit recorder r -- <args>` (it replaced kton-R): the cockpit sets the shim and R's hooks, keeps
+// what the caller set (KTON_TRACE_HASH for a reproduction) and becomes R ($KTON_R, else R)
+const recordedR = (...args) => [bin('cockpit'), 'recorder', 'r', '--', ...args];
 
 let out;      // output channel
 let status;   // status bar item
@@ -399,7 +401,7 @@ const sha256File = (p) => new Promise((resolve) => {
   const h = crypto.createHash('sha256'), s = fs.createReadStream(p);
   s.on('data', (c) => h.update(c)); s.on('end', () => resolve(h.digest('hex'))); s.on('error', () => resolve(null));
 });
-// run: kton-R (installed executable, its #! line) with the arguments: execFile, no shell; resolves to the exit code
+// run: a program with its arguments (the cockpit's recorder r): execFile, no shell; resolves to the exit code
 const run = (args, cwd, env) => new Promise((resolve) => {
   out.appendLine(`$ (${cwd}) ${args.join(' ')}`);
   const p = execFile(args[0], args.slice(1), { cwd, env, maxBuffer: Infinity }, (err) => {
@@ -506,13 +508,13 @@ async function reproduce(project, target, sum) {
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)}` }, async () => {
     if ((v.kind === 'scripts' || v.kind === 'scripts-with-gaps') && (v.scripts || []).length) {
       for (const s of v.scripts) {                       // the scripts you know, one after the other
-        const code = await run([ktonR(), '--no-save', '-q', '-f', rel(s.path)], dir, env);
+        const code = await run(recordedR('--no-save', '-q', '-f', rel(s.path)), dir, env);
         if (code !== 0) { out.appendLine(`  ${rel(s.path)} exited with ${code}`); break; }
       }
     } else {                                              // the steps as recorded, as one script
       const script = r.script.replace(`setwd(${JSON.stringify(project)})`, `setwd(${JSON.stringify(dir)})`);
       fs.writeFileSync(path.join(dir, 'kton-recipe.R'), script);
-      await run([ktonR(), '--no-save', '-q', '-f', 'kton-recipe.R'], dir, env);
+      await run(recordedR('--no-save', '-q', '-f', 'kton-recipe.R'), dir, env);
     }
   });
   const got = await sha256File(path.join(dir, rel(target)));

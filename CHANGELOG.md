@@ -78,6 +78,24 @@
 
 ### Changed
 
+- **A shell, a program and R are recorded through the cockpit; `recorder.sh` and `kton-R` are gone** (cockpit-runtime;
+  MH 19.12., step 5, D1–D4 (a)). `cockpit recorder env [--prefix DIR]` prints only `export` lines (the shim in
+  `LD_PRELOAD`, `KTON_TRACE_LOG`, `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`, `R_PROFILE_USER`, `KTON_R_HOME`,
+  `<prefix>/bin` on the `PATH`), computed in Go; evaluated twice it changes nothing more, and a library already in
+  `LD_PRELOAD` stays after the shim. `cockpit recorder exec [--prefix DIR] -- <cmd> [args]` becomes the program with
+  the same variables, no shell in between. `cockpit recorder r [--prefix DIR] [-- args]` replaces `kton-R`: it becomes
+  R (`$KTON_R`, radian say), keeps a variable the caller set, and refuses without an installed shim ("run cockpit
+  recorder install", nothing is built). R now hashes under the folders `record on` lists, like every recorded
+  program (not under `$PWD`), so record on and off control R too. One builder sets these variables for `env`,
+  `exec`, `r` and the doctor's probes. `install --profile` writes `[ -x '<cockpit>' ] && eval "$('<cockpit>'
+  recorder env)" # kton recorder (cockpit recorder install)` (the cockpit that ran install, as the ktonwatch link's
+  target; `--prefix` added for another prefix) in place of the line that sourced `share/kton/recorder.sh`, by rename,
+  keeping the file's other lines and mode, also in the `~/.bash_profile` it writes to; it no longer writes
+  `recorder.sh`, and removes an earlier install's once no shell file names it (kept and said while one does; one it
+  did not write is never removed). Without `--profile` no rc file is touched, and install says which file still has
+  an old `recorder.sh` line. Install removes an earlier install's `share/kton/r/kton-R` (only ours, by its header).
+  The kton-recorder extension runs a reproduction's R as `<kton.recorder.cockpitPath> recorder r -- …`; the
+  `kton.recorder.ktonRPath` setting is retired (kton-recorder 0.7.3). Feature words `recorder.env`, `recorder.r`.
 - **The recorder VSIX is packed in Go, and `recorder/build.sh` and `recorder/positron/pack.py` are gone**
   (cockpit-runtime; MH 18.12.: no scripts, step 4). `go run ./cmd/packvsix` in `recorder/` (or
   `go run ../cmd/packvsix .` in `recorder/positron/`) writes `.build/kton-recorder-<version>.vsix` and prints its

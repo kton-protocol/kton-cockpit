@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -27,14 +26,17 @@ import (
 //	                                     built from the C source this program carries, with cc or gcc
 //	<prefix>/bin/ktonwatch               a link to this program: started under that name it runs its
 //	                                     ktonwatch verb (no script); never over a file that is not ours
-//	<prefix>/share/kton/r/               ktonrec, kton-trace.R, Rprofile-kton.R, kton-R (L2, R)
+//	<prefix>/share/kton/r/               ktonrec, kton-trace.R, Rprofile-kton.R (L2, R; `cockpit recorder r`
+//	                                     starts R with them); an old kton-R an earlier install placed is removed
 //	<prefix>/share/kton/python/          ktonrec.py, ktonpharmpy.py (L2, Python)
 //	$IPYTHONDIR or ~/.ipython/profile_default/startup/50-kton.py   loads ktonrec.py in IPython kernels
 //	                                     that run under the shim
-//	<prefix>/share/kton/recorder.sh      the variables that record a shell (source it), <prefix>/bin on the
-//	                                     PATH; --profile adds one line that sources it to the shell's rc
-//	                                     file, and to a ~/.bash_profile that reaches neither ~/.bashrc
-//	                                     nor ~/.profile (a bash login shell reads only that)
+//	the shell's rc file                  with --profile, one line that evaluates `<this program> recorder env`
+//	                                     (the variables that record a shell, <prefix>/bin on the PATH), also in
+//	                                     a ~/.bash_profile that reaches neither ~/.bashrc nor ~/.profile (a bash
+//	                                     login shell reads only that); it replaces the line an earlier install
+//	                                     wrote, and the share/kton/recorder.sh that line sourced goes once no
+//	                                     rc file names it. Without --profile no rc file is touched.
 //	<prefix>/share/kton/positron-settings.json   the same for Positron's R console and terminals, to paste
 //	                                     into its settings (install does not edit them)
 //
@@ -83,7 +85,7 @@ func realInstaller() installer {
 // installStep is one line of what install did.
 type installStep struct {
 	Path string `json:"path"`
-	Did  string `json:"did"` // placed, unchanged, kept, skipped
+	Did  string `json:"did"` // placed, replaced, unchanged, kept, removed, skipped
 	Why  string `json:"why,omitempty"`
 }
 
@@ -99,7 +101,7 @@ func cmdInstall(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("install", flag.ContinueOnError)
 	shim := fl.String("shim", "", "the prebuilt shim to place (libktontrace-linux-<arch>.so from the release)")
 	prefix := fl.String("prefix", "", "install under this folder (default $KTON_PREFIX, else ~/.local)")
-	profile := fl.Bool("profile", false, "add one line to the shell's rc file that sources share/kton/recorder.sh")
+	profile := fl.Bool("profile", false, "add one line to the shell's rc file that evaluates `cockpit recorder env`")
 	asJSON := fl.Bool("json", false, "the report as JSON")
 	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
 		return usage("install")
@@ -187,14 +189,14 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 		if err != nil {
 			return err
 		}
-		mode := fs.FileMode(0o644)
-		if path.Base(p) == "kton-R" {
-			mode = 0o755
-		}
-		place(filepath.Join(share, filepath.FromSlash(p)), b, mode)
+		place(filepath.Join(share, filepath.FromSlash(p)), b, 0o644)
 		return nil
 	}); err != nil {
 		fail(err)
+	}
+	// kton-R is gone (cockpit recorder r starts R): an earlier install's is removed, only ours
+	if did, why := removeIfOurs(filepath.Join(share, "r", "kton-R"), oldKtonRMark); did != "" {
+		step(filepath.Join(share, "r", "kton-R"), did, why)
 	}
 	pyDir := filepath.Join(share, "python")
 	for _, f := range []string{"ktonrec.py", "ktonpharmpy.py"} {
@@ -225,21 +227,23 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 		}
 	}
 
-	// recording a shell
-	env := filepath.Join(share, "recorder.sh")
-	place(env, []byte(recorderEnv(shimPath, share, filepath.Join(in.prefix, "bin"))), 0o644)
-	line := ". " + shQuote(env) + " " + profileMark
-	if profile {
-		rc := in.rcFile()
-		did, err := appendLineOnce(rc, line, profileMark)
+	// recording a shell: the rc line evaluates this program's recorder env
+	rc, login := in.rcFile(), in.bashLoginFile()
+	oldEnv := filepath.Join(share, "recorder.sh")
+	switch {
+	case in.self == "":
+		step(rc, "skipped", "this program's path cannot be told, so no rc line can name it")
+	case profile:
+		line := in.rcLine()
+		did, err := putMarkedLine(rc, line, profileMark)
 		if err != nil {
 			step(rc, "skipped", err.Error())
 			fail(err)
 		} else {
 			step(rc, did, "a new shell records the programs it starts")
 		}
-		if login := in.bashLoginFile(); login != "" {
-			did, err := appendLineOnce(login, line, profileMark)
+		if login != "" {
+			did, err := putMarkedLine(login, line, profileMark)
 			if err != nil {
 				step(login, "skipped", err.Error())
 				fail(err)
@@ -247,8 +251,20 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 				step(login, did, "a login shell reads this file, not "+filepath.Base(rc)+" (it sources neither ~/.bashrc nor ~/.profile)")
 			}
 		}
-	} else {
-		step(in.rcFile(), "skipped", "to record every new shell, run again with --profile, or add: "+line)
+		if did, why := in.removeOldEnv(oldEnv); did != "" {
+			step(oldEnv, did, why)
+		}
+	default:
+		old := false
+		for _, f := range in.shellFiles() {
+			if namesOldEnv(f, oldEnv) {
+				old = true
+				step(f, "kept", "an old recorder.sh line in "+f+": run with --profile")
+			}
+		}
+		if !old {
+			step(rc, "skipped", "to record every new shell, run again with --profile, or add: "+in.rcLine())
+		}
 	}
 
 	// Positron and VS Code: their settings are the person's; install writes what to paste, not into them
@@ -276,7 +292,67 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 const (
 	watchScriptMark = "#!/bin/sh\n# ktonwatch is a verb of the cockpit: written by cockpit recorder install" // the old script's start
 	profileMark     = "# kton recorder (cockpit recorder install)"
+	oldEnvMark      = "# kton recorder (cockpit recorder install): source this"       // recorder.sh's first line, as install wrote it
+	oldKtonRMark    = "#!/bin/sh\n# Starts R (or radian) with the recording layer.\n" // kton-R's start, as install placed it
 )
+
+// rcLine is the line --profile puts in an rc file: when this program is there, the shell evaluates what its
+// recorder env prints (only export lines). A prefix other than the default goes with it.
+func (in installer) rcLine() string {
+	c := shQuote(in.self)
+	env := c + " recorder env"
+	if in.prefix != filepath.Join(in.home, ".local") {
+		env += " --prefix " + shQuote(in.prefix)
+	}
+	return "[ -x " + c + " ] && eval \"$(" + env + ")\" " + profileMark
+}
+
+// shellFiles are the files a shell reads at its start that an rc line may stand in: the rc files and the login
+// files of bash and zsh, and ~/.profile.
+func (in installer) shellFiles() []string {
+	var out []string
+	for _, f := range []string{".bashrc", ".zshrc", ".bash_profile", ".bash_login", ".profile", ".zprofile", ".zshenv", ".zlogin"} {
+		out = append(out, filepath.Join(in.home, f))
+	}
+	return out
+}
+
+// namesOldEnv: the file names recorder.sh (the old rc line sourced it), by its path or as kton/recorder.sh.
+func namesOldEnv(f, oldEnv string) bool {
+	b, err := os.ReadFile(f)
+	return err == nil && (bytes.Contains(b, []byte(oldEnv)) || bytes.Contains(b, []byte("kton/recorder.sh")))
+}
+
+// removeOldEnv removes the recorder.sh an earlier install wrote once no shell file names it; while one does, it
+// is kept and that file is said. A recorder.sh install did not write is never removed. "" when there is none.
+func (in installer) removeOldEnv(oldEnv string) (string, string) {
+	for _, f := range in.shellFiles() {
+		if namesOldEnv(f, oldEnv) {
+			if _, err := os.Stat(oldEnv); err != nil {
+				return "", ""
+			}
+			return "kept", f + " still names it: take that line out, then run install --profile again"
+		}
+	}
+	return removeIfOurs(oldEnv, oldEnvMark)
+}
+
+// removeIfOurs removes p when it is a regular file that starts with mark (what an earlier install wrote): removed,
+// or kept with why when it is someone else's; "" when there is nothing at p.
+func removeIfOurs(p, mark string) (string, string) {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return "", ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil || !st.Mode().IsRegular() || !bytes.HasPrefix(b, []byte(mark)) {
+		return "kept", "not written by cockpit recorder install; left as it is"
+	}
+	if err := os.Remove(p); err != nil {
+		return "kept", err.Error()
+	}
+	return "removed", "no longer used"
+}
 
 // oldWatchScript is the two-line script install placed as ktonwatch before the link, for any cockpit path.
 var oldWatchScript = regexp.MustCompile(`\A` + regexp.QuoteMeta(watchScriptMark) + `\nexec '(?:[^']|'\\'')*' ktonwatch "\$@"\n\z`)
@@ -389,30 +465,6 @@ func (in installer) buildShim(ctx context.Context) ([]byte, string, error) {
 	return b, cc, err
 }
 
-// recorderEnv is share/kton/recorder.sh: sourced by a shell, the programs it starts are recorded into the
-// folder ktonwatch follows, hashed under the folders it records (the file ktonwatch writes), and bin (where
-// ktonwatch, and the cockpit built as the README says, lie) is on the PATH. Sourced twice, it changes nothing more.
-func recorderEnv(shim, share, bin string) string {
-	return `# kton recorder (cockpit recorder install): source this in a shell to record the programs it starts.
-# ktonwatch (cockpit ktonwatch serve, or the kton-recorder extension) shows what was recorded.
-_kton_cache="${XDG_CACHE_HOME:-$HOME/.cache}/kton-cockpit"
-mkdir -p "$_kton_cache/trace"
-export KTON_TRACE_LOG="$_kton_cache/trace/shell-%p.tsv"
-export KTON_TRACE_HASH="@$_kton_cache/watched"
-export R_PROFILE_USER=` + shQuote(filepath.Join(share, "r", "Rprofile-kton.R")) + `
-export KTON_R_HOME=` + shQuote(filepath.Join(share, "r")) + `
-case ":${LD_PRELOAD:-}:" in
-  *libktontrace*) ;;
-  *) export LD_PRELOAD=` + shQuote(shim) + `"${LD_PRELOAD:+:$LD_PRELOAD}" ;;
-esac
-case ":$PATH:" in
-  *:` + shQuote(bin) + `:*) ;;
-  *) export PATH=` + shQuote(bin) + `"${PATH:+:$PATH}" ;;
-esac
-unset _kton_cache
-`
-}
-
 // positronSettings is share/kton/positron-settings.json: the variables that put Positron's R console and its
 // terminals under the recorder, with this machine's paths (a settings file expands no $HOME).
 func positronSettings(shim, share, cache string) []byte {
@@ -492,30 +544,70 @@ func writeIfChanged(p string, b []byte, mode fs.FileMode) (string, error) {
 	return "placed", nil
 }
 
-// appendLineOnce adds line to the file unless a line there carries mark already.
-func appendLineOnce(p, line, mark string) (string, error) {
-	old, err := os.ReadFile(p)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+// putMarkedLine puts line in the file p in place of the line that carries mark, or at its end when none does;
+// a second line with mark is taken out. Only those lines change: the file is written by rename and keeps its
+// mode (a link is followed: the file it names is written). placed (new), replaced, or unchanged.
+func putMarkedLine(p, line, mark string) (string, error) {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
 	}
-	for _, l := range strings.Split(string(old), "\n") {
-		if strings.Contains(l, mark) {
-			return "unchanged", nil
+	mode := fs.FileMode(0o644)
+	old, err := os.ReadFile(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return "", err
+	default:
+		st, err := os.Stat(p)
+		if err != nil {
+			return "", err
+		}
+		mode = st.Mode().Perm()
+	}
+	text := string(old)
+	var lines []string
+	if text != "" {
+		lines = strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	}
+	did := "placed"
+	var out []string
+	for _, l := range lines {
+		if !strings.Contains(l, mark) {
+			out = append(out, l)
+			continue
+		}
+		if did == "placed" {
+			did = "replaced"
+			out = append(out, line)
 		}
 	}
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
-	if err != nil {
+	if did == "placed" {
+		out = append(out, line)
+	}
+	b := []byte(strings.Join(out, "\n") + "\n")
+	if len(old) > 0 && old[len(old)-1] != '\n' { // a last line without a newline stays so, or gets one before ours
+		if did == "placed" {
+			b = append(append(append([]byte{}, old...), '\n'), line+"\n"...)
+		} else {
+			b = b[:len(b)-1]
+		}
+	}
+	if bytes.Equal(b, old) {
+		return "unchanged", nil
+	}
+	tmp := fmt.Sprintf("%s.new.%d", p, os.Getpid())
+	if err := os.WriteFile(tmp, b, mode); err != nil {
 		return "", err
 	}
-	defer f.Close()
-	pre := ""
-	if len(old) > 0 && old[len(old)-1] != '\n' {
-		pre = "\n"
-	}
-	if _, err := f.WriteString(pre + line + "\n"); err != nil {
+	if err := os.Chmod(tmp, mode); err != nil {
+		os.Remove(tmp)
 		return "", err
 	}
-	return "placed", nil
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return did, nil
 }
 
 // shQuote quotes s for sh: in single quotes, a single quote as '\”.

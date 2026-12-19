@@ -56,13 +56,11 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 	for _, p := range []string{
 		placedShim,
 		filepath.Join(in.prefix, "share", "kton", "r", "Rprofile-kton.R"),
-		filepath.Join(in.prefix, "share", "kton", "r", "kton-R"),
 		filepath.Join(in.prefix, "share", "kton", "r", "ktonrec", "R", "ktonrec.R"),
 		filepath.Join(in.prefix, "share", "kton", "python", "ktonrec.py"),
 		filepath.Join(in.prefix, "share", "kton", "python", "ktonpharmpy.py"),
 		filepath.Join(in.home, ".ipython", "profile_default", "startup", "50-kton.py"),
 		filepath.Join(in.prefix, "bin", "ktonwatch"),
-		filepath.Join(in.prefix, "share", "kton", "recorder.sh"),
 		filepath.Join(in.prefix, "share", "kton", "positron-settings.json"),
 	} {
 		if st[p].Did != "placed" {
@@ -70,7 +68,7 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 		}
 	}
 	for p, mode := range map[string]os.FileMode{
-		filepath.Join(in.prefix, "share", "kton", "r", "kton-R"):          0o755,
+		filepath.Join(in.prefix, "share", "kton", "r", "Rprofile-kton.R"): 0o644,
 		filepath.Join(in.prefix, "share", "kton", "python", "ktonrec.py"): 0o644,
 	} {
 		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != mode {
@@ -120,25 +118,13 @@ func TestInstallPlacesTheRecordingLayerOnceAndThenNothing(t *testing.T) {
 			t.Errorf("third run: %+v", s)
 		}
 	}
+	// the rc line evaluates this cockpit's recorder env (what it prints: recenv_test.go); no recorder.sh is written
 	rc, _ := os.ReadFile(filepath.Join(in.home, ".bashrc"))
-	if strings.Count(string(rc), profileMark) != 1 {
-		t.Errorf("rc file:\n%s", rc)
+	if want := "[ -x '/opt/beta/cockpit' ] && eval \"$('/opt/beta/cockpit' recorder env)\" " + profileMark + "\n"; string(rc) != want {
+		t.Errorf("rc file:\n%s\nwant\n%s", rc, want)
 	}
-
-	// the shell file records a shell's programs into ktonwatch's trace folder
-	env := filepath.Join(in.prefix, "share", "kton", "recorder.sh")
-	work := t.TempDir()
-	os.WriteFile(filepath.Join(work, "in.txt"), []byte("x\n"), 0o644)
-	cmd := exec.Command("/bin/sh", "-c", ". '"+env+"' && cat in.txt > /dev/null && echo \"$KTON_TRACE_LOG\"")
-	cmd.Dir = work
-	cmd.Env = append(probeEnviron(), "HOME="+in.home, "XDG_CACHE_HOME="+in.cache)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	logs, _ := filepath.Glob(filepath.Join(in.cache, "kton-cockpit", "trace", "shell-*.tsv"))
-	if len(logs) == 0 || !strings.HasSuffix(strings.TrimSpace(string(out)), "/kton-cockpit/trace/shell-%p.tsv") {
-		t.Fatalf("no shell log (%s): %v", out, logs)
+	if _, err := os.Stat(filepath.Join(in.prefix, "share", "kton", "recorder.sh")); err == nil {
+		t.Errorf("install wrote recorder.sh")
 	}
 }
 
@@ -199,8 +185,7 @@ func TestInstallFindsTheAssetBesideTheProgram(t *testing.T) {
 }
 
 // --profile reaches a bash login shell too: a ~/.bash_profile that sources neither ~/.bashrc nor ~/.profile (a
-// CI runner's, an nvm install's) gets the same line, once; one that sources ~/.bashrc is left alone. recorder.sh
-// puts <prefix>/bin on the PATH, once however often it is sourced.
+// CI runner's, an nvm install's) gets the same line, once; one that sources ~/.bashrc is left alone.
 func TestInstallProfileReachesABashLoginFile(t *testing.T) {
 	exe, _ := os.Executable() // an ELF of this machine; the probe is faked
 	in := testInstaller(t)
@@ -219,18 +204,6 @@ func TestInstallProfileReachesABashLoginFile(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(in.home, ".bash_profile")); !strings.HasPrefix(string(b), nvm) {
 		t.Errorf(".bash_profile lost its own lines:\n%s", b)
-	}
-
-	env := filepath.Join(in.prefix, "share", "kton", "recorder.sh")
-	bin := filepath.Join(in.prefix, "bin")
-	cmd := exec.Command("/bin/sh", "-c", ". '"+env+"' && . '"+env+"' && echo \"$PATH\"")
-	cmd.Env = []string{"HOME=" + in.home, "XDG_CACHE_HOME=" + in.cache, "PATH=/usr/bin:/bin"}
-	out, err := cmd.Output() // stdout: the fake shim makes ld.so complain on stderr
-	if err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if got := strings.TrimSpace(string(out)); got != bin+":/usr/bin:/bin" {
-		t.Errorf("PATH after sourcing recorder.sh twice: %q", got)
 	}
 
 	for name, profile := range map[string]string{
@@ -345,7 +318,7 @@ func TestInstallLinksKtonwatchReplacingOnlyOurs(t *testing.T) {
 			if fi, _ := os.Lstat(kw); fi.Mode()&os.ModeSymlink != 0 {
 				t.Fatal("a link was placed over it")
 			}
-			if steps(r)[filepath.Join(in.prefix, "share", "kton", "recorder.sh")].Did != "placed" {
+			if steps(r)[filepath.Join(in.prefix, "share", "kton", "positron-settings.json")].Did != "placed" {
 				t.Fatalf("the rest is placed: %+v", r.Steps)
 			}
 		})
@@ -452,5 +425,156 @@ func TestInstallKtonwatchLinkRunsTheVerbWithoutAShell(t *testing.T) {
 	}
 	if n := shellExecs(script); n == 0 {
 		t.Errorf("the old script under the shim recorded no shell exec: this check sees nothing")
+	}
+}
+
+// oldRecorderSh is share/kton/recorder.sh as install wrote it up to v0.5.39 (its first lines), and the rc line
+// that sourced it.
+const oldRecorderSh = "# kton recorder (cockpit recorder install): source this in a shell to record the programs it starts.\n# ktonwatch (cockpit ktonwatch serve, or the kton-recorder extension) shows what was recorded.\nexport KTON_TRACE_LOG=x\n"
+
+func oldRcLine(in installer) string {
+	return ". " + shQuote(filepath.Join(in.prefix, "share", "kton", "recorder.sh")) + " " + profileMark
+}
+
+// install --profile replaces the line an earlier install wrote (in ~/.bashrc and a ~/.bash_profile it wrote to),
+// by rename: the other lines and the file's mode stay; recorder.sh, named nowhere then, is removed.
+func TestInstallReplacesOldRcLine(t *testing.T) {
+	in := testInstaller(t)
+	in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+	rc, login := filepath.Join(in.home, ".bashrc"), filepath.Join(in.home, ".bash_profile")
+	before := "alias ll='ls -l'\n" + oldRcLine(in) + "\nexport X=1"
+	put(t, rc, before+"\n")
+	os.Chmod(rc, 0o600)
+	put(t, login, "export NVM_DIR=x\n"+oldRcLine(in)+"\n")
+	env := filepath.Join(in.prefix, "share", "kton", "recorder.sh")
+	put(t, env, oldRecorderSh)
+	r, err := in.install(context.Background(), anELF(t), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := steps(r)
+	if st[rc].Did != "replaced" || st[login].Did != "replaced" || st[env].Did != "removed" {
+		t.Fatalf("%+v", r.Steps)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != "alias ll='ls -l'\n"+in.rcLine()+"\nexport X=1\n" {
+		t.Errorf(".bashrc:\n%s", b)
+	}
+	if b, _ := os.ReadFile(login); string(b) != "export NVM_DIR=x\n"+in.rcLine()+"\n" {
+		t.Errorf(".bash_profile:\n%s", b)
+	}
+	if fi, err := os.Stat(rc); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf(".bashrc mode %v (%v)", fi.Mode().Perm(), err)
+	}
+	if _, err := os.Stat(env); err == nil {
+		t.Error("recorder.sh is still there")
+	}
+	if r, _ := in.install(context.Background(), "", true); steps(r)[rc].Did != "unchanged" || steps(r)[login].Did != "unchanged" {
+		t.Errorf("second run %+v", r.Steps)
+	}
+
+	// our line twice (edited by hand): one line is left, in the first one's place
+	put(t, rc, oldRcLine(in)+"\nexport B=2\n"+oldRcLine(in)+"\n")
+	if _, err := in.install(context.Background(), "", true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != in.rcLine()+"\nexport B=2\n" {
+		t.Errorf(".bashrc:\n%s", b)
+	}
+
+	// a last line without a newline stays so; a file without our line gets it at its end
+	in = testInstaller(t)
+	in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+	rc = filepath.Join(in.home, ".bashrc")
+	put(t, rc, "export A=1\n"+oldRcLine(in))
+	if _, err := in.install(context.Background(), anELF(t), true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != "export A=1\n"+in.rcLine() {
+		t.Errorf(".bashrc:\n%q", b)
+	}
+	put(t, rc, "export A=1")
+	if _, err := in.install(context.Background(), "", true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != "export A=1\n"+in.rcLine()+"\n" {
+		t.Errorf(".bashrc:\n%q", b)
+	}
+}
+
+// recorder.sh goes only when it is ours and no shell file names it: kept, and the file said, while one does; one
+// install did not write is never removed. Without --profile no rc file is touched, and an old line is said.
+func TestInstallRemovesOnlyOurRecorderSh(t *testing.T) {
+	for name, c := range map[string]struct {
+		files   map[string]string // in home
+		env     string
+		did     string
+		why     string
+		profile bool
+	}{
+		"ours, named nowhere":           {env: oldRecorderSh, did: "removed", profile: true},
+		"ours, named in .profile":       {files: map[string]string{".profile": ". \"$HOME/.local/share/kton/recorder.sh\"\n"}, env: oldRecorderSh, did: "kept", why: ".profile still names it", profile: true},
+		"someone else's, named nowhere": {env: "# my own\nexport A=1\n", did: "kept", why: "not written by cockpit recorder install", profile: true},
+		"without --profile":             {env: oldRecorderSh, profile: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := testInstaller(t)
+			in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+			for f, s := range c.files {
+				put(t, filepath.Join(in.home, f), s)
+			}
+			env := filepath.Join(in.prefix, "share", "kton", "recorder.sh")
+			put(t, env, c.env)
+			r, err := in.install(context.Background(), anELF(t), c.profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := steps(r)[env]
+			if s.Did != c.did || !strings.Contains(s.Why, c.why) {
+				t.Fatalf("%+v", s)
+			}
+			_, err = os.Stat(env)
+			if gone := err != nil; gone != (c.did == "removed") {
+				t.Fatalf("recorder.sh there: %v", !gone)
+			}
+		})
+	}
+
+	// without --profile: the rc file with the old line is not touched, and install says to run with --profile
+	in := testInstaller(t)
+	in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+	rc := filepath.Join(in.home, ".bashrc")
+	put(t, rc, "export A=1\n"+oldRcLine(in)+"\n")
+	put(t, filepath.Join(in.prefix, "share", "kton", "recorder.sh"), oldRecorderSh)
+	r, err := in.install(context.Background(), anELF(t), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := steps(r)[rc]; s.Did != "kept" || s.Why != "an old recorder.sh line in "+rc+": run with --profile" {
+		t.Errorf("%+v", s)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != "export A=1\n"+oldRcLine(in)+"\n" {
+		t.Errorf("the rc file changed:\n%s", b)
+	}
+}
+
+// kton-R is gone (cockpit recorder r): an earlier install's is removed, a file of the person's by that name is not.
+func TestInstallRemovesOldKtonR(t *testing.T) {
+	for name, c := range map[string]struct{ body, did string }{
+		"ours":         {"#!/bin/sh\n# Starts R (or radian) with the recording layer.\nexec R \"$@\"\n", "removed"},
+		"the person's": {"#!/bin/sh\nexec R \"$@\"\n", "kept"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := testInstaller(t)
+			in.probe = func(context.Context, string) probeResult { return probeResult{Ran: true, ok: true} }
+			p := filepath.Join(in.prefix, "share", "kton", "r", "kton-R")
+			put(t, p, c.body)
+			r, err := in.install(context.Background(), anELF(t), false)
+			if err != nil || steps(r)[p].Did != c.did {
+				t.Fatalf("%v %+v", err, steps(r)[p])
+			}
+			if _, err := os.Stat(p); (err != nil) != (c.did == "removed") {
+				t.Fatalf("kton-R there: %v", err == nil)
+			}
+		})
 	}
 }
