@@ -18,6 +18,12 @@ import (
 // record on, and the summary of data/data.csv checked in. run runs the script on one csv under the shim.
 func renamedCopyWorld(t *testing.T) (run func(csv string)) {
 	t.Helper()
+	return renamedCopyWorldWith(t, "mkdir -p \"$(dirname \"$2\")\"\nwc -l < \"$1\" > \"$2\"\n")
+}
+
+// renamedCopyWorldWith is renamedCopyWorld with script as scripts/summarise.sh (it summarises $1 into $2).
+func renamedCopyWorldWith(t *testing.T, script string) (run func(csv string)) {
+	t.Helper()
 	cache := ownCache(t)
 	lib := filepath.Join(t.TempDir(), "libktontrace.so")
 	if out, err := exec.Command("gcc", "-shared", "-fPIC", "-O2", "-o", lib, "../shim/ktontrace.c", "-ldl").CombinedOutput(); err != nil {
@@ -30,7 +36,7 @@ func renamedCopyWorld(t *testing.T) (run func(csv string)) {
 	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes", "rationale")
 	r.WriteConfig(t, raw)
 	csv := "id,dv\n1,5\n2,7\n"
-	r.Write(t, "scripts/summarise.sh", "mkdir -p \"$(dirname \"$2\")\"\nwc -l < \"$1\" > \"$2\"\n")
+	r.Write(t, "scripts/summarise.sh", script)
 	r.Write(t, "data/data.csv", csv)
 	r.Write(t, "data/measurements.csv", csv)
 	r.Git(t, "add", "-A")
@@ -112,7 +118,19 @@ func TestCheckInTakesTheSameCommandOnChangedInputBytesAsNew(t *testing.T) {
 // TestCheckInTakesTheSameCommandOnChangedInputBytesAsNew, about 1 in 15 runs on WSL). The file's own size and mtime
 // name the run that wrote it last, whatever the clock did. The second run's log is moved an hour back here.
 func TestCheckInFindsTheRunThatWroteTheFileWhenTheClockSteppedBack(t *testing.T) {
-	run := renamedCopyWorld(t)
+	clockSteppedBack(t, renamedCopyWorld(t))
+}
+
+// The same with a script that saves as many tools do, into a temporary file renamed over the result: the rename
+// keeps the size and mtime the temporary file's close left, and they name the run.
+func TestCheckInFindsTheRunThatRenamedTheFileInWhenTheClockSteppedBack(t *testing.T) {
+	clockSteppedBack(t, renamedCopyWorldWith(t, "mkdir -p \"$(dirname \"$2\")\"\nwc -l < \"$1\" > \"$2.tmp\"\nmv \"$2.tmp\" \"$2\"\n"))
+}
+
+// clockSteppedBack runs the world's script on a changed data/data.csv, moves that run's log an hour back and wants
+// check-in to offer the run as new.
+func clockSteppedBack(t *testing.T, run func(csv string)) {
+	t.Helper()
 	if err := os.WriteFile("data/data.csv", []byte("id,dv\n1,6\n2,8\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -89,7 +89,8 @@ func cmdNoteDraft(ctx context.Context, args []string) error {
 }
 
 // draftTarget is the step a draft is for: a traced step's id, else the newest step not checked in whose command
-// names the file, else the newest that wrote it.
+// names the file, else the one not checked in that wrote the file as it is now (its size and mtime: steps are
+// ordered by a wall clock that can step back), else the newest that wrote it.
 func draftTarget(root string, steps []*traceStep, local *checkInState, arg string) (*traceStep, error) {
 	for _, s := range steps {
 		if s.ID == arg {
@@ -107,6 +108,7 @@ func draftTarget(root string, steps []*traceStep, local *checkInState, arg strin
 	}
 	for _, match := range []func(*traceStep) bool{
 		func(s *traceStep) bool { return s.names(rel) },
+		func(s *traceStep) bool { w, ok := s.write(rel); return ok && w.leftAsNow(filepath.Join(root, rel)) },
 		func(s *traceStep) bool { _, ok := s.wrote(rel); return ok },
 	} {
 		for i := len(steps) - 1; i >= 0; i-- {
