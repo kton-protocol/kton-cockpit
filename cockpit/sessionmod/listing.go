@@ -35,7 +35,7 @@ func (h *Host) readOnly() bool {
 // shown is what a reader without the host sees of a session: no folder, conversation id, owner or pid.
 func shown(st State) State {
 	return State{Name: st.Name, Running: st.Running, Busy: st.Busy, Attached: st.Attached, Pending: st.Pending,
-		Protect: st.Protect, State: st.State, Waiting: st.Waiting, Wakes: st.Wakes}
+		Protect: st.Protect, State: st.State, Waiting: st.Waiting, Wakes: st.Wakes, Status: st.Status, Newest: st.Newest}
 }
 
 // writeListing writes l as the list a reader shows, adjust first changing the named session (a hook knows its
@@ -45,6 +45,7 @@ func (h *Host) writeListing(l []State, name string, adjust func(*State)) {
 	for _, st := range l {
 		if adjust != nil && st.Name == name {
 			adjust(&st)
+			st.Status = statusOf(st)
 		}
 		out = append(out, shown(st))
 	}

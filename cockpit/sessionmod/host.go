@@ -204,6 +204,31 @@ type Pending struct {
 	ID   string `json:"id,omitempty"` // a rule's look: what later calls join (N2)
 	// Joins are the ids of earlier entries this one carries on (a flush that could not deliver keeps them as one)
 	Joins []string `json:"joins,omitempty"`
+	// Area, Subject and Thread say what the wake is about, when its writer knows: session list shows the newest
+	// kept wake's as newest. Nothing in the module writes them yet (a rule wake knows the rule, the claim and the
+	// session, not these); a line that carries them is read as it is.
+	Area    string `json:"area,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Thread  string `json:"thread,omitempty"`
+}
+
+// Newest is what the newest kept wake is about: the fields of its pending line that it carries.
+type Newest struct {
+	Area    string `json:"area,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Thread  string `json:"thread,omitempty"`
+}
+
+// newestOf is the newest of p's about-fields, nil when p is empty or its newest entry carries none.
+func newestOf(p []Pending) *Newest {
+	if len(p) == 0 {
+		return nil
+	}
+	x := p[len(p)-1]
+	if x.Area == "" && x.Subject == "" && x.Thread == "" {
+		return nil
+	}
+	return &Newest{Area: x.Area, Subject: x.Subject, Thread: x.Thread}
 }
 
 // wakeIDs are the ids the entries carry, their own and the ones they joined.
@@ -345,8 +370,14 @@ type State struct {
 	// KeyMismatch: the session's lane claim names a key its folder does not sign as, or the folder's identity
 	// can't be read (session list only, when config.json names a lanes repository; MH 16.12.).
 	KeyMismatch string `json:"keyMismatch,omitempty"`
-	// Taken: the take that holds the session, itself or through a node above it (session list's table only, which
-	// shows a running one as held; --json, who and the host's listing stay as they were: session tree names the take).
+	// Status is the word a Sessions pane renders (MH 19.12.), one of statusWords: stopped, editor (a window's
+	// conversation view, the panel, runs it), held (a take holds it), attached (a person has its terminal),
+	// running (in tmux, in a turn or at a dialog), idle. State keeps its own words byte for byte.
+	Status string `json:"status,omitempty"`
+	// Newest is what the newest kept wake is about (area, subject, thread), when pending > 0 and its line says.
+	Newest *Newest `json:"newest,omitempty"`
+	// Taken: the take that holds the session, itself or through a node above it (session list's table shows a
+	// running one as held, Status says held; State stays what the program does: session tree names the take).
 	Taken  string  `json:"-"`
 	Marker *Marker `json:"-"`
 }
@@ -377,7 +408,8 @@ func (h *Host) who(name string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Name: name, Dir: s.Dir, ID: s.ID, Protect: h.Config.protected(name), Pending: len(h.pending(name))}
+	kept := h.pending(name)
+	st := State{Name: name, Dir: s.Dir, ID: s.ID, Protect: h.Config.protected(name), Pending: len(kept), Newest: newestOf(kept)}
 	_, _, up := h.pane(name)
 	if m := h.marker(name); m != nil && alive(m.PID) {
 		st.Owner, st.PID, st.Busy, st.Marker = m.Owner, m.PID, m.Busy, m
@@ -408,7 +440,33 @@ func (h *Host) who(name string) (State, error) {
 	default:
 		st.State = "idle"
 	}
+	if x, held := h.takenBy(name); held {
+		st.Taken = x.ID
+	}
+	st.Status = statusOf(st)
 	return st, nil
+}
+
+// statusWords are the words State.Status takes.
+var statusWords = []string{"stopped", "editor", "held", "attached", "running", "idle"}
+
+// statusOf is a session's Status from its other fields: not running is stopped; a panel's is editor, before a take
+// (opening in the editor holds a take too); then held, attached, idle (State idle) and running (busy, a dialog).
+func statusOf(st State) string {
+	switch {
+	case !st.Running || st.State == "stopped":
+		return "stopped"
+	case st.Owner == "panel" || st.State == "held":
+		return "editor"
+	case st.Taken != "":
+		return "held"
+	case st.Attached > 0 || st.State == "attached":
+		return "attached"
+	case st.State == "idle":
+		return "idle"
+	default:
+		return "running"
+	}
 }
 
 // List is every session's state. On the host it also writes the list a read-only reader shows; a read-only

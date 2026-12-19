@@ -24,6 +24,18 @@
   `TestNeutralPackages_ToolsQualification`, `TestNeutralPackages_ToolsClassStepsDescribedParts`,
   `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`, and the sealed-bytes test.
 
+- **Lane states for the Sessions pane** (MH 19.12.; SPEC §12.9): `session list --json`, `who` and the host's
+  `state/list.json` add `status` (`stopped`, `editor`, `held`, `attached`, `running`, `idle`) and `newest` (the
+  `area`, `subject` and `thread` the newest kept wake carries; nothing writes them yet), beside `pending`; every
+  existing field stays byte for byte. `session take <node> --ttl S` starts the lease with the take. The sweep also
+  hands back a session whose view (a panel with a container) is gone without a `SessionEnd` and no take holds; its
+  kept wakes are typed once the prompt is drawn; `sweep --json` lists these as `gone`. Checked by
+  `TestStatusIsTheWordAPaneRenders`, `TestListCarriesStatusPendingAndNewest`,
+  `TestAWakeToAnOpenViewIsKeptAndGivenAtTheNextPromptOnce`, `TestClosingTheViewHandsBackAndTypesTheKeptWakes`,
+  `TestHandoverNeverStartsBesideALiveView`, `TestTheSweepHandsBackAViewWhoseProcessIsGone`,
+  `TestATakeWithTTL300LapsesIntoAHandback`.
+
+### Changed
 ### Changed
 
 - **`federation pull` and `federation add` say that a `dir` source is read in place** (from comms' identity guide,

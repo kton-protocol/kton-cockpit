@@ -202,11 +202,23 @@ type SweepSkipped struct {
 	Reason string `json:"reason"`
 }
 
-// SweepReport is one pass of the sweep: the takes released and the expired ones left held.
+// GoneView is a window's conversation view (a panel marker with a container) whose process the sweep found gone
+// with no take holding its session: the sweep removes its marker and hands the session back to tmux. HandedBack
+// says whether that worked, Error why not.
+type GoneView struct {
+	Session    string `json:"session"`
+	Container  string `json:"container"`
+	PID        int    `json:"pid"`
+	HandedBack bool   `json:"handedBack"`
+	Error      string `json:"error,omitempty"`
+}
+
+// SweepReport is one pass of the sweep: the takes released, the expired ones left held, and the views found gone.
 type SweepReport struct {
 	At       string         `json:"at"`
 	Released []Swept        `json:"released"`
 	Skipped  []SweepSkipped `json:"skipped"`
+	Gone     []GoneView     `json:"gone"`
 }
 
 func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sweep.log") }
@@ -217,7 +229,7 @@ func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sw
 // stopped session stays stopped); one line per released take goes to state/sweep.log. A take with a session open in a panel whose container is unknown (a window from before) is
 // left held. The sweep is the host's: in a window it is refused.
 func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
-	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}}
+	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}}
 	if NoStart() {
 		return rep, fmt.Errorf("session.sweep-window: this cockpit runs in a window (%s); the sweep is the host's", noStartEnv)
 	}
@@ -252,7 +264,61 @@ func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 		rep.Released = append(rep.Released, s)
 		h.logSweep(s)
 	}
+	for _, name := range h.Config.names() {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
+		if g, ok := h.sweepGone(ctx, name); ok {
+			rep.Gone = append(rep.Gone, g)
+		}
+	}
 	return rep, nil
+}
+
+// sweepGone hands a session back to tmux when a window's view had it open and its process is gone without a
+// SessionEnd (killed, or its window removed): its marker goes, and Handover resumes it in tmux, where its
+// SessionStart hook types the kept wakes once the prompt is drawn (flush --settle). ok is false when there is
+// nothing to do: no panel marker, a panel with no container (a host panel's pid, or a window's from before, can't
+// be told apart here: left as it is), a take holding the session (its release or lapse decides), or a process
+// that still runs. A docker error leaves the marker and is reported.
+func (h *Host) sweepGone(ctx context.Context, name string) (GoneView, bool) {
+	m := h.marker(name)
+	if m == nil || m.Owner != "panel" || m.Container == "" {
+		return GoneView{}, false
+	}
+	if _, held := h.takenBy(name); held {
+		return GoneView{}, false
+	}
+	g := GoneView{Session: name, Container: m.Container, PID: m.PID}
+	gone := false
+	if m.ContainerID != "" {
+		same, err := h.sameContainer(ctx, m.Container, m.ContainerID)
+		if err != nil {
+			g.Error = err.Error()
+			return g, true
+		}
+		gone = !same
+	}
+	if !gone {
+		err := h.signal(ctx, m.Container, m.PID, "0")
+		switch {
+		case errors.Is(err, errGone):
+			gone = true
+		case err != nil:
+			g.Error = err.Error()
+			return g, true
+		}
+	}
+	if !gone {
+		return GoneView{}, false
+	}
+	os.Remove(h.markerPath(name))
+	if err := h.Handover(name, 0); err != nil {
+		g.Error = err.Error()
+		return g, true
+	}
+	g.HandedBack = true
+	return g, true
 }
 
 // sweepTake releases one expired take; skip says why it was left held instead.

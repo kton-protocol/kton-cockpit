@@ -63,7 +63,17 @@ func hostSweep(ctx context.Context) (res string, err error) {
 	return res, nil
 }
 
-// sweepSummary is a sweep's counts: "released N, left held M".
+// sweepSummary is a sweep's counts: "released N, left held M", and ", views gone G, handed back B" when it found a view gone.
 func sweepSummary(r SweepReport) string {
-	return fmt.Sprintf("released %d, left held %d", len(r.Released), len(r.Skipped))
+	out := fmt.Sprintf("released %d, left held %d", len(r.Released), len(r.Skipped))
+	if len(r.Gone) > 0 { // only when the sweep found a view gone: the pass line stays as it was otherwise
+		back := 0
+		for _, g := range r.Gone {
+			if g.HandedBack {
+				back++
+			}
+		}
+		out += fmt.Sprintf(", views gone %d, handed back %d", len(r.Gone), back)
+	}
+	return out
 }
