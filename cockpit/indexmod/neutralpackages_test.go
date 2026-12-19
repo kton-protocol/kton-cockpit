@@ -29,16 +29,17 @@ import (
 // packages/<name>/, and beside them the sealed build packages/<name>@1/, read from the repository as committed.
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
 
-// sealedPackages are the neutral packages, steps@1 (ADR-037, SPEC §8.12), listen@1 (SPEC §12.7) and workgroup@1 (the
-// workbench's Sessions view, ADR-033 1.3): every sealed build kton-cockpit ships in packages/. steps keeps predicates
-// outside https://kton.dev/v/steps/ (the IRIs already signed), listen@1 is installed only where a listener runs and
-// workgroup@1 only where a window shows sessions (it brings no template or query, only a composition and a host
-// source), so none is one of neutralPackages, which every neutral repository installs.
-var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", "listen", "workgroup")
+// sealedPackages are the neutral packages, steps@1 (ADR-037, SPEC §8.12), listen@1 (SPEC §12.7), workgroup@1 (the
+// workbench's Sessions view, ADR-033 1.3) and tools@1 (ADR-038, SPEC §8.13): every sealed build kton-cockpit ships in
+// packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), tools keeps kton's
+// qualifies-as, listen@1 is installed only where a listener runs and workgroup@1 only where a window shows sessions
+// (it brings no template or query, only a composition and a host source), so none is one of neutralPackages, which
+// every neutral repository installs.
+var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", "listen", "workgroup", "tools")
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "3", "member": "2", "steps": "2", "listen": "2", "workgroup": "4"}
+var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "3", "member": "2", "steps": "2", "listen": "2", "workgroup": "4", "tools": "1"}
 
 // neutralFirst is a package's first sealed revision where it is not 1: workgroup@1 was sealed from revision 4, the
 // sources the workbench's Sessions view needs (revisions 2 and 3, once in recorder/workgroup/package, removed

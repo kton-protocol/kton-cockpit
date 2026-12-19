@@ -57,7 +57,25 @@
   git, tmux and the documented installers are listed as open faults with the PR that fixes each (#866, #867, #868,
   #875, #876);
   a fix to a fault changes this page in the same PR. Linked from the README.
-
+- **tools@1, the words for tools** (ADR-038 section 6, build step B1; SPEC §8.13): a neutral package in
+  `packages/tools/`, sealed into `packages/tools@1/` with the package key `f0e3240cff7089ab` (package `sha256:ccaa92f9cfa4b7363c8be4ca76307014d6e2e41bf035c659996b46a4da51690c`,
+  revision 1 `sha256:04430585665701da37bbef1dd91135d052ee4f2bb56a20e32cbc94dccd6dc1aa`). Templates `tool` (name; version, type, description, the tool-wide `normaliser`),
+  `used-for`, `normaliser` (description, rationale, `scope` tool-wide or test), `comparator` (description,
+  rationale, verdicts), `installed`, `qualifies-as` (kton's `https://kton.dev/v/qualifies-as`, with the
+  qualified-environments example's fields `spectrum`, `check`, `verdict`, `value`; `verdict` is an enum of
+  `qualified` and `withdrawn`, and only `qualified` counts, as kton-review asked on #65), `objects-to`, `composed-of`;
+  every other predicate under `https://kton.dev/v/tools/`; no `level` and no tolerance anywhere. Queries
+  `tool-of-run` (the tool from the record's `envRef`, the class from its `environment`, and whether a key of `TIER`
+  qualifies it with a check foton in view that read the spectrum it names: trusted, untrusted, check-unread,
+  check-missing, not-qualified), `qualification` (with the check foton's report and each
+  objection), `class`, `steps-described`, `parts` (one level). `installed` also takes the six fields `cockpit
+  install` fills, so installing any package still signs where tools@1 is allowed; ADR-038's required `class`,
+  `identity` and `programs` are left to `tool install` (B3). What the index does not hold yet (a tool carried only
+  in a producer's `kton-env/v1` statement, the report's rows, parts of parts) is listed in the package README as
+  later steps. Checked by `TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate`,
+  `TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ToolsToolOfRun`,
+  `TestNeutralPackages_ToolsQualification`, `TestNeutralPackages_ToolsClassStepsDescribedParts`,
+  `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`, and the sealed-bytes test.
 - **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
   release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
   `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of

@@ -1,0 +1,25 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX tl:   <https://kton.dev/v/tools/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# A class (a spectrum id) and what stands for it: every standing installed claim that names it as its class (a tool
+# package's install), one row per claim. ?revision is the installed package revision (the subject), ?identity the tool identity, ?programs the JSON
+# array of program names, ?state installed or removed (absent is installed), ?replaces the claim it replaces;
+# ?parts the JSON array of parts when a standing composed-of claim says the class is composed (empty otherwise).
+# ?i the claim, ?s its signer, ?by its label, ?tier its tier. $CLASS (an IRI, optional) keeps one class; $TIER
+# (plain --bind, optional) keeps one tier's claims. A removed install is a row with ?state removed.
+SELECT ?class ?revision ?identity ?programs ?state ?replaces ?parts ?i ?s ?by ?tier ?when WHERE {
+  ?i nk:predicate tl:installed ; nk:about ?revision ; lab:class ?class ; nk:signer ?s ; dct:created ?when .
+  FILTER (!BOUND(?CLASS) || ?class = ?CLASS)
+  FILTER NOT EXISTS { ?i nk:replacedBy ?later }
+  OPTIONAL { ?s nk:tier ?tier }
+  FILTER (!BOUND(?TIER) || ?tier = ?TIER)
+  OPTIONAL { ?i lab:identity ?identity }
+  OPTIONAL { ?i lab:programs ?programs }
+  OPTIONAL { ?i lab:state ?st }
+  BIND (COALESCE(STR(?st), "installed") AS ?state)
+  OPTIONAL { ?i nk:replaces ?replaces }
+  OPTIONAL { ?k nk:predicate tl:composed-of ; nk:about ?class ; lab:parts ?parts . FILTER NOT EXISTS { ?k nk:replacedBy ?kLater } }
+  OPTIONAL { ?s rdfs:label ?by }
+} ORDER BY STR(?class) ?when ?i

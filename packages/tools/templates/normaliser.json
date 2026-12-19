@@ -1,0 +1,14 @@
+{
+  "name": "normaliser",
+  "target": "foton",
+  "predicate": "https://kton.dev/v/tools/normaliser",
+  "replace": "previous",
+  "note": "A step is a normaliser because this claim says so: the subject is the step's potential id. description is what it does to its input; rationale why it may erase what it erases; scope is tool-wide (the tool's own normaliser, in every member ray and in say's reproductions) or test (inside one member's ray only, after the tool-wide one); removes names what it drops (a run header, timestamps, a host name); spectrum the id of its own spectrum, with the counter-cases that qualify it at L0. No tolerance and no level are said here.",
+  "fields": {
+    "description": {"type": "string", "required": true},
+    "rationale": {"type": "string", "required": true},
+    "scope": {"type": "enum", "required": true, "values": ["tool-wide", "test"]},
+    "removes": {"type": "string", "required": false},
+    "spectrum": {"type": "ref", "required": false}
+  }
+}

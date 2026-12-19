@@ -1,0 +1,12 @@
+{
+  "name": "used-for",
+  "target": "either",
+  "predicate": "https://kton.dev/v/tools/used-for",
+  "replace": "previous",
+  "note": "What a tool is used for here: the subject is a tool identity (bare sha256:...) or a package id. purpose is what it is used for; rationale why this tool for it; not-for what it must not be used for. A changed purpose is a new claim that replaces the previous one.",
+  "fields": {
+    "purpose": {"type": "string", "required": true},
+    "rationale": {"type": "string", "required": true},
+    "not-for": {"type": "string", "required": false}
+  }
+}

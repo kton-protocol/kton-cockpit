@@ -23,7 +23,8 @@ ray ends (Q1); a member's ray id is written into the member's `model` (Q2); the 
 packages only (Q3); remote services are described, never qualified (Q4); two places for normalisers (Q5); the per-test
 result is a check foton (Q6); the rewording of kton §9 and kton §10 comes after the beta (Q7); the package is `tools@1`, owned by
 kton-cockpit (Q8); no member opts out of the tool-wide normaliser (Q9); a composed spectrum's id is the ordinary id
-of the flattened file, with its parts said by a `composed-of` claim (Q10).
+of the flattened file, with its parts said by a `composed-of` claim (Q10); a part's member is named
+`<defining spectrum>#<member>` (Q11).
 
 ## Context
 
@@ -157,7 +158,10 @@ A neutral package like those of ADR-035 and ADR-037: sources in `packages/tools/
 | `composed-of` | a composed spectrum's id | `parts` (sorted spectrum ids); `revision` |
 
 A qualifier withdraws by replacing their own claim (`verdict: withdrawn`); anyone else objects with `objects-to`; the
-reader's tiers decide. Queries: `tool-of-run`, `qualification`, `class`, `steps-described`, `parts`. No template has a
+reader's tiers decide. **`verdict` is `qualified` or `withdrawn`, and `qualified` is the only verdict a reader counts**
+(an enum in the template): no hash or other word passes, whatever template signed the claim, and a reader counts a
+`qualified` claim only when its `check` names a foton it holds. Decided by kton-cockpit on 18.12. to match kton-web's
+reader and kton-review on #65; it goes to MH with B1's merge. Queries: `tool-of-run`, `qualification`, `class`, `steps-described`, `parts`. No template has a
 `level` or a tolerance field.
 
 **Why:** PRINCIPLES 4. The words reach a repository by installing a package, the same in every repository, and a
@@ -176,8 +180,8 @@ plus a library's tests) is the case with one part.
 - **Order**: parts in the order of their ids, each part's members in its order, a recurring member dropped, then own
   members in source order. The same parts and own members always give the same id.
 - **Names**: own members keep theirs; a part's member is `<defining spectrum's name>#<member>`, the defining spectrum
-  being the one where it is an own member, so prefixes never stack. Names are unique in a file. This is the plan's
-  rule (kton confirmed the separator); MH has not yet answered Q11, so it stands pending his answer.
+  being the one where it is an own member, so prefixes never stack. Names are unique in a file. Decided by MH
+  (18.12., Q11): a part's member is named `<defining spectrum>#<member>`; kton confirmed the separator.
 - **Conflicts, refused at build**: the same ray with a different output in two parts; an own member with a part
   member's ray; tool-wide normalisers that are not the same potential (or all absent); a part that sets the deprecated
   `normalizer`. A shared member (same ray, same output) counts once.

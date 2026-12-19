@@ -1,0 +1,10 @@
+{
+  "name": "objects-to",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/tools/objects-to",
+  "note": "An objection to a qualification: the subject is a qualifies-as claim. why says what is wrong with it; evidence the id that shows it (a record, a report, a claim). Each objection stands beside the others; which counts is the reader's trust.",
+  "fields": {
+    "why": {"type": "string", "required": true},
+    "evidence": {"type": "ref", "required": false}
+  }
+}

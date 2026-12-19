@@ -1,0 +1,25 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX tl:   <https://kton.dev/v/tools/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Every standing normaliser and comparator claim (one no later claim of its signer replaces), one row per claim:
+# ?step the potential the claim is about, ?kind normaliser or comparator, ?description and ?rationale as signed;
+# a normaliser's ?scope (tool-wide or test) and ?removes; a comparator's ?verdicts (a JSON array), ?decides and
+# ?for; ?spectrum the step's own spectrum. ?s the signer, ?by its label, ?tier its tier. $STEP (an IRI, optional)
+# keeps one step's claims. A step several keys describe has a row per signer: which counts is the reader's call.
+SELECT ?step ?kind ?description ?rationale ?scope ?removes ?verdicts ?decides ?for ?spectrum ?s ?by ?tier ?when ?c WHERE {
+  VALUES (?p ?kind) { (tl:normaliser "normaliser") (tl:comparator "comparator") }
+  ?c nk:predicate ?p ; nk:about ?step ; lab:description ?description ; lab:rationale ?rationale ;
+     nk:signer ?s ; dct:created ?when .
+  FILTER (!BOUND(?STEP) || ?step = ?STEP)
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  OPTIONAL { ?c lab:scope ?scope }
+  OPTIONAL { ?c lab:removes ?removes }
+  OPTIONAL { ?c lab:verdicts ?verdicts }
+  OPTIONAL { ?c lab:decides ?decides }
+  OPTIONAL { ?c lab:for ?for }
+  OPTIONAL { ?c lab:spectrum ?spectrum }
+  OPTIONAL { ?s rdfs:label ?by }
+  OPTIONAL { ?s nk:tier ?tier }
+} ORDER BY STR(?step) ?kind ?when ?c

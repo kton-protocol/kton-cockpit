@@ -1,0 +1,22 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX tl:   <https://kton.dev/v/tools/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# Composed spectra, one level: every standing composed-of claim, one row per claim. ?composed is the composed
+# spectrum (the subject), ?parts the JSON array of its parts' ids as signed, ?revision the package revision that
+# built it, ?c the claim, ?s its signer, ?by its label, ?tier its tier. With $SPECTRUM (an IRI, optional) bound, the
+# rows where it is the composed spectrum (?relation composed-of: its parts) and those whose parts name it
+# (?relation part-of: the composed spectra it is a part of). Parts of parts are not walked here: parts is a JSON
+# string, so a reader walks the claims itself, keeping a visited set (ADR-038 section 7).
+SELECT ?composed ?relation ?parts ?revision ?c ?s ?by ?tier ?when WHERE {
+  ?c nk:predicate tl:composed-of ; nk:about ?composed ; lab:parts ?parts ; nk:signer ?s ; dct:created ?when .
+  FILTER NOT EXISTS { ?c nk:replacedBy ?later }
+  BIND (IF(BOUND(?SPECTRUM), CONCAT("sha256:", STRAFTER(STR(?SPECTRUM), "https://kton.dev/o/")), "") AS ?wanted)
+  BIND (IF(!BOUND(?SPECTRUM) || ?composed = ?SPECTRUM, "composed-of",
+           IF(CONTAINS(STR(?parts), CONCAT("\"", ?wanted, "\"")), "part-of", "")) AS ?relation)
+  FILTER (?relation != "")
+  OPTIONAL { ?c lab:revision ?revision }
+  OPTIONAL { ?s rdfs:label ?by }
+  OPTIONAL { ?s nk:tier ?tier }
+} ORDER BY STR(?composed) ?when ?c

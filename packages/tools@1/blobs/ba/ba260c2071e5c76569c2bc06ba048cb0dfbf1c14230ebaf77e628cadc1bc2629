@@ -1,0 +1,14 @@
+{
+  "name": "tool",
+  "target": "either",
+  "predicate": "https://kton.dev/v/tools/tool",
+  "replace": "previous",
+  "note": "What a tool is: the subject is the tool identity, a content hash written bare (sha256:...): an image's manifest digest, or its config digest when built locally, a binary's sha256, a closure's content hash, an install manifest's hash or a script's bytes' hash. A remote service has no hash and is named by an IRI. name is how people call it; version the version it reports; type which kind of identity it is; description what it is and does; normaliser the potential id of its tool-wide normaliser, which runs after every run of the tool in each member ray and in say's reproductions. A changed description is a new claim that replaces the previous one.",
+  "fields": {
+    "name": {"type": "string", "required": true},
+    "version": {"type": "string", "required": false},
+    "type": {"type": "enum", "required": false, "values": ["image", "local-image", "binary", "closure", "locked-interpreter", "installed-program", "script", "remote-service"]},
+    "description": {"type": "string", "required": false},
+    "normaliser": {"type": "ref", "required": false}
+  }
+}

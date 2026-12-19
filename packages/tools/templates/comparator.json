@@ -1,0 +1,15 @@
+{
+  "name": "comparator",
+  "target": "foton",
+  "predicate": "https://kton.dev/v/tools/comparator",
+  "replace": "previous",
+  "note": "A step is a comparator because this claim says so: the subject is the step's potential id, a foton with the holes reference and candidate that prints only its verdict and exits 0 for every verdict. description is what it compares; rationale why that difference may be tolerated; verdicts a JSON array of the verdicts it prints; decides what a verdict decides; for the output or test it is written for; spectrum the id of its own spectrum, with the counter-cases (a fixture beyond the tolerance says outside) that qualify it at L0. The tolerance is a fixed input of the comparator foton, never a field here.",
+  "fields": {
+    "description": {"type": "string", "required": true},
+    "rationale": {"type": "string", "required": true},
+    "verdicts": {"type": "string", "required": true},
+    "decides": {"type": "string", "required": false},
+    "for": {"type": "string", "required": false},
+    "spectrum": {"type": "ref", "required": false}
+  }
+}
