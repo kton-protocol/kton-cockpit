@@ -47,10 +47,12 @@ What v0.5.40 does, as checked on 19.12.:
 3. **Bringing fotons to a branch brings their files.** One mechanism, for `main` and for any other branch: name the
    fotons and the target branch. The cockpit adds those records to the target's registry through the kernel's union,
    as the records push does (`cockpit.CopyRecords`, `CopyRecordBlobs`). It also writes the bytes each foton's
-   output locators name, at the same paths, verified by their hashes, and the nekton claims about those fotons. All of
-   this goes in one commit on the target's head, without checking the target out and without force. Nothing is
-   merged: the source branch is not an ancestor afterwards. The locators keep naming the commit that first held the
-   bytes. A path the target already holds with other bytes is refused and named, before anything is written.
+   output locators name, at the same paths, verified by their hashes. All of this goes in one commit on the target's
+   head, without checking the target out and without force. Nothing is merged: the source branch is not an ancestor
+   afterwards. The locators keep naming the commit that first held the bytes. A path the target already holds with
+   other bytes is refused and named, before anything is written. No claim travels: what the fotons mean on the
+   target is said there by a claim the bringer signs in the target's scope, written on the target. Plankton goes to
+   `main`, and nekton does not. Others' claims about the fotons are read where they were made, through rule 2.
 4. **The records push becomes optional policy.** `persist.records` stays for a project that wants every record on
    one branch, and nobody needs it to read the others (rule 2).
 
@@ -68,5 +70,6 @@ What v0.5.40 does, as checked on 19.12.:
 
 ## Open for MH
 
-- Whether rule 3 also brings the claims other people made about the chosen fotons, or only the bringer's own.
+- Whether rule 3 departs from the working model, where plankton goes to `main` and nekton does not, and also
+  carries the branch's claims about the chosen fotons. This ADR assumes not: they are read through rule 2.
 - When to build it: after the freeze, or as an exception now.
