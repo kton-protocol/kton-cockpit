@@ -248,6 +248,11 @@
         "command": "ktonWorkbench.treeStart",
         "title": "Start",
         "icon": "$(debug-start)"
+      },
+      {
+        "command": "ktonWorkbench.treeStop",
+        "title": "Stop",
+        "icon": "$(debug-stop)"
       }
     ],
     "configuration": {
@@ -570,6 +575,11 @@
           "group": "inline@4"
         },
         {
+          "command": "ktonWorkbench.treeStop",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )stop( |$)/",
+          "group": "inline@5"
+        },
+        {
           "command": "ktonWorkbench.treeOpenTerminal",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )open-terminal( |$)/",
           "group": "1_actions@1"
@@ -588,6 +598,11 @@
           "command": "ktonWorkbench.treeStart",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )start( |$)/",
           "group": "1_actions@4"
+        },
+        {
+          "command": "ktonWorkbench.treeStop",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )stop( |$)/",
+          "group": "1_actions@5"
         }
       ],
       "commandPalette": [
@@ -653,6 +668,10 @@
         },
         {
           "command": "ktonWorkbench.treeStart",
+          "when": "false"
+        },
+        {
+          "command": "ktonWorkbench.treeStop",
           "when": "false"
         },
         {
