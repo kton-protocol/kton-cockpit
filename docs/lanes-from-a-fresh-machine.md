@@ -280,7 +280,7 @@ cockpit session adopt lane-b ~/lane-work/lane-b 22222222-2222-4222-8222-22222222
 cockpit session config tmux kton-session
 cockpit session config lanes ~/lanes
 cockpit session config lanesTier self
-cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked, from the s column>, then git push'
+cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked: the 16 hex digits after the last / of the s column>, then git push'
 cockpit session config
 cockpit session lanes
 ```
