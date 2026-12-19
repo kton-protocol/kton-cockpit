@@ -5,6 +5,7 @@
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
+import { heartbeatPath } from "./sessions/open-tabs.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
@@ -863,7 +864,7 @@ class VsHost implements UiHost {
   tabProcessState(pid: number, mark: string, start?: string): ProcessState {
     return processState(pid, mark, undefined, start);
   }
-  sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string; readonly location?: import("./sessions/attach.js").AttachWhere }): import("./sessions/attach.js").AttachedTerminal {
+  sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
     const errFile = join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`);
     // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/attach.ts)
     const term = vscode.window.createTerminal({
@@ -874,8 +875,6 @@ class VsHost implements UiHost {
       shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...o.argv],
       env: { ...o.env, KTON_ATTACH_ERR: errFile },
       ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
-      // Open in editor: the same attach in a terminal in the editor area (a tab); its close only detaches, as the panel's
-      ...(o.location === "editor" ? { location: vscode.TerminalLocation.Editor } : {}),
       iconPath: new vscode.ThemeIcon("terminal"),
     });
     this.ownTerminals.add(term);
@@ -996,6 +995,10 @@ class VsHost implements UiHost {
   }
   /** This activation: a terminal recorded by another one is an earlier window's (never ended here; adopted when a reload reconnected it). */
   readonly windowMark = randomBytes(6).toString("hex");
+  /** code-server's heartbeat file, from the global storage (`<user-data-dir>/User/globalStorage/<id>`); desktop VS Code has none there */
+  get heartbeatFile(): string {
+    return heartbeatPath(this.ctx.globalStorageUri.fsPath);
+  }
   /** The session records' folder under the extension's storage; the window folder they belong to. */
   private recordsDir = (): string => join(this.ctx.globalStorageUri.fsPath, "session-records");
   private recordsFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -1166,6 +1169,7 @@ async function build(host: VsHost): Promise<void> {
     hostName: hostname(),
     bringForward: (cfg.get<string[]>("sessions.bringForward") ?? []).filter((x) => typeof x === "string" && x !== ""),
     orphanLookSeconds: cfg.get<number>("sessions.orphanLookSeconds") ?? 60,
+    leftOpenMinutes: cfg.get<number>("sessions.leftOpenMinutes") ?? 10,
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
@@ -1192,7 +1196,7 @@ async function build(host: VsHost): Promise<void> {
   await wb.start(host.openPanels());
   void doctorSettled();
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
-  wb.setFocused(vscode.window.state.focused);
+  wb.setFocused(vscode.window.state.focused, vscode.window.state.active);
 }
 function guardRulesSetting(v: string | undefined): GuardMode {
   return GUARD_MODES.find((m) => m === v) ?? "onOpen";
@@ -1293,7 +1297,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       return v;
     })(),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
-    vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused)),
+    vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused, st.active)),
     ...statusTab((l) => host.log(l)),
     // an approved file edited, created or deleted: the approval markers are asked again once the changes stop (.kton/ and .git/ are the controller's to ignore)
     ...((): vscode.Disposable[] => {

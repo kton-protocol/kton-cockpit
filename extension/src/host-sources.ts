@@ -2,7 +2,7 @@
 // (.kton/local/host.json "sources") says which command line it reads. The package never names a command.
 // Nothing a source reads is recorded or signed. This module is pure (no VS Code): the readers, the read policy, and
 // the answer in the shapes a frame and a tree take. The VS Code parts are in host-actions-vscode.ts.
-import { HOST_CONFIG_PATH, type CaptureResult, type HostCommand, type HostConfig } from "./host-actions.js";
+import { HOST_CONFIG_PATH, SESSION_ROW_KEYS, SESSION_SOURCE, type CaptureResult, type HostCommand, type HostConfig } from "./host-actions.js";
 
 export const ROWS_TIMEOUT_MS = 60_000;
 export const TEXT_TIMEOUT_MS = 300_000;
@@ -44,8 +44,11 @@ const intervalOf = (r: SourceRef): number | undefined => {
 
 const cell = (v: unknown): string => (v === undefined || v === null ? "" : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-/** stdout of a rows source: a JSON array of objects, or {rows: [...]}; only the declared columns, a missing one is "". */
-export function parseRows(stdout: string, columns: readonly string[]): { rows: Array<Record<string, string>> } | { why: string } {
+/**
+ * stdout of a rows source: a JSON array of objects, or {rows: [...]}; only the declared columns, a missing one is "". `keep`: keys
+ * kept besides them, only when a row has them (a missing one stays missing): what the shell reads of a row the package doesn't show.
+ */
+export function parseRows(stdout: string, columns: readonly string[], keep: readonly string[] = []): { rows: Array<Record<string, string>> } | { why: string } {
   let j: unknown;
   try {
     j = JSON.parse(stdout);
@@ -57,7 +60,9 @@ export function parseRows(stdout: string, columns: readonly string[]): { rows: A
   const rows: Array<Record<string, string>> = [];
   for (const o of list) {
     if (typeof o !== "object" || o === null || Array.isArray(o)) return { why: "the output has a row that is not an object" };
-    rows.push(Object.fromEntries(columns.map((c) => [c, cell((o as Record<string, unknown>)[c])])));
+    const r = o as Record<string, unknown>;
+    const extra = keep.filter((k) => !columns.includes(k) && r[k] !== undefined && r[k] !== null);
+    rows.push(Object.fromEntries([...columns, ...extra].map((c) => [c, cell(r[c])])));
   }
   return { rows };
 }
@@ -162,7 +167,8 @@ export class HostSources {
       else if (ref.format === "text") a = { ok: true, format: "text", text: r.stdout };
       else {
         const columns = ref.columns ?? [];
-        const p = parseRows(r.stdout, columns);
+        // the session list: the shell reads the module's status and kept wakes beside the package's columns (the frame still gets the declared ones)
+        const p = parseRows(r.stdout, columns, keyOf(ref) === SESSION_SOURCE ? SESSION_ROW_KEYS : []);
         a = "why" in p ? { ok: false, why: p.why } : { ok: true, format: "rows", columns, rows: p.rows };
       }
     }
