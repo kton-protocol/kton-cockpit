@@ -625,13 +625,16 @@ func TestInstallNamesTheCockpitAsItWasStarted(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
-			cmd := exec.Command(c.prog, "recorder", "install", "--profile", "--shim", shim)
+			args := []string{"recorder", "install", "--profile", "--shim", shim}
+			cmd := exec.Command(c.prog, args...)
+			if c.prog == "cockpit" {
+				// argv[0] "cockpit", the program the link on bin: exec.Command would look "cockpit" up on the test's own
+				// PATH and keep that lookup's error where there is none (CI), so the command is built by hand
+				cmd = &exec.Cmd{Path: link, Args: append([]string{"cockpit"}, args...)}
+			}
 			cmd.Dir = home
 			cmd.Env = append(probeEnviron(), "HOME="+home, "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
 				"IPYTHONDIR="+filepath.Join(home, ".ipython"), "KTON_PREFIX=", "SHELL=/bin/bash", "PATH="+bin+":/usr/bin:/bin")
-			if c.prog == "cockpit" {
-				cmd.Path = link // exec.Command looked it up on the test's PATH; argv[0] stays "cockpit"
-			}
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("install: %v\n%s", err, out)
 			}
