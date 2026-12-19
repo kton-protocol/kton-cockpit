@@ -118,3 +118,57 @@ export class LaneNotices {
     return !!this.host.startLane && (this.host.canStart?.(lane) ?? false);
   }
 }
+
+/** The toast of a lane whose conversation view is open here and has kept wakes: `<lane>: N new, type check`. */
+export function conversationNoticeText(lane: string, n: number): string {
+  return `${lane}: ${n} new, type check`;
+}
+
+/** One session row as the conversation notice reads it. */
+export interface ConversationRow {
+  readonly session: string;
+  /** the row's label, else its session */
+  readonly lane: string;
+  /** the module's status word ("" when the list has none) */
+  readonly status: string;
+  /** the kept wakes */
+  readonly pending: number;
+  /** this window's conversation view holds the session (its tab is open here) */
+  readonly here: boolean;
+}
+
+/**
+ * Told when a lane open in this window's conversation view gets new messages it hasn't been given (the module's `pending`, while its
+ * status is `conversation`): one information toast `<lane>: N new, type check` per rise of the count, never on every read, never when
+ * it stays or drops. A drop lowers the mark (the lane was given them: the next new one is told); a lane that leaves the conversation
+ * here (another status, or another window's view) forgets its mark. Nothing is typed into the conversation. Pure (no VS Code).
+ */
+export class ConversationNotices {
+  /** session → the count last told (or lowered to) */
+  private readonly told = new Map<string, number>();
+  constructor(private readonly host: { info(text: string): void; log(line: string): void }) {}
+
+  /** A read of the session rows: returns how many toasts were shown. */
+  update(rows: readonly ConversationRow[]): number {
+    let n = 0;
+    // a lane no longer among the rows forgets its mark, as one that leaves the conversation does
+    const shown = new Set(rows.map((r) => r.session));
+    for (const s of [...this.told.keys()]) if (!shown.has(s)) this.told.delete(s);
+    for (const r of rows) {
+      if (r.status !== "conversation" || !r.here) {
+        this.told.delete(r.session);
+        continue;
+      }
+      const last = this.told.get(r.session) ?? 0;
+      if (r.pending <= last) {
+        this.told.set(r.session, r.pending);
+        continue;
+      }
+      this.told.set(r.session, r.pending);
+      this.host.log(`session ${r.session}: ${r.pending} new while its conversation is open here (${last} told before): toast`);
+      this.host.info(conversationNoticeText(r.lane, r.pending));
+      n++;
+    }
+    return n;
+  }
+}

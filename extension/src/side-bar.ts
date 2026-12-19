@@ -15,6 +15,7 @@
 // else the first free) and the slot's view carries its title. A composition beyond the last slot logs one line and is
 // not shown.
 import { OPEN_HERE } from "./sessions/open-tabs.js";
+import { ConversationNotices } from "./sessions/lane-notices.js";
 import { ATTACHED_MEANING, attachCli } from "./sessions/attach.js";
 import type { TreeNode } from "./ui/host.js";
 import { programAsTyped, displayLine, holeValues, fillArgv, performHostAct, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
@@ -240,6 +241,30 @@ export function runStateText(row: Row): string | undefined {
   // the module's prompt: the lane waits at a dialog a person must answer
   return st === "prompt" ? "● running · waiting for you" : `● running · ${st}`;
 }
+/** The module's status word of a session row (kton-cockpit #923): trimmed, lower case; "" when the list carries none (an older cockpit). */
+export const statusOf = (row: Row): string => (row["status"] ?? "").trim().toLowerCase();
+/** The row's kept wakes (`pending`): the new messages the lane hasn't been given; 0 when none or unreadable. */
+export function pendingOf(row: Row): number {
+  const t = (row["pending"] ?? "").trim();
+  return /^\d+$/.test(t) ? Number(t) : 0;
+}
+/** A conversation view that holds the lane in another window: the row says so in place of OPEN_HERE. */
+export const OPEN_IN_CONVERSATION = "open in a conversation";
+/**
+ * The lane's state from the module's `status` (kton-cockpit #923), with `· N new` while it has kept wakes; `tabHere`: this window's
+ * conversation view holds it. A row without a status falls back to runStateText (its `state`), with no `· N new`.
+ */
+export function sessionStateText(row: Row, tabHere: boolean): string | undefined {
+  const st = statusOf(row);
+  if (st === "") return runStateText(row);
+  const word =
+    st === "stopped" ? "— not started"
+    : st === "idle" || st === "running" ? "● running"
+    : st === "conversation" ? `● running · ${tabHere ? OPEN_HERE : OPEN_IN_CONVERSATION}`
+    : `● running · ${st}`;
+  const n = pendingOf(row);
+  return n > 0 ? `${word} · ${n} new` : word;
+}
 /** The host a row's lane runs on, when the row or the session tree names one other than this machine. */
 export function otherHost(row: Row, treeMachine: string | undefined, here: string | undefined): string | undefined {
   const h = (row["host"] || row["machine"] || treeMachine || "").trim();
@@ -419,17 +444,23 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const attached = attachedOnRow(row) || ours;
       // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
       // a conversation open in a tab here runs, whatever the module's word (it may say stopped while the tab holds the lane)
-      const lane = tabHere && isStopped(row) ? undefined : ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session, hold?.state === "held") ? `${l} · ${LEFT_HELD}` : l))(runStateText(row));
-      const others = joined(row, (Array.isArray(p.tree.description) ? p.tree.description : p.tree.description !== undefined ? [p.tree.description] : []).filter((c) => c !== "state"));
+      // the module's status when the list has one (its word, and `· N new` while it has kept wakes), else its state
+      const hasStatus = statusOf(row) !== "";
+      const lane = tabHere && isStopped(row) && !hasStatus ? undefined : ((l) => (l !== undefined && !isStopped(row) && ctx.tabs?.heldByLeft?.(session, hold?.state === "held") ? `${l} · ${LEFT_HELD}` : l))(sessionStateText(row, tabHere));
+      // with a status, `· N new` says the kept wakes: the package's `wakes` column ("2 waiting") would say them twice
+      const others = joined(row, (Array.isArray(p.tree.description) ? p.tree.description : p.tree.description !== undefined ? [p.tree.description] : []).filter((c) => c !== "state" && !(hasStatus && c === "wakes")));
       const host = otherHost(row, ctx.scope?.machineOf?.get(session), ctx.here);
       const open = ctx.openFor?.(session, label) ?? [];
       const said = [lane ?? joined(row, "state"), host ? `@${host}` : "", open.length ? `${open.length} open` : "", others ?? ""].filter(Boolean).join(" · ") || undefined;
       const cols = attached && !/(^| · )(● running · )?attached( · |$)/.test(said ?? "") ? [said, "attached"].filter(Boolean).join(" · ") : said;
-      const desc = state?.text ?? (tabHere ? [cols, OPEN_HERE].filter(Boolean).join(" · ") : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);
+      // a status that says the conversation is open here has said it already
+      const openSaid = hasStatus && statusOf(row) === "conversation";
+      const desc = state?.text ?? (tabHere ? (openSaid ? cols : [cols, OPEN_HERE].filter(Boolean).join(" · ")) : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);
       const click = clickLine(session, { tabHere, attach: clickAttaches, stopped: isStopped(row), taken: hold?.state === "held" ? holdText(hold, ctx.scope?.isMe) : undefined });
       const lines = [
         ...fields,
         ...(lane && (row["state"] ?? "") !== "" ? [`state: ${row["state"]}`] : []),
+        ...(hasStatus ? [`status: ${statusOf(row)}`] : []),
         ...((): string[] => {
           const pid = isStopped(row) ? ctx.tabs?.orphan?.(session) : undefined;
           return pid !== undefined ? [orphanLine(pid)] : [];
@@ -540,6 +571,8 @@ export interface SideBarDeps {
   openFor?(session: string, label: string): readonly Row[];
   /** this machine's name: a lane on another host says @host */
   here?: string;
+  /** an information toast: `<lane>: N new, type check` while a lane open in this window's conversation view has kept wakes */
+  notice?(text: string): void;
 }
 
 /** What the side bar needs of the session terminals (src/sessions/attach.ts). */
@@ -604,10 +637,12 @@ export class SideBar {
   private readonly clock: Clock;
   private readonly now: () => number;
   private overLogged = "";
+  private readonly conversationNotices: ConversationNotices;
 
   constructor(private readonly d: SideBarDeps) {
     this.clock = d.clock ?? realClock;
     this.now = d.now ?? Date.now;
+    this.conversationNotices = new ConversationNotices({ info: (t) => d.notice?.(t), log: (l) => d.log(l) });
   }
 
   /** The packages changed (or the window starts): the placed compositions again, each in its slot. */
@@ -675,6 +710,19 @@ export class SideBar {
         s.statesLogged = states;
         this.d.log(`side bar: ${s.placed.title}: states ${states}`);
       }
+    }
+    // a session tree: a lane open in this window's conversation view with new kept wakes is told (the rows this window shows only)
+    if (r.ok && col && this.d.notice) {
+      const sessions = this.d.surface?.().sessions;
+      const label = s.placed.tree.label;
+      this.conversationNotices.update(
+        r.rows
+          .filter((row) => (row[col] ?? "") !== "" && (!sessions || sessions.has(row[col] ?? "")))
+          .map((row) => {
+            const session = row[col] ?? "";
+            return { session, lane: (row[label] ?? "").trim() || session, status: statusOf(row), pending: pendingOf(row), here: this.d.tabs?.isOpen(session) ?? false };
+          }),
+      );
     }
     // a Failed note goes when this read shows its row changed (or gone)
     if ([...s.states.values()].some((v) => v.phase === "failed")) {

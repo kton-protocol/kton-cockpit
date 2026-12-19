@@ -176,7 +176,12 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
 
 /** The package whose source and acts a window with the session module maps to its own cockpit. */
 export const SESSION_PACKAGE = "workgroup";
-const SESSION_SOURCE = `${SESSION_PACKAGE}/sessions`;
+export const SESSION_SOURCE = `${SESSION_PACKAGE}/sessions`;
+/**
+ * The keys of the session list the shell reads itself on top of the package's declared columns (the module's status word and its
+ * kept wakes): kept on a row of SESSION_SOURCE only when the list carries them (an older cockpit has no status: its row has none).
+ */
+export const SESSION_ROW_KEYS: readonly string[] = ["status", "pending"];
 const SESSION_ACTS = ["start", "stop", "attach"] as const;
 
 /** The cockpit as the window runs it (the one `session attach` runs in a terminal): executable, env and folder. */

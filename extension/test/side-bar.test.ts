@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, sessionStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
 import { decisionsBadgeTooltip } from "../src/ui/decisions-view.js";
@@ -187,7 +187,7 @@ class Clk implements Clock {
 }
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void>; tabs?: SessionTabs; attach?: SessionAttach; wait?: (ms: number) => Promise<void>; scope?: SurfaceScope; openFor?: (s: string, l: string) => readonly Record<string, string>[]; here?: string } = {}) {
+function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void>; tabs?: SessionTabs; attach?: SessionAttach; wait?: (ms: number) => Promise<void>; scope?: SurfaceScope; openFor?: (s: string, l: string) => readonly Record<string, string>[]; here?: string; columns?: string[]; notices?: string[] } = {}) {
   const picked: Array<{ title: string; items: readonly PickItem[] }> = [];
   const clock = new Clk();
   const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
@@ -195,11 +195,11 @@ function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[];
   const config: HostConfig = { ...cfgOf(...(opts.mapped ?? ["stop"])), sources: new Map([["p/sessions", { argv: ["cat"], env: {} }]]) };
   const sources = new HostSources({ config: () => config, capture: async () => ({ ok: true, stdout: JSON.stringify(opts.rows ? opts.rows() : ROWS) }), clock });
   const host: HostBackend = { ...hostOf(config), exec: async (c) => (runs.push([...c.argv]), opts.result ? opts.result() : { ok: true, line: "stopped a" }), sources };
-  const p = placed({ acts: opts.acts ?? [act({ id: "stop", label: "Stop", confirm: true })], tree: { label: "name", description: "state", badge: { count: "rows", where: { column: "owner", in: ["$me"] } }, ...(opts.bySurface ? { bySurface: opts.bySurface } : {}) }, source: { package: "p", id: "sessions", format: "rows", columns: ["name", "state", "surface", "owner", "attached"] } });
+  const p = placed({ acts: opts.acts ?? [act({ id: "stop", label: "Stop", confirm: true })], tree: { label: "name", description: "state", badge: { count: "rows", where: { column: "owner", in: ["$me"] } }, ...(opts.bySurface ? { bySurface: opts.bySurface } : {}) }, source: { package: "p", id: "sessions", format: "rows", columns: opts.columns ?? ["name", "state", "surface", "owner", "attached"] } });
   const logs: string[] = [];
   const statuses: string[] = [];
   const sb = new SideBar({
-    ...(opts.tabs ? { tabs: opts.tabs } : {}), ...(opts.attach ? { attach: opts.attach } : {}), ...(opts.wait ? { wait: opts.wait } : {}), ...(opts.scope ? { surface: () => opts.scope as SurfaceScope } : {}), ...(opts.openFor ? { openFor: opts.openFor } : {}), ...(opts.here ? { here: opts.here } : {}), status: (x) => void statuses.push(x),
+    ...(opts.tabs ? { tabs: opts.tabs } : {}), ...(opts.attach ? { attach: opts.attach } : {}), ...(opts.wait ? { wait: opts.wait } : {}), ...(opts.scope ? { surface: () => opts.scope as SurfaceScope } : {}), ...(opts.openFor ? { openFor: opts.openFor } : {}), ...(opts.here ? { here: opts.here } : {}), ...(opts.notices ? { notice: (t: string) => void opts.notices?.push(t) } : {}), status: (x) => void statuses.push(x),
     source: { placedTrees: async () => [p], treeRows: async (x) => (x.source ? await sources.answer(x.source).then((a) => (a.ok && a.format === "rows" ? { ok: true as const, rows: a.rows } : { ok: false as const, why: "x" })) : { ok: false, why: "no" }) },
     port: { show: (s) => void shown.push(s), pick: async (title, items) => (picked.push({ title, items }), await opts.onPick?.(picked.length), (opts.picks ?? []).shift()) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
   });
@@ -1246,4 +1246,62 @@ test("kton-review 859: the row tooltip lists an untitled open message by its tex
   const msgs = [{ text: "Merged it.\nDetails below", from: "lane-x", area: "qa" }];
   const b = sessionTree({ openFor: (s) => (s === "a" ? msgs : []), attach: attachOf().a });
   assert.ok((b.nodes[0]?.tooltip ?? "").includes("1 open message:\n  Merged it. · from lane-x · qa"), b.nodes[0]?.tooltip);
+});
+
+// ---- the module's status (kton-cockpit #923): the row's state from `status` with `· N new`, and the notice in the window whose
+// conversation view holds the lane
+
+test("session rows: the state from the module's status (idle/running, attached, conversation here or elsewhere, held with its take, stopped), `· N new` on any status, and `state` when there is no status", () => {
+  assert.equal(sessionStateText({ status: "idle", state: "busy" }, false), "● running");
+  assert.equal(sessionStateText({ status: "running", state: "busy" }, false), "● running");
+  assert.equal(sessionStateText({ status: "attached" }, false), "● running · attached");
+  assert.equal(sessionStateText({ status: "conversation" }, false), "● running · open in a conversation");
+  assert.equal(sessionStateText({ status: "conversation" }, true), "● running · open in a tab here");
+  assert.equal(sessionStateText({ status: "held" }, false), "● running · held");
+  assert.equal(sessionStateText({ status: "stopped" }, false), "— not started");
+  assert.equal(sessionStateText({ status: "conversation", pending: "2" }, true), "● running · open in a tab here · 2 new");
+  assert.equal(sessionStateText({ status: "stopped", pending: "1" }, false), "— not started · 1 new");
+  assert.equal(sessionStateText({ status: "idle", pending: "0" }, false), "● running");
+  assert.equal(sessionStateText({ state: "busy", pending: "2" }, false), "● running · busy", "no status: the state's words, as before");
+  assert.equal(sessionStateText({ state: "stopped" }, false), "— not started");
+  const rows = [
+    { name: "a", state: "idle", status: "conversation", pending: "2", wakes: "2 waiting" },
+    { name: "b", state: "idle", status: "conversation", pending: "0", wakes: "" },
+    { name: "c", state: "attached", status: "attached", pending: "3", wakes: "3 waiting", attached: "1" },
+    { name: "h", state: "idle", status: "held", pending: "0", wakes: "" },
+    { name: "s", state: "stopped", status: "stopped", pending: "0", wakes: "" },
+    { name: "o", state: "idle", wakes: "2 waiting", pending: "2" },
+  ];
+  const scope: SurfaceScope = { sessions: undefined, held: new Map([["h", { by: "me", state: "held" as const }]]), isMe: (x) => x === "me" };
+  const t = sessionTree({ rows, description: ["state", "wakes"], tabs: tabsOf(["a"]), scope, attach: attachOf().a });
+  assert.deepEqual(t.nodes.map((n) => n.description), [
+    "● running · open in a tab here · 2 new",
+    "● running · open in a conversation",
+    "● running · attached · 3 new",
+    "● running · held · taken by you",
+    "— not started",
+    "● running · 2 waiting",
+  ]);
+  assert.ok((t.nodes[0]?.tooltip ?? "").includes("status: conversation"), "the tooltip keeps the module's status word");
+  assert.ok(!(t.nodes[5]?.tooltip ?? "").includes("status:"));
+});
+
+test("session rows: a lane open in this window's conversation view with new kept wakes is told once per rise, by its label; another window's is not; nothing without a status", async () => {
+  let rows: Array<Record<string, string>> = [
+    { name: "lane-a", state: "idle", status: "conversation", pending: "2" },
+    { name: "lane-b", state: "idle", status: "conversation", pending: "4" },
+    { name: "lane-c", state: "idle", pending: "5" },
+  ];
+  const notices: string[] = [];
+  const b = bar({ rows: () => rows, bySurface: "name", tabs: tabsOf(["lane-a", "lane-c"]), acts: SESSION_ACTS, mapped: MAPPED, columns: ["name", "state", "status", "pending"], notices });
+  await b.sb.sync();
+  await tick();
+  assert.deepEqual(notices, ["lane-a: 2 new, type check"], "lane-b is another window's conversation view; lane-c has no status");
+  await b.sb.refresh(0);
+  assert.deepEqual(notices, ["lane-a: 2 new, type check"], "the same count on the next read: no toast");
+  rows = rows.map((r) => (r["name"] === "lane-a" ? { ...r, pending: "3" } : r));
+  await b.sb.refresh(0);
+  assert.deepEqual(notices, ["lane-a: 2 new, type check", "lane-a: 3 new, type check"]);
+  assert.equal(b.last()?.nodes[0]?.description, "● running · open in a tab here · 3 new");
+  assert.equal(b.last()?.nodes[1]?.description, "● running · open in a conversation · 4 new");
 });
