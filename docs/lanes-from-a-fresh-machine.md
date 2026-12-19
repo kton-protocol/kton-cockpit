@@ -141,11 +141,11 @@ cockpit ui list
 ### 2.5 Turn the index on
 ```sh
 cockpit config index.kind oxigraph
-cockpit index status
 cockpit ask sparql --name lanes --bind TIER=self
+cockpit index status
 ```
-No `index.url` and no `query.image`: the cockpit starts the installed binary (`index status` names it and its
-pin). The configuration stays the same on every machine; one without the binary says `cockpit index install`.
+No `index.url` and no `query.image`: the first query starts the installed binary, and `index status` then names it
+and its pin (before any query it says `daemon: not started`). The configuration stays the same on every machine; one without the binary says `cockpit index install`.
 
 ### 2.6 Rules scope, listen rules, session module
 ```sh
