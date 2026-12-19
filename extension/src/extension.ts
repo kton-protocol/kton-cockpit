@@ -863,7 +863,7 @@ class VsHost implements UiHost {
   tabProcessState(pid: number, mark: string, start?: string): ProcessState {
     return processState(pid, mark, undefined, start);
   }
-  sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
+  sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string; readonly location?: import("./sessions/attach.js").AttachWhere }): import("./sessions/attach.js").AttachedTerminal {
     const errFile = join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`);
     // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/attach.ts)
     const term = vscode.window.createTerminal({
@@ -874,6 +874,8 @@ class VsHost implements UiHost {
       shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...o.argv],
       env: { ...o.env, KTON_ATTACH_ERR: errFile },
       ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
+      // Open in editor: the same attach in a terminal in the editor area (a tab); its close only detaches, as the panel's
+      ...(o.location === "editor" ? { location: vscode.TerminalLocation.Editor } : {}),
       iconPath: new vscode.ThemeIcon("terminal"),
     });
     this.ownTerminals.add(term);
