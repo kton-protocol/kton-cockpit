@@ -88,8 +88,8 @@ shared with other runs, give every branch one prefix, for example `run1/main`, `
 and use the prefixed name wherever the page names a branch: in `clone -b` (every clone takes
 `-b run1/main`), `checkout -b`, `push`, `branch=` in 2.10 and `federation add --branch` in 2.9.
 
-For a hosted remote over ssh, `<origin>` is the host's ssh address as the host names it today (Bitbucket's is
-`git@ssh.bitbucket.org:<workspace>/<repo>.git`; `git@bitbucket.org:` is refused).
+For a hosted remote over ssh, `<origin>` is the ssh address the host gives for the repository today; a host
+that moved its ssh address refuses the old one.
 
 ### 2.1 A remote everyone can push to
 
