@@ -196,6 +196,8 @@ export interface UiHost {
   trace?(line: string): void;
   /** This activation of the window: a recorded terminal of another one is an earlier window's. */
   readonly windowMark?: string;
+  /** code-server's heartbeat file (`<user-data-dir>/heartbeat`): while it can be read, its mtime says whether a client is connected. */
+  readonly heartbeatFile?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }

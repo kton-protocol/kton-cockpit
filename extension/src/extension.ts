@@ -5,6 +5,7 @@
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
+import { heartbeatPath } from "./sessions/open-tabs.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
@@ -994,6 +995,10 @@ class VsHost implements UiHost {
   }
   /** This activation: a terminal recorded by another one is an earlier window's (never ended here; adopted when a reload reconnected it). */
   readonly windowMark = randomBytes(6).toString("hex");
+  /** code-server's heartbeat file, from the global storage (`<user-data-dir>/User/globalStorage/<id>`); desktop VS Code has none there */
+  get heartbeatFile(): string {
+    return heartbeatPath(this.ctx.globalStorageUri.fsPath);
+  }
   /** The session records' folder under the extension's storage; the window folder they belong to. */
   private recordsDir = (): string => join(this.ctx.globalStorageUri.fsPath, "session-records");
   private recordsFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;

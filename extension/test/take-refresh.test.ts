@@ -2,7 +2,7 @@
 // window that held it is gone. These tests drive OpenTabs with a fake module and a hand-fired timer, and the CLI with a fake cockpit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, lastPresentAt, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
@@ -55,7 +55,8 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     processState: (pid) => over.states?.[pid] ?? "gone",
     reconnected: async (pid) => (over.reconnect?.includes(pid) ? tabOf(pid) : undefined),
     ...(over.adopt ? { adoptChat: (_id: string, pid: number) => tabOf(pid) } : {}),
-    ...(over.lastPresent ? { lastPresent: over.lastPresent } : {}),
+    // the window state's presence, as the controller gives it: last seen `lastPresent()`, present within PRESENCE_MS
+    ...(over.lastPresent ? { presence: () => windowPresence({ focused: false }, (over.lastPresent as () => number)(), over.clock ? over.clock.t : Date.now()) } : {}),
     ...(over.leftOpenMs !== undefined ? { leftOpenMs: () => over.leftOpenMs as number } : {}),
     ...(over.busy ? { busy: () => (over.busy as () => boolean)() } : {}),
     wait: async () => undefined,
@@ -345,12 +346,69 @@ test("the CLI sends take --refresh only with the feature: its words, and the mod
 
 const MIN = 60_000;
 
-test("presence: when a client last showed the window: now while focused or active, else the last window-state change", () => {
-  assert.equal(lastPresentAt({ focused: true }, 5, 100), 100);
-  assert.equal(lastPresentAt({ focused: false, active: true }, 5, 100), 100);
-  assert.equal(lastPresentAt({ focused: false, active: false }, 5, 100), 5);
-  assert.equal(lastPresentAt({ focused: false }, 5, 100), 5);
+test("presence from the window state: focused or active now, or a change within 5 min; last seen now, else at the change", () => {
+  const T = 100 * MIN;
+  assert.deepEqual(windowPresence({ focused: true }, 5, T), { present: true, since: T });
+  assert.deepEqual(windowPresence({ focused: false, active: true }, 5, T), { present: true, since: T });
+  assert.deepEqual(windowPresence({ focused: false, active: false }, T - 4 * MIN, T), { present: true, since: T - 4 * MIN });
+  assert.deepEqual(windowPresence({ focused: false }, T - 6 * MIN, T), { present: false, since: T - 6 * MIN });
   assert.equal(PRESENCE_MS, 5 * MIN);
+});
+
+test("code-server's heartbeat: the file three levels above the global storage; fresh (under 3 min) is present, stale is absent", () => {
+  assert.equal(heartbeatPath("/home/u/.local/share/code-server/User/globalStorage/pub.ext"), "/home/u/.local/share/code-server/heartbeat");
+  assert.equal(HEARTBEAT_MS, 3 * MIN);
+  const T = 100 * MIN;
+  assert.deepEqual(heartbeatPresence(T - 2 * MIN, T), { present: true, since: T });
+  assert.deepEqual(heartbeatPresence(T - 4 * MIN, T), { present: false, since: T - 4 * MIN });
+});
+
+test("client presence: a readable heartbeat decides alone (stale is absent even while the window says focused); no file or a stat error falls back to the window state; the source is logged once", () => {
+  const T = 100 * MIN;
+  const logs: string[] = [];
+  let mtime: number | Error = T - MIN;
+  const stat = (p: string) => {
+    assert.equal(p, "/d/heartbeat");
+    if (mtime instanceof Error) throw mtime;
+    return { mtimeMs: mtime };
+  };
+  const focused = () => windowPresence({ focused: true }, T, T);
+  const src = new ClientPresenceSource("/d/heartbeat", focused, (l) => void logs.push(l), () => T, stat);
+  assert.deepEqual(src.presence(), { present: true, since: T }, "fresh: present");
+  mtime = T - 4 * MIN;
+  assert.deepEqual(src.presence(), { present: false, since: T - 4 * MIN }, "stale: absent, though the window says focused");
+  assert.deepEqual(logs, ["sessions: client presence from /d/heartbeat (code-server heartbeat)"], "said once");
+  mtime = Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
+  assert.deepEqual(src.presence(), { present: true, since: T }, "no file: the window state (focused)");
+  mtime = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+  assert.deepEqual(src.presence(), { present: true, since: T }, "a stat error: the window state");
+  assert.deepEqual(logs, ["sessions: client presence from /d/heartbeat (code-server heartbeat)", "sessions: client presence from the window state"]);
+  // desktop VS Code: no heartbeat file asked at all
+  const away = () => windowPresence({ focused: false }, T - 6 * MIN, T);
+  const desk = new ClientPresenceSource(undefined, away, (l) => void logs.push(l), () => T, () => assert.fail("no stat without a file"));
+  assert.deepEqual(desk.presence(), { present: false, since: T - 6 * MIN });
+  assert.equal(mtimeOf("/no/such/file/here"), undefined, "the real stat: a missing file is undefined");
+});
+
+test("presence: a stale heartbeat stops the take refresh and lets the watchdog end an idle view, while the window still says focused", async () => {
+  const clock = { t: 1_000_000 };
+  let beat = clock.t;
+  const f = fake({ clock, leftOpenMs: 10 * MIN, states: { 4242: "runs" } });
+  const src = new ClientPresenceSource("/d/heartbeat", () => windowPresence({ focused: true }, clock.t, clock.t), () => undefined, () => clock.t, () => ({ mtimeMs: beat }));
+  (f.ct as unknown as { host: { presence: () => unknown } }).host.presence = () => src.presence();
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.equal(f.refreshes().length, 1);
+  clock.t += 2 * MIN;
+  beat = clock.t;
+  await f.tick();
+  assert.equal(f.refreshes().length, 2, "a fresh heartbeat: refreshed");
+  clock.t += 4 * MIN;
+  await f.tick();
+  assert.equal(f.refreshes().length, 2, "a heartbeat 4 min old: not refreshed, whatever the window says");
+  clock.t += 7 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [4242], "11 min since the last heartbeat: the idle view is ended");
 });
 
 test("presence: with a client present the take is refreshed with --ttl 300; with none for 5 min nothing is sent (said once); a client back refreshes again", async () => {

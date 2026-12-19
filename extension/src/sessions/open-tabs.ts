@@ -8,7 +8,9 @@
 // With the feature session.take-refresh the window refreshes each take it holds every REFRESH_MS (ttl TAKE_TTL_S), from the take (or
 // its adoption after a reload) to its release: a window that is gone stops refreshing, and the host takes the session back itself.
 // PRESENCE. A window can live on with no client (code-server keeps the extension host after the browser closed). The take is refreshed
-// only while a client is present (`TabHost.lastPresent` within PRESENCE_MS): without one it lapses and the module hands the lane back.
+// only while a client is present (`TabHost.presence`): without one it lapses and the module hands the lane back. Presence comes from
+// code-server's heartbeat file when it exists (its mtime younger than HEARTBEAT_MS; the window state is not asked then: a closed
+// browser sends no window-state change), else from VS Code's window state (focused or active, or a change within PRESENCE_MS).
 // And with no client for `kton.sessions.leftOpenMinutes`, the window ends its own idle conversation views itself, then hands back and
 // releases, as the sweep does for a closed window's (a busy one is looked at again at the next tick).
 
@@ -17,6 +19,8 @@ import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
 import type { ChatWindow } from "./chat-handoff.js";
 import { windowGone, windowLeft } from "./record-file.js";
 import { activityBetween, SAMPLE_GAP_MS, type ActivitySample } from "./activity.js";
+import { statSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 /** The session module calls this needs (a Transport's optional session-tab calls). */
 export interface SessionTabCalls {
@@ -93,10 +97,10 @@ export interface TabHost {
   /** A chat that runs on over a reload: watched again while its process `pid` (started at `start`) still resumes `id`. */
   adoptChat?(id: string, pid: number, start?: string): OpenedTab | undefined;
   /**
-   * When a client last showed this window (ms since the epoch): now while it is focused or active, else the last window-state change.
-   * Absent: always present (no refresh is held back and no view is ended for want of a client).
+   * Whether a client shows this window now, and since when none was seen (ClientPresenceSource). Absent: always present (no refresh
+   * is held back and no view is ended for want of a client).
    */
-  lastPresent?(): number;
+  presence?(): ClientPresence;
   /** kton.sessions.leftOpenMinutes in ms: with no client this long, this window's idle conversation views are ended. Absent: never. */
   leftOpenMs?(): number;
   /** Run `f` every `ms` until the returned stop is called (a take's refresh); default an unref'd interval timer. */
@@ -127,12 +131,69 @@ export const PRESENCE_MS = 5 * 60_000;
 /** With conversation views open here, whether a client is still present is looked at this often. */
 export const WATCHDOG_MS = 60_000;
 
+/** code-server's heartbeat file younger than this: a client is connected. */
+export const HEARTBEAT_MS = 3 * 60_000;
+
+/** Whether a client shows the window now, and when one was last seen (now while one is). */
+export interface ClientPresence {
+  readonly present: boolean;
+  readonly since: number;
+}
+
 /**
- * When a client last showed the window: now while it is focused or active (VS Code's window.state), else the time of the last
- * window-state change (`changedAt`, the start counts as one).
+ * Presence from VS Code's window state: focused or active now, or a window-state change (the start counts as one) within PRESENCE_MS.
+ * Last seen: now while focused or active, else the last change.
  */
-export function lastPresentAt(state: { readonly focused: boolean; readonly active?: boolean }, changedAt: number, now: number): number {
-  return state.focused || state.active === true ? now : changedAt;
+export function windowPresence(state: { readonly focused: boolean; readonly active?: boolean }, changedAt: number, now: number): ClientPresence {
+  const here = state.focused || state.active === true;
+  return { present: here || now - changedAt < PRESENCE_MS, since: here ? now : changedAt };
+}
+
+/** Presence from code-server's heartbeat file: its mtime younger than HEARTBEAT_MS; last seen at that mtime (now while present). */
+export function heartbeatPresence(mtime: number, now: number): ClientPresence {
+  const present = now - mtime < HEARTBEAT_MS;
+  return { present, since: present ? now : mtime };
+}
+
+/**
+ * code-server's heartbeat file (it touches `<user-data-dir>/heartbeat` while a client is connected) from the extension's global
+ * storage, `<user-data-dir>/User/globalStorage/<extension id>`: three levels up.
+ */
+export function heartbeatPath(globalStorage: string): string {
+  return join(dirname(dirname(dirname(globalStorage))), "heartbeat");
+}
+
+/** A file's mtime (ms), undefined when it cannot be read (missing, no access): the caller falls back. */
+export function mtimeOf(path: string, stat: (p: string) => { mtimeMs: number } = statSync): number | undefined {
+  try {
+    return stat(path).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The window's client presence, read on each look: the heartbeat file decides alone while it can be read; else the window state.
+ * Which source it is, is logged once (and again when it changes).
+ */
+export class ClientPresenceSource {
+  private said: string | undefined;
+  constructor(
+    private readonly heartbeat: string | undefined,
+    private readonly windowState: () => ClientPresence,
+    private readonly log: (line: string) => void,
+    private readonly now: () => number = Date.now,
+    private readonly stat?: (p: string) => { mtimeMs: number },
+  ) {}
+  presence(): ClientPresence {
+    const m = this.heartbeat !== undefined ? mtimeOf(this.heartbeat, this.stat) : undefined;
+    const source = m !== undefined ? `${this.heartbeat} (code-server heartbeat)` : "the window state";
+    if (source !== this.said) {
+      this.said = source;
+      this.log(`sessions: client presence from ${source}`);
+    }
+    return m !== undefined ? heartbeatPresence(m, this.now()) : this.windowState();
+  }
 }
 /** The refusals of a refresh that say the take is gone or no longer this window's: refreshing it stops. */
 const TAKE_GONE = new Set(["session.not-held", "session.take-other"]);
@@ -385,7 +446,7 @@ export class OpenTabs {
 
   /** Look every WATCHDOG_MS whether a client is still present, while a conversation view is open here (with the host's presence and setting). */
   private startWatchdog(): void {
-    if (this.watchdogStop || !this.host.lastPresent || !this.host.leftOpenMs) return;
+    if (this.watchdogStop || !this.host.presence || !this.host.leftOpenMs) return;
     this.watchdogStop = (this.host.every ?? every)(WATCHDOG_MS, () => void this.presenceLook());
   }
   private stopWatchdog(): void {
@@ -396,15 +457,15 @@ export class OpenTabs {
   /**
    * One look of the watchdog: with no client for leftOpenMs, each view this window opened is ended when idle (as the sweep judges it:
    * the busy row or two activity samples), then handed back and released; a busy one is looked at again at the next tick. A client
-   * back resets it (lastPresent moves on). An ended view stays ended: reopening it is a click.
+   * back resets it (its last-seen time moves on). An ended view stays ended: reopening it is a click.
    */
   async presenceLook(): Promise<void> {
     if (this.open.size === 0) return this.stopWatchdog();
     const limit = this.host.leftOpenMs?.();
-    const at = this.host.lastPresent?.();
-    if (limit === undefined || at === undefined || this.watchdogBusy) return;
-    const away = () => this.now() - at;
-    if (away() < limit) return;
+    const seen = this.host.presence?.();
+    if (limit === undefined || seen === undefined || this.watchdogBusy) return;
+    const away = () => this.now() - seen.since;
+    if (seen.present || away() < limit) return;
     this.watchdogBusy = true;
     try {
       for (const [session, tab] of [...this.open]) {
@@ -412,8 +473,8 @@ export class OpenTabs {
         if (!p || this.closing.has(session)) continue;
         if (await this.looksBusy(session, p.pid, "; looked at again at the next tick", "its conversation view here")) continue;
         // a client came back during the look, or the view closed meanwhile: nothing is ended
-        const now = this.host.lastPresent?.() ?? at;
-        if (this.open.get(session) !== tab || this.closing.has(session) || this.now() - now < limit) continue;
+        const again = this.host.presence?.() ?? seen;
+        if (this.open.get(session) !== tab || this.closing.has(session) || again.present || this.now() - again.since < limit) continue;
         this.host.log(`session ${session}: no window client for ${Math.round(away() / 60_000)} min: ending the conversation view (process ${p.pid})`);
         this.closing.add(session);
         try {
@@ -871,10 +932,9 @@ export class OpenTabs {
     });
   }
 
-  /** Whether a client shows this window now (a window-state change within PRESENCE_MS, or focused or active now); no signal: present. */
+  /** Whether a client shows this window now (the host's presence: heartbeat file, else window state); no signal: present. */
   private present(): boolean {
-    const at = this.host.lastPresent?.();
-    return at === undefined || this.now() - at < PRESENCE_MS;
+    return this.host.presence?.().present ?? true;
   }
 
   /**
