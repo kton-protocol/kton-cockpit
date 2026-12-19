@@ -412,16 +412,16 @@ A run counts when each of these is shown with the branch and commit it produced:
 9. **Open in terminal:** Open in terminal on a lane's row in the Sessions pane (or a click on the row) opens that
    lane's session in a terminal: you see it working, and what you type reaches it. A message for it is typed in as in
    8 when the prompt is empty; while you are typing, it waits for your turn. The row says `attached`.
-10. **Open in editor:** Open in editor on the lane's row opens the lane's session in the Claude Code conversation
-    view, with its history. Nothing is typed into it. When a message arrives, the window says the lane has something
+10. **Open conversation:** Open conversation on the lane's row, next to Open in terminal, opens the lane's session
+    in the Claude Code conversation view, with its history. Nothing is typed into it. When a message arrives, the window says the lane has something
     new (for example "lane-a: 2 new, type check"); typing `check` in the conversation gives the lane its messages.
-    The row says the lane is open in an editor and how many messages wait.
+    The row says the lane's conversation is open and how many messages wait.
 11. **Opening and closing never stop a lane:** opening the conversation view does not stop the lane or keep its
     messages from it. Closing it, or closing the whole window (even while the editor server keeps the extension host
     alive), hands the lane back to its own session with its history, running and woken as in 8. Closing a terminal
     of 9 does the same. Open in terminal afterwards shows the same session with its earlier output, not a new one.
 12. **Stop and Start:** only Stop on a lane's row (asked first) ends its session; Start starts it again.
-13. **Status:** after each step of 8 to 12, the row's state is right (`idle`, `attached`, open in an editor, messages
-    waiting) and equals what `cockpit session list` says for that lane at that moment.
+13. **Status:** after each step of 8 to 12, the row's state is right (`idle`, `attached`, conversation open,
+    messages waiting) and equals what `cockpit session list` says for that lane at that moment.
 
 Each of 1 to 13 has a screenshot. A step that fails is a FAULT, reported with its number.
