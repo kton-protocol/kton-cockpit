@@ -4,6 +4,81 @@
 
 ### Added
 
+- **tools@1, the words for tools** (ADR-038 section 6, build step B1; SPEC §8.13): a neutral package in
+  `packages/tools/`, sealed into `packages/tools@1/` with the package key `f0e3240cff7089ab` (package `sha256:ccaa92f9cfa4b7363c8be4ca76307014d6e2e41bf035c659996b46a4da51690c`,
+  revision 1 `sha256:04430585665701da37bbef1dd91135d052ee4f2bb56a20e32cbc94dccd6dc1aa`). Templates `tool` (name; version, type, description, the tool-wide `normaliser`),
+  `used-for`, `normaliser` (description, rationale, `scope` tool-wide or test), `comparator` (description,
+  rationale, verdicts), `installed`, `qualifies-as` (kton's `https://kton.dev/v/qualifies-as`, with the
+  qualified-environments example's fields `spectrum`, `check`, `verdict`, `value`; `verdict` is an enum of
+  `qualified` and `withdrawn`, and only `qualified` counts, as kton-review asked on #65), `objects-to`, `composed-of`;
+  every other predicate under `https://kton.dev/v/tools/`; no `level` and no tolerance anywhere. Queries
+  `tool-of-run` (the tool from the record's `envRef`, the class from its `environment`, and whether a key of `TIER`
+  qualifies it with a check foton in view that read the spectrum it names: trusted, untrusted, check-unread,
+  check-missing, not-qualified), `qualification` (with the check foton's report and each
+  objection), `class`, `steps-described`, `parts` (one level). `installed` also takes the six fields `cockpit
+  install` fills, so installing any package still signs where tools@1 is allowed; ADR-038's required `class`,
+  `identity` and `programs` are left to `tool install` (B3). What the index does not hold yet (a tool carried only
+  in a producer's `kton-env/v1` statement, the report's rows, parts of parts) is listed in the package README as
+  later steps. Checked by `TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate`,
+  `TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ToolsToolOfRun`,
+  `TestNeutralPackages_ToolsQualification`, `TestNeutralPackages_ToolsClassStepsDescribedParts`,
+  `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`, and the sealed-bytes test.
+
+### Changed
+
+- **A shell, a program and R are recorded through the cockpit; `recorder.sh` and `kton-R` are gone** (cockpit-runtime;
+  MH 19.12., step 5, D1–D4 (a)). `cockpit recorder env [--prefix DIR]` prints only `export` lines (the shim in
+  `LD_PRELOAD`, `KTON_TRACE_LOG`, `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`, `R_PROFILE_USER`, `KTON_R_HOME`,
+  `<prefix>/bin` on the `PATH`), computed in Go; evaluated twice it changes nothing more, and a library already in
+  `LD_PRELOAD` stays after the shim. `cockpit recorder exec [--prefix DIR] -- <cmd> [args]` becomes the program with
+  the same variables, no shell in between. `cockpit recorder r [--prefix DIR] [-- args]` replaces `kton-R`: it becomes
+  R (`$KTON_R`, radian say), keeps a variable the caller set, and refuses without an installed shim ("run cockpit
+  recorder install", nothing is built). R now hashes under the folders `record on` lists, like every recorded
+  program (not under `$PWD`), so record on and off control R too. One builder sets these variables for `env`,
+  `exec`, `r` and the doctor's probes. `install --profile` writes `[ -x '<cockpit>' ] && eval "$('<cockpit>'
+  recorder env)" # kton recorder (cockpit recorder install)` (the cockpit as it was started, a link on the `PATH`
+  such as `~/.local/bin/cockpit` say, so an upgrade that repoints the link keeps it working; else its resolved path;
+  the `bin/ktonwatch` link now names the same; `--prefix` added for another prefix) in place of the line that sourced `share/kton/recorder.sh`, by rename,
+  keeping the file's other lines and mode, also in the `~/.bash_profile` it writes to; it no longer writes
+  `recorder.sh`, and removes an earlier install's once no shell file names it (kept and said while one does; one it
+  did not write is never removed). Without `--profile` no rc file is touched, and install says which file still has
+  an old `recorder.sh` line. Install removes an earlier install's `share/kton/r/kton-R` (only ours, by its header).
+  The kton-recorder extension runs a reproduction's R as `<kton.recorder.cockpitPath> recorder r -- …`; the
+  `kton.recorder.ktonRPath` setting is retired (kton-recorder 0.7.3). Feature words `recorder.env`, `recorder.r`.
+- **docs/lanes-from-a-fresh-machine.md is for v0.5.40** (MH 18.12.): every step is a released command of v0.5.40.
+  The cockpit, the package tarballs (`package-<name>-<n>.tar.gz`) and the workbench VSIX are downloaded from the
+  release and checked against its `SHA256SUMS`; the packages are installed from the extracted tarballs (#866);
+  `cockpit index install` fetches Oxigraph (#896, #897); the listener's and the window's keys are `keygen --agent`
+  (#868); the session home is `cockpit session config` (#876); `new-for` leaves out `listen-ran` (lane@1
+  revisions 2 and 3, #867, #887); the Sessions pane's host config is `cockpit session host-config` (#875). The
+  open faults table is empty, and the v0.5.39 ways are gone. One command per line.
+
+### Docs
+
+- **docs/lanes-from-a-fresh-machine.md after the v0.5.40 runs** (MH's finish line): `index status` after the first query
+  (#906); workspace trust off for the window, else the workbench does not run (#908); the `look` line says how a
+  woken lane answers (`posts` with `kind=answer`, #909) and proposes (`proposes` with the asker's 16-hex key id as
+  `decider`, #910); the personas on a second machine, one branch prefix on a shared remote, and 2.1's group for the
+  local bare repository only (#911).
+- **The recorder's shell, program and R in the docs and SPEC, after #905.** docs/BETA.md section 1 says
+  `eval "$(cockpit recorder env)"` for a shell, the line `cockpit recorder install --profile` writes for it (with the
+  cockpit that ran install; it replaces an earlier such line), `cockpit recorder exec -- <cmd>` for one program and
+  `cockpit recorder r` (`KTON_R=radian`) for R in a terminal, in place of `recorder.sh` and `kton-R`. SPEC §12.10
+  adds clauses (a)–(d) for `recorder env`, `exec`, `r` and `install --profile`, each with its tests, and the feature
+  words `recorder.env` and `recorder.r`. The recorded-flow acceptance checks the rc line `install --profile` writes
+  and that no `share/kton/recorder.sh` is there. cockpit-asif's comment no longer names `kton-R` as current.
+
+## v0.5.40 — 2026-12-19
+
+The lane-system finish line (MH 18.12.): `cockpit keygen --agent`, `cockpit session config` and `session
+host-config`, `cockpit index install` with the pinned Oxigraph and the index daemon as a process, the packages (now
+with workgroup@1) and the Oxigraph binaries as release assets, lane@1 revision 3, the shared-index fixes, and
+`install.sh` and `fetch-release.sh` gone (a test now keeps scripts off the install and run paths). The guide that sets
+lanes up from a fresh machine with these released commands, docs/lanes-from-a-fresh-machine.md, follows on main. It
+carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.39 did.
+
+### Added
+
 - **The index daemon as a process from the pinned Oxigraph binary** (MH 18.12.: "daemon as a process"). Under
   `index.kind: oxigraph` with neither `query.image` nor `index.url`, the cockpit starts the binary `cockpit index
   install` placed (`serve --location <store> --bind 127.0.0.1:<port> --timeout-s 120`, in a session of its own): the
@@ -40,7 +115,6 @@
   on `main` are listed with the reason each is there (install path, R and Python hooks, maintainer tooling, the
   retired workgroup extension); an entry whose file is gone or no script any more fails too, so the list only
   shrinks. Each rule has a mutant test on a fixture tree. The rule is in `CONTRIBUTING.md`.
-
 - **`cockpit session config`** (cockpit-runtime; MH 18.12.: a setup step that needs a hand-edited file is a fault of
   the cockpit): the session home's `config.json` read and set one setting at a time, as `cockpit config` does for
   `cockpit.config.json`. `session config` prints every setting, `session config <key>` one as JSON, `session config
@@ -50,32 +124,12 @@
   read is refused naming the ones it has, a value of the wrong type is refused, both before anything is written;
   the file is changed atomically, keeping the other keys, their order and unknown keys, and is created in a fresh
   home. `cockpit/sessionmod/README.md` and SPEC §12.9 (**Config**) say so.
-
 - **docs/lanes-from-a-fresh-machine.md** (MH 18.12.): the lane system set up from a clean ubuntu:24.04 machine,
   step by step, as run with release v0.5.39 (lead, two lanes with Claude Code sessions, two persona users, the
   listener, a VS Code window), plus the workflow a run has to show. Steps that need more than the released cockpit,
   git, tmux and the documented installers are listed as open faults with the PR that fixes each (#866, #867, #868,
   #875, #876);
   a fix to a fault changes this page in the same PR. Linked from the README.
-- **tools@1, the words for tools** (ADR-038 section 6, build step B1; SPEC §8.13): a neutral package in
-  `packages/tools/`, sealed into `packages/tools@1/` with the package key `f0e3240cff7089ab` (package `sha256:ccaa92f9cfa4b7363c8be4ca76307014d6e2e41bf035c659996b46a4da51690c`,
-  revision 1 `sha256:04430585665701da37bbef1dd91135d052ee4f2bb56a20e32cbc94dccd6dc1aa`). Templates `tool` (name; version, type, description, the tool-wide `normaliser`),
-  `used-for`, `normaliser` (description, rationale, `scope` tool-wide or test), `comparator` (description,
-  rationale, verdicts), `installed`, `qualifies-as` (kton's `https://kton.dev/v/qualifies-as`, with the
-  qualified-environments example's fields `spectrum`, `check`, `verdict`, `value`; `verdict` is an enum of
-  `qualified` and `withdrawn`, and only `qualified` counts, as kton-review asked on #65), `objects-to`, `composed-of`;
-  every other predicate under `https://kton.dev/v/tools/`; no `level` and no tolerance anywhere. Queries
-  `tool-of-run` (the tool from the record's `envRef`, the class from its `environment`, and whether a key of `TIER`
-  qualifies it with a check foton in view that read the spectrum it names: trusted, untrusted, check-unread,
-  check-missing, not-qualified), `qualification` (with the check foton's report and each
-  objection), `class`, `steps-described`, `parts` (one level). `installed` also takes the six fields `cockpit
-  install` fills, so installing any package still signs where tools@1 is allowed; ADR-038's required `class`,
-  `identity` and `programs` are left to `tool install` (B3). What the index does not hold yet (a tool carried only
-  in a producer's `kton-env/v1` statement, the report's rows, parts of parts) is listed in the package README as
-  later steps. Checked by `TestNeutralPackages_ToolsInstallAndSignWithEveryTemplate`,
-  `TestNeutralPackages_ToolsCarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_ToolsToolOfRun`,
-  `TestNeutralPackages_ToolsQualification`, `TestNeutralPackages_ToolsClassStepsDescribedParts`,
-  `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`, and the sealed-bytes test.
 - **The sealed packages are release assets** (MH 18.12., from cockpit-runtime's fresh-container run, finding 1):
   release.yml attaches each folder `packages/<name>@<n>/` (lane, threads, listen, decisions, steps, member) as
   `package-<name>-<n>.tar.gz`, listed in the same `SHA256SUMS`, so installing lane@1 no longer needs a clone of
@@ -93,35 +147,40 @@
   `--tier` it puts the public halves into `.kton/keys/<tier>/` and names the tier in `trust.tiers` (not `self`:
   `keygen.tier`). Go: `KeygenRequest.Agent` and `Tier`; `KeygenKey.KeyID`. A flag of an existing command, not a
   new verb (ADR-009).
+- **workgroup@1 sealed in `packages/`, installable from a clone** (cockpit-runtime; ADR-033 1.3): the workbench's
+  Sessions view needs the workgroup package's revision 4 (the Sessions composition with `tree.bySurface`), which a
+  tag had only as sources (`recorder/workgroup/package/workgroup@4`, "nekton is missing" on install). Its sources move
+  to `packages/workgroup/` and the sealed build is `packages/workgroup@1/` (package
+  `sha256:cb15ffca3000e3a33f2a53b15ca267f198640d2e40e4770e110fb34c99923618`, revision 4
+  `sha256:4ea2e09b601a9e2449202560184b2b648f888054aba86c7be8e9148ea0e9678e`), sealed with the package key
+  `f0e3240cff7089ab` like every package there: `cockpit install packages/workgroup@1 --allow`. The sealed-builds test
+  covers it, its composition and host source byte for byte. A window that allowed a workgroup build sealed elsewhere
+  allows this package id instead.
+- **`cockpit anchor <record id>` and `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]`, moved here
+  from kton** (kton #103/#104, MH 17.12.): the kernel repository imports no network package any more and keeps
+  only the verification halves. `cockpit anchor` is a command of the anchor module (`cockpit/anchormod`, now a
+  module with the record hook in `cockpit/anchormod/anchorhook`): it anchors a record this repository already
+  holds, by id, submits the envelope the store holds, attaches the verified entry as the hook does and persists
+  it; off until `claims.allowedModules` names `anchor` or `anchor.enabled` (SPEC §11.3). `cockpit fetch` is the new
+  fetch module (`cockpit/fetchmod`, in `cockpit/defaults` and the preset `full`), with kton's guards unchanged: a
+  120 s timeout, the destination check on the URL, every redirect and again in the dialer, a 512 MiB cap,
+  `--trust-keys` before anything is dereferenced and `file://` only with `--allow-local`; off until
+  `claims.allowedModules` names `fetch` (SPEC §12.12). Unlike kton's, it builds in no location term: which claims
+  are locations comes from the installed templates (each with a `url` field, such as located-at), and without one
+  it refuses. Rekor submission is `internal/sigstore`; the checks stay
+  the kernel's (`kton.dev/kton/sigstore`). Both are CLI and Go, not MCP, and sign nothing.
+- **threads@1: open threads and recent answers, so the window reads only what it shows** (SPEC §8.11; MH 17.12.).
+  `open` (optional bind `AREA`) returns `messages`' columns for the messages no `closes` ends, neither about the
+  message nor about its thread's root, newest first: msg, kind, thread, area, title, text, why, to, postKind, from,
+  fromTier, s, when, about, answers, closes (empty), evidence, type. `answers-since` (binds `ME`, a key id or agent
+  IRI, and `SINCE`, an `xsd:dateTime`) returns the replies (`posts` of kind answer) on threads `ME` opened and the
+  `closes` about messages `ME` signed, made after `SINCE`, newest first: d, answers, closes, from, fromTier, s,
+  when, text, area, thread, kind. A window can read these instead of every message and every closing claim. With
+  decisions@1 admitted too, the two `open` queries are asked as `threads/open` and `decisions/open` (SPEC §8.1).
+  threads@1 revision 5 (`sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`), built with
+  `scope verticle` onto `packages/threads@1` and sealed with the package key `f0e3240cff7089ab`. Checked by `TestNeutralPackages_ThreadsOpen` and `TestNeutralPackages_ThreadsAnswersSince`.
 
 ### Changed
-
-- **A shell, a program and R are recorded through the cockpit; `recorder.sh` and `kton-R` are gone** (cockpit-runtime;
-  MH 19.12., step 5, D1–D4 (a)). `cockpit recorder env [--prefix DIR]` prints only `export` lines (the shim in
-  `LD_PRELOAD`, `KTON_TRACE_LOG`, `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`, `R_PROFILE_USER`, `KTON_R_HOME`,
-  `<prefix>/bin` on the `PATH`), computed in Go; evaluated twice it changes nothing more, and a library already in
-  `LD_PRELOAD` stays after the shim. `cockpit recorder exec [--prefix DIR] -- <cmd> [args]` becomes the program with
-  the same variables, no shell in between. `cockpit recorder r [--prefix DIR] [-- args]` replaces `kton-R`: it becomes
-  R (`$KTON_R`, radian say), keeps a variable the caller set, and refuses without an installed shim ("run cockpit
-  recorder install", nothing is built). R now hashes under the folders `record on` lists, like every recorded
-  program (not under `$PWD`), so record on and off control R too. One builder sets these variables for `env`,
-  `exec`, `r` and the doctor's probes. `install --profile` writes `[ -x '<cockpit>' ] && eval "$('<cockpit>'
-  recorder env)" # kton recorder (cockpit recorder install)` (the cockpit as it was started, a link on the `PATH`
-  such as `~/.local/bin/cockpit` say, so an upgrade that repoints the link keeps it working; else its resolved path;
-  the `bin/ktonwatch` link now names the same; `--prefix` added for another prefix) in place of the line that sourced `share/kton/recorder.sh`, by rename,
-  keeping the file's other lines and mode, also in the `~/.bash_profile` it writes to; it no longer writes
-  `recorder.sh`, and removes an earlier install's once no shell file names it (kept and said while one does; one it
-  did not write is never removed). Without `--profile` no rc file is touched, and install says which file still has
-  an old `recorder.sh` line. Install removes an earlier install's `share/kton/r/kton-R` (only ours, by its header).
-  The kton-recorder extension runs a reproduction's R as `<kton.recorder.cockpitPath> recorder r -- …`; the
-  `kton.recorder.ktonRPath` setting is retired (kton-recorder 0.7.3). Feature words `recorder.env`, `recorder.r`.
-- **docs/lanes-from-a-fresh-machine.md is for v0.5.40** (MH 18.12.): every step is a released command of v0.5.40.
-  The cockpit, the package tarballs (`package-<name>-<n>.tar.gz`) and the workbench VSIX are downloaded from the
-  release and checked against its `SHA256SUMS`; the packages are installed from the extracted tarballs (#866);
-  `cockpit index install` fetches Oxigraph (#896, #897); the listener's and the window's keys are `keygen --agent`
-  (#868); the session home is `cockpit session config` (#876); `new-for` leaves out `listen-ran` (lane@1
-  revisions 2 and 3, #867, #887); the Sessions pane's host config is `cockpit session host-config` (#875). The
-  open faults table is empty, and the v0.5.39 ways are gone. One command per line.
 
 - **The recorder VSIX is packed in Go, and `recorder/build.sh` and `recorder/positron/pack.py` are gone**
   (cockpit-runtime; MH 18.12.: no scripts, step 4). `go run ./cmd/packvsix` in `recorder/` (or
@@ -132,7 +191,6 @@
   lines: the shim is built by `cockpit recorder install`, ktonwatch is `cockpit ktonwatch`; the demos run the gcc
   and `go build` lines themselves, and `kton-R` without a shim says to run `cockpit recorder install` (or set
   `KTON_SHIM`) instead of building one. `internal/noscripts` allows neither file any more.
-
 - **`~/.local/bin/ktonwatch` is a link to the cockpit, no longer a script** (cockpit-runtime; MH 18.12.: no scripts
   on the install or run path). A cockpit started under the name `ktonwatch` (argv[0]'s base name exactly that) runs
   its `ktonwatch` verb, so `ktonwatch serve …` is `cockpit ktonwatch serve …`; under every other name nothing
@@ -140,7 +198,6 @@
   `cockpit recorder install` places `<prefix>/bin/ktonwatch` as a link to its own path (resolved), replacing the
   two-line script an earlier install wrote and an earlier link; any other file there is refused, named, and left as
   it is. The shim no longer records an `sh` exec each time the watcher starts. SPEC §12.10, `recorder/README.md`.
-
 - **The recorder's Positron extension runs no shell and no python3** (cockpit-runtime; MH 18.12.: no scripts, step 3;
   kton-cockpit's inventory rows 18–21). kton-recorder 0.7.2. The story's publish no longer types lines into a bash
   terminal: each line is one `execFile` of the cockpit with its arguments, in a "kton cockpit" terminal the extension
@@ -171,43 +228,6 @@
   release: vX.Y.Z` instead of a document version of its own; who decided what and when stays in this CHANGELOG.
   `TestSpec_TheHeaderNamesTheNewestRelease` fails when the header and the newest release heading here differ,
   so a release sets both.
-
-### Added
-
-- **workgroup@1 sealed in `packages/`, installable from a clone** (cockpit-runtime; ADR-033 1.3): the workbench's
-  Sessions view needs the workgroup package's revision 4 (the Sessions composition with `tree.bySurface`), which a
-  tag had only as sources (`recorder/workgroup/package/workgroup@4`, "nekton is missing" on install). Its sources move
-  to `packages/workgroup/` and the sealed build is `packages/workgroup@1/` (package
-  `sha256:cb15ffca3000e3a33f2a53b15ca267f198640d2e40e4770e110fb34c99923618`, revision 4
-  `sha256:4ea2e09b601a9e2449202560184b2b648f888054aba86c7be8e9148ea0e9678e`), sealed with the package key
-  `f0e3240cff7089ab` like every package there: `cockpit install packages/workgroup@1 --allow`. The sealed-builds test
-  covers it, its composition and host source byte for byte. A window that allowed a workgroup build sealed elsewhere
-  allows this package id instead.
-- **`cockpit anchor <record id>` and `cockpit fetch <sha256:…> --trust-keys <dir> [--allow-local]`, moved here
-  from kton** (kton #103/#104, MH 17.12.): the kernel repository imports no network package any more and keeps
-  only the verification halves. `cockpit anchor` is a command of the anchor module (`cockpit/anchormod`, now a
-  module with the record hook in `cockpit/anchormod/anchorhook`): it anchors a record this repository already
-  holds, by id, submits the envelope the store holds, attaches the verified entry as the hook does and persists
-  it; off until `claims.allowedModules` names `anchor` or `anchor.enabled` (SPEC §11.3). `cockpit fetch` is the new
-  fetch module (`cockpit/fetchmod`, in `cockpit/defaults` and the preset `full`), with kton's guards unchanged: a
-  120 s timeout, the destination check on the URL, every redirect and again in the dialer, a 512 MiB cap,
-  `--trust-keys` before anything is dereferenced and `file://` only with `--allow-local`; off until
-  `claims.allowedModules` names `fetch` (SPEC §12.12). Unlike kton's, it builds in no location term: which claims
-  are locations comes from the installed templates (each with a `url` field, such as located-at), and without one
-  it refuses. Rekor submission is `internal/sigstore`; the checks stay
-  the kernel's (`kton.dev/kton/sigstore`). Both are CLI and Go, not MCP, and sign nothing.
-### Added
-
-- **threads@1: open threads and recent answers, so the window reads only what it shows** (SPEC §8.11; MH 17.12.).
-  `open` (optional bind `AREA`) returns `messages`' columns for the messages no `closes` ends, neither about the
-  message nor about its thread's root, newest first: msg, kind, thread, area, title, text, why, to, postKind, from,
-  fromTier, s, when, about, answers, closes (empty), evidence, type. `answers-since` (binds `ME`, a key id or agent
-  IRI, and `SINCE`, an `xsd:dateTime`) returns the replies (`posts` of kind answer) on threads `ME` opened and the
-  `closes` about messages `ME` signed, made after `SINCE`, newest first: d, answers, closes, from, fromTier, s,
-  when, text, area, thread, kind. A window can read these instead of every message and every closing claim. With
-  decisions@1 admitted too, the two `open` queries are asked as `threads/open` and `decisions/open` (SPEC §8.1).
-  threads@1 revision 5 (`sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`), built with
-  `scope verticle` onto `packages/threads@1` and sealed with the package key `f0e3240cff7089ab`. Checked by `TestNeutralPackages_ThreadsOpen` and `TestNeutralPackages_ThreadsAnswersSince`.
 
 ### Fixed
 
@@ -253,7 +273,6 @@
   amended). SPEC §12.4 and ADR-012 section 1 no longer say the index stores no trust tier: it stores none as a fact
   about a record, and the asking configuration's tiers as labels of its view. Checked by
   `TestShared_TwoConfigurationsOfOneViewReadTheirOwnNamesAndTiers`.
-
 - **recorder check-in: a run on a renamed copy of its input is a new step** (seen in the examples world's recorder
   variant and comms-review's reader test). `sh scripts/summarise.sh data/data.csv out/summary.txt`, checked in,
   then the same script on `data/measurements.csv` (the same bytes under another name) wrote the same output bytes,
@@ -275,7 +294,6 @@
   `TestARerunAfterBaseOnWithOtherArgumentsIsBasedOnTheStep`, `TestTheSameRunNotAfterBaseOnIsBasedOnNothing`,
   `TestARerunAfterBaseOnIsNotBasedOnALocalVersionOlderThanTheBaseOn`, `TestASecondRerunAfterBaseOnIsBasedOnTheFirst`,
   `TestARerunAfterBaseOnIsPlacedByItsOwnBaseOn`.
-
 - **Docs: running the lanes preset on a fresh machine** (cockpit-runtime's run of v0.5.39 in a fresh ubuntu:24.04
   container). The README's Install names tmux, which the session module runs each session in, and the index's
   SPARQL engine for the `lanes` preset. `docs/sparql.md` says where a query runs (a container from `query.image`,
@@ -374,14 +392,6 @@
   lines in the `internal/noscripts` allowlist go too.
 
 ### Docs
-
-- **The recorder's shell, program and R in the docs and SPEC, after #905.** docs/BETA.md section 1 says
-  `eval "$(cockpit recorder env)"` for a shell, the line `cockpit recorder install --profile` writes for it (with the
-  cockpit that ran install; it replaces an earlier such line), `cockpit recorder exec -- <cmd>` for one program and
-  `cockpit recorder r` (`KTON_R=radian`) for R in a terminal, in place of `recorder.sh` and `kton-R`. SPEC §12.10
-  adds clauses (a)–(d) for `recorder env`, `exec`, `r` and `install --profile`, each with its tests, and the feature
-  words `recorder.env` and `recorder.r`. The recorded-flow acceptance checks the rc line `install --profile` writes
-  and that no `share/kton/recorder.sh` is there. cockpit-asif's comment no longer names `kton-R` as current.
 
 - **ADR-038 accepted (MH 18.12.): tool packages** (`docs/decisions/adr-038-tool-packages.md`). A tool is anything a
   run is made with that a content hash names (image, binary, closure, install manifest); a run's tool is
