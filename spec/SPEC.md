@@ -4824,9 +4824,9 @@ from a pane and writes to its settings.
 ### 12.10 The recorder *(reserved)*
 
 This number is reserved for the recorder module ([ADR-033](../docs/decisions/adr-033-modules-chosen-at-build-time.md)),
-which is not specified here yet.
+which is specified here only in part: the watcher's name, and how a shell, a program and R are recorded.
 
-Its one clause so far is the watcher's name. The watcher is the verb `cockpit ktonwatch serve|prune` of the module
+**The watcher's name.** The watcher is the verb `cockpit ktonwatch serve|prune` of the module
 `ktonwatch` (`recorder/ktonwatch`, which the recorder needs). A cockpit started under the name `ktonwatch` (the base
 name of argv[0] exactly that) MUST run as `cockpit ktonwatch` with the same arguments; under every other name its
 arguments MUST be read as they came. A build without the module MUST refuse it as `module.absent`, as it refuses
@@ -4836,6 +4836,37 @@ there MUST be refused, named, and left as it is.
 
 > **Checked by:** `TestStartedAs_KtonwatchIsTheKtonwatchVerb`, `TestStartedAs_KtonwatchWithoutTheModuleIsModuleAbsent`,
 > `TestInstallLinksKtonwatchReplacingOnlyOurs`, `TestInstallKtonwatchLinkRunsTheVerbWithoutAShell`.
+
+**Recording a shell, a program and R.** The recorder's variables come from the cockpit itself; no script is
+sourced or started for them. Below, `<prefix>` is `--prefix`, else `$KTON_PREFIX`, else `~/.local`, and `<cache>`
+is the user's cache folder.
+
+- (a) `cockpit recorder env [--prefix DIR]` MUST print only `export NAME=value` lines on stdout: `LD_PRELOAD` (the
+  shim first, unless an entry is a `libktontrace` already; other entries kept after it),
+  `KTON_TRACE_LOG=<cache>/kton-cockpit/trace/shell-%p.tsv`, `KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`,
+  `R_PROFILE_USER`, `KTON_R_HOME`, and `<prefix>/bin` once at the front of `PATH`. Evaluating its output twice MUST
+  change nothing more. Without an installed shim it MUST print nothing and fail, naming `cockpit recorder install`
+  (checked by `TestRecorderEnvPrintsOnlyExports`, `TestRecorderEnvTwiceChangesNothing`,
+  `TestRecorderEnvKeepsForeignLDPreload`).
+- (b) `cockpit recorder exec [--prefix DIR] -- <cmd> [args]` MUST replace itself with `<cmd>`, found on that `PATH`,
+  with those variables and no shell (checked by `TestRecorderExecRecordsUnderShim`).
+- (c) `cockpit recorder r [--prefix DIR] [-- args]` MUST replace itself with `$KTON_R` (default `R`) with those
+  variables; a variable the caller already set is kept, except that the shim is put first in `LD_PRELOAD`; R hashes
+  the recorded folders (`KTON_TRACE_HASH=@<cache>/kton-cockpit/watched`); without a shim it MUST refuse and build
+  nothing (checked by `TestRecorderRExecsRWithProfile`, `TestRecorderRHonoursKTON_R`,
+  `TestRecorderRKeepsGivenTraceHash`, `TestRecorderRRefusesWithoutShim`).
+- (d) `cockpit recorder install --profile` MUST write the line
+  `[ -x <cockpit> ] && eval "$(<cockpit> recorder env)" # kton recorder (cockpit recorder install)`, with `<cockpit>`
+  the cockpit that ran install (the `ktonwatch` link's target) and `--prefix <dir>` for a prefix other than
+  `~/.local`, into the shell's rc file and into a `.bash_profile` or `.bash_login` that sources neither `.bashrc`
+  nor `.profile`; it MUST replace a line carrying that mark by rename, keeping the other lines and the file's mode;
+  it MUST NOT write `share/kton/recorder.sh`; it MUST remove an earlier install's `recorder.sh` (known by its
+  header) only once no shell file names it, and MUST NOT remove one it did not write; it MUST remove an earlier
+  install's `share/kton/r/kton-R` only when it carries that header. Without `--profile` it MUST NOT change any rc
+  file and MUST report a shell file that still names `recorder.sh` (checked by `TestInstallReplacesOldRcLine`,
+  `TestInstallRemovesOnlyOurRecorderSh`, `TestInstallRemovesOldKtonR`).
+- A build that links the module MUST list the features `recorder.env` and `recorder.r` in `version --json`
+  (checked by `TestVersionListsTheRecorderFeatures`).
 
 ### 12.11 Rays *(optional)* ([ADR-036](../docs/decisions/adr-036-rays-are-a-backend-neutral-module.md))
 

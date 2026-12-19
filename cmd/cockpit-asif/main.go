@@ -8,9 +8,9 @@
 //	KTON_ASIF            where the dispatcher answers: unix:/path/to.sock or http://127.0.0.1:PORT
 //	KTON_ASIF_COLLECTOR  how inputs are found: files or nonmem (default: nonmem for nmfe*, else files)
 //
-// They were KTON_SHIM and KTON_SHIM_COLLECTOR before asif. The old names are not read: KTON_SHIM is also
-// the recorder's tracer library (recorder/r/kton-R), and a library path taken for a dispatcher would send
-// the call nowhere. The dispatcher asks for no token, and asif sends none (MH 02.12.: no security
+// They were KTON_SHIM and KTON_SHIM_COLLECTOR before asif. The old names are not read: KTON_SHIM was also
+// the recorder's tracer library (the kton-R script read it; `cockpit recorder r` replaced that script), and a
+// library path taken for a dispatcher would send the call nowhere. The dispatcher asks for no token, and asif sends none (MH 02.12.: no security
 // infrastructure in kton; a fence around the socket is the one who mounts it).
 package main
 

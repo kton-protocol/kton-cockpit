@@ -280,7 +280,8 @@ flow() {
   # 2 the shell
   begin "$V.2 shell" "BETA.md 1 (Recording)" "a new login shell records the programs it starts, from what install wrote alone" "$V.1 install"
   blocked || {
-  then_ cockpit-runtime "install wrote a shell setup that a new login shell sources (recorder.sh / an rc line)" runs_as "$A" / 'grep -l "kton" ~/.bashrc ~/.profile ~/.bash_profile ~/.zshrc 2>/dev/null | head -1 | grep -q . || { echo "no rc file of the person mentions kton; files under ~/.local/share/kton:"; ls ~/.local/share/kton 2>&1; exit 1; }'
+  then_ cockpit-runtime "install wrote the rc line that evaluates cockpit recorder env (PR #905)" runs_as "$A" / 'grep -lF "recorder env)\" # kton recorder (cockpit recorder install)" ~/.bashrc ~/.profile ~/.bash_profile ~/.zshrc 2>/dev/null | head -1 | grep -q . || { echo "no rc file of the person has the line install --profile writes; its kton lines:"; grep -n "kton" ~/.bashrc ~/.profile ~/.bash_profile ~/.zshrc 2>&1; exit 1; }'
+  then_ cockpit-runtime "install wrote no share/kton/recorder.sh (PR #905)" runs_as "$A" / '[ ! -e ~/.local/share/kton/recorder.sh ] || { echo "~/.local/share/kton/recorder.sh is there:"; head -3 ~/.local/share/kton/recorder.sh; exit 1; }'
   then_ cockpit-runtime "in that shell the shim is preloaded (LD_PRELOAD names libktontrace) and KTON_TRACE_LOG is set" runs_as "$A" / 'case ":${LD_PRELOAD:-}:" in *libktontrace*) ;; *) echo "LD_PRELOAD=${LD_PRELOAD:-}"; exit 1 ;; esac; [ -n "${KTON_TRACE_LOG:-}" ] || { echo "KTON_TRACE_LOG is not set"; exit 1; }'
   }
   end_

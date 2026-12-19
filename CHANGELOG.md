@@ -375,6 +375,14 @@
 
 ### Docs
 
+- **The recorder's shell, program and R in the docs and SPEC, after #905.** docs/BETA.md section 1 says
+  `eval "$(cockpit recorder env)"` for a shell, the line `cockpit recorder install --profile` writes for it (with the
+  cockpit that ran install; it replaces an earlier such line), `cockpit recorder exec -- <cmd>` for one program and
+  `cockpit recorder r` (`KTON_R=radian`) for R in a terminal, in place of `recorder.sh` and `kton-R`. SPEC §12.10
+  adds clauses (a)–(d) for `recorder env`, `exec`, `r` and `install --profile`, each with its tests, and the feature
+  words `recorder.env` and `recorder.r`. The recorded-flow acceptance checks the rc line `install --profile` writes
+  and that no `share/kton/recorder.sh` is there. cockpit-asif's comment no longer names `kton-R` as current.
+
 - **ADR-038 accepted (MH 18.12.): tool packages** (`docs/decisions/adr-038-tool-packages.md`). A tool is anything a
   run is made with that a content hash names (image, binary, closure, install manifest); a run's tool is
   `descriptor.envRef`, else the trusted producer's `kton-env/v1` statement, and its class is
