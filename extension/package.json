@@ -235,11 +235,6 @@
         "icon": "$(terminal)"
       },
       {
-        "command": "ktonWorkbench.treeOpenEditor",
-        "title": "Open in editor",
-        "icon": "$(window)"
-      },
-      {
         "command": "ktonWorkbench.treeBackground",
         "title": "Background",
         "icon": "$(debug-disconnect)"
@@ -248,6 +243,11 @@
         "command": "ktonWorkbench.treeStart",
         "title": "Start",
         "icon": "$(debug-start)"
+      },
+      {
+        "command": "ktonWorkbench.treeConversation",
+        "title": "Open conversation",
+        "icon": "$(comment-discussion)"
       },
       {
         "command": "ktonWorkbench.treeStop",
@@ -432,6 +432,12 @@
           "minimum": 1,
           "description": "How often (seconds) the window looks again at what a closed window left running (a conversation or an attach terminal no window adopted): a conversation is ended and handed back after two idle looks in a row. Looks happen on the session tree's reads, so they come no more often than the poll."
         },
+        "kton.sessions.leftOpenMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "With no client showing this window for this many minutes (no focus, no activity, no window-state change: a browser closed while code-server keeps the window), the window ends its own idle conversation views (Open conversation) and hands each one back to its lane. A busy one is ended once it is idle. The take of a view is refreshed only while a client is present, so it lapses after 5 minutes without one."
+        },
         "kton.sessions.statusCommand": {
           "type": "array",
           "items": { "type": "string" },
@@ -560,18 +566,18 @@
           "group": "inline@1"
         },
         {
-          "command": "ktonWorkbench.treeOpenEditor",
-          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )open-editor( |$)/",
-          "group": "inline@2"
-        },
-        {
           "command": "ktonWorkbench.treeBackground",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )background( |$)/",
-          "group": "inline@3"
+          "group": "inline@2"
         },
         {
           "command": "ktonWorkbench.treeStart",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )start( |$)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "ktonWorkbench.treeConversation",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )conversation( |$)/",
           "group": "inline@4"
         },
         {
@@ -585,18 +591,18 @@
           "group": "1_actions@1"
         },
         {
-          "command": "ktonWorkbench.treeOpenEditor",
-          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )open-editor( |$)/",
-          "group": "1_actions@2"
-        },
-        {
           "command": "ktonWorkbench.treeBackground",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )background( |$)/",
-          "group": "1_actions@3"
+          "group": "1_actions@2"
         },
         {
           "command": "ktonWorkbench.treeStart",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )start( |$)/",
+          "group": "1_actions@3"
+        },
+        {
+          "command": "ktonWorkbench.treeConversation",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )conversation( |$)/",
           "group": "1_actions@4"
         },
         {
@@ -671,11 +677,11 @@
           "when": "false"
         },
         {
-          "command": "ktonWorkbench.treeStop",
+          "command": "ktonWorkbench.treeConversation",
           "when": "false"
         },
         {
-          "command": "ktonWorkbench.treeOpenEditor",
+          "command": "ktonWorkbench.treeStop",
           "when": "false"
         },
         {

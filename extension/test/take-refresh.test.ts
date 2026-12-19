@@ -2,7 +2,7 @@
 // window that held it is gone. These tests drive OpenTabs with a fake module and a hand-fired timer, and the CLI with a fake cockpit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { OpenTabs, REFRESH_MS, TAKE_TTL_S, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
@@ -12,7 +12,7 @@ const settle = async (): Promise<void> => {
 
 type Answer = Outcome<unknown> | "throws";
 
-function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean }> = {}) {
+function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean }> = {}) {
   const calls: string[] = [];
   const answers = over.answers ?? [];
   const c: SessionTabCalls = {
@@ -34,8 +34,10 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
   const logs: string[] = [];
   const warned: string[] = [];
   const infos: string[] = [];
+  const statuses: string[] = [];
   const tabs: Array<{ close: () => void }> = [];
   let records: TabRecords = over.records ?? {};
+  const ended: number[] = [];
   const tabOf = (pid: number): OpenedTab => {
     let onClosed: ((e: TabExit) => void) | undefined;
     const t = { close: () => onClosed?.({ by: "closed" }) };
@@ -45,15 +47,20 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
   const host: TabHost = {
     openTab: () => tabOf(4242),
     warn: (s) => void warned.push(s),
-    status: () => undefined,
+    status: (s) => void statuses.push(s),
     info: (s) => void infos.push(s),
     log: (l) => void logs.push(l),
-    endProcess: () => "ended",
+    endProcess: (pid) => (ended.push(pid), "ended"),
     records: { get: () => records, set: (v) => void (records = v) },
     window: "w-new",
     processState: (pid) => over.states?.[pid] ?? "gone",
     reconnected: async (pid) => (over.reconnect?.includes(pid) ? tabOf(pid) : undefined),
     ...(over.adopt ? { adoptChat: (_id: string, pid: number) => tabOf(pid) } : {}),
+    // the window state's presence, as the controller gives it: last seen `lastPresent()`, present within PRESENCE_MS
+    ...(over.lastPresent ? { presence: () => windowPresence({ focused: false }, (over.lastPresent as () => number)(), over.clock ? over.clock.t : Date.now()) } : {}),
+    ...(over.leftOpenMs !== undefined ? { leftOpenMs: () => over.leftOpenMs as number } : {}),
+    ...(over.busy ? { busy: () => (over.busy as () => boolean)() } : {}),
+    wait: async () => undefined,
     every: (ms, f) => {
       const t = { ms, f, stopped: false };
       timers.push(t);
@@ -61,7 +68,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     },
   };
   let changes = 0;
-  const ct = new OpenTabs(() => c, host, () => "window-a", () => void changes++);
+  const ct = new OpenTabs(() => c, host, () => "window-a", () => void changes++, over.clock ? () => (over.clock as { t: number }).t : Date.now);
   const running = () => timers.filter((t) => !t.stopped);
   /** fire every running timer once, as its interval would */
   const tick = async () => {
@@ -69,22 +76,22 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     await settle();
   };
   const refreshes = () => calls.filter((l) => l.startsWith("refresh "));
-  return { ct, calls, timers, running, tick, logs, warned, infos, tabs, refreshes, changes: () => changes };
+  return { ct, calls, timers, running, tick, logs, warned, infos, statuses, tabs, refreshes, ended, changes: () => changes };
 }
 
-test("a take this window made is refreshed at once and then every 30 s, with --ttl 90 and the take's --as; one start line, no line per refresh", async () => {
+test("a take this window made is refreshed at once and then every 30 s, with --ttl 300 and the take's --as; one start line, no line per refresh", async () => {
   const f = fake();
   await f.ct.openTab("s-a", "lane-a");
   await settle();
   assert.equal(REFRESH_MS, 30_000);
-  assert.equal(TAKE_TTL_S, 90);
+  assert.equal(TAKE_TTL_S, 300);
   assert.deepEqual(f.running().map((t) => t.ms), [30_000], "one timer, every 30 s");
-  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 90"], "the first refresh right after the take");
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 300"], "the first refresh right after the take");
   await f.tick();
   await f.tick();
-  assert.deepEqual(f.refreshes(), Array(3).fill("refresh s-a --as window-a --ttl 90"));
+  assert.deepEqual(f.refreshes(), Array(3).fill("refresh s-a --as window-a --ttl 300"));
   assert.ok(f.ct.isRefreshing("s-a"));
-  assert.deepEqual(f.logs.filter((l) => /refresh/.test(l)), ["session s-a: refreshing its take every 30 s (ttl 90 s, as window-a)"]);
+  assert.deepEqual(f.logs.filter((l) => /refresh/.test(l)), ["session s-a: refreshing its take every 30 s (ttl 300 s, as window-a)"]);
   assert.equal(f.calls.indexOf("take s-a --as window-a"), 0, "the take comes first");
 });
 
@@ -186,12 +193,12 @@ test("a take adopted after a reload is refreshed by the adopting window: a recon
   await f.ct.releaseStale(new Map([["s-a", { by: "window-a", state: "held" }]]));
   await settle();
   assert.ok(f.ct.isOpen("s-a"));
-  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 90"]);
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 300"]);
   assert.equal(f.running().length, 1);
   const g = fake({ records: { "s-b": { pid: 88, mark: "beef", chat: true, window: "w-old" } }, adopt: true });
   await g.ct.releaseStale(new Map([["s-b", { by: "window-a", state: "held" }]]));
   await settle();
-  assert.deepEqual(g.refreshes(), ["refresh s-b --as window-a --ttl 90"]);
+  assert.deepEqual(g.refreshes(), ["refresh s-b --as window-a --ttl 300"]);
   // a reconnected tab whose take is not this window's: not refreshed
   const h = fake({ records: { "s-c": { pid: 99, mark: "c0de", window: "w-old" } }, states: { 99: "runs" }, reconnect: [99] });
   await h.ct.releaseStale(new Map([["s-c", { by: "window-b", state: "held" }]]));
@@ -323,14 +330,218 @@ test("the CLI sends take --refresh only with the feature: its words, and the mod
   };
   const on = await run(["session.open", "session.take-refresh"]);
   assert.equal(await on.t.sessionTakeRefreshAvailable(), true);
-  assert.deepEqual(await on.t.sessionTakeRefresh("lane-a", "window-a", 90), { ok: true, value: { take: "t1", node: "lane-a", by: "window-a", since: "now", refreshedAt: "2026-12-16T10:00:00Z", ttl: 90 } });
-  assert.deepEqual(await on.t.sessionTakeRefresh("lane-b", "window-a", 90), { ok: false, refusal: { code: "session.not-held", reason: "lane-b has no take" } });
-  assert.deepEqual(await on.t.sessionTakeRefresh("lane-c", "window-a", 90), { ok: false, refusal: { code: "session.take-other", reason: "lane-c is held by window-b" } });
-  assert.ok(on.calls().includes("session take lane-a --as window-a --refresh --ttl 90"));
+  assert.deepEqual(await on.t.sessionTakeRefresh("lane-a", "window-a", TAKE_TTL_S), { ok: true, value: { take: "t1", node: "lane-a", by: "window-a", since: "now", refreshedAt: "2026-12-16T10:00:00Z", ttl: 300 } });
+  assert.deepEqual(await on.t.sessionTakeRefresh("lane-b", "window-a", TAKE_TTL_S), { ok: false, refusal: { code: "session.not-held", reason: "lane-b has no take" } });
+  assert.deepEqual(await on.t.sessionTakeRefresh("lane-c", "window-a", TAKE_TTL_S), { ok: false, refusal: { code: "session.take-other", reason: "lane-c is held by window-b" } });
+  assert.ok(on.calls().includes("session take lane-a --as window-a --refresh --ttl 300"));
   const off = await run(["session.open"]);
   assert.equal(await off.t.sessionTakeRefreshAvailable(), false);
-  const r = await off.t.sessionTakeRefresh("lane-a", "window-a", 90);
+  const r = await off.t.sessionTakeRefresh("lane-a", "window-a", TAKE_TTL_S);
   assert.equal(r.ok, false);
   assert.equal(!r.ok && r.refusal.code, SESSION_OPEN_UNAVAILABLE);
   assert.ok(!off.calls().some((l) => l.startsWith("session take")), "nothing sent without the feature");
+});
+
+// ---- presence (19.12.): a window can live on with no client (code-server after the browser closed). The take is refreshed only
+// while a client is present; with no client for kton.sessions.leftOpenMinutes the window ends its own idle conversation views.
+
+const MIN = 60_000;
+
+test("presence from the window state: focused or active now, or a change within 5 min; last seen now, else at the change", () => {
+  const T = 100 * MIN;
+  assert.deepEqual(windowPresence({ focused: true }, 5, T), { present: true, since: T });
+  assert.deepEqual(windowPresence({ focused: false, active: true }, 5, T), { present: true, since: T });
+  assert.deepEqual(windowPresence({ focused: false, active: false }, T - 4 * MIN, T), { present: true, since: T - 4 * MIN });
+  assert.deepEqual(windowPresence({ focused: false }, T - 6 * MIN, T), { present: false, since: T - 6 * MIN });
+  assert.equal(PRESENCE_MS, 5 * MIN);
+});
+
+test("code-server's heartbeat: the file three levels above the global storage; fresh (under 3 min) is present, stale is absent", () => {
+  assert.equal(heartbeatPath("/home/u/.local/share/code-server/User/globalStorage/pub.ext"), "/home/u/.local/share/code-server/heartbeat");
+  assert.equal(HEARTBEAT_MS, 3 * MIN);
+  const T = 100 * MIN;
+  assert.deepEqual(heartbeatPresence(T - 2 * MIN, T), { present: true, since: T });
+  assert.deepEqual(heartbeatPresence(T - 4 * MIN, T), { present: false, since: T - 4 * MIN });
+});
+
+test("client presence: a readable heartbeat decides alone (stale is absent even while the window says focused); no file or a stat error falls back to the window state; the source is logged once", () => {
+  const T = 100 * MIN;
+  const logs: string[] = [];
+  let mtime: number | Error = T - MIN;
+  const stat = (p: string) => {
+    assert.equal(p, "/d/heartbeat");
+    if (mtime instanceof Error) throw mtime;
+    return { mtimeMs: mtime };
+  };
+  const focused = () => windowPresence({ focused: true }, T, T);
+  const src = new ClientPresenceSource("/d/heartbeat", focused, (l) => void logs.push(l), () => T, stat);
+  assert.deepEqual(src.presence(), { present: true, since: T }, "fresh: present");
+  mtime = T - 4 * MIN;
+  assert.deepEqual(src.presence(), { present: false, since: T - 4 * MIN }, "stale: absent, though the window says focused");
+  assert.deepEqual(logs, ["sessions: client presence from /d/heartbeat (code-server heartbeat)"], "said once");
+  mtime = Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
+  assert.deepEqual(src.presence(), { present: true, since: T }, "no file: the window state (focused)");
+  mtime = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+  assert.deepEqual(src.presence(), { present: true, since: T }, "a stat error: the window state");
+  assert.deepEqual(logs, ["sessions: client presence from /d/heartbeat (code-server heartbeat)", "sessions: client presence from the window state"]);
+  // desktop VS Code: no heartbeat file asked at all
+  const away = () => windowPresence({ focused: false }, T - 6 * MIN, T);
+  const desk = new ClientPresenceSource(undefined, away, (l) => void logs.push(l), () => T, () => assert.fail("no stat without a file"));
+  assert.deepEqual(desk.presence(), { present: false, since: T - 6 * MIN });
+  assert.equal(mtimeOf("/no/such/file/here"), undefined, "the real stat: a missing file is undefined");
+});
+
+test("presence: a stale heartbeat stops the take refresh and lets the watchdog end an idle view, while the window still says focused", async () => {
+  const clock = { t: 1_000_000 };
+  let beat = clock.t;
+  const f = fake({ clock, leftOpenMs: 10 * MIN, states: { 4242: "runs" } });
+  const src = new ClientPresenceSource("/d/heartbeat", () => windowPresence({ focused: true }, clock.t, clock.t), () => undefined, () => clock.t, () => ({ mtimeMs: beat }));
+  (f.ct as unknown as { host: { presence: () => unknown } }).host.presence = () => src.presence();
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.equal(f.refreshes().length, 1);
+  clock.t += 2 * MIN;
+  beat = clock.t;
+  await f.tick();
+  assert.equal(f.refreshes().length, 2, "a fresh heartbeat: refreshed");
+  clock.t += 4 * MIN;
+  await f.tick();
+  assert.equal(f.refreshes().length, 2, "a heartbeat 4 min old: not refreshed, whatever the window says");
+  clock.t += 7 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [4242], "11 min since the last heartbeat: the idle view is ended");
+});
+
+test("presence: with a client present the take is refreshed with --ttl 300; with none for 5 min nothing is sent (said once); a client back refreshes again", async () => {
+  const clock = { t: 1_000_000 };
+  let seen = clock.t;
+  const f = fake({ clock, lastPresent: () => seen });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 300"]);
+  clock.t += 4 * MIN;
+  await f.tick();
+  assert.equal(f.refreshes().length, 2, "a change 4 min ago: present");
+  clock.t += 2 * MIN;
+  await f.tick();
+  await f.tick();
+  assert.equal(f.refreshes().length, 2, "no client for 6 min: no refresh sent");
+  assert.deepEqual(f.logs.filter((l) => /no window client/.test(l)), ["session s-a: no window client: the take is not refreshed and lapses"], "said once per lapse");
+  seen = clock.t;
+  await f.tick();
+  assert.deepEqual(f.refreshes().slice(2), ["refresh s-a --as window-a --ttl 300"], "a client back: refreshed again");
+  assert.ok(f.ct.isRefreshing("s-a"));
+  clock.t += 6 * MIN;
+  await f.tick();
+  assert.equal(f.logs.filter((l) => /no window client/.test(l)).length, 2, "a second lapse is said again");
+});
+
+test("presence: the first refresh after a lapse that the module refuses says the view lost the lane, once; refreshing stops (no loop)", async () => {
+  const clock = { t: 1_000_000 };
+  let seen = clock.t;
+  const f = fake({ clock, lastPresent: () => seen, answers: [{ ok: true, value: {} }, { ok: false, refusal: { code: "session.not-held", reason: "no take on s-a" } }] });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  clock.t += 10 * MIN;
+  await f.tick();
+  seen = clock.t;
+  const changes = f.changes();
+  await f.tick();
+  assert.equal(f.refreshes().length, 2);
+  assert.ok(!f.ct.isRefreshing("s-a"));
+  assert.equal(f.running().length, 0, "no timer left: never asked again");
+  assert.deepEqual(f.warned, ["s-a's conversation view lost the lane while no window client was present: it is back in its terminal. Open it again with a click."]);
+  assert.ok(f.changes() > changes, "the rows are drawn again");
+  await f.tick();
+  await f.tick();
+  assert.equal(f.refreshes().length, 2);
+  assert.equal(f.warned.length, 1);
+});
+
+test("watchdog: with no client for leftOpenMinutes an idle view's process is ended, then handed back and released; logged", async () => {
+  const clock = { t: 1_000_000 };
+  const seen = clock.t;
+  const f = fake({ clock, lastPresent: () => seen, leftOpenMs: 10 * MIN, states: { 4242: "runs" } });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.ok(f.timers.some((t) => t.ms === WATCHDOG_MS && !t.stopped), "a watchdog every minute while a view is open");
+  clock.t += 9 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [], "9 min: nothing ended");
+  clock.t += 2 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [4242]);
+  const after = f.calls.slice(f.calls.indexOf("open s-a") + 1).filter((l) => !l.startsWith("refresh"));
+  assert.deepEqual(after, ["handover s-a --wait-pid 4242", "release s-a"], "ended, then handed back once and released");
+  assert.ok(f.logs.includes("session s-a: no window client for 11 min: ending the conversation view (process 4242)"));
+  // said where a person who comes back looks (kton-review 926 nit)
+  assert.ok(f.statuses.includes("s-a: its conversation view was closed after 10 min without a window client; open it again with a click"), f.statuses.join(" | "));
+  assert.ok(!f.ct.isOpen("s-a"));
+  assert.ok(!f.ct.isRefreshing("s-a"));
+  assert.equal(f.running().length, 0, "no view left: no watchdog, no refresh");
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [4242], "an ended view stays ended");
+});
+
+test("watchdog: a busy view is not ended until it is idle", async () => {
+  const clock = { t: 1_000_000 };
+  let busy = true;
+  const f = fake({ clock, lastPresent: () => 1_000_000, leftOpenMs: 10 * MIN, busy: () => busy, states: { 4242: "runs" } });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  clock.t += 20 * MIN;
+  await f.ct.presenceLook();
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [], "busy: left for the next tick");
+  assert.ok(f.ct.isOpen("s-a"));
+  assert.ok(f.logs.some((l) => /^session s-a: waiting: busy \(process 4242; its row says busy\), its conversation view here; looked at again at the next tick$/.test(l)));
+  busy = false;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [4242]);
+  assert.ok(!f.ct.isOpen("s-a"));
+});
+
+test("watchdog: a client present within the window ends nothing; a regained focus resets the timer", async () => {
+  const clock = { t: 1_000_000 };
+  let seen = clock.t;
+  const f = fake({ clock, lastPresent: () => seen, leftOpenMs: 10 * MIN, states: { 4242: "runs" } });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  clock.t += 8 * MIN;
+  await f.ct.presenceLook();
+  seen = clock.t;
+  clock.t += 8 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [], "16 min open, but a client 8 min ago: nothing ended");
+  assert.ok(f.ct.isOpen("s-a"));
+  clock.t += 3 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [4242], "11 min after the focus came back and went: ended");
+});
+
+test("watchdog: without any view there is no timer and no call; without the host's presence nothing starts", async () => {
+  const f = fake({ lastPresent: () => 0, leftOpenMs: MIN });
+  await f.ct.presenceLook();
+  assert.equal(f.timers.length, 0);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.ended, []);
+  const g = fake({ states: { 4242: "runs" } });
+  await g.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.ok(!g.timers.some((t) => t.ms === WATCHDOG_MS), "no presence signal: no watchdog");
+  await g.ct.presenceLook();
+  assert.deepEqual(g.ended, []);
+});
+
+test("kton-review 926: watchdog: a client back during the busy look ends nothing", async () => {
+  const clock = { t: 1_000_000 };
+  let seen = 1_000_000;
+  // the busy look is where the window waits; a client that comes back meanwhile moves the last-seen time to now
+  const f = fake({ clock, lastPresent: () => seen, leftOpenMs: 10 * MIN, busy: () => { seen = clock.t; return false; }, states: { 4242: "runs" } });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  clock.t += 20 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [], "a client came back during the look: nothing ended");
+  assert.ok(f.ct.isOpen("s-a"));
 });

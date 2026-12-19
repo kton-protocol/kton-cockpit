@@ -1,8 +1,8 @@
 // The workbench controller (PR 1: Home, Inbox and thread, Decision, the sign dialog; C1).
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
-import { OpenTabs } from "../sessions/open-tabs.js";
-import { SessionTerminals, type AttachWhere } from "../sessions/attach.js";
+import { OpenTabs, ClientPresenceSource, windowPresence } from "../sessions/open-tabs.js";
+import { SessionTerminals } from "../sessions/attach.js";
 import { LaneNotices } from "../sessions/lane-notices.js";
 import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
 import { LaneOfKey } from "../sessions/lane-of-key.js";
@@ -126,6 +126,8 @@ export interface WorkbenchConfig {
   readonly bringForward?: readonly string[];
   /** kton.sessions.orphanLookSeconds: how often what a closed window left is looked at again (default 60) */
   readonly orphanLookSeconds?: number;
+  /** kton.sessions.leftOpenMinutes: with no window client this long, this window's idle conversation views are ended (default 10) */
+  readonly leftOpenMinutes?: number;
   /** the cockpit as the transport runs it (kton.cockpit.path, the window's folder): a session's terminal runs `<it> session attach <name>` */
   readonly cockpit?: { readonly executable: string; readonly cwd: string; readonly env?: Readonly<Record<string, string>> };
   /**
@@ -353,6 +355,9 @@ export class Workbench {
   private readonly t: Transport;
   /** sessions opened in a tab here (src/sessions/open-tabs.ts) */
   private tabs?: OpenTabs;
+  /** the window's state as VS Code last said it (window.state), and when it last changed (the start counts) */
+  private windowState: { focused: boolean; active?: boolean } = { focused: true };
+  private windowChangedAt = Date.now();
   private tabsAvailable = false;
   /** sessions shown in a terminal here: a click on a session row (src/sessions/attach.ts) */
   private terminals?: SessionTerminals;
@@ -461,6 +466,9 @@ export class Workbench {
           busy: (session: string) => this.sessionBusy(session),
           lookMs: () => this.orphanLookMs(),
           ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),
+          // a client of the window: the take is refreshed only while one is present, and its views end after leftOpenMinutes without one
+          presence: ((src) => () => src.presence())(new ClientPresenceSource(host.heartbeatFile, () => windowPresence(this.windowState, this.windowChangedAt, Date.now()), (l) => host.log(l))),
+          leftOpenMs: () => this.leftOpenMs(),
         },
         () => this.identity.hintName,
         () => this.sessionsMoved(),
@@ -516,7 +524,7 @@ export class Workbench {
       });
     }
     const terminals = this.terminals;
-    const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string, title?: string, where?: AttachWhere) => terminals.attach(s, lane, title, where), detach: (s: string) => terminals.detach(s) } : undefined;
+    const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string) => terminals.isAttached(s), attach: (s: string, lane: string, title?: string) => terminals.attach(s, lane, title), detach: (s: string) => terminals.detach(s) } : undefined;
     const tabs = this.tabs;
     const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string, surface?: string, taken?: string) => tabs.openTab(s, lane, dir, surface, taken), sendBack: (s: string) => tabs.sendBack(s), orphan: (s: string) => tabs.orphan(s), heldByLeft: (s: string, taken?: boolean) => tabs.heldByLeft(s, taken), freeLeft: (s: string, lane: string, taken?: string) => tabs.freeLeft(s, lane, taken) } : undefined;
     if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), openFor: (session: string, label: string) => this.openFor(session, label), ...(cfg.hostName ? { here: cfg.hostName } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), hidden: () => this.cfg.sideBarHide ?? [] });
@@ -777,7 +785,10 @@ export class Workbench {
    * past pauseAfterMinutes it stops until the focus is back, which refreshes at once. Signing and the user's own
    * asks and Refresh never wait for it.
    */
-  setFocused(focused: boolean): void {
+  setFocused(focused: boolean, active?: boolean): void {
+    // the window's client: each window-state change (and the start) is a sign of one; focused or active now, one is present now
+    this.windowState = { focused, ...(active !== undefined ? { active } : {}) };
+    this.windowChangedAt = Date.now();
     this.scheduler.setFocused(focused);
     if (focused) {
       this.host.hostActions?.sources?.trigger("focus");
@@ -1704,6 +1715,12 @@ export class Workbench {
   }
 
   /** How often what a closed window left is looked at again (kton.sessions.orphanLookSeconds, at least 1 s; default 60 s). */
+  /** With no window client this long, this window's idle conversation views are ended (kton.sessions.leftOpenMinutes, at least 1; default 10). */
+  private leftOpenMs(): number {
+    const m = this.cfg.leftOpenMinutes;
+    return (typeof m === "number" && Number.isFinite(m) && m >= 1 ? m : 10) * 60_000;
+  }
+
   private orphanLookMs(): number {
     const s = this.cfg.orphanLookSeconds;
     return typeof s === "number" && Number.isFinite(s) && s >= 1 ? s * 1000 : 60_000;

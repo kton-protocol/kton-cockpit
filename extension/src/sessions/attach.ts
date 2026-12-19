@@ -1,8 +1,7 @@
 // A session shown in a terminal of this window: a click on a session row (a side-bar tree that names its session column) opens a
 // terminal named `<surface> · <lane>`, running `cockpit session attach <name>` itself (the cockpit the transport runs, with its folder
 // and environment), so the person sees it start at once; the module's attach then shows the session (never tmux guessed here).
-// Open in editor runs the same attach in a terminal in the editor area (a tab); it is the same view of the session as the panel's, its
-// close only detaches too. A second click (either one) shows the terminal already open, wherever it is; a window has at most one per session. A terminal that ends with an error (a failing exit
+// A second click shows the same terminal; a window has at most one per session. A terminal that ends with an error (a failing exit
 // code, or an error line from a process that ended at once) closes, and an error message and the status bar say the error. Closing the terminal detaches (an attached terminal holds the lane's wakes: `wake` types only when
 // nobody is attached).
 // Every terminal is recorded with its process and the window (activation) that opened it. The shell never ends a process it did
@@ -46,11 +45,8 @@ export interface AttachedTerminal {
 /** The attach terminals' processes by session, with the window (activation) that opened each. */
 export type AttachRecords = Record<string, { pid: number; start?: string; window: string; name?: string }>;
 
-/** Where a session's terminal opens: the terminal panel (the click, Open in terminal) or the editor area (Open in editor). */
-export type AttachWhere = "panel" | "editor";
-
 export interface AttachHost {
-  openTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string; readonly location?: AttachWhere }): AttachedTerminal;
+  openTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): AttachedTerminal;
   status(text: string): void;
   /** an error message the person sees (a failed attach); absent: the status bar alone */
   error?(text: string): void;
@@ -98,8 +94,6 @@ export const AT_ONCE_MS = 5000;
 
 export class SessionTerminals {
   private readonly open = new Map<string, AttachedTerminal>();
-  /** where each terminal this activation opened is (an adopted one has none: it may be in either place) */
-  private readonly where = new Map<string, AttachWhere>();
   private known = false;
   /** the look at the recorded terminals that init started (done once each is adopted, dropped or left) */
   takenUp: Promise<void> = Promise.resolve();
@@ -140,28 +134,16 @@ export class SessionTerminals {
     return this.open.has(session);
   }
 
-  /**
-   * Show the session in a terminal: the one already attached here (wherever it is: one view per session per window), else a new one
-   * running the cockpit's attach, opened at once in `where` (the panel unless the editor area is asked), named `title` (else the session).
-   */
-  async attach(session: string, lane: string, title?: string, where: AttachWhere = "panel"): Promise<void> {
+  /** Show the session in a terminal: the one already attached here, else a new one running the cockpit's attach, opened at once, named `title` (else the session). */
+  async attach(session: string, lane: string, title?: string): Promise<void> {
     const had = this.open.get(session);
     if (had) {
       had.show();
-      // an adopted one (a reload reconnected it) is not known to be in either place: said only when the editor was asked
-      const at = this.where.get(session);
-      if ((at ?? "panel") !== where) {
-        // never a second view of the session in this window: the open one is shown, and the person is told so
-        const there = at === "editor" ? " in the editor" : at === "panel" ? " in the panel" : "";
-        this.host.status(`${lane} is already open in a terminal${there} here: shown`);
-        this.host.log(`session ${session}: asked to open ${where === "editor" ? "in the editor" : "in the panel"}: its terminal open here${there} is shown (one per session per window)`);
-      }
       return;
     }
     const l = this.line(session);
-    const t = this.host.openTerminal({ name: title ?? session, argv: l.argv, env: l.env, ...(l.cwd !== undefined ? { cwd: l.cwd } : {}), ...(where === "editor" ? { location: where } : {}) });
-    this.where.set(session, where);
-    this.host.log(`session ${session}: attached in a terminal${where === "editor" ? " in the editor" : ""} (${l.argv.join(" ")})`);
+    const t = this.host.openTerminal({ name: title ?? session, argv: l.argv, env: l.env, ...(l.cwd !== undefined ? { cwd: l.cwd } : {}) });
+    this.host.log(`session ${session}: attached in a terminal (${l.argv.join(" ")})`);
     this.keep(session, lane, t, this.host.now?.() ?? Date.now());
     void t.pid?.then((pid) => {
       if (pid === undefined || this.open.get(session) !== t) return;
@@ -178,7 +160,6 @@ export class SessionTerminals {
     t.onClosed((exit) => {
       if (this.open.get(session) !== t) return;
       this.open.delete(session);
-      this.where.delete(session);
       // a terminal closed while its process may run on (a window that goes closes its terminals before deactivate, and its pty
       // host keeps their processes): this activation's own process is ended now, as the window's close does; its record stays
       // until the process is seen gone (a start drops it then)
@@ -210,7 +191,6 @@ export class SessionTerminals {
     t.close();
     await Promise.race([gone, this.wait(DETACH_WAIT_MS)]);
     this.open.delete(session);
-    this.where.delete(session);
     this.own.delete(session);
     this.forget(session);
     this.changed();
@@ -248,7 +228,6 @@ export class SessionTerminals {
     for (const [session, t] of [...this.open]) {
       if (!this.own.has(session)) this.host.log(`session ${session}: the window closes: its attach terminal (adopted) was closed`);
       this.open.delete(session);
-      this.where.delete(session);
       this.own.delete(session);
       try {
         t.close();
