@@ -323,16 +323,66 @@ func TestClaudeAdapter(t *testing.T) {
 	}
 }
 
-// W2: a person attached to the session: the wake is kept, never typed (P4).
-func TestWakeKeptWhileAttached(t *testing.T) {
+// W2 (ui-dryrun bb2 S4; MH 19.12.): a closed editor window keeps its terminal attached, so an attached session
+// whose program is idle at an empty prompt is typed into; typed input there is the person's and keeps the wake.
+func TestWakeTypesIntoAnAttachedSessionAtAnEmptyPrompt(t *testing.T) {
 	h := host(t, fake{})
 	started(t, h)
 	h.watched = func(string) int { return 1 }
+	if r, err := h.Wake("a", "hello"); err != nil || r != "arrived" {
+		t.Fatalf("wake while attached at an empty prompt = %q, %v", r, err)
+	}
+	if b, _ := os.ReadFile(h.Adapter.Transcript(*h.Config.Sessions["a"])); !strings.Contains(string(b), "hello") {
+		t.Fatalf("transcript %q", b)
+	}
+}
+
+func TestWakeKeptWhileAttachedWithTypedInput(t *testing.T) {
+	h := host(t, fake{})
+	started(t, h)
+	h.watched = func(string) int { return 1 }
+	h.keys("a", "-l", "TYPED")
+	h.wait(0.5)
 	if r, _ := h.Wake("a", "hello"); r != "queued: a person is attached" {
-		t.Fatalf("wake while attached = %q", r)
+		t.Fatalf("wake while attached with typed input = %q", r)
+	}
+	tr := h.Adapter.Transcript(*h.Config.Sessions["a"])
+	if b, _ := os.ReadFile(tr); strings.Contains(string(b), "hello") {
+		t.Fatal("typed into a person's input")
+	}
+	if !strings.Contains(h.screen("a"), "TYPED") || strings.Contains(h.screen("a"), "hello") {
+		t.Fatalf("the person's input changed: %q", h.screen("a"))
+	}
+	// the person sends their line; the prompt is empty again and the flush after their turn types the wake,
+	// still attached
+	h.keys("a", "Enter")
+	h.wait(0.5)
+	h.tmux("send-keys", "-R", "-t", "=a:") // the program redraws its prompt, empty (the fake's echo stays otherwise)
+	h.wait(0.3)
+	if strings.Contains(h.screen("a"), "TYPED") {
+		t.Fatalf("the prompt is not empty again: %q", h.screen("a"))
+	}
+	if r, err := h.Flush("a"); err != nil || r != "arrived" {
+		t.Fatalf("flush at the next empty prompt while attached = %q, %v", r, err)
+	}
+	if b, _ := os.ReadFile(tr); !strings.Contains(string(b), "hello") {
+		t.Fatalf("transcript %q", b)
+	}
+}
+
+func TestWakeKeptWhileAttachedInATurn(t *testing.T) {
+	shows := "working"
+	h := host(t, fake{shows: &shows})
+	started(t, h)
+	h.watched = func(string) int { return 1 }
+	if r, _ := h.Wake("a", "hello"); r != "queued: busy" {
+		t.Fatalf("wake while attached in a turn = %q", r)
+	}
+	if r, _ := h.Flush("a"); r != "kept: 1 pending" {
+		t.Fatalf("flush while attached in a turn = %q", r)
 	}
 	if b, _ := os.ReadFile(h.Adapter.Transcript(*h.Config.Sessions["a"])); strings.Contains(string(b), "hello") {
-		t.Fatal("typed into a watched session")
+		t.Fatal("typed into a turn")
 	}
 }
 

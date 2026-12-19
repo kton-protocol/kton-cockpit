@@ -61,6 +61,17 @@
   revisions 2 and 3, #867, #887); the Sessions pane's host config is `cockpit session host-config` (#875). The
   open faults table is empty, and the v0.5.39 ways are gone. One command per line.
 
+### Fixed
+
+- **A wake is typed into a session with a terminal attached when its program is idle at an empty prompt**
+  (cockpit-runtime; ui-dryrun and ui-shell, run bb2 on v0.5.40, fault S4; MH 19.12.: closing a window leaves lanes
+  running and woken). `session wake` typed only when nobody was attached, but a closed code-server window keeps its
+  attach terminal (persistent terminals), so every wake to that lane was kept for good. Now an attached session gets
+  the wake typed when no turn runs and its input line is empty (the readiness `handover` waits for); with typed
+  input it is kept as before (`queued: a person is attached`) and goes with the person's next prompt as context, or
+  is typed by the next flush at an empty prompt (the `Stop` hook's, a detach's, a release's). `session flush` no
+  longer keeps wakes only because a terminal is attached. SPEC §12.9 (Wake, Flush).
+
 ### Docs
 
 - **docs/lanes-from-a-fresh-machine.md after the v0.5.40 runs** (MH's finish line): `index status` after the first query
