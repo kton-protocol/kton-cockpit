@@ -28,6 +28,22 @@ func traceDir(root string) string { return filepath.Join(root, ".kton", "local")
 type traceFile struct {
 	Path string `json:"path"`
 	Hash string `json:"hash"`
+
+	left fileStat // a write's: the file as the step's last close of it left it
+}
+
+// fileStat is a file's size and mtime as the shim logged them at a close.
+type fileStat struct{ size, mtime int64 }
+
+// leftAsNow says whether the file at abs is still as w (a write) left it: the same size and mtime (to the ns). It does
+// not depend on the order of the steps' clocks: the wall clock the shim stamps steps with can step back between two
+// runs (an NTP step, WSL's sync with its host), and a later run then sorts first.
+func (w traceFile) leftAsNow(abs string) bool {
+	if w.left.mtime == 0 {
+		return false
+	}
+	fi, err := os.Stat(abs)
+	return err == nil && fi.Size() == w.left.size && fi.ModTime().UnixNano() == w.left.mtime
 }
 
 // traceStep is one command as the shim saw it.
@@ -243,6 +259,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 	type state struct {
 		s             *traceStep
 		reads, writes map[string]string
+		left          map[string]fileStat // each write's file as its last close left it
 		readN, writeN []string
 		writtenHere   map[string]bool
 		toolWork      map[string]bool // written by a compiler or linker under the step: the tool's own work files
@@ -289,7 +306,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		}
 		if st == nil {
 			st = &state{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID}, reads: map[string]string{},
-				writes: map[string]string{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}}
+				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}}
 			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
 			steps = append(steps, st)
 			if owned && own == nil {
@@ -353,6 +370,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 				st.writeN = append(st.writeN, p)
 			}
 			st.writes[p] = hash()
+			st.left[p] = fileStat{e.Size, e.Mtime}
 			if buildTools[prog[e.PID]] && inTool[e.PID] {
 				st.toolWork[p] = true
 			}
@@ -366,6 +384,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 						st.writeN = append(st.writeN, to)
 					}
 					st.writes[to] = h
+					st.left[to] = st.left[from] // a rename keeps the size and mtime
 				}
 			}
 		case "unlink":
@@ -380,7 +399,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		// compiles the control stream into FSUBS.o and links nonmem); a person's own build keeps its result
 		for _, p := range st.writeN {
 			if h, ok := st.writes[p]; ok && !watch.Scratch(p) && !st.toolWork[p] {
-				st.s.Writes = append(st.s.Writes, traceFile{p, h})
+				st.s.Writes = append(st.s.Writes, traceFile{Path: p, Hash: h, left: st.left[p]})
 			}
 		}
 		for _, p := range st.readN {
@@ -388,7 +407,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 				continue // a tool's work file, left by an earlier run
 			}
 			if _, written := st.writes[p]; !written {
-				st.s.Reads = append(st.s.Reads, traceFile{p, st.reads[p]})
+				st.s.Reads = append(st.s.Reads, traceFile{Path: p, Hash: st.reads[p]})
 			}
 		}
 		if len(st.s.Writes) == 0 && len(st.s.Reads) == 0 {
@@ -569,10 +588,40 @@ func (s *traceStep) names(path string) bool {
 
 // wrote is the hash the step left path with, "" when it did not write it.
 func (s *traceStep) wrote(path string) (string, bool) {
+	w, ok := s.write(path)
+	return w.Hash, ok
+}
+
+// write is the step's write of path.
+func (s *traceStep) write(path string) (traceFile, bool) {
 	for _, w := range s.Writes {
 		if w.Path == path {
-			return w.Hash, true
+			return w, true
 		}
 	}
-	return "", false
+	return traceFile{}, false
+}
+
+// madeBy is the step that made path (relative to the checkout root) with hash: of the steps that left it with
+// those bytes, the one whose write the file still is (its size and mtime), else the latest to start. Steps
+// are ordered by the wall clock, which can step back between two runs; the file's own stat names the run that wrote
+// it last whatever the clock did. nil when no step wrote those bytes.
+func madeBy(steps []*traceStep, root, path, hash string) *traceStep {
+	if hash == "" {
+		return nil
+	}
+	var latest *traceStep
+	for i := len(steps) - 1; i >= 0; i-- {
+		w, ok := steps[i].write(path)
+		if !ok || !sameHash(w.Hash, hash) {
+			continue
+		}
+		if w.leftAsNow(filepath.Join(root, path)) {
+			return steps[i]
+		}
+		if latest == nil {
+			latest = steps[i]
+		}
+	}
+	return latest
 }
