@@ -357,7 +357,9 @@ code-server --install-extension ~/dl/kton-workbench.vsix
 code-server --install-extension Anthropic.claude-code
 ```
 The second line installs the Claude Code extension from code-server's extension gallery. Item 10 opens a lane's
-conversation in its conversation view. The extension uses `tester`'s Claude Code sign-in from section 1.
+conversation in its conversation view. The extension uses `tester`'s Claude Code sign-in from section 1. The view
+opens with the lane's folder as its working directory, which `session adopt` (2.14) has trusted, so Claude Code does
+not ask to trust a folder. Opening the extension by hand in `~/lanes` asks to trust that folder.
 
 ### 3.2 The window's agent key
 The same way as 2.12:
@@ -396,8 +398,10 @@ offered: its host source workgroup/sessions is not mapped in .kton/local/host.js
 - `~/.local/share/code-server/User/settings.json`: `kton.cockpit.path` `/usr/local/bin/cockpit`,
   `kton.identity.personKey` `lead`, `kton.identity.agentKey` `window-agent`, `kton.identity.personTiers`
   `["self"]` (see the extension's readme, "Two keys per window"), and `security.workspace.trust.enabled` `false`:
-  without it the window opens `~/lanes` in Restricted Mode and the workbench extension does not run. In a test setup,
-  add `kton.identity.testKeys` `true`.
+  without it the window opens `~/lanes` in Restricted Mode and the workbench extension does not run. For item 10's
+  conversation view, also `kton.sessions.chat.extension` `anthropic.claude-code` and `kton.sessions.chat.openCommand`
+  `claude-vscode.editor.open`. Left empty, Open conversation opens a terminal tab. They go in the user settings, so
+  the window on the lane's folder has them too. In a test setup, add `kton.identity.testKeys` `true`.
 - `~/.config/code-server/config.yaml`: `bind-addr`, `auth: password`, `cert: false`. In a container on its
   own network, bind `0.0.0.0:<port>` and open the container's address.
 

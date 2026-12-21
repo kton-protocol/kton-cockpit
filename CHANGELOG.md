@@ -22,6 +22,9 @@
 
 ### Docs
 
+- **The lanes page sets the conversation view's settings** (ui-shell, ui-dryrun's bb3 pre-check): 3.5 sets
+  `kton.sessions.chat.extension` and `kton.sessions.chat.openCommand`, without which Open conversation opens a
+  terminal tab; 3.1 says why Claude Code does not ask to trust a lane's folder.
 - **The lanes page installs the Claude Code extension in code-server and lists bb3's faults** (ui-dryrun, bb3 on
   v0.5.42): 3.1 adds `code-server --install-extension Anthropic.claude-code`, for item 10's conversation view; the
   Open faults section names FAULT 9 (session module), FAULT 10 and FAULT 13 (extension), each with what fixes it.
