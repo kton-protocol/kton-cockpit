@@ -20,6 +20,9 @@
 
 ### Docs
 
+- **The lanes page's Open faults after the bb3 recheck on v0.5.43** (ui-dryrun): FAULT 9, 10 and 13 are off (fixed
+  in v0.5.43 and passed); FAULT 10/11 (the window's address, fixed on the page by #947) and FAULT 11 (closing the
+  whole window with a conversation open never hands the lane back) are on.
 - **The lanes page sets code-server's `ignore-last-opened: true`** (ui-shell; ui-dryrun's bb3 recheck on v0.5.43,
   items 10 and 11): code-server sends its bare address to the last folder any tab opened, so after Open
   conversation's second tab on a lane's folder the window's address opened that lane instead of `~/lanes`.
