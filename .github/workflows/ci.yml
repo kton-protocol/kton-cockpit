@@ -366,13 +366,14 @@ jobs:
         working-directory: cockpit/extension
         run: test/e2e/build-cockpit.sh "$RUNNER_TEMP/cockpit-bin/cockpit"
 
-      # The window's poll as in the extension owner's gates (ui-shell): one poll on this runner takes longer
-      # than run.sh's local default of 2 s, and the poll-bound waits grow with it.
+      # The window's poll: the poll-bound waits grow with it (ms + 2 polls), so it sets most of this job's time.
+      # 10 s keeps one poll on this runner well inside its interval (run.sh's 2 s did not, #381); the owner's
+      # local gates keep 30 s on a shared machine.
       - name: test/e2e/run.sh
         if: steps.changed.outputs.run == 'true'
         working-directory: cockpit/extension
         env:
-          POLL_SECONDS: "30"
+          POLL_SECONDS: "10"
         run: test/e2e/run.sh "$RUNNER_TEMP/e2e-work" "$RUNNER_TEMP/cockpit-bin/cockpit"
 
       # Screenshots, smoke-results.json and run.json (only PNG and JSON are written there).
