@@ -196,7 +196,7 @@ func TestSweepHostViewOfAnotherSession(t *testing.T) {
 			select {
 			case <-done:
 				t.Fatal("signalled another session's view")
-			default:
+			case <-time.After(500 * time.Millisecond):
 			}
 			_, held := takeOf(t, h, "sb")
 			if held != !host || len(r.Released) != boolInt(host) {
@@ -204,6 +204,35 @@ func TestSweepHostViewOfAnotherSession(t *testing.T) {
 			}
 			if host && (len(r.Released[0].Ended) != 1 || r.Released[0].Ended[0].How != "gone") {
 				t.Fatalf("released %+v", r.Released[0])
+			}
+		})
+	}
+}
+
+// A process that resumes this session's conversation but is not a panel (the lane's own terminal program, which
+// may have reused a stale marker's pid) is never this session's view: never signalled.
+func TestSweepHostViewNeverEndsANonPanelProcessOfTheSameSession(t *testing.T) {
+	for _, host := range []bool{false, true} {
+		t.Run(strconv.FormatBool(host), func(t *testing.T) {
+			h, _ := sweepHost(t)
+			pid, done := viewProc(t, h.Config.Sessions["b"].ID) // resumes b's conversation; no panelOf
+			writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: pid, Since: now(), Host: host})
+			conversationTake(t, h)
+			r, err := h.Sweep(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range r.Released {
+				for _, e := range x.Ended {
+					if e.How != "gone" {
+						t.Fatalf("ended a process of the session that is not its panel view: %+v", e)
+					}
+				}
+			}
+			select {
+			case <-done:
+				t.Fatal("signalled a process of the session that is not its panel view")
+			case <-time.After(500 * time.Millisecond):
 			}
 		})
 	}
