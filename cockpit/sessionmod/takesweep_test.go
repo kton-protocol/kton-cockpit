@@ -559,3 +559,29 @@ func TestSweepEndsALapsedConversationTakeInAContainer(t *testing.T) {
 		})
 	}
 }
+
+// the sweep tells a lapse by the host's clock (h.now), never by the wall clock
+func TestSweepTellsALapseByTheHostsClock(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		offset time.Duration
+		ago    int
+		lapsed bool
+	}{{"an hour behind, within the ttl", -time.Hour, 299, false}, {"an hour ahead, past the ttl", time.Hour, 301, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			h, _ := sweepHost(t)
+			at := time.Now().Add(c.offset).Truncate(time.Second)
+			h.clock = func() time.Time { return at }
+			h.TakeNode("h", "")
+			h.RefreshTake("h", "", 300)
+			expire(t, h, "h", c.ago)
+			r, err := h.Sweep(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(r.Released) == 1; got != c.lapsed {
+				t.Fatalf("lapsed %v, want %v: %+v", got, c.lapsed, r)
+			}
+		})
+	}
+}
