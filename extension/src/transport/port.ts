@@ -120,6 +120,10 @@ export function cockpitHasSessionAttach(text: string): boolean {
 export function cockpitHasTakeRefresh(text: string): boolean {
   return cockpitFeatures(text)?.includes("session.take-refresh") ?? false;
 }
+/** Whether the session module marks a take as a window's conversation view's (`session take … --conversation`, kton-cockpit #933): an older module refuses the flag. */
+export function cockpitHasTakeConversation(text: string): boolean {
+  return cockpitFeatures(text)?.includes("session.take-conversation") ?? false;
+}
 
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
 export interface SessionOpened {
@@ -601,7 +605,8 @@ export interface Transport {
    */
   /** Whether this cockpit lists session.open (asked once); a cockpit without it: false. */
   sessionOpenAvailable?(): Promise<boolean>;
-  sessionTake?(node: string, as: string): Promise<Outcome<unknown>>;
+  /** `conversation`: the take is a window's conversation view's (`--conversation`, only where the module lists session.take-conversation) */
+  sessionTake?(node: string, as: string, conversation?: boolean): Promise<Outcome<unknown>>;
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
   sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
@@ -611,7 +616,7 @@ export interface Transport {
    * session.not-held (no take of that node) or session.take-other (another owner's take). Without the feature: SESSION_OPEN_UNAVAILABLE, nothing sent.
    */
   sessionTakeRefreshAvailable?(): Promise<boolean>;
-  sessionTakeRefresh?(node: string, as: string, ttl: number): Promise<Outcome<unknown>>;
+  sessionTakeRefresh?(node: string, as: string, ttl: number, conversation?: boolean): Promise<Outcome<unknown>>;
   /** Optional: whether the session module has `session attach` (asked once); none: false. */
   sessionAttachAvailable?(): Promise<boolean>;
   trustList(): Promise<Outcome<Tier[]>>;

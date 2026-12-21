@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- **A signature's keyid picks the one trusted key it is checked against** (SPEC §9.1; kton lane, 21.12.): a
+  signature whose keyid names a trusted key is checked against that key alone, one whose non-empty keyid names no
+  trusted key is untrusted without a check, and one with an empty keyid is still tried against every trusted key. A
+  relabelled but genuine signature now reads as untrusted, never as another key's. Reading a store full of
+  strangers' records no longer costs one check per record and trusted key (`ask feed` on a 38-branch hub: 4,356
+  untrusted records × 182 keys). One helper, `internal/verify/signedby`, used by `SignersOf`, `ResolveTier`,
+  `Tiers`, `FotonByID`, the federation status, `say`'s subject and other-writer checks, `fetch` and `reproduce`.
+  A package's labels keep checking every key in its own `keys/`: those are not trusted keys. No cache. Checked by
+  `TestSignersOf_AKeyidRelabelledToAnUntrustedIDReadsAsUntrusted`,
+  `TestSignersOf_AnEmptyKeyidIsTriedAgainstEveryTrustedKey`,
+  `TestSignersOf_AKeyidNamingOneTrustedKeySignedByAnotherReadsAsUntrusted`,
+  `TestSignersOf_TwoTrustedKeysWithTheirOwnKeyidsAreBothNamed`,
+  `TestSigners_ARelabelledSignatureIsNotTriedAgainstEveryTrustedKey`,
+  `TestSigner_IsTheFirstConfiguredKeyNotTheFirstSignature`
+  (a record's signer is still the first trusted key, in `trust.tiers` order, that verifies it).
 ### Fixed
 
 - **A lane open in a window's conversation says conversation, not held** (MH 21.12.; SPEC §12.9):
@@ -119,6 +136,17 @@ their branch) is proposed. It carries kernel v0.5.7 (kton, plankton and nekton) 
 
 ### Fixed
 
+- **Kept wakes are no longer lost to a concurrent take or rewrite** (cockpit-runtime; kton-review on #927). A
+  session's kept wakes, `state/<name>.pending`, were read and then removed by a take (a flush, the hook's hand-over)
+  and, since #927, read, changed and renamed into place by a call that joins a rule's look; a wake another process
+  kept in between (a `session wake`, a rule's look, a flush keeping them again) was removed unseen or written to the
+  file the rename replaced. Every append, take and rewrite now holds an exclusive `flock` on
+  `state/<name>.pending.lock`, only for the file's own work (unix; elsewhere the lock does nothing). A flush also
+  delivered what it had read before waiting for the prompt (up to 10 s with `--settle`) and then removed whatever
+  was kept by then: a wake kept during that wait was lost. It now delivers what its take removed, and keeps them
+  again in one write when the wake fails. SPEC §12.9 (**Kept wakes are never lost**). Checked by
+  `TestKeptWakesAreNotLostToATake`, `TestKeptWakesAreNotLostToSetAbout`, `TestAKeptWakeWaitsForAnotherProcesssLock`,
+  `TestAWakeKeptWhileAFlushSettlesIsDeliveredWithIt`.
 - **A wake kept while a session was held is typed when the session starts again, not handed over as context**
   (cockpit-runtime; ui-dryrun run bb2 on v0.5.40). A take held lane-a while a window ran the program outside tmux,
   and a wake was kept. When that process ended, the session module started lane-a again in tmux, and its

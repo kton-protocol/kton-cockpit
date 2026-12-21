@@ -2039,8 +2039,8 @@ trace prints its lines instead.
 ### 9.1 Verified, not declared
 
 Every record a query finds MUST be verified before it is returned: the cockpit resolves its trust
-tier by checking the signature against the configured public keys, and MUST NOT use the `keyid` the
-envelope declares about itself, which its author wrote.
+tier by checking the signature against the configured public keys, and MUST NOT take the signer from
+the `keyid` the envelope declares about itself, which its author wrote.
 
 A record that no configured key verifies MUST be excluded from the answer, and its **content MUST
 NOT appear anywhere in the result.** It MUST still be accounted for as found-and-excluded: "nothing
@@ -2062,11 +2062,30 @@ key is refused outright, never skipped.
 The first row MUST NOT fail the call, for the mirror-image reason: this cockpit reads stores it did
 not write, and one record it cannot place would otherwise deny every answer that touched it.
 
+Which configured keys verify a record is decided per signature, and the `keyid` only selects the key a
+signature is checked against (kton §8); it never names the signer:
+
+- a signature whose `keyid` names a configured key MUST be checked against that key and no other; if it
+  does not verify, that signature is untrusted;
+- a signature whose non-empty `keyid` names no configured key is untrusted, and need not be checked. A
+  genuine signature by a configured key whose `keyid` was relabelled therefore reads as untrusted, never
+  as another key's;
+- a signature with an empty `keyid` MUST be checked against every configured key.
+
+A record's signers are the keys its signatures verify under, in signature order, each once.
+
 > **Checked by:** `TestAsk_ProducerFindsTheJustPublishedFotonAndVerifiesIt`,
 > `TestAsk_AboutExcludesAClaimThatVerifiesAgainstNoConfiguredTier`, `examples/05-trust-tiers`,
 > `TestTierKeys_AnUnusableKeyIsAnErrorNotASilentNarrowing`,
 > `TestTierKeys_IndexesEveryConfiguredKeyByItsKeyid`,
-> `TestVerifiedSignerKeyID_AStrangerIsUntrustedNotAnError`.
+> `TestVerifiedSignerKeyID_AStrangerIsUntrustedNotAnError`,
+> `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`,
+> `TestSignersOf_AKeyidRelabelledToAnUntrustedIDReadsAsUntrusted`,
+> `TestSignersOf_AnEmptyKeyidIsTriedAgainstEveryTrustedKey`,
+> `TestSignersOf_AKeyidNamingOneTrustedKeySignedByAnotherReadsAsUntrusted`,
+> `TestSignersOf_TwoTrustedKeysWithTheirOwnKeyidsAreBothNamed`,
+> `TestSigners_ARelabelledSignatureIsNotTriedAgainstEveryTrustedKey`,
+> `TestSigners_EachKeyOnceInSignatureOrder`, `TestSigner_IsTheFirstConfiguredKeyNotTheFirstSignature`.
 
 A checkout whose own signing key no trust tier holds leaves its own records out of every answer it
 reads, and an empty answer then looks like "nothing is there". Every `ask` answer
@@ -4555,8 +4574,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `~/.local/state/kton-session`: `config.json` (the sessions, each a name, a folder, the program's session id and
   the ids it had before; `protected`; `look`; `tree`; `env`; `tmux`, the tmux server, default `kton-session`; `lanes` and `lanesTier`,
   below),
-  and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each), the
-  lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
+  and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each) and their
+  lock `<name>.pending.lock`, the lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
   `sweep.log`. These are machine-local and unsigned. Its verbs and its hook MUST write nothing outside the home
   but the program's own files (the trust flag adopt sets, the program's transcript) and the window config
   `host-config` is run for (**The window's host config**, below) (checked by
@@ -4619,6 +4638,16 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestFlushKeepsForStopped`, `TestFlushKeepsWakesOnError`, `TestTakeHoldsBelowAndRelease`). A flush typed into a
   turn that starts without visible arrival MUST be recorded as delivered, typed and unconfirmed, not kept again
   (checked by `TestFlushRecordsTypedUnconfirmed`).
+- **Kept wakes are never lost.** Every write of a session's kept wakes MUST hold its lock `<name>.pending.lock`
+  (an exclusive `flock`, so it holds between processes and within one): keeping a wake (a wake, a rule's look, a
+  flush keeping them again), taking them (a flush, the hook's hand-over) and rewriting them (a call that joins a
+  rule's look). The lock is held only for the file's own work, never while a wake types. A wake kept while another
+  path takes or rewrites the kept wakes MUST be among what is taken or stay kept (checked by
+  `TestKeptWakesAreNotLostToATake`, `TestKeptWakesAreNotLostToSetAbout`), and MUST wait for the lock another
+  process holds (checked by `TestAKeptWakeWaitsForAnotherProcesssLock`). A flush MUST deliver what its take
+  removed, so a wake kept while it waits for the prompt goes with it (checked by
+  `TestAWakeKeptWhileAFlushSettlesIsDeliveredWithIt`). Only on unix machines: elsewhere the module builds and the
+  lock does nothing.
 - **Stop.** `session stop` MUST refuse a protected session (`session.protected`, as `fresh` does), one in a turn
   (`session.busy`) and one with typed input (`session.input`), and MUST leave running a program that asks whether to
   stop background tasks (`session.tasks`) (checked by `TestStopRefusesAndStops`, `TestStopLeavesBackgroundTasks`).
@@ -4846,7 +4875,8 @@ from a pane and writes to its settings.
 > `TestStaleBusyIsNotBusy`, `TestDialogGetsNothingTypedOrPressed`, `TestRetryPressesNothingIntoADialog`,
 > `TestOneWakeTypesAtATime`, `TestRetryNeverInterruptsATurn`, `TestUnsentTextGetsOneEnter`,
 > `TestStillUnsentIsKeptNotRetyped`, `TestFlushKeepsForStopped`, `TestFlushKeepsWakesOnError`,
-> `TestFlushRecordsTypedUnconfirmed`, `TestStopRefusesAndStops`, `TestStopLeavesBackgroundTasks`,
+> `TestFlushRecordsTypedUnconfirmed`, `TestKeptWakesAreNotLostToATake`, `TestKeptWakesAreNotLostToSetAbout`,
+> `TestAKeptWakeWaitsForAnotherProcesssLock`, `TestAWakeKeptWhileAFlushSettlesIsDeliveredWithIt`, `TestStopRefusesAndStops`, `TestStopLeavesBackgroundTasks`,
 > `TestHookConflictAndUnknown`, `TestPanelTakesBack`, `TestAWakeKeptDuringATakeIsTypedOnceTheRestartedPromptIsDrawn`,
 > `TestAWakeAtARestartThatNeverSettlesStaysKept`, `TestAStartOutsideTmuxKeepsTheWakeForItsFirstPrompt`,
 > `TestTheFlushSettleCommandWaitsForThePrompt`, `TestStopHookFlushesKept`,

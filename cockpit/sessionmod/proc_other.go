@@ -22,3 +22,6 @@ func detach(*exec.Cmd) {}
 func writable(string) bool { return true }
 
 func where(int) string { return "" }
+
+// lockFile locks nothing here: the module's kept wakes are serialised on unix machines only.
+func lockFile(string) (func(), error) { return func() {}, nil }

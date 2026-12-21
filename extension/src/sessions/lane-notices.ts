@@ -139,7 +139,7 @@ export interface ConversationRow {
 
 /**
  * Told when a lane open in this window's conversation view gets new messages it hasn't been given (the module's `pending`, while its
- * status is `conversation`): one information toast `<lane>: N new, type check` per rise of the count, never on every read, never when
+ * status is `conversation` or `held` and this window's tab holds it): one information toast `<lane>: N new, type check` per rise of the count, never on every read, never when
  * it stays or drops. A drop lowers the mark (the lane was given them: the next new one is told); a lane that leaves the conversation
  * here (another status, or another window's view) forgets its mark; a lane absent from one read keeps it. Nothing is typed into the conversation. Pure (no VS Code).
  */
@@ -154,7 +154,8 @@ export class ConversationNotices {
     // a lane absent from this read keeps its mark: each session tree reads its own rows, and a person may place the tree twice, so
     // another tree's read must not reset it (that would toast on every poll); a lane forgets its mark only by leaving the conversation
     for (const r of rows) {
-      if (r.status !== "conversation" || !r.here) {
+      // held: the module's word for a view in a terminal tab (its conversation word is the editor's panel); `here` says it is ours
+      if (!r.here || (r.status !== "conversation" && r.status !== "held")) {
         this.told.delete(r.session);
         continue;
       }

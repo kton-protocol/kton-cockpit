@@ -290,17 +290,35 @@ func (h *Host) keep(name, text, why string) (string, error) {
 	return "queued: " + why, h.keepPending(name, Pending{Text: text, Why: why, At: now()})
 }
 
-func (h *Host) keepPending(name string, p Pending) error {
+// lockPending holds the session's kept-wakes lock, state/<name>.pending.lock, until unlock runs. Every append to
+// state/<name>.pending and every read-modify-write of it (take, setAbout) holds it, so none loses a wake another
+// process adds meanwhile (SPEC §12.9). It is held only for the file's own work, never across typing into tmux, and
+// never twice in one call chain (a second hold in the same process would wait for the first for ever).
+func (h *Host) lockPending(name string) (unlock func(), err error) {
 	if err := os.MkdirAll(filepath.Join(h.Home, "state"), 0o755); err != nil {
+		return nil, err
+	}
+	return lockFile(h.pendingPath(name) + ".lock")
+}
+
+// keepPending appends ps to the session's kept wakes, in one write under the lock.
+func (h *Host) keepPending(name string, ps ...Pending) error {
+	unlock, err := h.lockPending(name)
+	if err != nil {
 		return err
 	}
+	defer unlock()
 	f, err := os.OpenFile(h.pendingPath(name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	b, _ := json.Marshal(p)
-	_, err = f.Write(append(b, '\n'))
+	var b []byte
+	for _, p := range ps {
+		line, _ := json.Marshal(p)
+		b = append(append(b, line...), '\n')
+	}
+	_, err = f.Write(b)
 	return err
 }
 
@@ -322,8 +340,12 @@ func (h *Host) pending(name string) []Pending {
 	return out
 }
 
-// take removes and returns the pending wakes.
+// take removes and returns the pending wakes, under the lock: a wake kept meanwhile is either among them or stays.
+// A home it cannot lock (a read-only mount) is read as before, unlocked.
 func (h *Host) take(name string) []Pending {
+	if unlock, err := h.lockPending(name); err == nil {
+		defer unlock()
+	}
 	p := h.pending(name)
 	os.Remove(h.pendingPath(name))
 	return p
@@ -877,16 +899,18 @@ func (h *Host) flush(name string, settle bool) (string, error) {
 	if m == nil || !alive(m.PID) || m.Owner == "panel" || h.busy(name, m) {
 		return fmt.Sprintf("kept: %d pending", len(p)), nil
 	}
-	h.take(name) // a hook that takes them at the same moment may deliver them twice; rare, and harmless
+	// what is delivered is what the take removed: a wake kept since the read above goes with them, and one a hook
+	// took meanwhile is not delivered twice
+	if p = h.take(name); len(p) == 0 {
+		return "nothing pending", nil
+	}
 	var about Newest
 	if n := newestOf(p); n != nil {
 		about = *n
 	}
 	r, err := h.wake(name, joinPending(p), wakeIDs(p), about)
 	if err != nil {
-		for _, x := range p { // never lose kept wakes
-			h.keepPending(name, x)
-		}
+		h.keepPending(name, p...) // never lose kept wakes
 	}
 	switch r {
 	case "arrived":

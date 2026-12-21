@@ -1318,3 +1318,18 @@ test("kton-review 926: Stop opens nothing after it: no conversation is opened, e
   assert.deepEqual(b.runs, [["run", "stop", "a"]]);
   assert.deepEqual(opened, [], "Stop then nothing: no conversation opened");
 });
+
+test("session rows: this window's tab holds the lane while the module says held or (for a moment) stopped: the row says open in a tab here, once", () => {
+  assert.equal(sessionStateText({ status: "held", pending: "1" }, true), "● running · open in a tab here · 1 new");
+  assert.equal(sessionStateText({ status: "held", pending: "0" }, false), "● running · held", "another holder: held, as before");
+  assert.equal(sessionStateText({ status: "stopped" }, true), "● running · open in a tab here", "not stopped while the tab runs here");
+  assert.equal(sessionStateText({ status: "stopped" }, false), "— not started");
+  assert.equal(sessionStateText({ status: "conversation" }, false), "● running · open in a conversation");
+});
+
+test("kton-review 932: a row whose module says held or stopped while this window's tab holds it says open in a tab here once", () => {
+  for (const status of ["held", "stopped", "conversation"]) {
+    const b = sessionTree({ attach: attachOf().a, tabs: tabsOf(["a"]), rows: [{ name: "a", state: "idle", status, surface: "s1", owner: "me", up: "", n: "" }] });
+    assert.equal(b.nodes[0]?.description, "● running · open in a tab here", status);
+  }
+});

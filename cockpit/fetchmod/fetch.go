@@ -25,6 +25,7 @@ import (
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
+	"github.com/kton-protocol/kton-cockpit/internal/verify/signedby"
 )
 
 // Request is what Fetch is asked.
@@ -184,7 +185,7 @@ func locatedAt(r *nreg.Registry, hash string, trusted []ed25519.PublicKey, kinds
 		// Ingest stores signed claims WITHOUT verifying them (kton §8: the wire carries a keyid, not a key), so
 		// "it is in the registry" says nothing about who put it there. Anyone able to put a claim in front of
 		// this registry could otherwise choose the URI this process opens.
-		signer := core.VerifiedSignerKeyID(rec.Envelope, trusted)
+		signer := signedby.Signer(rec.Envelope, trusted)
 		var body map[string]any
 		if err := json.Unmarshal(st.Predicate, &body); err != nil {
 			continue

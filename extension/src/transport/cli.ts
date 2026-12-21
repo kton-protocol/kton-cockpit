@@ -41,7 +41,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, cockpitHasTakeRefresh, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, cockpitHasTakeRefresh, cockpitHasTakeConversation, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
@@ -437,6 +437,19 @@ export class CliTransport implements Transport {
     );
     return this.takeRefreshKnown;
   }
+  private takeConversationKnown: Promise<boolean> | undefined;
+  /** Whether this cockpit lists the feature word session.take-conversation (asked once); a version that cannot be read: no. */
+  sessionTakeConversationAvailable(): Promise<boolean> {
+    this.takeConversationKnown ??= this.readVersion().then(
+      (v) => cockpitHasTakeConversation(v.facts),
+      () => false,
+    );
+    return this.takeConversationKnown;
+  }
+  /** `--conversation` when asked for and the module lists it; an older module refuses the flag, so it is never sent there. */
+  private async conversationFlag(conversation: boolean | undefined): Promise<string[]> {
+    return conversation && (await this.sessionTakeConversationAvailable()) ? ["--conversation"] : [];
+  }
   private async sessionCall<T>(args: readonly string[], check: (v: unknown) => T, silent?: { readonly value: T }): Promise<Outcome<T>> {
     if (!(await this.sessionOpenAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot open a session in a tab (no feature session.open)" } };
     try {
@@ -448,13 +461,13 @@ export class CliTransport implements Transport {
       throw e;
     }
   }
-  sessionTake(node: string, as: string): Promise<Outcome<unknown>> {
-    return this.sessionCall(["take", node, "--as", as], (v) => v);
+  async sessionTake(node: string, as: string, conversation?: boolean): Promise<Outcome<unknown>> {
+    return this.sessionCall(["take", node, "--as", as, ...(await this.conversationFlag(conversation))], (v) => v);
   }
   /** `session take <node> --as <who> --refresh --ttl <s>` (--as before --refresh, as a take's words): only with the feature session.take-refresh, else nothing is sent. */
-  async sessionTakeRefresh(node: string, as: string, ttl: number): Promise<Outcome<unknown>> {
+  async sessionTakeRefresh(node: string, as: string, ttl: number, conversation?: boolean): Promise<Outcome<unknown>> {
     if (!(await this.sessionTakeRefreshAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "this cockpit cannot refresh a take (no feature session.take-refresh)" } };
-    return this.sessionCall(["take", node, "--as", as, "--refresh", "--ttl", String(ttl)], (v) => v);
+    return this.sessionCall(["take", node, "--as", as, "--refresh", "--ttl", String(ttl), ...(await this.conversationFlag(conversation))], (v) => v);
   }
   sessionOpen(name: string): Promise<Outcome<SessionOpened>> {
     return this.sessionCall(["open", name], parseSessionOpened);

@@ -12,6 +12,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/repofile"
+	"github.com/kton-protocol/kton-cockpit/internal/verify/signedby"
 )
 
 // iriSubject is a subject that names something by IRI: a scheme with an authority, or one of the
@@ -109,7 +110,8 @@ func fullIDHint(ctx context.Context, cfg *config.Config, v string) string {
 	if err != nil {
 		return ""
 	}
-	trusted := func(env core.Envelope) bool { return core.VerifiedSignerKeyID(env, keys) != "" }
+	idx := signedby.Index(keys)
+	trusted := func(env core.Envelope) bool { return idx.Signer(env) != "" }
 	seen := map[string]bool{}
 	if p, err := binaries.OpenPlanktonSource(cfg.PlanktonDir); err == nil {
 		for _, r := range p.Records(0) {
