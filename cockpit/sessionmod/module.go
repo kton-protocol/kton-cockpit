@@ -539,6 +539,9 @@ func cmdSweep(ctx context.Context, args []string) error {
 	for _, s := range r.Skipped {
 		fmt.Printf("left held %s (take %s): %s\n", s.Node, s.Take, s.Reason)
 	}
+	for _, name := range r.Delivered {
+		fmt.Printf("delivered kept wakes to %s\n", name)
+	}
 	return nil
 }
 

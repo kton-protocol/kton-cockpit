@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -228,12 +229,15 @@ type GoneView struct {
 	Error      string `json:"error,omitempty"`
 }
 
-// SweepReport is one pass of the sweep: the takes released, the expired ones left held, and the views found gone.
+// SweepReport is one pass of the sweep: the takes released, the expired ones left held, the views found gone, and
+// the sessions whose kept wakes it typed.
 type SweepReport struct {
 	At       string         `json:"at"`
 	Released []Swept        `json:"released"`
 	Skipped  []SweepSkipped `json:"skipped"`
 	Gone     []GoneView     `json:"gone"`
+	// Delivered names the sessions whose kept wakes the sweep typed (arrived, or typed as a turn started).
+	Delivered []string `json:"delivered"`
 }
 
 func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sweep.log") }
@@ -242,9 +246,10 @@ func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sw
 // processes of its sessions are ended in their containers and their markers removed, the take is released (kept
 // wakes are flushed), and each session whose window process it ended is handed back to host tmux (no other: a
 // stopped session stays stopped); one line per released take goes to state/sweep.log. A take with a session open in a panel whose container is unknown (a window from before) is
-// left held. The sweep is the host's: in a window it is refused.
+// left held. Then it types the kept wakes of each session that is ready for them now (sweepKept). The sweep is the
+// host's: in a window it is refused.
 func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
-	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}}
+	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}, Delivered: []string{}}
 	if NoStart() {
 		return rep, fmt.Errorf("session.sweep-window: this cockpit runs in a window (%s); the sweep is the host's", noStartEnv)
 	}
@@ -287,7 +292,46 @@ func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 			rep.Gone = append(rep.Gone, g)
 		}
 	}
+	for _, name := range h.Config.names() {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
+		if h.sweepKept(name) {
+			rep.Delivered = append(rep.Delivered, name)
+		}
+	}
 	return rep, nil
+}
+
+// sweepKept types the wakes kept for a session that is ready for them now, and says whether it did. A wake kept
+// because a person was attached with typed input waits for their next turn or the next flush, but nothing flushes
+// when that input is cleared (C-u runs no hook) or the terminal detaches (detach runs none either): the wake stayed
+// kept for ever (ui-dryrun bb3 on v0.5.42, item 9). Ready is what a wake types at: the session runs in its tmux
+// pane as the terminal's (not a panel's), no take holds it, no dialog waits, no turn runs and the input line is
+// empty, attached or not. Only a session with kept wakes is looked at (its screen is read only then), and only when
+// one of them waits for a turn (retypable, as the Stop hook's flush): the rest go as context at the next prompt.
+// The wakes go through flush (typed under the typing lock and recorded as delivered); a session not ready keeps them.
+func (h *Host) sweepKept(name string) bool {
+	p := h.pending(name)
+	if !slices.ContainsFunc(p, retypable) {
+		return false
+	}
+	m := h.marker(name)
+	if m == nil || !alive(m.PID) || m.Owner != "terminal" || m.Pane == "" {
+		return false
+	}
+	if _, _, up := h.pane(name); !up {
+		return false
+	}
+	if _, held := h.takenBy(name); held {
+		return false
+	}
+	scr := h.screen(name)
+	if h.Adapter.Dialog(scr) || h.Adapter.Working(scr) || (m.Busy && !h.Adapter.Idle(scr)) || !h.Adapter.InputEmpty(scr) {
+		return false
+	}
+	r, err := h.flush(name, false)
+	return err == nil && (r == "arrived" || r == typedUnconfirmed)
 }
 
 // sweepGone hands a session back to tmux when a window's view had it open and its process is gone without a
