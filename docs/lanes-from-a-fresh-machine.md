@@ -1,10 +1,10 @@
 # Lanes from a fresh machine
 
-**This page is for release v0.5.42.** Every command on it is a released command of v0.5.42.
+**This page is for release v0.5.43.** Every command on it is a released command of v0.5.43.
 
 This page sets up the lane system from nothing: a lead, two lanes with their own Claude Code sessions, two
 persona users, the listener that wakes the sessions, and a VS Code window over all of them. The commands run
-in this order in a clean `ubuntu:24.04` container with release v0.5.42. A counting run names the commit of this
+in this order in a clean `ubuntu:24.04` container with release v0.5.43. A counting run names the commit of this
 page it ran from.
 
 The rule for this page: a step needs only the released cockpit (with its release assets), git, tmux and
@@ -15,17 +15,17 @@ each. The PR that fixes a fault changes this page too.
 ## Open faults
 
 Every step below uses only released commands and release assets. The bb3 run of v0.5.42 found three faults in
-section 4:
+section 4. v0.5.43 carries a fix for each; they stay listed until the bb3 recheck on v0.5.43 passes them:
 
 - **FAULT 9** (session module): a message that arrives while you are typing in a terminal of item 9 is kept, as it
-  should be. But after the prompt is cleared and the terminal closed, it is never typed in: the lane stays idle with
-  one message waiting. Fixed when the kept message is typed in once the lane is idle and nobody is attached.
-- **FAULT 10** (extension): Open conversation opens Claude Code in a terminal tab, with its history, not in the
-  Claude Code conversation view. Fixed when Open conversation opens the conversation view of the extension
-  installed in 3.1.
-- **FAULT 13** (extension): the row's words differ from `cockpit session list`'s `status`: `conversation` reads
-  "running · open in a tab here", `attached` reads "running · attached", `stopped` reads "— not started". Fixed when
-  the row says the `status` word.
+  should be. But after the prompt is cleared and the terminal closed, it was never typed in: the lane stayed idle
+  with one message waiting. Fixed in v0.5.43 (#941): the host's sweep types kept messages to a lane whose input line
+  is empty and that nobody holds.
+- **FAULT 10** (extension): Open conversation opened Claude Code in a terminal tab, with its history, not in the
+  Claude Code conversation view. Fixed in v0.5.43 (#943): in a browser, Open conversation opens a second tab on the
+  lane's folder, where the conversation view of the extension installed in 3.1 opens.
+- **FAULT 13** (extension): the row's words differed from `cockpit session list`'s `status`. Fixed in v0.5.43
+  (#940): the row says the `status` word itself (`● idle`, `● attached`, `● conversation`, `— stopped`, …).
 
 ## 1 The machine
 
@@ -38,14 +38,14 @@ apt-get install -y ca-certificates curl git openssh-client tmux
 useradd -m -s /bin/bash tester
 mkdir -p /root/dl
 cd /root/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.42
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.43
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
 install -m 0755 cockpit-lanes-linux-amd64 /usr/local/bin/cockpit
 cockpit version
 ```
-`cockpit version` says `v0.5.42` and the preset `lanes`.
+`cockpit version` says `v0.5.43` and the preset `lanes`.
 
 `tester` is the lead: it runs the index, the session module, the listener and the window. As `tester`
 (`su - tester`), install Claude Code with its installer (it puts `claude` in `~/.local/bin`), and download
@@ -54,7 +54,7 @@ the release's package tarballs and the workbench extension, checked against the 
 curl -fsSL https://claude.ai/install.sh | bash
 mkdir -p ~/dl
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.42
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.43
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/package-lane-1.tar.gz
 curl -fsSLO $B/package-threads-1.tar.gz
@@ -147,7 +147,7 @@ binary as a process; install it once per machine:
 ```sh
 cockpit index install
 ```
-It downloads the v0.5.42 release's asset `oxigraph-0.5.11-linux-amd64` itself (else upstream's binary), checks
+It downloads the v0.5.43 release's asset `oxigraph-0.5.11-linux-amd64` itself (else upstream's binary), checks
 it against the sha256 compiled into the cockpit, and places it in `~/.cache/kton-cockpit/oxigraph/0.5.11/`.
 Bytes that are not the pinned ones are refused. Offline, give it the same asset, downloaded and checked
 against `SHA256SUMS` as in section 1: `cockpit index install --from oxigraph-0.5.11-linux-amd64`.
@@ -202,7 +202,7 @@ released cockpit:
 ```sh
 mkdir -p ~/dl ~/.local/bin
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.42
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.43
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
@@ -321,7 +321,7 @@ time; the sessions are adopt's. `look` is typed as written into every woken sess
 it has to say where to run the query and how a session finds its own lane name, or a session looks in its own
 folder and finds nothing, and how to answer and how to propose, or a session reads its message and stops (or
 answers a request for a decision with a post). Only a `posts` with
-`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: v0.5.42's `lane@1` leaves out the listener's own
+`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: v0.5.43's `lane@1` leaves out the listener's own
 `listen-ran` rows. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
 
 ### 2.15 Start the sessions and the listener

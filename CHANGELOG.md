@@ -2,8 +2,26 @@
 
 ## Unreleased
 
+## v0.5.43 — 2026-12-21
+
+The fixes for bb3 on v0.5.42 (MH 21.12.): a message kept while a person typed is typed once the input line is empty
+(item 9); in a browser, Open conversation opens the Claude Code conversation view in a second tab on the lane's
+folder (item 10); a session row says the module's status word (item 13). The lanes page installs the Claude Code
+extension and sets the conversation view's settings, and three recorder lines are reworded. It carries kernel v0.5.7
+(kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.42 did.
+
 ### Fixed
 
+- **A session row says the module's status word** (ui-shell, #940; bb3 item 13): `● <status>` as `cockpit session
+  list` gives it (idle, running, attached, conversation, held; `— stopped`), with `· open in a tab here` beside
+  conversation, held and stopped while this window's view holds the lane, and `· N new` for kept wakes. Before,
+  conversation, attached and held read `● running · …` and stopped read `— not started`. A cockpit without `status`
+  keeps the old words.
+- **Open conversation in a browser opens a second tab on the lane's folder** (ui-shell, #943; bb3 item 10): the
+  agent extension resumes a conversation only in a window on its folder, so code-server's window on another folder
+  fell back to a terminal tab. The tab opens at the click, then the take, the open and the hand-off follow as on the
+  desktop's second window; closing it hands the session back. A window already on the folder opens the chat in
+  place; with no chat set, or a tab that does not open, the terminal tab stays.
 - **A wake kept at a person's typed input is typed once the input line is empty** (cockpit-runtime; ui-dryrun bb3
   on v0.5.42, item 9). A wake that came while a person was attached with half-typed text was kept, rightly; but
   when they then cleared the line (C-u) and their terminal detached, nothing flushed (neither runs a hook), and
@@ -33,6 +51,8 @@
 
 ### Docs
 
+- **docs/lanes-from-a-fresh-machine.md is for v0.5.43**, and its Open faults section names the v0.5.43 fix of
+  FAULT 9, 10 and 13; they stay listed until the bb3 recheck passes them.
 - **The lanes page sets the conversation view's settings** (ui-shell, ui-dryrun's bb3 pre-check): 3.5 sets
   `kton.sessions.chat.extension` and `kton.sessions.chat.openCommand`, without which Open conversation opens a
   terminal tab; 3.1 says why Claude Code does not ask to trust a lane's folder.
