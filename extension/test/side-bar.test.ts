@@ -1045,7 +1045,7 @@ test("a session row's state is the module's alone: stopped (any case or spacing)
   assert.equal(b.logs.filter((l) => /: states /.test(l)).length, before, "logged once per change");
 });
 
-test("a lane's state by its name is its Sessions row's state column (stopped: not started); Start is the row's Start, offered only on a not-started row", async () => {
+test("a lane's state by its name is its Sessions row's state column (stopped); Start is the row's Start, offered only on a stopped row", async () => {
   const at = attachOf();
   const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, acts: SESSION_ACTS, mapped: MAPPED, result: async () => ({ ok: true, line: "started d" }) });
   await b.sb.sync();
@@ -1063,6 +1063,7 @@ test("a lane's state by its name is its Sessions row's state column (stopped: no
   await b.sb.openLane("d");
   assert.deepEqual(at.calls, []);
   assert.ok(b.logs.some((l) => /session d: d is stopped: nothing to open/.test(l)));
+  assert.deepEqual(b.statuses, ["d is stopped: nothing to open"]);
   // a cockpit without attach: said, never silent
   const none = attachOf({ available: false });
   const c = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: none.a, acts: SESSION_ACTS, mapped: MAPPED });
