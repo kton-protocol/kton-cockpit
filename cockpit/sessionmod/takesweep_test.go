@@ -505,3 +505,50 @@ func TestSweepRecreatedContainer(t *testing.T) {
 		})
 	}
 }
+
+// A lapsed conversation take (take --conversation, refreshed by a window that lost its client) is swept as any
+// other: the view's process in its container ends, the take is released and the lane handed back; a process
+// already gone (its container still there) is only recorded gone.
+func TestSweepEndsALapsedConversationTakeInAContainer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		live bool
+		how  string
+	}{{"live", true, "term"}, {"gone", false, "gone"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, d := sweepHost(t)
+			d.procs["c0ffee"] = map[int]bool{4242: tc.live}
+			writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: 4242, Since: now(), Container: "c0ffee"})
+			if _, _, err := h.takeNode("sb", "", true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.refreshTake("sb", "", 300, true); err != nil {
+				t.Fatal(err)
+			}
+			expire(t, h, "sb", 301)
+			r, err := h.Sweep(context.Background())
+			if err != nil || len(r.Released) != 1 || len(r.Skipped) != 0 {
+				t.Fatalf("report %+v %v", r, err)
+			}
+			want := []Ended{{Session: "b", Container: "c0ffee", PID: 4242, How: tc.how}}
+			if s := r.Released[0]; !slices.Equal(s.Ended, want) || !slices.Equal(s.HandedBack, []string{"b"}) || len(s.Errors) != 0 {
+				t.Fatalf("released %+v", s)
+			}
+			if d.procs["c0ffee"][4242] {
+				t.Fatal("the view's process still runs")
+			}
+			if tc.live != slices.Contains(d.calls, "exec c0ffee kill -TERM 4242") {
+				t.Fatalf("docker calls %v", d.calls)
+			}
+			if _, ok := takeOf(t, h, "sb"); ok {
+				t.Fatal("the take was not released")
+			}
+			if _, _, up := h.pane("b"); !up {
+				t.Fatal("the lane was not handed back to host tmux")
+			}
+			if st, _ := h.who("b"); st.Status == "conversation" {
+				t.Fatalf("after the sweep: %+v", st)
+			}
+		})
+	}
+}

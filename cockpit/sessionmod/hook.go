@@ -85,6 +85,8 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 			if nm.Container != "" {
 				nm.ContainerID = ownContainerID(h.mountsPath())
 			}
+		} else if owner == "panel" { // the host's own panel (or a window that runs on the host): its pid is ours
+			nm.Host = true
 		}
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err
