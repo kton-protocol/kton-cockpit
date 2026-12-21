@@ -16,7 +16,8 @@
 //	                   the repository whose signed lane claims say each session's lane (lane.go), and with
 //	                   "lanesTier" the lead's tier, the only one whose claims count
 //	state/<name>.json  the owner marker: which process runs the session, its tmux pane, busy or idle
-//	state/<name>.pending  wakes kept for the session's next turn, one JSON line each
+//	state/<name>.pending  wakes kept for the session's next turn, one JSON line each; every write of it holds
+//	                   the flock state/<name>.pending.lock (host.go, lockPending)
 //
 // One instance per person per machine: each has its own home and its own tmux server (config "tmux").
 package sessionmod
