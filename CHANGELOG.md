@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- **A closed browser hands a lane back from the conversation view in a second tab too**: with no window client for
+  `kton.sessions.leftOpenMinutes`, the window ends its idle conversation view's process and hands the lane back. The
+  agent extension's chat starts that process with `--resume=<id>` in one word, but the end only knew `--resume <id>`
+  in two words, so it left the process running (and logged it as ended); the take was released while the chat kept
+  the lane, and `session list` said conversation for ever. The end and the process check now also take an option's
+  value in one word (`--<option>=<id>`, never a word that only contains the id), and the log says when a process was
+  not ended (the hand back refused, session.held, because the view's process was still alive). A view the window ends
+  itself now releases its take, then hands the lane back once its process is gone.
 - **A stopped lane is called stopped everywhere**: the toast of a message for a stopped lane says `<lane> is stopped`
   (with Start), a click on its row says `<lane> is stopped: nothing to open`, and a row from a cockpit without
   `status` says `— stopped`, as `cockpit session list` and the rows with a status do (#940). Before, these said
