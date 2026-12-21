@@ -16,7 +16,11 @@ const iriOf = (id) => `https://kton.dev/o/${id.slice(7)}`;
 const results = [];
 // POLL_SECONDS (run.sh, default 30): the window's poll; waits that depend on a poll grow with it
 const POLL_S = Number(process.env.POLL_SECONDS || 30);
-const PT = (ms) => ms + 2 * POLL_S * 1000;
+// PT: a ceiling (a wait that ends as soon as its condition holds): ms + two polls, never below the 30 s cadence, since
+// some waits hold fixed parts (a window rebuild, an index read) that a shorter poll does not shorten; a ceiling costs
+// nothing on a green run. PS: a sleep that must last ms + two of this run's polls (only waitForTimeout uses it).
+const PT = (ms) => ms + 2 * Math.max(POLL_S, 30) * 1000;
+const PS = (ms) => ms + 2 * POLL_S * 1000;
 let current = null;
 const started = new Date();
 
@@ -1202,7 +1206,7 @@ await step("S4", 5, "decides by agent keys do not count, nor does one by a key w
   writeFileSync(`${WORK}/queries/decides.rq`, `PREFIX nk: <https://kton.dev/v/>\nPREFIX lab: <https://kton.dev/v/lab/>\nSELECT ?d ?answers ?outcome ?s ?by ?byTier WHERE { ?d lab:answers ?answers ; lab:outcome ?outcome ; nk:signer ?s . BIND("self" AS ?byTier) BIND("qa-decider-claims" AS ?by) }\n`);
   writeFileSync(`${WORK}/queries/answers.rq`, `PREFIX nk: <https://kton.dev/v/>\nSELECT ?d ?answers ?outcome WHERE { ?answers nk:predicate ?p . BIND(?answers AS ?d) BIND("x" AS ?outcome) }\n`);
   rebuild(); // the folder is read when the window is built
-  await page.waitForTimeout(Math.max(8000, PT(500))); // several polls of the rebuilt window
+  await page.waitForTimeout(Math.max(8000, PS(500))); // several polls of the rebuilt window
   await row("Decided by an agent key only").waitFor({ timeout: PT(5000) });
   check((await row("Inbox").textContent()) === inboxBefore, "the inbox is unchanged", inboxBefore, await row("Inbox").textContent());
   await shot("s4-tampered-queries-ignored");
@@ -1215,7 +1219,7 @@ await step("S1", 3, "a claim by a key outside the trust config is never shown by
   check(said.code === 0, "the outsider opened a thread", 0, said.code);
   mkdirSync(`${WORK}/outside`, { recursive: true });
   for (const f of readdirSync(`${WORK}/repo/.kton/keys/self`).filter((x) => x.startsWith("qa-outsider"))) renameSync(`${WORK}/repo/.kton/keys/self/${f}`, `${WORK}/outside/${f}`);
-  await page.waitForTimeout(Math.max(8000, PT(500))); // several polls
+  await page.waitForTimeout(Math.max(8000, PS(500))); // several polls
   check((await rowCount("From an outsider")) === 0, "the outsider's claim is not shown (v0.5.0 leaves untrusted claims out of the view)");
   check((await rowCount("qa-outsider")) === 0, "the outsider's key name is shown nowhere");
 });
@@ -1386,7 +1390,7 @@ await step("S7", 2, "ask answers non-JSON: an error, and the last good data stay
   // polling without error, and it stays so for more than two poll intervals.
   const goodPoll = new RegExp(`(?:events|poll ${POLL_S} s) .* cockpit-faults$`);
   await status().getByText(goodPoll).waitFor({ timeout: PT(30000) });
-  await page.waitForTimeout(Math.max(4500, PT(500)));
+  await page.waitForTimeout(Math.max(4500, PS(500)));
   await status().getByText(goodPoll).waitFor({ timeout: PT(30000) });
   await row("Seeded during the run").waitFor({ timeout: PT(30000) });
   faults("ask-garbage");
@@ -1515,7 +1519,7 @@ await step("S7", 9, "the cockpit process is gone during a say: unknown whether s
   faults("normal");
   check((await decidesAbout(P6)).filter((x) => x.s === PERSON).length === 0, "no claim", 0, (await decidesAbout(P6)).length);
   // the next poll starts the cockpit again (over stdio: a new serve process) and the window is fresh
-  await page.waitForTimeout(Math.max(4500, PT(500)));
+  await page.waitForTimeout(Math.max(4500, PS(500)));
   await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
   await clearToasts();
 });
@@ -1537,7 +1541,7 @@ await step("S7", 10, "the cockpit closes its stdin during a say: unknown whether
   await shot("s7-stdin-closed");
   faults("normal");
   check((await decidesAbout(P7)).filter((x) => x.s === PERSON).length === 0, "no claim", 0, (await decidesAbout(P7)).length);
-  await page.waitForTimeout(Math.max(4500, PT(500)));
+  await page.waitForTimeout(Math.max(4500, PS(500)));
   await status().getByText(new RegExp(`(?:events|poll ${POLL_S} s) .* cockpit-faults$`)).waitFor({ timeout: PT(30000) });
   await clearToasts();
 });
@@ -2249,7 +2253,7 @@ if (seed.w?.proposal && selected("W")) {
       else writeFileSync(wsFile, wsBefore);
       // the setting change rebuilds the window: let it settle before the next steps (as other steps do after a rebuild)
       await status().getByText(/^(events|poll \d+ s) · /).first().waitFor({ timeout: PT(30000) }).catch(() => {});
-      await page.waitForTimeout(Math.max(8000, PT(500)));
+      await page.waitForTimeout(Math.max(8000, PS(500)));
       await closeEditors();
     }
   });
@@ -2479,7 +2483,7 @@ if (seed.w?.proposal && selected("W")) {
     }
     // events name graphs: the differential. The probe's own ask settles first.
     await waitFor("the view asked again for the probe claim", async () => asked().length > first0, PT(30000));
-    await page.waitForTimeout(PT(2000));
+    await page.waitForTimeout(PS(2000));
     const n0 = asked().length;
     // a claim in a scope the view does not read: no re-ask within a fair wait
     const m1 = movedLines().length;
@@ -2487,7 +2491,7 @@ if (seed.w?.proposal && selected("W")) {
     check(other.code === 0, "a claim was said in another scope (w.runs)", 0, `${other.code} ${other.stderr.slice(0, 200)}`);
     // the absence depends on the claim's own change event, not on time: wait for it, then a short settle
     await waitFor("the change event for the claim in the other scope", async () => movedLines().length > m1, PT(20000));
-    await page.waitForTimeout(PT(2000));
+    await page.waitForTimeout(PS(2000));
     check(asked().length === n0, "a claim in another scope did not re-ask the narrowed view", n0, asked().length);
     // a claim in one of its own scopes: re-asked
     const own = await sayOwn("w16-probe-2");
@@ -2563,7 +2567,7 @@ if (seed.w?.proposal && selected("W")) {
       const was = timeoutOf(wsBefore);
       const now = timeoutOf(existsSync(wsFile) ? readFileSync(wsFile, "utf8") : undefined);
       check(now === was, `repo-w's cockpit timeout setting is restored (${was === undefined ? "not set: the default" : `${was} s`})`, was, now);
-      await page.waitForTimeout(Math.max(8000, PT(500)));
+      await page.waitForTimeout(Math.max(8000, PS(500)));
       await closeEditors();
     }
   });
@@ -3230,7 +3234,7 @@ if (seed.w?.proposal && selected("W")) {
       for (const f of [treeFile, on, refuse, slog, `${WORK}/faults/tab-env`]) rmSync(f, { force: true });
       if (wsBefore === undefined) rmSync(wsFile, { force: true });
       else writeFileSync(wsFile, wsBefore);
-      await page.waitForTimeout(Math.max(8000, PT(500)));
+      await page.waitForTimeout(Math.max(8000, PS(500)));
       await closeEditors();
       const terminate = page.locator(".monaco-dialog-box .monaco-button", { hasText: /Terminate/ }).first();
       if (await terminate.waitFor({ timeout: 3000 }).then(() => true, () => false)) await terminate.click();
