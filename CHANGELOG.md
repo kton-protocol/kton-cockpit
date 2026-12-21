@@ -20,6 +20,12 @@
   Checked by `TestTheBaseOnLineSaysTheRunIsBasedOnTheStep`, `TestCheckInCountsStepsInTheSingularAndThePlural`,
   `TestCheckInCountsTwoNewSteps`, `TestReproLineCountsOneStep`, `TestStatusNamesTheKeyThatKeptAnInputAsIs`.
 
+### Docs
+
+- **The lanes page installs the Claude Code extension in code-server and lists bb3's faults** (ui-dryrun, bb3 on
+  v0.5.42): 3.1 adds `code-server --install-extension Anthropic.claude-code`, for item 10's conversation view; the
+  Open faults section names FAULT 9 (session module), FAULT 10 and FAULT 13 (extension), each with what fixes it.
+
 ## v0.5.42 — 2026-12-21
 
 The lane states, finished for the bb3 run (MH 21.12.): a lane open in a window's conversation says `conversation`, not

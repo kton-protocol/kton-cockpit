@@ -14,7 +14,18 @@ each. The PR that fixes a fault changes this page too.
 
 ## Open faults
 
-v0.5.42 has none: every step below uses only released commands and release assets.
+Every step below uses only released commands and release assets. The bb3 run of v0.5.42 found three faults in
+section 4:
+
+- **FAULT 9** (session module): a message that arrives while you are typing in a terminal of item 9 is kept, as it
+  should be. But after the prompt is cleared and the terminal closed, it is never typed in: the lane stays idle with
+  one message waiting. Fixed when the kept message is typed in once the lane is idle and nobody is attached.
+- **FAULT 10** (extension): Open conversation opens Claude Code in a terminal tab, with its history, not in the
+  Claude Code conversation view. Fixed when Open conversation opens the conversation view of the extension
+  installed in 3.1.
+- **FAULT 13** (extension): the row's words differ from `cockpit session list`'s `status`: `conversation` reads
+  "running · open in a tab here", `attached` reads "running · attached", `stopped` reads "— not started". Fixed when
+  the row says the `status` word.
 
 ## 1 The machine
 
@@ -343,7 +354,10 @@ As `tester`, with `kton-workbench.vsix` from section 1:
 ```sh
 curl -fsSL https://code-server.dev/install.sh | sh -s -- --method standalone --prefix ~/.local
 code-server --install-extension ~/dl/kton-workbench.vsix
+code-server --install-extension Anthropic.claude-code
 ```
+The second line installs the Claude Code extension from code-server's extension gallery. Item 10 opens a lane's
+conversation in its conversation view. The extension uses `tester`'s Claude Code sign-in from section 1.
 
 ### 3.2 The window's agent key
 The same way as 2.12:
@@ -413,7 +427,7 @@ A run counts when each of these is shown with the branch and commit it produced:
    lane's session in a terminal: you see it working, and what you type reaches it. A message for it is typed in as in
    8 when the prompt is empty; while you are typing, it waits for your turn. The row says `attached`.
 10. **Open conversation:** Open conversation on the lane's row, next to Open in terminal, opens the lane's session
-    in the Claude Code conversation view, with its history. Nothing is typed into it. When a message arrives, the window says the lane has something
+    in the Claude Code conversation view (the extension from 3.1), with its history. Nothing is typed into it. When a message arrives, the window says the lane has something
     new (for example "lane-a: 2 new, type check"); typing `check` in the conversation gives the lane its messages.
     The row says the lane's conversation is open and how many messages wait.
 11. **Opening and closing never stop a lane:** opening the conversation view does not stop the lane or keep its
