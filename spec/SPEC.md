@@ -4568,7 +4568,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestCatalog_EveryUnitIsAPackageOfItsModuleAndItsNeedsClose`), and the `lanes` preset links it. A build that
   links it MUST list the feature
   `session.open` in `version --json` (checked by `TestTheLanesPresetSaysSessionOpen`), and the module MUST declare
-  the feature `session.take-refresh` among its features (checked by `TestTakeRefreshIsAFeature`).
+  the features `session.take-refresh` and `session.take-conversation` among its features (checked by
+  `TestTakeRefreshIsAFeature`, `TestTakeConversationIsAFeature`).
 - **The instance.** Its state lives in a home folder, `--home` or else `$KTON_SESSION_HOME`, else
   `~/.local/state/kton-session`: `config.json` (the sessions, each a name, a folder, the program's session id and
   the ids it had before; `protected`; `look`; `tree`; `env`; `tmux`, the tmux server, default `kton-session`; `lanes` and `lanesTier`,
@@ -4715,10 +4716,15 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestListTableEmpty`, `TestListJSONUnchanged`, `TestCmdListTableByDefaultJSONWithFlag`). The table MUST show a
   running session a take holds (**Takes**, below), itself or through a node above it, as held, and as before once
   released; its state word in `--json` and `who` stays what the program does, and `session tree` names the take
-  (checked by `TestListTableShowsATakenSessionAsHeld`). For a Sessions pane (MH 19.12.), `--json`, `who` and the
+  (checked by `TestListTableShowsATakenSessionAsHeld`). Where `status` (below) is `conversation` (the panel, or a
+  take marked conversation, also with a terminal attached) the table MUST say `● running · conversation` in held's
+  place in the order, and `● running · held` only where `status` is `held`; its other words stay (checked by
+  `TestListTableSaysConversationWhereStatusIsConversation`, `TestListTableShapeAndOrder`,
+  `TestATakeMarkedConversationSaysConversationAPlainTakeHeld`). For a Sessions pane (MH 19.12.), `--json`, `who` and the
   host's `state/list.json` MUST also give each session `status`, one of `stopped`, `conversation` (a window's conversation
-  view, the panel, runs it; before held: a window's view may also hold a take), `held` (a take holds it, before
-  attached: its wakes are kept),
+  view runs it: the panel, or a take marked conversation holds it, below; before held and before attached: its wakes
+  are kept either way, and the pane must show the view), `held` (any other take holds it, a take or hold by a person;
+  before attached: its wakes are kept),
   `attached`, `running` (in tmux, in a turn or at a dialog) or `idle`; `pending` counts its kept wakes; and `newest`,
   the `area`, `subject` and `thread` its newest kept wake's line carries, left out when there are no kept wakes or the
   line carries none of them. These fields are added: every existing field stays byte for byte (checked by
@@ -4769,6 +4775,14 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   session free again its kept wakes as one look, flushed in the background. A take whose node left the tree holds
   nothing, is listed in `problems` and stays on disk until released (checked by `TestTakeHoldsBelowAndRelease`,
   `TestTakeOfAGoneNode`).
+- **The take of a conversation view** (MH 21.12.: open in a conversation is its own state, not a hold). `session take
+  <node> --conversation` MUST record `"conversation": true` on the take it makes, and on a take of exactly that node
+  by the same person that it answers; a take that covers the node and is another person's, or one of a node above,
+  MUST be answered as it is, unmarked; a group node MUST be refused with `session.not-session`, nothing taken. A
+  refresh MUST keep the mark, and `--refresh --conversation` by the take's owner MUST set it (`session.not-session` on
+  a group, the take unchanged). A running session a marked take holds MUST have `status` `conversation`, also with a
+  terminal attached, and one any other take holds `held`, in `--json`, `who` and the table (checked by
+  `TestATakeMarkedConversationSaysConversationAPlainTakeHeld`, `TestStatusIsTheWordAPaneRenders`).
 - **Refreshed takes and the sweep.** `session take <node> --refresh [--ttl S]` MUST set the take's `refreshedAt` and
   `ttl` (default 90 s; without `--ttl` the take keeps its own), only on a take of exactly that node held by the
   same person (`session.not-held`, `session.take-other`), and MUST refuse a negative TTL (`session.ttl`), a refused

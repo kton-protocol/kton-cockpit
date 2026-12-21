@@ -400,8 +400,10 @@ type State struct {
 	Newest *Newest `json:"newest,omitempty"`
 	// Taken: the take that holds the session, itself or through a node above it (session list's table shows a
 	// running one as held, Status says held; State stays what the program does: session tree names the take).
-	Taken  string  `json:"-"`
-	Marker *Marker `json:"-"`
+	Taken string `json:"-"`
+	// TakenConversation: that take is a window's conversation view's (Take.Conversation): Status says conversation.
+	TakenConversation bool    `json:"-"`
+	Marker            *Marker `json:"-"`
 }
 
 // Who is the state of one session: who runs it, busy or idle, how many terminals watch it. A read-only
@@ -463,7 +465,7 @@ func (h *Host) who(name string) (State, error) {
 		st.State = "idle"
 	}
 	if x, held := h.takenBy(name); held {
-		st.Taken = x.ID
+		st.Taken, st.TakenConversation = x.ID, x.Conversation
 	}
 	st.Status = statusOf(st)
 	return st, nil
@@ -472,14 +474,16 @@ func (h *Host) who(name string) (State, error) {
 // statusWords are the words State.Status takes.
 var statusWords = []string{"stopped", "conversation", "held", "attached", "running", "idle"}
 
-// statusOf is a session's Status from its other fields: not running is stopped; a panel's is conversation, before a take
-// (a window's view may also hold a take); then held (before attached: a held lane's wakes are kept, which the pane
-// must show), attached, idle (State idle) and running (busy, a dialog).
+// statusOf is a session's Status from its other fields: not running is stopped; a panel's, or one a take marked
+// conversation holds (a window's conversation view, take --conversation), is conversation, before any other take
+// and before attached (MH 21.12.: open in a conversation is its own state, not a hold; its wakes are kept either way,
+// and the pane must show the view); then held (a take by a person; before attached: a held lane's wakes are kept,
+// which the pane must show), attached, idle (State idle) and running (busy, a dialog).
 func statusOf(st State) string {
 	switch {
 	case !st.Running || st.State == "stopped":
 		return "stopped"
-	case st.Owner == "panel" || st.State == "held":
+	case st.Owner == "panel" || st.State == "held" || (st.Taken != "" && st.TakenConversation):
 		return "conversation"
 	case st.Taken != "":
 		return "held"

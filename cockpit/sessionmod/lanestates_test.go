@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 )
 
 // MH 19.12.: a lane's row in the workbench's Sessions pane says idle, running, attached, conversation open, held, or
@@ -26,6 +28,13 @@ func TestStatusIsTheWordAPaneRenders(t *testing.T) {
 		{State{Running: true, Owner: "panel", State: "held", Taken: "t1"}, "conversation"},
 		{State{Running: true, Owner: "terminal", State: "idle", Taken: "t1"}, "held"},
 		{State{Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t1"}, "held"},
+		// MH 21.12.: a take a window's conversation view holds (take --conversation) is conversation, not held, and before
+		// attached as a panel's is: the wakes are kept either way, and the pane must show the view
+		{State{Running: true, Owner: "terminal", State: "idle", Taken: "t1", TakenConversation: true}, "conversation"},
+		{State{Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t1", TakenConversation: true}, "conversation"},
+		{State{Running: true, Busy: true, State: "busy", Taken: "t1", TakenConversation: true}, "conversation"},
+		{State{Running: false, Taken: "t1", TakenConversation: true}, "stopped"},
+		{State{Running: true, State: "idle", TakenConversation: true}, "idle"}, // the mark says nothing without a take
 		{State{Running: true, Attached: 1, State: "attached"}, "attached"},
 		{State{Running: true, Attached: 1, State: "prompt"}, "attached"},
 		{State{Running: true, Busy: true, State: "busy"}, "running"},
@@ -348,5 +357,144 @@ func TestTakeTTLUnderATakeAboveAnswersThatTakeUnrefreshed(t *testing.T) {
 	}
 	if _, ok := takeOf(t, h, "h"); ok {
 		t.Fatal("a take of h was made")
+	}
+}
+
+// takeCmd runs session take with args on h's home and answers what it printed.
+func takeCmd(t *testing.T, h *Host, args ...string) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	err = cmdTake(context.Background(), append(args, "--home", h.Home))
+	w.Close()
+	os.Stdout = old
+	out, _ := io.ReadAll(r)
+	return string(out), err
+}
+
+// MH 21.12.: a lane the window opened with "Open conversation" says conversation, not held. The window
+// takes it with take --conversation, which the take records and a refresh keeps; a plain take, a person's, says held.
+// --conversation holds one session: a group is refused and nothing is taken; another person's take, or one through a
+// node above, is answered as it is and never marked.
+func TestATakeMarkedConversationSaysConversationAPlainTakeHeld(t *testing.T) {
+	h, _ := sweepHost(t)
+	h.spawn = func(...string) error { return nil }
+	for _, n := range []string{"a", "b"} { // a and b run outside tmux (a terminal tab of the window, say)
+		if err := writeJSON(h.markerPath(n), Marker{Owner: "terminal", PID: os.Getpid(), Since: now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func(name string) string {
+		t.Helper()
+		st, err := h.Who(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Status
+	}
+	out, err := takeCmd(t, h, "sa", "--as", "win-user", "--conversation", "--ttl", "300")
+	if err != nil || !strings.Contains(out, `"conversation": true`) {
+		t.Fatalf("take --conversation: %s %v", out, err)
+	}
+	if x, ok := takeOf(t, h, "sa"); !ok || !x.Conversation || x.TTL != 300 {
+		t.Fatalf("the take does not record the mark: %+v", x)
+	}
+	if got := status("a"); got != "conversation" {
+		t.Fatalf("a, held by the window's conversation view: %q, want conversation", got)
+	}
+	if _, err := takeCmd(t, h, "sa", "--as", "win-user", "--refresh", "--ttl", "300"); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := takeOf(t, h, "sa"); !x.Conversation {
+		t.Fatalf("a refresh dropped the mark: %+v", x)
+	}
+	if out, err := takeCmd(t, h, "sb", "--as", "mh"); err != nil || strings.Contains(out, "conversation") {
+		t.Fatalf("plain take: %s %v", out, err)
+	}
+	if got := status("b"); got != "held" {
+		t.Fatalf("b, held by a person's take: %q, want held", got)
+	}
+	l, err := h.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.markTakes(l)
+	var b bytes.Buffer
+	if err := writeList(&b, l, true, tableAt()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `"status": "conversation"`) || !strings.Contains(b.String(), `"status": "held"`) || strings.Contains(b.String(), `"conversation": true`) {
+		t.Fatalf("session list --json:\n%s", b.String())
+	}
+	var tb bytes.Buffer // the table a person reads: conversation for a, held for b
+	if err := writeList(&tb, l, false, tableAt()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tb.String(), "\na  ● running · conversation\n") || !strings.Contains(tb.String(), "\nb  ● running · held\n") {
+		t.Fatalf("session list:\n%s", tb.String())
+	}
+	h.canWrite = func() bool { return false } // the host's list a read-only reader shows says the same
+	if r, err := h.List(); err != nil || len(r) < 2 || r[0].Name != "a" || r[0].Status != "conversation" || r[1].Status != "held" {
+		t.Fatalf("the reader's list: %+v %v", r, err)
+	}
+	h.canWrite = nil
+
+	// --conversation on another person's take, or on a group, marks nothing
+	if out, err := takeCmd(t, h, "sb", "--as", "win-user", "--conversation"); err != nil || !strings.Contains(out, `"by": "mh"`) {
+		t.Fatalf("take --conversation of a node another person holds: %s %v", out, err)
+	}
+	if x, _ := takeOf(t, h, "sb"); x.Conversation {
+		t.Fatalf("another person's take was marked: %+v", x)
+	}
+	if _, err := takeCmd(t, h, "sb", "--as", "mh", "--refresh", "--conversation"); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := takeOf(t, h, "sb"); !x.Conversation || status("b") != "conversation" {
+		t.Fatalf("refresh --conversation by its owner: %+v %q", x, status("b"))
+	}
+	h.Release("sb")
+	h.Release("sa")
+	if _, err := takeCmd(t, h, "g", "--as", "win-user", "--conversation"); err == nil || !strings.HasPrefix(err.Error(), "session.not-session:") {
+		t.Fatalf("take --conversation of a group: %v", err)
+	}
+	if _, ok := takeOf(t, h, "g"); ok {
+		t.Fatal("a refused take --conversation took the group")
+	}
+	// a person's take of the group above: both sessions held, and --conversation below it is answered unmarked
+	if _, err := takeCmd(t, h, "g", "--as", "win-user"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := takeCmd(t, h, "sa", "--as", "win-user", "--conversation"); err != nil || !strings.Contains(out, `"node": "g"`) || strings.Contains(out, "conversation") {
+		t.Fatalf("take --conversation under a take above: %s %v", out, err)
+	}
+	if status("a") != "held" || status("b") != "held" {
+		t.Fatalf("under a person's take of g: a %q, b %q, want held", status("a"), status("b"))
+	}
+	if _, err := takeCmd(t, h, "g", "--as", "win-user", "--refresh", "--conversation"); err == nil || !strings.HasPrefix(err.Error(), "session.not-session:") {
+		t.Fatalf("refresh --conversation of a group: %v", err)
+	}
+	if x, _ := takeOf(t, h, "g"); x.Conversation || x.RefreshedAt != "" {
+		t.Fatalf("a refused refresh changed the take: %+v", x)
+	}
+	h.Release("g")
+	// the window's own plain take of exactly the node, taken again with --conversation, is marked
+	if _, err := takeCmd(t, h, "sa", "--as", "win-user"); err != nil {
+		t.Fatal(err)
+	}
+	if status("a") != "held" {
+		t.Fatalf("plain take: %q", status("a"))
+	}
+	if out, err := takeCmd(t, h, "sa", "--as", "win-user", "--conversation"); err != nil || !strings.Contains(out, `"conversation": true`) || status("a") != "conversation" {
+		t.Fatalf("own take, --conversation: %s %v %q", out, err, status("a"))
+	}
+}
+
+func TestTakeConversationIsAFeature(t *testing.T) {
+	if !slices.Contains(module.Features(), "session.take-conversation") {
+		t.Fatal("session.take-conversation is not among the session module's features")
 	}
 }

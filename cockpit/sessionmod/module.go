@@ -23,8 +23,9 @@ func init() {
 		Name:    "session",
 		OneShot: true, // every command ends; none signs anything
 		// session.open: session open answers the resuming command (ui-shell checks version --json);
-		// session.take-refresh: take --refresh keeps a window's take, and the host's sweep ends takes not refreshed
-		Features: []string{"session.open", "session.take-refresh"},
+		// session.take-refresh: take --refresh keeps a window's take, and the host's sweep ends takes not refreshed;
+		// session.take-conversation: take --conversation marks a window's conversation view's take (status conversation)
+		Features: []string{"session.open", "session.take-refresh", "session.take-conversation"},
 		Commands: []module.Command{
 			{Name: "list", Usage: "[--json] [--home H]: every session, one line each: running, busy, waiting for you, held or not started, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending)", Run: cmdList},
 			{Name: "who", Usage: "<name> [--home H]: one session's state (JSON)", Run: cmdWho},
@@ -41,7 +42,7 @@ func init() {
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
 			{Name: "lanes", Usage: "[--home H]: each session's lane: from its signed lane claim (config.json's \"lanes\" names the repository asked, \"lanesTier\" the lead's tier, the only one whose claims count) or from config.json, and the problems: claims ignored, refused or disagreeing with the folder or config.json (JSON)", Run: cmdLanes},
 			{Name: "config", Usage: "[key [value|--unset]] [--json] [--home H]: the home's config.json without opening it: every setting, one (JSON), or set one (text as written, a list or object as JSON; sessions.<name>.args for a session's); checked against what the module reads, other keys kept", Run: cmdConfig},
-			{Name: "take", Usage: "<node> [--as WHO] [--refresh] [--ttl S] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take); --refresh: say the take of exactly this node, held by WHO, is still wanted (a window every 30 s); the sweep releases it once not refreshed for S seconds (default 90, or the TTL it has); --ttl without --refresh starts that lease with the take", Run: cmdTake},
+			{Name: "take", Usage: "<node> [--as WHO] [--refresh] [--ttl S] [--conversation] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take); --conversation (a session node only): a window's conversation view holds it, its status is conversation, not held (a refresh keeps the mark); --refresh: say the take of exactly this node, held by WHO, is still wanted (a window every 30 s); the sweep releases it once not refreshed for S seconds (default 90, or the TTL it has); --ttl without --refresh starts that lease with the take", Run: cmdTake},
 			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})", Run: cmdRelease},
 			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers and those sessions handed back to tmux (no other session is started); one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
 			{Name: "host-config", Usage: "[--home H] [--cockpit P] [--dir D] [--print]: map the workgroup package's Sessions source and Start, Stop and Attach acts (workgroup/sessions, workgroup/start, workgroup/stop, workgroup/attach) in the window config .kton/local/host.json of the kton checkout at D (default: here or above) to `<P> session …` lines against the instance at H (KTON_SESSION_HOME); P is this cockpit unless named (host acts run where the window runs: each path must exist there). Keeps every other entry of the file; writes only when that changes it; --print: the file it would write, on stdout, writing nothing", Run: cmdHostConfig},
@@ -67,6 +68,8 @@ type opts struct {
 	refresh bool
 	ttl     int
 	settle  bool
+	// conversation: take --conversation, a window's conversation view holds the session (Take.Conversation)
+	conversation bool
 }
 
 // parse splits flags from positional arguments wherever they stand.
@@ -85,6 +88,7 @@ func parse(name string, args []string) (*Host, *opts, []string, error) {
 	fs.BoolVar(&o.refresh, "refresh", false, "")
 	fs.IntVar(&o.ttl, "ttl", 0, "")
 	fs.BoolVar(&o.settle, "settle", false, "")
+	fs.BoolVar(&o.conversation, "conversation", false, "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -468,13 +472,13 @@ func cmdTake(_ context.Context, args []string) error {
 		return err
 	}
 	if o.refresh {
-		t, err := h.RefreshTake(pos[0], o.as, o.ttl)
+		t, err := h.refreshTake(pos[0], o.as, o.ttl, o.conversation)
 		if err != nil {
 			return err
 		}
 		return printJSON(t)
 	}
-	t, merged, err := h.TakeNode(pos[0], o.as)
+	t, merged, err := h.takeNode(pos[0], o.as, o.conversation)
 	if err != nil {
 		return err
 	}

@@ -35,10 +35,14 @@ const (
 // kind is where a session goes in the table and what its state column says, from List's fields: State's word
 // where it tells (stopped, held, prompt), else the busy flag. State "attached" is a running session; the
 // attached column says it. A running session a take holds (Taken) is held too: its wakes are kept until release.
+// One open in a window's conversation view (Status conversation: the panel, or a take marked conversation, also
+// with a terminal attached) says conversation, not held (MH 21.12.), in the same place as held.
 func kind(st State) (int, string) {
 	switch {
 	case !st.Running || st.State == "stopped":
 		return rankStopped, "— not started"
+	case statusOf(st) == "conversation":
+		return rankHeld, "● running · conversation"
 	case st.State == "held" || st.Taken != "":
 		return rankHeld, "● running · held"
 	case st.State == "prompt":

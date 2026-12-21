@@ -19,6 +19,17 @@
   `TestSigners_ARelabelledSignatureIsNotTriedAgainstEveryTrustedKey`,
   `TestSigner_IsTheFirstConfiguredKeyNotTheFirstSignature`
   (a record's signer is still the first trusted key, in `trust.tiers` order, that verifies it).
+### Fixed
+
+- **A lane open in a window's conversation says conversation, not held** (MH 21.12.; SPEC §12.9):
+  `session take <node> --conversation` marks the take a window's conversation view holds (`"conversation": true` on
+  the take; a session node only, else `session.not-session`; a refresh keeps it, `--refresh --conversation` sets it),
+  and `status` says `conversation` for a session such a take holds, before `held` and `attached`; any other take is
+  still `held`. The table `session list` prints says `● running · conversation` where `status` is `conversation`
+  (a panel's view, too, which it called held before), and `● running · held` only where `status` is `held`. The module lists the feature `session.take-conversation`; ui-shell passes `--conversation` with its
+  take when it sees it. Checked by `TestATakeMarkedConversationSaysConversationAPlainTakeHeld`,
+  `TestStatusIsTheWordAPaneRenders`, `TestTakeConversationIsAFeature`,
+  `TestListTableSaysConversationWhereStatusIsConversation`.
 
 ### Docs
 

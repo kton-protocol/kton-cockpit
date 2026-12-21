@@ -45,7 +45,7 @@ func TestListTableShapeAndOrder(t *testing.T) {
 		"epsilon                       ● running · busy             attached\n" +
 		"a-very-long-session-name-th…  ● running\n" +
 		"beta                          ● running\n" +
-		"gamma                         ● running · held\n" +
+		"gamma                         ● running · conversation\n" +
 		"eta                           — not started\n" +
 		"zeta                          — not started                          2 open\n"
 	in := tableStates()
@@ -213,5 +213,30 @@ func TestListTableShowsATakenSessionAsHeld(t *testing.T) {
 	}
 	if got := rows(); got["a"] != "● running" || got["b"] != "● running" {
 		t.Fatalf("released: %q", got)
+	}
+}
+
+// MH 21.12.: the table says conversation where status is conversation (a panel, or a take marked conversation, also
+// with a terminal attached), held only where status is held, in the same place in the order.
+func TestListTableSaysConversationWhereStatusIsConversation(t *testing.T) {
+	l := []State{
+		{Name: "a", Running: true, Owner: "panel", State: "held"},
+		{Name: "b", Running: true, Owner: "terminal", State: "idle", Taken: "t1", TakenConversation: true},
+		{Name: "c", Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t2", TakenConversation: true},
+		{Name: "d", Running: true, Owner: "terminal", State: "idle", Taken: "t3"},
+		{Name: "e", Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t4"},
+		{Name: "f", Owner: "panel", State: "stopped", Taken: "t5", TakenConversation: true},
+		{Name: "g", Running: true, State: "idle", TakenConversation: true},
+	}
+	want := "2026-12-16 09:41 · 7 sessions · 0 waiting for you\n" +
+		"g  ● running\n" +
+		"a  ● running · conversation\n" +
+		"b  ● running · conversation\n" +
+		"c  ● running · conversation     attached\n" +
+		"d  ● running · held\n" +
+		"e  ● running · held             attached\n" +
+		"f  — not started\n"
+	if got := tableOf(t, l); got != want {
+		t.Fatalf("table:\n%s\nwant:\n%s", got, want)
 	}
 }
