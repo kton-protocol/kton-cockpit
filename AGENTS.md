@@ -67,15 +67,30 @@ cockpit version
 
 ### Releasing
 
-A release is cut by hand (how and when is MH's): the tag `vX.Y.Z` on the merge commit, then `gh release create`
-with the CHANGELOG section as notes. Since ADR-033 a second tag goes on the same commit: **`recorder/vX.Y.Z`**, the
-version of the recorder's own Go module (`recorder/go.mod`), so `cockpit build --with recorder` (and any build of a
-unit in that module) works outside a checkout:
+A release is cut by hand (whether and when is MH's): the tag `vX.Y.Z` on a commit of `main`, then `gh release
+create` with the CHANGELOG section as notes. Since ADR-033 a second tag goes on the same commit: **`recorder/vX.Y.Z`**,
+the version of the recorder's own Go module (`recorder/go.mod`), so `cockpit build --with recorder` (and any build of
+a unit in that module) works outside a checkout:
 
 ```bash
-git tag vX.Y.Z <merge commit> && git tag recorder/vX.Y.Z <merge commit>
+git tag vX.Y.Z <commit> && git tag recorder/vX.Y.Z <commit>
 git push origin vX.Y.Z recorder/vX.Y.Z
 ```
+
+How a release goes (MH 21.12.):
+
+1. **The release prep is in the release's last PR**: the CHANGELOG's `## Unreleased` becomes `## vX.Y.Z — <date>`
+   (with a new empty `## Unreleased` above), the SPEC header names vX.Y.Z, and the pages that name a release name it.
+   No separate prep PR when a fix PR is still open.
+2. **Tested before it is tagged.** The first tag is a release candidate, `vX.Y.Z-rc1` and `recorder/vX.Y.Z-rc1`,
+   released with `gh release create --prerelease`; release.yml builds the same assets for it, and `cockpit version`
+   says `vX.Y.Z-rc1`. The lane rechecks run on it (on the lanes page, `B=` names the rc's download folder). A
+   failed recheck means a fix, then `-rc2`. When they pass, `vX.Y.Z` and `recorder/vX.Y.Z` go on **the same commit**,
+   with the release notes.
+3. **Which commit, and the CI it needs.** Tag the commit CI passed on, without waiting for main CI again, only when
+   it is exactly the commit tagged: the PR's head, CI run on that head (`gh workflow run ci --ref <branch>`, which
+   runs every job), and `main` an ancestor of it when it merged, so the merge commit has the same tree. Otherwise
+   tag the merge commit after main CI is green on it.
 
 release.yml builds `cockpit-<preset>-<os>-<arch>` for every preset of the catalog, and, for this one release, the
 unqualified `cockpit-<os>-<arch>` as the same bytes as `full`; then it builds the recorder preset outside the checkout
