@@ -14,18 +14,9 @@ each. The PR that fixes a fault changes this page too.
 
 ## Open faults
 
-Every step below uses only released commands and release assets. The bb3 run of v0.5.42 found FAULT 9, 10 and 13
-in section 4; v0.5.43 fixes all three (#941, #943, #940), and the bb3 recheck on v0.5.43 passed them. The recheck
-found two more:
-
-- **FAULT 10/11, fixed on this page** (code-server): after Open conversation's second tab, the window's address
-  opened the lane's folder instead of `~/lanes`, with no Sessions pane. 3.5's `ignore-last-opened: true` (#947)
-  fixes it; it stays listed until a recheck passes it.
-- **FAULT 11** (session module and extension): closing the whole window while a lane's conversation is open ends
-  the view and releases the lane after about 11 minutes. But the hand-back is refused (`session.held`), and nobody
-  starts the lane back: it stays `conversation`, and a message waits, until a window connects again. Fixed in
-  v0.5.44: the window ends its view and hands the lane back (#948), and the sweep does when the window's take lapsed
-  (#950); it stays listed until the bb3 recheck passes it.
+v0.5.44 has none: every step below uses only released commands and release assets, and the bb3 run passed every
+item of section 4 on it (FAULT 9, 10 and 13 of v0.5.42, fixed in v0.5.43; FAULT 10/11 and 11 of v0.5.43, fixed by
+3.5's `ignore-last-opened` and in v0.5.44).
 
 ## 1 The machine
 
