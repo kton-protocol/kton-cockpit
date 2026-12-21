@@ -1170,7 +1170,7 @@ test("a running lane a closed window's conversation holds: its row says so in pl
   assert.deepEqual(warned, ["a is finishing a turn in a conversation a closed window left; open it again when the turn ends"]);
   busy = false;
   await sb.sb.button(0, sb.last()?.nodes[0]?.id as string, "open-terminal");
-  assert.deepEqual(order, ["end 6225", "handover a 6225", "release a", "attach a"]);
+  assert.deepEqual(order, ["end 6225", "release a", "handover a undefined", "attach a"]);
   assert.equal(ot.heldByLeft("a"), false);
   assert.equal(sessionTree({ attach: attachOf().a, tabs, rows }).nodes[0]?.description, "● running");
 });
@@ -1214,7 +1214,7 @@ test("a taken running lane: before any look, its row says a closed window's conv
   assert.deepEqual(order, [], "no record of its conversation: nothing ended, nothing attached");
   assert.deepEqual(warned, ["n is open as a conversation (taken by you); open that, or hand it back first"]);
   await sb.sb.click(0, sb.last()?.nodes[0]?.id as string);
-  assert.deepEqual(order, ["end 6225", "handover a 6225", "release a", "attach a"], "the closed window's idle conversation first, then the attach");
+  assert.deepEqual(order, ["end 6225", "release a", "handover a 6225", "attach a"], "the closed window's idle conversation first, then the attach");
 });
 
 test("a lane open in a tab here whose row the module says stopped (it may while the tab holds it): never 'not started', never Start", () => {

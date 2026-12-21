@@ -883,7 +883,7 @@ test("closed window's conversation: a stale heartbeat and no terminal here withi
   await f.ct.sweepClosed(new Map([["s-orphan", { by: "window-a", state: "held" }]]));
   assert.ok(f.logs.includes("session s-orphan: idle 2 of 2: ending (process 9640)"));
   assert.deepEqual(f.ended, ["9640 c0ffee"], "only the closed window's");
-  assert.deepEqual(f.calls, ["handover s-orphan --wait-pid 9640", "release s-orphan"]);
+  assert.deepEqual(f.calls, ["release s-orphan", "handover s-orphan"]);
   assert.deepEqual(files, { live: { "s-live": { pid: 6831, mark: "f00d" } } });
   assert.ok(f.logs.includes("session s-orphan: ended a conversation left by a closed window (process 9640), handed back"));
   assert.ok(f.logs.some((l) => l.startsWith("session s-live: left running: conversation, process 6831: window live is alive")));
@@ -925,7 +925,7 @@ test("closed window's conversation: never ended while busy: it waits, and the ne
   f.tick(60);
   await f.ct.sweepClosed(new Map([["s-turn", { by: "window-a", state: "held" }]]));
   assert.deepEqual(f.ended, ["9640 c0ffee"]);
-  assert.deepEqual(f.calls.filter((c) => !c.startsWith("busy?")), ["handover s-turn --wait-pid 9640", "release s-turn"]);
+  assert.deepEqual(f.calls.filter((c) => !c.startsWith("busy?")), ["release s-turn", "handover s-turn"]);
   assert.ok(f.logs.includes("session s-turn: ended a conversation left by a closed window (process 9640), handed back"));
 });
 
@@ -953,7 +953,7 @@ test("closed window's conversation: two samples 5 s apart decide each look; a ch
   await look(sample(), sample());
   assert.ok(f.logs.includes("session s-x: idle 2 of 2: ending (process 9640)"));
   assert.deepEqual(f.ended, ["9640 c0ffee"]);
-  assert.ok(f.calls.includes("handover s-x --wait-pid 9640") && f.calls.includes("release s-x"));
+  assert.ok(f.calls.indexOf("release s-x") >= 0 && f.calls.indexOf("release s-x") < f.calls.findIndex((c) => c.startsWith("handover s-x")));
 });
 
 test("closed window's conversation: the look interval follows the setting (kton.sessions.orphanLookSeconds)", async () => {
@@ -1034,7 +1034,7 @@ test("Open in terminal on a session a closed window's idle conversation holds: t
   assert.equal(f.ct.heldByLeft("s-left"), true, "the row says a closed window's conversation holds it");
   assert.equal(await f.ct.freeLeft("s-left", "lane-x"), true, "the terminal opens after it");
   assert.deepEqual(f.ended, ["6225 c0ffee"]);
-  assert.deepEqual(f.calls, ["handover s-left --wait-pid 6225", "release s-left"], "ended, then handed back, then released");
+  assert.deepEqual(f.calls, ["release s-left", "handover s-left"], "ended, then released, then handed back");
   assert.ok(f.logs.includes("session s-left: idle: ending (process 6225) (asked to open)"), f.logs.join("\n"));
   assert.ok(f.logs.includes("session s-left: ended a conversation left by a closed window (process 6225), handed back (asked to open)"));
   assert.deepEqual(files, {}, "its record dropped");
@@ -1100,7 +1100,7 @@ test("Open in terminal on a taken lane a closed window's idle conversation holds
   assert.equal(f.ct.heldByLeft("s-left", true), true, "the row says it before any look");
   assert.equal(await f.ct.freeLeft("s-left", "lane-x", "taken by you"), true);
   assert.deepEqual(f.ended, ["6225 c0ffee"]);
-  assert.deepEqual(f.calls, ["handover s-left --wait-pid 6225", "release s-left"]);
+  assert.deepEqual(f.calls, ["release s-left", "handover s-left"]);
   assert.deepEqual(files, {});
   assert.deepEqual(f.warned, []);
 });
@@ -1142,7 +1142,7 @@ test("Open conversation while a closed window's idle conversation process of the
   const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD } });
   await f.ct.openTab("s-a", "lane-a");
   assert.deepEqual(f.ended, ["6225 c0ffee"]);
-  assert.deepEqual(f.calls, ["handover s-a --wait-pid 6225", "release s-a", "take s-a --as window-a", "open s-a"]);
+  assert.deepEqual(f.calls, ["release s-a", "handover s-a", "take s-a --as window-a", "open s-a"]);
   assert.equal(f.tabs.length, 1);
   assert.deepEqual(files, {});
   assert.deepEqual(f.warned, []);
@@ -1242,7 +1242,7 @@ test("Open conversation right after its own hand back: an input or busy refusal 
   const input: Outcome<SessionOpened> = { ok: false, refusal: { code: "session.input", reason: "s-a has typed or queued input; left running" } };
   const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, opens: [input, { ok: false, refusal: { code: "session.busy", reason: "in a turn" } }] });
   await f.ct.openTab("s-a", "lane-a");
-  assert.deepEqual(f.calls, ["handover s-a --wait-pid 6225", "release s-a", "take s-a --as window-a", "open s-a", `wait ${AFTER_HANDBACK_MS}`, "open s-a", `wait ${AFTER_HANDBACK_MS}`, "open s-a"]);
+  assert.deepEqual(f.calls, ["release s-a", "handover s-a", "take s-a --as window-a", "open s-a", `wait ${AFTER_HANDBACK_MS}`, "open s-a", `wait ${AFTER_HANDBACK_MS}`, "open s-a"]);
   assert.equal(f.tabs.length, 1, "the tab opens once the program is ready");
   assert.deepEqual(f.warned, []);
   assert.ok(f.logs.some((l) => l.includes("open refused (session.input) right after the hand back; asked again (1 of 4)")), f.logs.join(" | "));

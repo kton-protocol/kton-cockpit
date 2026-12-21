@@ -460,7 +460,7 @@ test("presence: the first refresh after a lapse that the module refuses says the
   assert.equal(f.warned.length, 1);
 });
 
-test("watchdog: with no client for leftOpenMinutes an idle view's process is ended, then handed back and released; logged", async () => {
+test("watchdog: with no client for leftOpenMinutes an idle view's process is ended, then the take released, then handed back (a handover under its own take is refused); logged", async () => {
   const clock = { t: 1_000_000 };
   const seen = clock.t;
   const f = fake({ clock, lastPresent: () => seen, leftOpenMs: 10 * MIN, states: { 4242: "runs" } });
@@ -474,7 +474,7 @@ test("watchdog: with no client for leftOpenMinutes an idle view's process is end
   await f.ct.presenceLook();
   assert.deepEqual(f.ended, [4242]);
   const after = f.calls.slice(f.calls.indexOf("open s-a") + 1).filter((l) => !l.startsWith("refresh"));
-  assert.deepEqual(after, ["handover s-a --wait-pid 4242", "release s-a"], "ended, then handed back once and released");
+  assert.deepEqual(after, ["release s-a", "handover s-a --wait-pid 4242"], "ended, then released, then handed back once");
   assert.ok(f.logs.includes("session s-a: no window client for 11 min: ending the conversation view (process 4242)"));
   // said where a person who comes back looks (kton-review 926 nit)
   assert.ok(f.statuses.includes("s-a: its conversation view was closed after 10 min without a window client; open it again with a click"), f.statuses.join(" | "));
@@ -494,7 +494,7 @@ test("watchdog: a process the end refuses (its command line does not name the co
   await f.ct.presenceLook();
   assert.deepEqual(f.ended, [4242], "the end was asked");
   const after = f.calls.slice(f.calls.indexOf("open s-a") + 1).filter((l) => !l.startsWith("refresh"));
-  assert.deepEqual(after, ["handover s-a", "release s-a"], "no wait for a process that was not ended");
+  assert.deepEqual(after, ["release s-a", "handover s-a"], "no wait for a process that was not ended");
   assert.ok(f.logs.includes("session s-a: did not end process 4242 (its command line does not name the conversation), handed back"), f.logs.filter((l) => l.includes("handed back")).join(" | "));
   assert.ok(!f.logs.some((l) => /ended a conversation/.test(l)));
 });

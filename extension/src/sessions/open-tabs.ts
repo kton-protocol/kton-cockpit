@@ -902,12 +902,16 @@ export class OpenTabs {
     const notEnded: number[] = [];
     for (const r of rs) {
       const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
-      if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
-      if (ended !== "other") waitPid = r.pid;
-      else notEnded.push(r.pid);
+      if (ended === "other") notEnded.push(r.pid);
+      else if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) {
+        this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
+        waitPid = r.pid;
+      }
     }
-    await this.handover(session, waitPid);
+    // released first: a handover while this window's take still holds the lane is refused (session.held); with no take and no live
+    // view the handover starts the lane in its tmux pane with its history and its kept wakes, with no window client and no sweep
     await this.release(session);
+    await this.handover(session, waitPid);
     // a process that was not ours to end (its command line does not name the conversation, or processes cannot be read) is said so
     const ended = rs.map((r) => r.pid).filter((pid) => !notEnded.includes(pid));
     const said = [ended.length ? `ended a conversation ${whose} (process ${ended.join(", ")})` : "", notEnded.length ? `did not end process ${notEnded.join(", ")} (its command line does not name the conversation)` : ""].filter(Boolean).join("; ");
