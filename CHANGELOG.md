@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A window opened by Open conversation stays quiet** (ui-shell, #944): the second window (in a browser, the second
+  tab) on the lane's folder ran a full workbench, because it opens at the click and the hand-off comes only after the
+  take: the identity check's error toast, the poll status and the trees showed there too, and a late stop left a build
+  and a poll in flight. Now the opening window writes an opening marker for the folder right before it opens the
+  window (used once, fresh for 120 s, for that folder only); the new window takes it first and runs no workbench. Its
+  status bar says `<lane> conversation · close this tab to hand it back`, and Home, Inbox and Decisions show `<lane>
+  conversation. The workbench runs in your first tab; close this tab to hand it back.` without buttons; no toast,
+  poll or badge. A window opened by hand on the folder stays a full workbench; a marker with no hand-off within the
+  wait starts the workbench after all.
+
 ## v0.5.43 — 2026-12-21
 
 The fixes for bb3 on v0.5.42 (MH 21.12.): a message kept while a person typed is typed once the input line is empty
