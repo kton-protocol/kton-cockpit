@@ -33,8 +33,14 @@ func TestStatusIsTheWordAPaneRenders(t *testing.T) {
 		{State{Running: true, Owner: "terminal", State: "idle", Taken: "t1", TakenConversation: true}, "conversation"},
 		{State{Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t1", TakenConversation: true}, "conversation"},
 		{State{Running: true, Busy: true, State: "busy", Taken: "t1", TakenConversation: true}, "conversation"},
-		{State{Running: false, Taken: "t1", TakenConversation: true}, "stopped"},
-		{State{Running: true, State: "idle", TakenConversation: true}, "idle"}, // the mark says nothing without a take
+		// MH/bb3 21.12. (v0.5.44): a marked take says conversation also while nothing runs (Open conversation has
+		// ended the tmux pane and the view is not up yet), until its release or lapse; was stopped (#933)
+		{State{Running: false, Taken: "t1", TakenConversation: true}, "conversation"},
+		{State{Running: false, State: "stopped", Taken: "t1", TakenConversation: true}, "conversation"},
+		{State{Running: false, State: "stopped", Taken: "t1"}, "stopped"},               // a plain take: stopped, as before
+		{State{Running: false, State: "stopped", TakenConversation: true}, "stopped"},   // the mark without a take: released
+		{State{Running: false, Owner: "panel", PID: 4242, State: "stopped"}, "stopped"}, // a panel without a take, its pid dead
+		{State{Running: true, State: "idle", TakenConversation: true}, "idle"},          // the mark says nothing without a take
 		{State{Running: true, Attached: 1, State: "attached"}, "attached"},
 		{State{Running: true, Attached: 1, State: "prompt"}, "attached"},
 		{State{Running: true, Busy: true, State: "busy"}, "running"},
@@ -496,5 +502,79 @@ func TestATakeMarkedConversationSaysConversationAPlainTakeHeld(t *testing.T) {
 func TestTakeConversationIsAFeature(t *testing.T) {
 	if !slices.Contains(module.Features(), "session.take-conversation") {
 		t.Fatal("session.take-conversation is not among the session module's features")
+	}
+}
+
+// MH/bb3 21.12. (v0.5.44): after Open conversation the row said idle, then stopped for about 10 s, then
+// conversation: the take marked conversation holds the lane while its tmux pane has ended and the view is not up yet.
+// A marked take says conversation from the take until its release or lapse, in status and in the table; a plain take
+// of a session that does not run stays stopped, and a released or lapsed take falls back to stopped.
+func TestAMarkedTakeSaysConversationBeforeTheViewRuns(t *testing.T) {
+	h, _ := sweepHost(t)
+	look := func(name string) (string, string) {
+		t.Helper()
+		st, err := h.Who(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := h.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.markTakes(l)
+		var b bytes.Buffer
+		if err := writeList(&b, l, false, tableAt()); err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(b.String(), "\n") {
+			if f := strings.Fields(line); len(f) > 1 && f[0] == name {
+				return st.Status, strings.TrimSpace(strings.TrimPrefix(line, name))
+			}
+		}
+		t.Fatalf("%s is not in the table:\n%s", name, b.String())
+		return "", ""
+	}
+	if s, row := look("a"); s != "stopped" || row != "— not started" {
+		t.Fatalf("a, nothing runs, no take: %q %q", s, row)
+	}
+	if _, err := takeCmd(t, h, "sa", "--as", "win-user", "--conversation", "--ttl", "300"); err != nil {
+		t.Fatal(err)
+	}
+	if s, row := look("a"); s != "conversation" || row != "● running · conversation" {
+		t.Fatalf("a, a marked take, the view not up yet: %q %q, want conversation", s, row)
+	}
+	h.canWrite = func() bool { return false } // the host's list a read-only reader shows says the same
+	if s, row := look("a"); s != "conversation" || row != "● running · conversation" {
+		t.Fatalf("the reader: %q %q, want conversation", s, row)
+	}
+	h.canWrite = nil
+	if _, err := takeCmd(t, h, "sb", "--as", "mh"); err != nil {
+		t.Fatal(err)
+	}
+	if s, row := look("b"); s != "stopped" || row != "— not started" {
+		t.Fatalf("b, a plain take, nothing runs: %q %q, want stopped", s, row)
+	}
+	if _, _, err := h.Release("sa"); err != nil {
+		t.Fatal(err)
+	}
+	if s, row := look("a"); s != "stopped" || row != "— not started" {
+		t.Fatalf("a, the take released: %q %q, want stopped", s, row)
+	}
+	// a lapse: the sweep releases a marked take not refreshed within its TTL; a lane whose view never came up
+	if _, err := takeCmd(t, h, "sa", "--as", "win-user", "--conversation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := takeCmd(t, h, "sa", "--as", "win-user", "--refresh", "--ttl", "30"); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := look("a"); s != "conversation" {
+		t.Fatalf("a, taken again: %q", s)
+	}
+	expire(t, h, "sa", 31)
+	if r, err := h.Sweep(context.Background()); err != nil || len(r.Released) != 1 {
+		t.Fatalf("sweep: %+v %v", r, err)
+	}
+	if s, row := look("a"); s != "stopped" || row != "— not started" {
+		t.Fatalf("a, the take lapsed: %q %q, want stopped", s, row)
 	}
 }

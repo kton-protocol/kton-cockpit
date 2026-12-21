@@ -36,13 +36,14 @@ const (
 // where it tells (stopped, held, prompt), else the busy flag. State "attached" is a running session; the
 // attached column says it. A running session a take holds (Taken) is held too: its wakes are kept until release.
 // One open in a window's conversation view (Status conversation: the panel, or a take marked conversation, also
-// with a terminal attached) says conversation, not held (MH 21.12.), in the same place as held.
+// with a terminal attached) says conversation, not held (MH 21.12.), in the same place as held; a marked take says it
+// also before its view runs, as Status does (MH/bb3 21.12.), not "not started".
 func kind(st State) (int, string) {
 	switch {
+	case statusOf(st) == "conversation": // before not started: a marked take whose view is not up yet (MH/bb3 21.12.)
+		return rankHeld, "● running · conversation"
 	case !st.Running || st.State == "stopped":
 		return rankStopped, "— not started"
-	case statusOf(st) == "conversation":
-		return rankHeld, "● running · conversation"
 	case st.State == "held" || st.Taken != "":
 		return rankHeld, "● running · held"
 	case st.State == "prompt":

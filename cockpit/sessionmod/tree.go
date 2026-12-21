@@ -352,8 +352,9 @@ func (h *Host) takenBy(session string) (Take, bool) {
 	return b.cover(by, n)
 }
 
-// markTakes sets Taken on the sessions of l a take holds, itself or through a node above it: session list's table
-// shows a running one as held. Nothing when there are no takes or they can't be read (session tree says why).
+// markTakes sets Taken (and TakenConversation, the take's mark) on the sessions of l a take holds, itself or through
+// a node above it: session list's table shows a running one as held, one a marked take holds as conversation.
+// Nothing when there are no takes or they can't be read (session tree says why).
 func (h *Host) markTakes(l []State) {
 	t, err := h.takes()
 	if err != nil || len(t) == 0 {
@@ -364,7 +365,7 @@ func (h *Host) markTakes(l []State) {
 	for i := range l {
 		if n := b.session[l[i].Name]; n != "" {
 			if x, held := b.cover(by, n); held {
-				l[i].Taken = x.ID
+				l[i].Taken, l[i].TakenConversation = x.ID, x.Conversation
 			}
 		}
 	}

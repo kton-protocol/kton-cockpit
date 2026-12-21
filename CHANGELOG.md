@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A lane opened in a conversation says conversation before its view runs** (cockpit-runtime; ui-shell's bb3 on
+  v0.5.44): after Open conversation `session list` said idle, then stopped for about 10 s, then conversation, because a
+  session that did not run was stopped before anything else. A session a take marked conversation holds now says
+  `conversation` from the take until its release or lapse, also while its tmux pane has ended and the view is not up
+  yet, in `status` and in the table (`● running · conversation`, no longer `— not started`); a plain take, a released
+  or lapsed one, and a panel marker without a take whose pid is gone stay stopped. The table of a read-only reader
+  now carries the take's mark too. SPEC §12.9. Checked by `TestAMarkedTakeSaysConversationBeforeTheViewRuns`,
+  `TestAPanelWithoutATakeAndADeadPidIsStopped`, `TestStatusIsTheWordAPaneRenders`,
+  `TestListTableSaysConversationWhereStatusIsConversation`.
+
 ### Docs
 
 - **The lanes page has no open faults on v0.5.44** (ui-dryrun's bb3 recheck on v0.5.44-rc1, the commit v0.5.44
