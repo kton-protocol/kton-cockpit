@@ -160,7 +160,7 @@ export interface UiHost {
   toast?(text: string, button: string): Promise<boolean>;
   /** Show the Inbox view. */
   openInbox?(): void;
-  /** Whether the window runs in a browser (VS Code's uiKind Web, code-server): nothing may open a browser tab or a new window. */
+  /** Whether the window runs in a browser (VS Code's uiKind Web, code-server): a second window is a second browser tab, and a window on the session's folder opens its chat here. */
   isWeb?(): boolean;
   /** The chat on a conversation in THIS window (the configured chat open command), its process watched; throws when it did not resume. */
   sessionChatHere?(id: string, session: string): Promise<import("../sessions/open-tabs.js").OpenedTab>;
