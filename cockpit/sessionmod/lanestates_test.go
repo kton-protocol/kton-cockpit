@@ -430,6 +430,13 @@ func TestATakeMarkedConversationSaysConversationAPlainTakeHeld(t *testing.T) {
 	if !strings.Contains(b.String(), `"status": "conversation"`) || !strings.Contains(b.String(), `"status": "held"`) || strings.Contains(b.String(), `"conversation": true`) {
 		t.Fatalf("session list --json:\n%s", b.String())
 	}
+	var tb bytes.Buffer // the table a person reads: conversation for a, held for b
+	if err := writeList(&tb, l, false, tableAt()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tb.String(), "\na  ● running · conversation\n") || !strings.Contains(tb.String(), "\nb  ● running · held\n") {
+		t.Fatalf("session list:\n%s", tb.String())
+	}
 	h.canWrite = func() bool { return false } // the host's list a read-only reader shows says the same
 	if r, err := h.List(); err != nil || len(r) < 2 || r[0].Name != "a" || r[0].Status != "conversation" || r[1].Status != "held" {
 		t.Fatalf("the reader's list: %+v %v", r, err)
