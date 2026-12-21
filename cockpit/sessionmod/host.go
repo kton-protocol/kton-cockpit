@@ -29,6 +29,7 @@ type Host struct {
 	pid      func() int                 // the hook's session process
 	canWrite func() bool                // tests: whether this process may write the instance (default: the file system says)
 	sleep    func(float64)              // seconds
+	clock    func() time.Time           // the time a refresh stamps and the sweep compares with (nil = time.Now)
 	watched  func(string) int           // terminals attached to a session
 	spawn    func(args ...string) error // runs this module's command line in the background
 	docker   dockerFunc                 // runs `docker <args>` (the sweep ends a window's process in its container)
@@ -66,6 +67,14 @@ func (h *Host) session(name string) (*Session, error) {
 		return nil, fmt.Errorf("session.unknown: no session %q in %s", name, filepath.Join(h.Home, "config.json"))
 	}
 	return s, nil
+}
+
+// now is the host's time: what a take's refresh is stamped with and what the sweep tells a lapse by.
+func (h *Host) now() time.Time {
+	if h.clock != nil {
+		return h.clock()
+	}
+	return time.Now()
 }
 
 func (h *Host) wait(sec float64) {
