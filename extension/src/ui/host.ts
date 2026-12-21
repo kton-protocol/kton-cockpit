@@ -165,7 +165,7 @@ export interface UiHost {
   /** The chat on a conversation in THIS window (the configured chat open command), its process watched; throws when it did not resume. */
   sessionChatHere?(id: string, session: string): Promise<import("../sessions/open-tabs.js").OpenedTab>;
   /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */
-  sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string; readonly location?: import("../sessions/attach.js").AttachWhere }): import("../sessions/attach.js").AttachedTerminal;
+  sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("../sessions/attach.js").AttachedTerminal;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */
   endTabProcess?(pid: number, mark: string, start?: string): import("../sessions/open-tabs.js").Ended;
   /** A session tab's process start time (recorded beside its pid). */
@@ -196,6 +196,8 @@ export interface UiHost {
   trace?(line: string): void;
   /** This activation of the window: a recorded terminal of another one is an earlier window's. */
   readonly windowMark?: string;
+  /** code-server's heartbeat file (`<user-data-dir>/heartbeat`): while it can be read, its mtime says whether a client is connected. */
+  readonly heartbeatFile?: string;
   /** Run another extension's command if that extension is installed; false if it is not. */
   runExternal(extensionId: string, command: string): Promise<boolean>;
 }

@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { SessionTerminals, type AttachExit } from "../src/sessions/attach.js";
 import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import { HostSources, type Clock } from "../src/host-sources.js";
@@ -542,10 +541,10 @@ test("a hidden composition (kton.sideBar.hide) takes no slot and is never read; 
 // a session opened in a tab (11.12., ui-design's words): the acts in the row's Actions… pick and the held state in its description
 const tabsOf = (open: string[] = [], available = true) => ({ available: () => available, isOpen: (s: string) => open.includes(s), focus: () => true, open: async () => undefined, sendBack: () => undefined });
 
-test("session tabs: a cockpit that can open a session in a tab gets no button for it on a session row (no row action takes a lane); never Actions…", () => {
+test("session tabs: a tree naming its session column offers Open conversation on every running row when the cockpit can open a session; never Actions…", () => {
   const p = placed({ tree: { label: "name", description: "state", bySurface: "name" } });
   const b = buildTree(0, p, ok(ROWS), { me: "me", tabs: tabsOf() });
-  assert.deepEqual(b.nodes.map((n) => n.contextValue), [undefined, undefined, undefined], "no attach: no button, no menu, whatever session.open says");
+  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["session conversation", "session conversation", "session conversation"]);
   const none = buildTree(0, p, ok(ROWS), { me: "me", tabs: tabsOf([], false) });
   assert.deepEqual(none.nodes.map((n) => n.contextValue), [undefined, undefined, undefined], "a cockpit without session.open (and no attach): no button, no menu");
   const noColumn = buildTree(0, placed(), ok(ROWS), { me: "me", tabs: tabsOf() });
@@ -615,7 +614,7 @@ test("a tree that asks a question says 'Reading…' until its first answer, neve
 });
 
 // ---- session rows (the workgroup's yardstick, 16.12.): a click opens the lane in a terminal; the buttons are Open in terminal,
-// Open in editor, Background and Start, each only where it applies, each with its CLI line in the row's tooltip
+// Background, Start and Open conversation, each only where it applies, each with its CLI line in the row's tooltip
 
 const SESSION_ACTS = [
   act({ id: "start", label: "Start", when: { column: "state", in: ["stopped"] } }),
@@ -635,7 +634,7 @@ const attachOf = (o: { available?: boolean; attached?: string[] } = {}) => {
   const a: SessionAttach = {
     available: () => o.available ?? true,
     isAttached: (s) => attached.has(s),
-    attach: async (s, lane, title, where) => void calls.push(`attach ${s} ${lane} ${title ?? ""}${where ? ` @${where}` : ""}`.trim()),
+    attach: async (s, lane, title) => void calls.push(`attach ${s} ${lane} ${title ?? ""}`.trim()),
     detach: async (s) => (calls.push(`detach ${s}`), attached.delete(s)),
   };
   return { a, calls };
@@ -643,19 +642,18 @@ const attachOf = (o: { available?: boolean; attached?: string[] } = {}) => {
 const sessionTree = (o: { attach?: SessionAttach; tabs?: SessionTabs; rows?: unknown[]; scope?: SurfaceScope; openFor?: (s: string, l: string) => readonly Record<string, string>[]; here?: string; description?: string[] } = {}) =>
   buildTree(0, placed({ acts: SESSION_ACTS, tree: { label: "name", description: o.description ?? ["state"], bySurface: "name" } }), ok((o.rows ?? SESSION_ROWS) as never), { me: "me", host: hostOf(cfgOf(...MAPPED)), tabs: o.tabs ?? tabsOf(), ...(o.attach ? { attach: o.attach } : {}), ...(o.scope ? { scope: o.scope } : {}), ...(o.openFor ? { openFor: o.openFor } : {}), ...(o.here ? { here: o.here } : {}) });
 
-test("session rows: only the workgroup's buttons, each where it applies (Open in terminal and Open in editor: running; Background: our terminal open; Stop: running, the package's stop offered; Start: not started), never a take, Hand back or More", () => {
+test("session rows: only the workgroup's buttons, each where it applies (Open in terminal: running; Background: our terminal open; Start: not started; Open conversation; Stop: running, the package's stop offered), never Hand back or More", () => {
   const b = sessionTree({ attach: attachOf({ attached: ["a"] }).a });
-  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["session open-terminal open-editor background stop click", "session open-terminal open-editor stop click", "session start"]);
+  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["session open-terminal background conversation stop click", "session open-terminal conversation stop click", "session start"]);
   assert.deepEqual(b.nodes[0]?.command, { id: ATTACH_CMD, args: [b.nodes[0]?.id] }, "a click (or Enter) on a running lane opens it in a terminal");
   assert.equal(b.nodes[2]?.command, undefined, "a not-started row has no click");
-  assert.equal(b.nodes[0]?.accessibilityLabel, "a, ● running · attached; actions: Open in terminal, Open in editor, Background, Stop");
-  assert.equal(b.nodes[1]?.accessibilityLabel?.split("; actions: ")[1], "Open in terminal, Open in editor, Stop", "a running lane not attached here: the two views and Stop");
+  assert.equal(b.nodes[0]?.accessibilityLabel, "a, ● running · attached; actions: Open in terminal, Background, Open conversation, Stop");
   const noAttach = sessionTree({ attach: attachOf({ available: false }).a });
-  assert.deepEqual(noAttach.nodes.map((n) => n.contextValue), ["session stop", "session stop", "session start"], "no attach: no terminal or editor button, no click; the package's own Attach is never a button");
+  assert.deepEqual(noAttach.nodes.map((n) => n.contextValue), ["session conversation stop", "session conversation stop", "session start"], "no attach: no terminal button, no click; the package's own Attach is never a button");
   const here = sessionTree({ attach: attachOf().a, tabs: tabsOf(["a"]) });
-  assert.equal(here.nodes[0]?.contextValue, "session open-terminal open-editor stop click", "open in a tab here (another build's take): the click and both buttons show the tab");
-  assert.ok(!b.nodes.some((n) => /(^| )(acts|act-stop|tab-back|more|conversation)( |$)/.test(n.contextValue ?? "")));
-  assert.deepEqual(Object.keys(ROW_BUTTONS), ["open-terminal", "open-editor", "background", "start", "stop"]);
+  assert.equal(here.nodes[0]?.contextValue, "session open-terminal stop click", "open in a tab here: no second Open conversation; the click shows the tab");
+  assert.ok(!b.nodes.some((n) => /(^| )(acts|act-stop|tab-back|more)( |$)/.test(n.contextValue ?? "")));
+  assert.deepEqual(Object.keys(ROW_BUTTONS), ["open-terminal", "background", "start", "conversation", "stop"]);
 });
 
 test("session rows: the tooltip lists each button with its CLI line (Background: what it does) and ends with the click's line; a not-started row has no click line", () => {
@@ -663,14 +661,13 @@ test("session rows: the tooltip lists each button with its CLI line (Background:
   const tip = b.nodes[0]?.tooltip ?? "";
   assert.ok(tip.includes("Open in terminal\nCLI: cockpit session attach a"), tip);
   assert.ok(tip.includes("Background\ncloses this window's terminal: the lane keeps running"), tip);
-  assert.ok(tip.includes("Open in editor\nCLI: cockpit session attach a"), tip);
-  assert.ok(!/session take|session open/.test(tip), "no take on the row");
+  assert.ok(tip.includes("Open conversation\nCLI: cockpit session take a --as me; cockpit session open a"), tip);
   assert.ok(tip.includes("Stop: ends the session (asks first)\nCLI: run stop a"), tip);
   assert.ok(!/run logs|run attach/.test(tip), "no other act of the package");
   assert.equal(tip.split("\n").pop(), "Click: open in terminal · CLI: cockpit session attach a");
   const d = b.nodes[2]?.tooltip ?? "";
   assert.ok(d.includes("Start\nCLI: run start d"));
-  assert.ok(!d.includes("Open in editor"), "not on a lane that is not up");
+  assert.ok(!d.includes("Open conversation"), "not on a lane that is not up");
   assert.ok(!/Click:/.test(d), "no click on a not-started row");
   const noAttach = sessionTree({ attach: attachOf({ available: false }).a });
   assert.equal(noAttach.nodes[0]?.tooltip?.split("\n").pop(), "Click: selects the row (this cockpit has no session attach)");
@@ -708,7 +705,7 @@ test("session rows: a row whose id column is empty has no conversation to open; 
   assert.equal(hasConversation({ name: "a", id: "c-1" }), true);
   assert.equal(hasConversation({ name: "a", id: "" }), false);
   const b = sessionTree({ rows: [{ name: "a", state: "idle", id: "" }], attach: attachOf().a });
-  assert.equal(b.nodes[0]?.contextValue, "session open-terminal open-editor stop click", "the attach views need no conversation id");
+  assert.equal(b.nodes[0]?.contextValue, "session open-terminal stop click");
 });
 
 test("session rows: an attached terminal (the module's attached column, or this window's own) says attached, and the tooltip says what it holds", () => {
@@ -798,9 +795,9 @@ test("session row buttons: a Failed note stays until an act on the row is chosen
 // lane; always asked first, naming the lane; run once through the act; a refusal is its Failed line, never retried
 const STOP_TITLE = (lane: string) => `Stop ${lane}? Its session ends; its messages wait until it is started again.`;
 
-test("Stop: on a running row where the package's stop is offered, after Open in editor and Background; not on a not-started row (Start is), and not when stop is unmapped or its when does not hold", async () => {
+test("Stop: on a running row where the package's stop is offered, after Background and Open conversation; not on a not-started row (Start is), and not when stop is unmapped or its when does not hold", async () => {
   const b = sessionTree({ attach: attachOf({ attached: ["a"] }).a });
-  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["session open-terminal open-editor background stop click", "session open-terminal open-editor stop click", "session start"]);
+  assert.deepEqual(b.nodes.map((n) => n.contextValue), ["session open-terminal background conversation stop click", "session open-terminal conversation stop click", "session start"]);
   assert.ok(!(b.nodes[2]?.tooltip ?? "").includes("Stop"), "no Stop on a not-started row");
   // the workgroup's states: running, attached, held, prompt all offer Stop where the act's when lists them; stopped does not
   const wg = [act({ id: "start", label: "Start", when: { column: "state", in: ["stopped"] } }), act({ id: "stop", label: "Stop", confirm: true, when: { column: "state", in: ["idle", "busy", "attached", "held", "prompt"] } })];
@@ -810,12 +807,12 @@ test("Stop: on a running row where the package's stop is offered, after Open in 
   // a stop with no when is offered on every row, yet a not-started row still shows Start only: nothing to stop
   const any = buildTree(0, placed({ acts: [wg[0] as TreeAct, act({ id: "stop", label: "Stop" })], tree: { label: "name", description: ["state"], bySurface: "name" } }), ok(rows as never), { me: "me", host: hostOf(cfgOf("start", "stop")), tabs: tabsOf() });
   assert.equal(any.nodes[5]?.contextValue, "session start", "a not-started row: Start, never Stop");
-  assert.equal(any.nodes[0]?.contextValue, "session stop");
+  assert.equal(any.nodes[0]?.contextValue, "session conversation stop");
   // unmapped: no Stop anywhere
   const un = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: attachOf().a, acts: SESSION_ACTS, mapped: ["start", "attach", "logs"] });
   await un.sb.sync();
   await tick();
-  assert.deepEqual(un.last()?.nodes.map((n) => n.contextValue), ["session open-terminal open-editor click", "session open-terminal open-editor click", "session start"]);
+  assert.deepEqual(un.last()?.nodes.map((n) => n.contextValue), ["session open-terminal click", "session open-terminal click", "session start"]);
   await un.sb.button(0, un.last()?.nodes[0]?.id as string, "stop");
   assert.deepEqual([un.picked.length, un.runs.length], [0, 0], "an unmapped stop asks nothing and runs nothing");
 });
@@ -865,99 +862,87 @@ test("Stop: the module's refusal (busy) shows as the act's Failed line and is no
   assert.equal(b.last()?.nodes[1]?.description, "Failed · session.busy: b is working; stop it when it is idle", "the refusal stays");
 });
 
-// Open in editor (bb2): the same attach as Open in terminal, in a terminal in the editor area; a view of the lane's session, never a
-// take. The real session terminals, with a tabs stub that records any take path.
-const editorBar = () => {
-  const opened: Array<{ name: string; argv: readonly string[]; location?: string }> = [];
-  const terms: Array<{ shown: number; end(e: AttachExit): void }> = [];
-  const taken: string[] = [];
-  const said: string[] = [];
-  const terminals = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), (name) => ({ argv: ["/opt/bin/cockpit", "session", "attach", name], env: {} }), {
-    openTerminal: (o) => {
-      opened.push(o);
-      const fs: Array<(e: AttachExit) => void> = [];
-      const rec = { shown: 0, end: (e: AttachExit) => fs.forEach((f) => f(e)) };
-      terms.push(rec);
-      return { show: () => void rec.shown++, close: () => rec.end({ by: "closed" }), onClosed: (f) => void fs.push(f) };
-    },
-    status: (x) => void said.push(x),
-    log: () => undefined,
-  }, () => undefined, async () => undefined);
-  const attach: SessionAttach = { available: () => terminals.available(), isAttached: (s) => terminals.isAttached(s), attach: (s, l, t, w) => terminals.attach(s, l, t, w), detach: (s) => terminals.detach(s) };
-  const tabs: SessionTabs = { ...tabsOf(), open: async (s) => void taken.push(`take+open ${s}`), sendBack: (s) => void taken.push(`hand back ${s}`) };
+test("Open conversation: opens with the row's surface; a terminal attached elsewhere is said before anything opens, and nothing is taken", async () => {
+  const opened: string[] = [];
+  const tabs = { ...tabsOf(), open: async (s: string, _l: string, _d?: string, surface?: string) => void opened.push(`${s} ${surface ?? ""}`) };
   const scope: SurfaceScope = { sessions: undefined, held: new Map(), surfaceOf: new Map([["a", "Core"]]) };
-  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach, tabs, acts: SESSION_ACTS, mapped: MAPPED, scope });
-  return { ...b, terminals, opened, terms, taken, said };
-};
-
-test("Open in editor: an attach terminal in the editor area, titled with the session, running the attach line; no take and no open; the row says running · attached", async () => {
-  const b = editorBar();
-  await b.terminals.init();
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: attachOf().a, tabs, acts: SESSION_ACTS, mapped: MAPPED, scope });
   await b.sb.sync();
   await tick();
-  const a = b.last()?.nodes[0]?.id as string;
-  assert.equal(b.last()?.nodes[0]?.description, "● running");
-  await b.sb.button(0, a, "open-editor");
-  assert.deepEqual(b.opened, [{ name: "Core · a", argv: ["/opt/bin/cockpit", "session", "attach", "a"], env: {}, location: "editor" }]);
-  assert.deepEqual(b.taken, [], "no take, no open");
+  const [a, bb] = (b.last()?.nodes ?? []).map((n) => n.id);
+  await b.sb.button(0, a as string, "conversation");
+  assert.deepEqual(opened, ["a Core"]);
+  await b.sb.button(0, bb as string, "conversation");
+  assert.deepEqual(opened, ["a Core"], "not opened");
+  assert.deepEqual(b.statuses, ["b has a terminal attached elsewhere: detach it there first"]);
+});
+
+test("Open conversation after closing this window's terminal: the rows are read every 500 ms until the module no longer says attached, then it opens (logged)", async () => {
+  const at = attachOf({ attached: ["a"] });
+  const opened: string[] = [];
+  const waits: number[] = [];
+  let still = 0;
+  const tabs = { ...tabsOf(), open: async (s: string) => void opened.push(s) };
+  // the module still lists the terminal's client for two more reads after it closed
+  const rows = () => SESSION_ROWS.map((r) => (r.name === "a" ? { ...r, attached: at.calls.includes("detach a") && still++ < 2 ? "1" : "0" } : r));
+  const b = bar({ rows, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: MAPPED, wait: async (ms) => void waits.push(ms) });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "conversation");
+  assert.deepEqual(waits, [500, 500]);
+  assert.deepEqual(opened, ["a"], "opened once the module no longer says attached");
+  assert.ok(b.logs.includes("session a: closed the attached terminal of a before opening its conversation"));
+  assert.deepEqual(b.statuses, []);
+});
+
+test("Open conversation after closing this window's terminal: still attached after 10 s says so and takes nothing", async () => {
+  const at = attachOf({ attached: ["a"] });
+  const opened: string[] = [];
+  const waits: number[] = [];
+  const tabs = { ...tabsOf(), open: async (s: string) => void opened.push(s) };
+  const rows = () => SESSION_ROWS.map((r) => (r.name === "a" ? { ...r, attached: "true" } : r));
+  const b = bar({ rows, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: MAPPED, wait: async (ms) => void waits.push(ms) });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "conversation");
+  assert.deepEqual(at.calls, ["detach a"]);
+  assert.equal(waits.length, 20, "every 500 ms for 10 s");
+  assert.deepEqual(opened, [], "nothing taken");
+  assert.deepEqual(b.statuses, ["a still has a terminal attached 10 s after this window's closed: its conversation was not opened"]);
+});
+
+test("Open conversation goes through session open (OpenTabs): a take, then open, then a tab running the module's program; no attach, nothing typed; the row says open in a tab here", async () => {
+  const { OpenTabs } = await import("../src/sessions/open-tabs.js");
+  const calls: string[] = [];
+  const opened: Array<{ title: string; program: string; args: readonly string[] }> = [];
+  const ot = new OpenTabs(() => ({
+    sessionTake: async (node: string, as: string) => (calls.push(`take ${node} --as ${as}`), { ok: true as const, value: { take: "t1", node, by: as, since: "now" } }),
+    sessionOpen: async (name: string) => (calls.push(`open ${name}`), { ok: true as const, value: { dir: "/w/a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] } }),
+    sessionHandover: async (name: string) => (calls.push(`handover ${name}`), { ok: true as const, value: {} }),
+    sessionRelease: async (node: string) => (calls.push(`release ${node}`), { ok: true as const, value: [] }),
+  }), {
+    openTab: (o) => {
+      opened.push({ title: o.title, program: o.program, args: o.args });
+      calls.push("tab");
+      return { pid: Promise.resolve(4242), close: () => undefined, onClosed: () => undefined };
+    },
+    warn: () => undefined,
+    status: () => undefined,
+    log: () => undefined,
+  }, () => "me", () => undefined);
+  const tabs: SessionTabs = { available: () => true, isOpen: (s) => ot.isOpen(s), focus: (s) => ot.focus(s), open: (s, l, d, sf, t) => ot.openTab(s, l, d, sf, t), sendBack: (s) => ot.sendBack(s) };
+  const at = attachOf();
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, tabs, acts: SESSION_ACTS, mapped: MAPPED });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "conversation");
+  assert.deepEqual(calls, ["take a --as me", "open a", "tab"], "a take, then open, then the tab");
+  assert.deepEqual(opened, [{ title: "a", program: "agent", args: ["--resume", "c0ffee"] }], "the module's command line, nothing added to it");
+  assert.deepEqual(at.calls, [], "no attach");
   assert.equal(b.runs.length, 0, "no package act ran");
-  assert.equal(b.last()?.nodes[0]?.description, "● running · attached");
-  assert.equal(b.last()?.nodes[0]?.contextValue, "session open-terminal open-editor background stop click");
-  // the click and Open in terminal stay in the panel (no location asked)
-  const c = editorBar();
-  await c.terminals.init();
-  await c.sb.sync();
-  await tick();
-  await c.sb.button(0, c.last()?.nodes[0]?.id as string, "open-terminal");
-  assert.equal(c.opened[0]?.location, undefined, "Open in terminal: the panel");
-});
-
-test("Open in editor with a terminal of the session already open here (panel or editor): it is shown, never a second one, and the person is told", async () => {
-  const b = editorBar();
-  await b.terminals.init();
-  await b.sb.sync();
-  await tick();
-  const a = b.last()?.nodes[0]?.id as string;
-  await b.sb.button(0, a, "open-editor");
-  await b.sb.button(0, a, "open-editor");
-  assert.equal(b.opened.length, 1);
-  assert.equal(b.terms[0]?.shown, 1);
-  await b.sb.click(0, a);
-  assert.equal(b.opened.length, 1, "the click shows the editor's terminal too");
-  assert.equal(b.terms[0]?.shown, 2);
-  assert.deepEqual(b.said, ["a is already open in a terminal in the editor here: shown"]);
-  const c = editorBar();
-  await c.terminals.init();
-  await c.sb.sync();
-  await tick();
-  const ca = c.last()?.nodes[0]?.id as string;
-  await c.sb.button(0, ca, "open-terminal");
-  await c.sb.button(0, ca, "open-editor");
-  assert.equal(c.opened.length, 1, "the panel's terminal is shown, not doubled in the editor");
-  assert.equal(c.terms[0]?.shown, 1);
-  assert.deepEqual(c.said, ["a is already open in a terminal in the panel here: shown"]);
-  assert.deepEqual([...b.taken, ...c.taken], []);
-});
-
-test("Open in editor, then closing its tab: it only detaches (the row says running, no longer attached), with no take, hand back or release; it opens again", async () => {
-  const b = editorBar();
-  await b.terminals.init();
-  await b.sb.sync();
-  await tick();
-  const a = b.last()?.nodes[0]?.id as string;
-  await b.sb.button(0, a, "open-editor");
-  assert.equal(b.terminals.isAttached("a"), true);
-  b.terms[0]?.end({ by: "closed" });
-  await b.sb.refreshSessions();
-  assert.equal(b.terminals.isAttached("a"), false);
-  assert.equal(b.last()?.nodes[0]?.description, "● running");
-  assert.equal(b.last()?.nodes[0]?.contextValue, "session open-terminal open-editor stop click");
-  assert.deepEqual(b.taken, [], "no take, no hand back");
-  assert.equal(b.runs.length, 0);
-  assert.deepEqual([...b.statuses, ...b.said], [], "a close is no error");
-  await b.sb.button(0, a, "open-editor");
-  assert.equal(b.opened.length, 2, "reopening attaches again");
-  assert.equal(b.opened[1]?.location, "editor");
+  assert.ok(ot.isOpen("a"));
+  assert.match(b.last()?.nodes[0]?.description ?? "", /open in a tab here$/);
+  assert.equal(b.last()?.nodes[0]?.contextValue, "session open-terminal stop click", "open here: no second Open conversation; the click shows the tab");
 });
 
 test("a session tree is read again when its view is shown or the window gets the focus, at most once per 5 s", async () => {
@@ -1046,7 +1031,7 @@ test("a session row's state is the module's alone: stopped (any case or spacing)
   await tick();
   const [a, bb, d] = b.last()?.nodes ?? [];
   assert.match(a?.description ?? "", /^— not started/, "this window's records never make it running");
-  assert.ok(!(a?.contextValue ?? "").includes("open-editor"), "no Open in editor on a stopped row");
+  assert.ok(!(a?.contextValue ?? "").includes("conversation"), "no Open conversation on a stopped row");
   assert.ok((a?.tooltip ?? "").includes("a conversation process from a closed window still runs (process 3989)"));
   assert.match(bb?.description ?? "", /^— not started/, "any case");
   assert.equal(stateOf({ state: "", running: "false" }), "stopped", "no state, running false: stopped");
@@ -1173,7 +1158,7 @@ test("a running lane a closed window's conversation holds: its row says so in pl
   const rows = SESSION_ROWS.filter((r) => r.name !== "b");
   const tree = sessionTree({ attach: attachOf().a, tabs, rows });
   assert.equal(tree.nodes[0]?.description, "● running · held by a closed window's conversation");
-  assert.equal(tree.nodes[0]?.contextValue, "session open-terminal open-editor stop click", "the buttons stay Open in terminal and Open in editor");
+  assert.equal(tree.nodes[0]?.contextValue, "session open-terminal conversation stop click", "the buttons stay Open in terminal, Open conversation and Stop");
   assert.match(tree.nodes[1]?.description ?? "", /^— not started$/, "a stopped row is not said to be held");
   const at = attachOf();
   const sb = bar({ rows: () => rows, bySurface: "name", attach: { ...at.a, attach: async (s, l, t) => (order.push(`attach ${s}`), at.a.attach(s, l, t)) }, tabs, acts: SESSION_ACTS, mapped: MAPPED });
@@ -1261,4 +1246,15 @@ test("kton-review 859: the row tooltip lists an untitled open message by its tex
   const msgs = [{ text: "Merged it.\nDetails below", from: "lane-x", area: "qa" }];
   const b = sessionTree({ openFor: (s) => (s === "a" ? msgs : []), attach: attachOf().a });
   assert.ok((b.nodes[0]?.tooltip ?? "").includes("1 open message:\n  Merged it. · from lane-x · qa"), b.nodes[0]?.tooltip);
+});
+
+test("kton-review 926: Stop opens nothing after it: no conversation is opened, even where tabs are offered", async () => {
+  const opened: string[] = [];
+  const tabs = { ...tabsOf(), open: async (s: string) => { opened.push(s); } };
+  const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", acts: SESSION_ACTS, mapped: MAPPED, picks: [1], tabs: tabs as never });
+  await b.sb.sync();
+  await tick();
+  await b.sb.button(0, b.last()?.nodes[0]?.id as string, "stop");
+  assert.deepEqual(b.runs, [["run", "stop", "a"]]);
+  assert.deepEqual(opened, [], "Stop then nothing: no conversation opened");
 });
