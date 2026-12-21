@@ -248,29 +248,26 @@ export function pendingOf(row: Row): number {
   const t = (row["pending"] ?? "").trim();
   return /^\d+$/.test(t) ? Number(t) : 0;
 }
-/** The module's words a row keeps while this window's tab holds the lane: the row says OPEN_HERE for them (see sessionStateText). */
+/** The module's words a row keeps while this window's tab holds the lane: the row adds OPEN_HERE to them (see sessionStateText). */
 export const openHereStatus = (st: string): boolean => st === "conversation" || st === "held" || st === "stopped";
-/** A conversation view that holds the lane in another window: the row says so in place of OPEN_HERE. */
-export const OPEN_IN_CONVERSATION = "open in a conversation";
 /**
- * The lane's state from the module's `status` (kton-cockpit #923), with `· N new` while it has kept wakes; `tabHere`: this window's
- * conversation view holds it. A row without a status falls back to runStateText (its `state`), with no `· N new`.
+ * The lane's state: the module's `status` word itself (kton-cockpit #923), as `cockpit session list` says it at that moment (one word
+ * per state: idle, running, attached, conversation, held, stopped), with `· open in a tab here` while this window's conversation view
+ * holds it (`tabHere`) and `· N new` while it has kept wakes. A row without a status falls back to runStateText (its `state`), with no
+ * `· N new`.
  */
 export function sessionStateText(row: Row, tabHere: boolean): string | undefined {
   const st = statusOf(row);
   if (st === "") return runStateText(row);
-  const word =
-    // this window's tab holds the lane: its conversation runs here, whatever the module's word. The module says held for a view in a
-    // terminal tab (its conversation word is for the editor's panel), and stopped for a moment after the tmux session ends
-    tabHere && openHereStatus(st) ? `● running · ${OPEN_HERE}`
-    : st === "stopped" ? "— not started"
-    // the module's own word: idle (at its prompt, nothing to do) is not running (working); the person sees which, as session list says
-    : st === "idle" ? "● idle"
-    : st === "running" ? "● running"
-    : st === "conversation" ? `● running · ${OPEN_IN_CONVERSATION}`
-    : `● running · ${st}`;
+  // the word is never changed, so the row and session list agree; stopped has no dot (nothing runs)
+  const word = st === "stopped" ? "— stopped" : `● ${st}`;
+  const parts = [word];
+  // this window's tab holds the lane (the module says conversation, or held from a cockpit without the conversation mark, or stopped
+  // for a moment after the tmux session ends)
+  if (tabHere && openHereStatus(st)) parts.push(OPEN_HERE);
   const n = pendingOf(row);
-  return n > 0 ? `${word} · ${n} new` : word;
+  if (n > 0) parts.push(`${n} new`);
+  return parts.join(" · ");
 }
 /** The host a row's lane runs on, when the row or the session tree names one other than this machine. */
 export function otherHost(row: Row, treeMachine: string | undefined, here: string | undefined): string | undefined {
@@ -459,7 +456,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const host = otherHost(row, ctx.scope?.machineOf?.get(session), ctx.here);
       const open = ctx.openFor?.(session, label) ?? [];
       const said = [lane ?? joined(row, "state"), host ? `@${host}` : "", open.length ? `${open.length} open` : "", others ?? ""].filter(Boolean).join(" · ") || undefined;
-      const cols = attached && !/(^| · )(● running · )?attached( · |$)/.test(said ?? "") ? [said, "attached"].filter(Boolean).join(" · ") : said;
+      const cols = attached && !/(^| · )(● running · |● )?attached( · |$)/.test(said ?? "") ? [said, "attached"].filter(Boolean).join(" · ") : said;
       // a status that says the conversation is open here has said it already
       const openSaid = hasStatus && openHereStatus(statusOf(row));
       const desc = state?.text ?? (tabHere ? (openSaid ? cols : [cols, OPEN_HERE].filter(Boolean).join(" · ")) : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);

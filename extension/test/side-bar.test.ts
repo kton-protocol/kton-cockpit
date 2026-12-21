@@ -1251,16 +1251,17 @@ test("kton-review 859: the row tooltip lists an untitled open message by its tex
 // ---- the module's status (kton-cockpit #923): the row's state from `status` with `· N new`, and the notice in the window whose
 // conversation view holds the lane
 
-test("session rows: the state from the module's status (idle/running, attached, conversation here or elsewhere, held with its take, stopped), `· N new` on any status, and `state` when there is no status", () => {
+test("session rows: the word is the module's status itself, as session list says it (idle, running, attached, conversation here or elsewhere, held with its take, stopped), `· N new` on any status, and `state` when there is no status", () => {
   assert.equal(sessionStateText({ status: "idle", state: "busy" }, false), "● idle", "status wins over state");
   assert.equal(sessionStateText({ status: "running", state: "busy" }, false), "● running");
-  assert.equal(sessionStateText({ status: "attached" }, false), "● running · attached");
-  assert.equal(sessionStateText({ status: "conversation" }, false), "● running · open in a conversation");
-  assert.equal(sessionStateText({ status: "conversation" }, true), "● running · open in a tab here");
-  assert.equal(sessionStateText({ status: "held" }, false), "● running · held");
-  assert.equal(sessionStateText({ status: "stopped" }, false), "— not started");
-  assert.equal(sessionStateText({ status: "conversation", pending: "2" }, true), "● running · open in a tab here · 2 new");
-  assert.equal(sessionStateText({ status: "stopped", pending: "1" }, false), "— not started · 1 new");
+  assert.equal(sessionStateText({ status: "attached" }, false), "● attached");
+  assert.equal(sessionStateText({ status: "conversation" }, false), "● conversation");
+  assert.equal(sessionStateText({ status: "conversation" }, true), "● conversation · open in a tab here");
+  assert.equal(sessionStateText({ status: "held" }, false), "● held");
+  assert.equal(sessionStateText({ status: "stopped" }, false), "— stopped");
+  assert.equal(sessionStateText({ status: "conversation", pending: "2" }, true), "● conversation · open in a tab here · 2 new");
+  assert.equal(sessionStateText({ status: "stopped", pending: "1" }, false), "— stopped · 1 new");
+  assert.equal(sessionStateText({ status: "busy" }, false), "● busy", "a word the module adds later is said as it is");
   assert.equal(sessionStateText({ status: "idle", pending: "0" }, false), "● idle", "the module's idle is said as idle, as session list says it");
   assert.equal(sessionStateText({ status: "running", pending: "0" }, false), "● running");
   assert.equal(sessionStateText({ status: "idle", pending: "1" }, false), "● idle · 1 new");
@@ -1277,11 +1278,11 @@ test("session rows: the state from the module's status (idle/running, attached, 
   const scope: SurfaceScope = { sessions: undefined, held: new Map([["h", { by: "me", state: "held" as const }]]), isMe: (x) => x === "me" };
   const t = sessionTree({ rows, description: ["state", "wakes"], tabs: tabsOf(["a"]), scope, attach: attachOf().a });
   assert.deepEqual(t.nodes.map((n) => n.description), [
-    "● running · open in a tab here · 2 new",
-    "● running · open in a conversation",
-    "● running · attached · 3 new",
-    "● running · held · taken by you",
-    "— not started",
+    "● conversation · open in a tab here · 2 new",
+    "● conversation",
+    "● attached · 3 new",
+    "● held · taken by you",
+    "— stopped",
     "● running · 2 waiting",
   ]);
   assert.ok((t.nodes[0]?.tooltip ?? "").includes("status: conversation"), "the tooltip keeps the module's status word");
@@ -1304,8 +1305,8 @@ test("session rows: a lane open in this window's conversation view with new kept
   rows = rows.map((r) => (r["name"] === "lane-a" ? { ...r, pending: "3" } : r));
   await b.sb.refresh(0);
   assert.deepEqual(notices, ["lane-a: 2 new, type check", "lane-a: 3 new, type check"]);
-  assert.equal(b.last()?.nodes[0]?.description, "● running · open in a tab here · 3 new");
-  assert.equal(b.last()?.nodes[1]?.description, "● running · open in a conversation · 4 new");
+  assert.equal(b.last()?.nodes[0]?.description, "● conversation · open in a tab here · 3 new");
+  assert.equal(b.last()?.nodes[1]?.description, "● conversation · 4 new");
 });
 
 test("kton-review 926: Stop opens nothing after it: no conversation is opened, even where tabs are offered", async () => {
@@ -1319,17 +1320,18 @@ test("kton-review 926: Stop opens nothing after it: no conversation is opened, e
   assert.deepEqual(opened, [], "Stop then nothing: no conversation opened");
 });
 
-test("session rows: this window's tab holds the lane while the module says held or (for a moment) stopped: the row says open in a tab here, once", () => {
-  assert.equal(sessionStateText({ status: "held", pending: "1" }, true), "● running · open in a tab here · 1 new");
-  assert.equal(sessionStateText({ status: "held", pending: "0" }, false), "● running · held", "another holder: held, as before");
-  assert.equal(sessionStateText({ status: "stopped" }, true), "● running · open in a tab here", "not stopped while the tab runs here");
-  assert.equal(sessionStateText({ status: "stopped" }, false), "— not started");
-  assert.equal(sessionStateText({ status: "conversation" }, false), "● running · open in a conversation");
+test("session rows: this window's tab holds the lane while the module says held or (for a moment) stopped: the row keeps that word and says open in a tab here, once", () => {
+  assert.equal(sessionStateText({ status: "held", pending: "1" }, true), "● held · open in a tab here · 1 new");
+  assert.equal(sessionStateText({ status: "held", pending: "0" }, false), "● held", "another holder: held only");
+  assert.equal(sessionStateText({ status: "stopped" }, true), "— stopped · open in a tab here", "the word stays the module's, as session list says it");
+  assert.equal(sessionStateText({ status: "stopped" }, false), "— stopped");
+  assert.equal(sessionStateText({ status: "conversation" }, false), "● conversation");
+  assert.equal(sessionStateText({ status: "idle" }, true), "● idle", "open in a tab here only beside conversation, held and stopped");
 });
 
-test("kton-review 932: a row whose module says held or stopped while this window's tab holds it says open in a tab here once", () => {
+test("kton-review 932: a row whose module says held or stopped while this window's tab holds it says open in a tab here once, beside the module's word", () => {
   for (const status of ["held", "stopped", "conversation"]) {
     const b = sessionTree({ attach: attachOf().a, tabs: tabsOf(["a"]), rows: [{ name: "a", state: "idle", status, surface: "s1", owner: "me", up: "", n: "" }] });
-    assert.equal(b.nodes[0]?.description, "● running · open in a tab here", status);
+    assert.equal(b.nodes[0]?.description, `${status === "stopped" ? "—" : "●"} ${status} · open in a tab here`, status);
   }
 });
