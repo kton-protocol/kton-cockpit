@@ -203,7 +203,7 @@ func printStatus(ans *statusAnswer) {
 			}
 		}
 		for _, m := range s.KeptAsIs {
-			fmt.Printf("  %s: select of %s changed it (%s to %s); kept as is by %s\n", m.Path, short(m.Cause), short(m.Here), short(m.Brings), m.By)
+			fmt.Printf("  %s: select of %s changed it (%s to %s); kept as is by %s\n", m.Path, short(m.Cause), short(m.Here), short(m.Brings), m.keptBy())
 		}
 	}
 	if n == 0 {

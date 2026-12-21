@@ -354,8 +354,19 @@ type mark struct {
 	affected
 	Cause  string `json:"cause"`  // the foton whose select changed the input
 	Choice string `json:"choice"` // keep-as-is
-	By     string `json:"by"`     // who chose it
-	When   string `json:"when"`
+	By     string `json:"by"`     // who chose it: Key, else git's author name (a mark from before Key: either)
+	// Key is the key this checkout signs with, named as check-in names it (the identity's session_id, the key's
+	// label; MH: one git account, the key says who signs); "" for a mark from before it or with no identity.
+	Key  string `json:"key,omitempty"`
+	When string `json:"when"`
+}
+
+// keptBy names who kept the input as is: the key, as check-in names it, else what an older mark stored.
+func (m mark) keptBy() string {
+	if m.Key != "" {
+		return m.Key
+	}
+	return m.By
 }
 
 func marksPath(root string) string {
@@ -429,7 +440,10 @@ func markKept(ctx context.Context, c *cockpit.Cockpit, root, cause string, hit [
 	if err != nil {
 		return err
 	}
-	by, when := chooser(ctx, c, root), time.Now().UTC().Format(time.RFC3339)
+	signs, by, when := keyLabel(ctx, c), chooser(ctx, root), time.Now().UTC().Format(time.RFC3339)
+	if signs != "" {
+		by = signs
+	}
 	key := func(a affected) string { return a.Step + "\x00" + a.Path }
 	fresh := map[string]bool{}
 	for _, a := range hit {
@@ -442,16 +456,22 @@ func markKept(ctx context.Context, c *cockpit.Cockpit, root, cause string, hit [
 		}
 	}
 	for _, a := range hit {
-		keep = append(keep, mark{affected: a, Cause: cause, Choice: "keep-as-is", By: by, When: when})
+		keep = append(keep, mark{affected: a, Cause: cause, Choice: "keep-as-is", By: by, Key: signs, When: when})
 	}
 	return writeMarks(root, keep)
 }
 
-// chooser is who chose: the identity this checkout signs as, else git's author name.
-func chooser(ctx context.Context, c *cockpit.Cockpit, root string) string {
-	if id, err := c.Identity(ctx, cockpit.IdentityRequest{}); err == nil && id.Name != "" {
-		return id.Name
+// keyLabel is the key this checkout signs with, named as check-in names it (person): the identity's session_id,
+// read from the configuration so a repository that turns the identity verb off still names it; "" for none.
+func keyLabel(ctx context.Context, c *cockpit.Cockpit) string {
+	if cfg, err := c.Config(ctx); err == nil {
+		return cfg.Identity.SessionID
 	}
+	return ""
+}
+
+// chooser is git's author name, who chose when this checkout has no key to name.
+func chooser(ctx context.Context, root string) string {
 	if out, err := exec.CommandContext(ctx, "git", "-C", root, "var", "GIT_AUTHOR_IDENT").Output(); err == nil {
 		if name, _, ok := strings.Cut(string(out), " <"); ok {
 			return strings.TrimSpace(name)

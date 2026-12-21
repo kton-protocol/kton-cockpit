@@ -320,7 +320,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		a.Origins = append(a.Origins, f)
 	}
 	a.NotPart = notPart(ctx, root, a)
-	a.Says = fmt.Sprintf("%s comes from %d steps: %d new, %d already checked in.", path, len(a.New)+len(a.CheckedIn), len(a.New), len(a.CheckedIn))
+	a.Says = fmt.Sprintf("%s comes from %s: %d new, %d already checked in.", path, plural(len(a.New)+len(a.CheckedIn), "step"), len(a.New), len(a.CheckedIn))
 	return a, nil
 }
 
@@ -477,7 +477,7 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 		return err
 	}
 	if len(a.New) == 0 {
-		fmt.Printf("%s: nothing new to check in; it comes from %d steps already checked in\n", a.File, len(a.CheckedIn))
+		fmt.Printf("%s: nothing new to check in; it comes from %s already checked in\n", a.File, plural(len(a.CheckedIn), "step"))
 		return nil
 	}
 	local := openCheckInState(root)
@@ -517,7 +517,7 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 	if last != "" {
 		at = " · commit " + short(last)
 	}
-	fmt.Printf("Checked in %s with %d new steps%s on your branch\n", a.File, len(a.New), at)
+	fmt.Printf("Checked in %s with %s%s on your branch\n", a.File, plural(len(a.New), "new step"), at)
 	return nil
 }
 
