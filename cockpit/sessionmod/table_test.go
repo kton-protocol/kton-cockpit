@@ -225,18 +225,35 @@ func TestListTableSaysConversationWhereStatusIsConversation(t *testing.T) {
 		{Name: "c", Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t2", TakenConversation: true},
 		{Name: "d", Running: true, Owner: "terminal", State: "idle", Taken: "t3"},
 		{Name: "e", Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t4"},
+		// MH/bb3 21.12. (v0.5.44): a marked take whose view is not up yet says conversation, as its status does; was
+		// "not started" (#933)
 		{Name: "f", Owner: "panel", State: "stopped", Taken: "t5", TakenConversation: true},
 		{Name: "g", Running: true, State: "idle", TakenConversation: true},
+		{Name: "h", State: "stopped", Taken: "t6"},               // a plain take, not running: not started
+		{Name: "i", State: "stopped", TakenConversation: true},   // the mark without a take (released): not started
+		{Name: "j", Owner: "panel", PID: 4242, State: "stopped"}, // a panel without a take, its pid dead
 	}
-	want := "2026-12-16 09:41 · 7 sessions · 0 waiting for you\n" +
+	want := "2026-12-16 09:41 · 10 sessions · 0 waiting for you\n" +
 		"g  ● running\n" +
 		"a  ● running · conversation\n" +
 		"b  ● running · conversation\n" +
 		"c  ● running · conversation     attached\n" +
 		"d  ● running · held\n" +
 		"e  ● running · held             attached\n" +
-		"f  — not started\n"
+		"f  ● running · conversation\n" +
+		"h  — not started\n" +
+		"i  — not started\n" +
+		"j  — not started\n"
 	if got := tableOf(t, l); got != want {
 		t.Fatalf("table:\n%s\nwant:\n%s", got, want)
+	}
+	for _, st := range l { // the table and status agree, row by row
+		_, word := kind(st)
+		if conv := statusOf(st) == "conversation"; conv != strings.HasSuffix(word, "conversation") {
+			t.Errorf("%s: status %q, table %q", st.Name, statusOf(st), word)
+		}
+		if stopped := statusOf(st) == "stopped"; stopped != (word == "— not started") {
+			t.Errorf("%s: status %q, table %q", st.Name, statusOf(st), word)
+		}
 	}
 }

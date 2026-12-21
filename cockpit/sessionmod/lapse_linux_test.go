@@ -297,3 +297,18 @@ func TestMarkerRecordsAHostPanel(t *testing.T) {
 		t.Fatalf("a window's panel: %+v", m)
 	}
 }
+
+// A panel's marker without a take whose pid is gone is a stale view: stopped, in status and table (who reads no owner
+// from a dead marker; the sweep hands it back). Only a take marked conversation says conversation while nothing runs
+// (MH/bb3 21.12.).
+func TestAPanelWithoutATakeAndADeadPidIsStopped(t *testing.T) {
+	h, _ := sweepHost(t)
+	writeJSON(h.markerPath("a"), &Marker{Owner: "panel", PID: goneProc(t), Since: now(), Host: true})
+	st, err := h.Who("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, row := kind(st); st.Status != "stopped" || row != "— not started" {
+		t.Fatalf("a dead panel without a take: %q %q", st.Status, row)
+	}
+}

@@ -4784,7 +4784,15 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   refresh MUST keep the mark, and `--refresh --conversation` by the take's owner MUST set it (`session.not-session` on
   a group, the take unchanged). A running session a marked take holds MUST have `status` `conversation`, also with a
   terminal attached, and one any other take holds `held`, in `--json`, `who` and the table (checked by
-  `TestATakeMarkedConversationSaysConversationAPlainTakeHeld`, `TestStatusIsTheWordAPaneRenders`).
+  `TestATakeMarkedConversationSaysConversationAPlainTakeHeld`, `TestStatusIsTheWordAPaneRenders`). The status order
+  MUST put a marked take first, before stopped (MH/bb3 21.12.: Open conversation ends the lane's tmux pane before its
+  view runs, and the row must not say stopped meanwhile): a session a marked take holds MUST say `conversation` also
+  while it does not run, in `--json`, `who`, the host's `state/list.json` and the table (`● running · conversation`,
+  not `— not started`), from the take until its release or lapse (the sweep's release); then, as one a plain take
+  holds and a panel's marker without a take whose pid is gone (a stale view the sweep hands back), a session that does
+  not run MUST say `stopped` (checked by `TestAMarkedTakeSaysConversationBeforeTheViewRuns`,
+  `TestAPanelWithoutATakeAndADeadPidIsStopped`, `TestStatusIsTheWordAPaneRenders`,
+  `TestListTableSaysConversationWhereStatusIsConversation`).
 - **Refreshed takes and the sweep.** `session take <node> --refresh [--ttl S]` MUST set the take's `refreshedAt` and
   `ttl` (default 90 s; without `--ttl` the take keeps its own), only on a take of exactly that node held by the
   same person (`session.not-held`, `session.take-other`), and MUST refuse a negative TTL (`session.ttl`), a refused

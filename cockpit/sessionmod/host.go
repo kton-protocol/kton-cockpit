@@ -483,11 +483,19 @@ var statusWords = []string{"stopped", "conversation", "held", "attached", "runni
 // and before attached (MH 21.12.: open in a conversation is its own state, not a hold; its wakes are kept either way,
 // and the pane must show the view); then held (a take by a person; before attached: a held lane's wakes are kept,
 // which the pane must show), attached, idle (State idle) and running (busy, a dialog).
+//
+// A take marked conversation says conversation even while nothing runs (MH 21.12., bb3 on v0.5.44): Open conversation
+// takes the lane, ends its tmux pane and then starts the view, and for those seconds the row must not say stopped.
+// It says so from the take until its release or lapse (the sweep releases a lapsed take); then a session that does
+// not run is stopped again. A panel's marker counts only while its pid lives (who reads no owner from a dead one),
+// so a panel without a take and without a process is stopped: a stale view the sweep hands back.
 func statusOf(st State) string {
 	switch {
+	case st.Taken != "" && st.TakenConversation:
+		return "conversation"
 	case !st.Running || st.State == "stopped":
 		return "stopped"
-	case st.Owner == "panel" || st.State == "held" || (st.Taken != "" && st.TakenConversation):
+	case st.Owner == "panel" || st.State == "held":
 		return "conversation"
 	case st.Taken != "":
 		return "held"
