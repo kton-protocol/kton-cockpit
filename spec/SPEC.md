@@ -4712,16 +4712,21 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
 - **List.** `session list` and `session who` MUST give each session one state word, `stopped`, `held`, `prompt`,
   `attached`, `busy` or `idle`, with `waiting` and `wakes` (`N waiting`) when wakes are kept (checked by
   `TestListState`). `session list` prints a short table by default, the sessions that wait for a person first, then
-  busy, running, held and not started, each kind by name, every line within 80 columns and no control character of a
+  busy, running, held and stopped, each kind by name, every line within 80 columns and no control character of a
   name reaching the terminal; `--json` MUST be the list byte for byte as before the table, and `[]` for none (checked
   by `TestListTableShapeAndOrder`, `TestListTableOrderIsByKindFirst`, `TestListTableFits80Columns`,
   `TestListTableEmpty`, `TestListJSONUnchanged`, `TestCmdListTableByDefaultJSONWithFlag`). The table MUST show a
   running session a take holds (**Takes**, below), itself or through a node above it, as held, and as before once
   released; its state word in `--json` and `who` stays what the program does, and `session tree` names the take
   (checked by `TestListTableShowsATakenSessionAsHeld`). Where `status` (below) is `conversation` (the panel, or a
-  take marked conversation, also with a terminal attached) the table MUST say `● running · conversation` in held's
-  place in the order, and `● running · held` only where `status` is `held`; its other words stay (checked by
-  `TestListTableSaysConversationWhereStatusIsConversation`, `TestListTableShapeAndOrder`,
+  take marked conversation, also with a terminal attached) the table MUST say `● conversation` in running's
+  place in the order, and `● running · held` only where `status` is `held`. One word per state, the same as a pane
+  and `status` say (ui-design 21.12.): `● running · waiting for you` (state `prompt`), `● running · busy`,
+  `● running`, `● conversation`, `● running · held`, and `— stopped` for every session that does not run; the module
+  cannot tell one never started from one that ran and stopped (List has only configured sessions, and the host's
+  `state/list.json` keeps no conversation id), so the table MUST NOT say `not started`; attached stays its own
+  column, and `--json` stays as it is (checked by `TestListTableSaysConversationWhereStatusIsConversation`,
+  `TestListTableShapeAndOrder`, `TestListTableOrderIsByKindFirst`,
   `TestATakeMarkedConversationSaysConversationAPlainTakeHeld`). For a Sessions pane (MH 19.12.), `--json`, `who` and the
   host's `state/list.json` MUST also give each session `status`, one of `stopped`, `conversation` (a window's conversation
   view runs it: the panel, or a take marked conversation holds it, below; before held and before attached: its wakes
@@ -4787,8 +4792,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestATakeMarkedConversationSaysConversationAPlainTakeHeld`, `TestStatusIsTheWordAPaneRenders`). The status order
   MUST put a marked take first, before stopped (MH/bb3 21.12.: Open conversation ends the lane's tmux pane before its
   view runs, and the row must not say stopped meanwhile): a session a marked take holds MUST say `conversation` also
-  while it does not run, in `--json`, `who`, the host's `state/list.json` and the table (`● running · conversation`,
-  not `— not started`), from the take until its release or lapse (the sweep's release); then, as one a plain take
+  while it does not run, in `--json`, `who`, the host's `state/list.json` and the table (`● conversation`,
+  not `— stopped`), from the take until its release or lapse (the sweep's release); then, as one a plain take
   holds and a panel's marker without a take whose pid is gone (a stale view the sweep hands back), a session that does
   not run MUST say `stopped` (checked by `TestAMarkedTakeSaysConversationBeforeTheViewRuns`,
   `TestAPanelWithoutATakeAndADeadPidIsStopped`, `TestStatusIsTheWordAPaneRenders`,

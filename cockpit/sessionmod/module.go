@@ -27,7 +27,7 @@ func init() {
 		// session.take-conversation: take --conversation marks a window's conversation view's take (status conversation)
 		Features: []string{"session.open", "session.take-refresh", "session.take-conversation"},
 		Commands: []module.Command{
-			{Name: "list", Usage: "[--json] [--home H]: every session, one line each: running, busy, waiting for you, held or not started, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending)", Run: cmdList},
+			{Name: "list", Usage: "[--json] [--home H]: every session, one line each: running, busy, waiting for you, conversation, held or stopped, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending)", Run: cmdList},
 			{Name: "who", Usage: "<name> [--home H]: one session's state (JSON)", Run: cmdWho},
 			{Name: "adopt", Usage: "<name> <dir> [id] [--hooks] [--home H]: record a session (newest conversation of dir if no id), trust the folder; --hooks writes its hook settings", Run: cmdAdopt},
 			{Name: "start", Usage: "<name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation", Run: cmdStart},

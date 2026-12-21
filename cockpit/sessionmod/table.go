@@ -32,18 +32,21 @@ const (
 	rankStopped
 )
 
-// kind is where a session goes in the table and what its state column says, from List's fields: State's word
-// where it tells (stopped, held, prompt), else the busy flag. State "attached" is a running session; the
-// attached column says it. A running session a take holds (Taken) is held too: its wakes are kept until release.
-// One open in a window's conversation view (Status conversation: the panel, or a take marked conversation, also
-// with a terminal attached) says conversation, not held (MH 21.12.), in the same place as held; a marked take says it
-// also before its view runs, as Status does (MH/bb3 21.12.), not "not started".
+// kind is where a session goes in the table and what its state column says, from List's fields: one word per state,
+// the same as the pane and the status (ui-design 21.12.). State's word where it tells (stopped, held, prompt), else
+// the busy flag. State "attached" is a running session; the attached column says it. A running session a take holds
+// (Taken) is held too: its wakes are kept until release. One open in a window's conversation view (Status
+// conversation: the panel, or a take marked conversation, also with a terminal attached, also before its view runs,
+// MH/bb3 21.12.) says "● conversation", nothing more (nothing may run yet), in running's place in the order. A session
+// that does not run says "— stopped": the module cannot tell one that never started from one that ran and stopped
+// (List has only configured sessions, and the host's list for a reader keeps no conversation id), so the table does
+// not try.
 func kind(st State) (int, string) {
 	switch {
-	case statusOf(st) == "conversation": // before not started: a marked take whose view is not up yet (MH/bb3 21.12.)
-		return rankHeld, "● running · conversation"
+	case statusOf(st) == "conversation": // before stopped: a marked take whose view is not up yet (MH/bb3 21.12.)
+		return rankRunning, "● conversation"
 	case !st.Running || st.State == "stopped":
-		return rankStopped, "— not started"
+		return rankStopped, "— stopped"
 	case st.State == "held" || st.Taken != "":
 		return rankHeld, "● running · held"
 	case st.State == "prompt":

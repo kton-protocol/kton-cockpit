@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **The table `session list` prints says one word per state** (cockpit-runtime; ui-design 21.12.), the same as the
+  Sessions pane and `status`: a session open in a conversation says `● conversation` (was `● running · conversation`:
+  nothing may run yet) and goes with running in the order (was with held); a session that does not run says
+  `— stopped` (was `— not started`): the module cannot tell a lane never started from one that ran and stopped, so
+  every such row says stopped. `● running · waiting for you`, `● running · busy`, `● running` and `● running · held`
+  stay; `--json` is unchanged. **A caller that parses the table must take the new words.** SPEC §12.9. Checked by
+  `TestListTableShapeAndOrder`, `TestListTableOrderIsByKindFirst`,
+  `TestListTableSaysConversationWhereStatusIsConversation`.
+
 ### Fixed
 
 - **A lane opened in a conversation says conversation before its view runs** (cockpit-runtime; ui-shell's bb3 on

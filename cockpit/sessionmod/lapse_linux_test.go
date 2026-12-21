@@ -308,7 +308,7 @@ func TestAPanelWithoutATakeAndADeadPidIsStopped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, row := kind(st); st.Status != "stopped" || row != "— not started" {
+	if _, row := kind(st); st.Status != "stopped" || row != "— stopped" {
 		t.Fatalf("a dead panel without a take: %q %q", st.Status, row)
 	}
 }
