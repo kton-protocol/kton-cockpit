@@ -1,7 +1,7 @@
 // Told when a lane gets a message (the workgroup view's point 7): a message that was not there at the previous read of the inbox's
 // queries, for a lane (its area routes to it: lane-routes.ts), shows a toast `<lane>: <title> (from <x>)` with Open, which opens that
 // lane's terminal as a click on its row does. A lane named in kton.sessions.bringForward opens its terminal at once instead. A lane whose
-// session is not started (its Sessions row's state) is never attached: Open says `<lane> is not started` with Start (the row's Start),
+// session is stopped (its Sessions row's state) is never attached: Open says `<lane> is stopped` with Start (the row's Start),
 // and a lane brought forward gets the toast with Start in place of Open (no terminal). The window's
 // first read is the baseline: nothing is told for what was already there. One toast per message at most; more than BURST at once
 // become one toast `N new messages` with Open Inbox. Which messages count is the caller's: those the window shows (its areas).
@@ -65,7 +65,7 @@ export class LaneNotices {
     const told = heard.filter((x) => {
       if (!forward.has(x.lane)) return true;
       if (this.notStarted(x.lane)) {
-        this.host.log(`lane message for ${x.lane} (bringForward): ${x.m["title"] ?? ""} (${x.id}): not started: toast with ${this.startable(x.lane) ? "Start" : "Open"}`);
+        this.host.log(`lane message for ${x.lane} (bringForward): ${x.m["title"] ?? ""} (${x.id}): stopped: toast with ${this.startable(x.lane) ? "Start" : "Open"}`);
         return true;
       }
       this.host.log(`lane message for ${x.lane} (bringForward): ${x.m["title"] ?? ""} (${x.id}); its terminal opens`);
@@ -81,7 +81,7 @@ export class LaneNotices {
     } else
       for (const x of told) {
         this.host.log(`lane message for ${x.lane}: ${x.m["title"] ?? ""} (${x.id}): toast`);
-        // a lane that is not started: its toast starts it (the row's Start); Open would attach nothing
+        // a stopped lane: its toast starts it (the row's Start); Open would attach nothing
         if (this.notStarted(x.lane) && this.startable(x.lane)) this.host.toast(noticeText(x.lane, x.m), "Start", () => this.start(x.lane));
         else this.host.toast(noticeText(x.lane, x.m), "Open", () => this.open(x.lane));
       }
@@ -89,20 +89,20 @@ export class LaneNotices {
   }
 
   /**
-   * Open a lane (a toast's Open): its terminal when it runs; a lane that is not started is never attached: a message
-   * `<lane> is not started` with Start (when its row offers Start; else the message alone).
+   * Open a lane (a toast's Open): its terminal when it runs; a stopped lane is never attached: a message
+   * `<lane> is stopped` with Start (when its row offers Start; else the message alone).
    */
   open(lane: string): void {
     if (!this.notStarted(lane)) {
       this.host.openLane(lane);
       return;
     }
-    const text = `${lane} is not started`;
+    const text = `${lane} is stopped`;
     if (this.startable(lane)) {
-      this.host.log(`lane ${lane}: Open: not started: message with Start`);
+      this.host.log(`lane ${lane}: Open: stopped: message with Start`);
       this.host.toast(text, "Start", () => this.start(lane));
     } else {
-      this.host.log(`lane ${lane}: Open: not started, and its row offers no Start: message`);
+      this.host.log(`lane ${lane}: Open: stopped, and its row offers no Start: message`);
       this.host.info?.(text);
     }
   }

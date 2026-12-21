@@ -231,11 +231,11 @@ export function clickLine(session: string, o: { readonly tabHere: boolean; reado
   if (o.taken !== undefined) return `Click: it is open as a conversation (${o.taken}): a closed window's idle one is ended, then the terminal opens; else no terminal opens`;
   return `Click: open in terminal · CLI: ${attachCli(session)}`;
 }
-/** The lane's state in the workgroup's words: running, or not started (a window without the agent has no state of the module yet). */
+/** The lane's state in the workgroup's words: running, or stopped (a window without the agent has no state of the module yet). */
 export function runStateText(row: Row): string | undefined {
   const st = stateOf(row);
   if (st === "") return undefined;
-  if (st === "stopped") return "— not started";
+  if (st === "stopped") return "— stopped";
   // the module's word stays beside it when it says more than running (busy, prompt, held, attached, or a state it adds later)
   if (st === "idle" || st === "running") return "● running";
   // the module's prompt: the lane waits at a dialog a person must answer
@@ -1058,8 +1058,8 @@ export class SideBar {
     if (!attach?.available()) return;
     // a lane that is not started has no click (its row has no command); a click that comes anyway starts nothing
     if (isStopped(row)) {
-      this.d.log(`session ${session}: ${label} is not started: nothing to open`);
-      this.d.status?.(`${label} is not started: nothing to open`);
+      this.d.log(`session ${session}: ${label} is stopped: nothing to open`);
+      this.d.status?.(`${label} is stopped: nothing to open`);
       return;
     }
     // a conversation a closed window left holds the session (its tmux session is gone): ended first when idle, else nothing opens.

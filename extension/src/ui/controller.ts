@@ -287,7 +287,7 @@ export class Workbench {
     openLane: (lane) => void this.openLane(lane),
     stateOfLane: (lane) => this.sideBar?.stateOfLane(lane),
     canStart: (lane) => this.sideBar?.canStartLane(lane) ?? false,
-    startLane: (lane) => void Promise.resolve(this.sideBar?.startLane(lane)).then((ok) => (ok ? undefined : this.host.log(`lane ${lane}: no Sessions row names it here: not started`)), (e) => this.host.error(`Start ${lane} failed: ${e instanceof Error ? e.message : String(e)}`)),
+    startLane: (lane) => void Promise.resolve(this.sideBar?.startLane(lane)).then((ok) => (ok ? undefined : this.host.log(`lane ${lane}: no Sessions row names it here: nothing started`)), (e) => this.host.error(`Start ${lane} failed: ${e instanceof Error ? e.message : String(e)}`)),
     info: (text) => this.host.info(text),
     openInbox: () => this.host.openInbox?.(),
     bringForward: () => this.cfg.bringForward ?? [],
@@ -2587,7 +2587,7 @@ export class Workbench {
     const act = acts[labels.indexOf(chosen ?? "")];
     if (!act) return undefined;
     if (act.kind === "session") {
-      // a lane that is not started is never attached: its message offers Start
+      // a stopped lane is never attached: its message offers Start
       this.laneNotices.open(act.lane);
       return "opened";
     }

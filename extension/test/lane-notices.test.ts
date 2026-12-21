@@ -114,12 +114,12 @@ test("lane messages: Open on a running lane opens its terminal", () => {
   assert.equal(h.toasts.length, 1, "no further message");
 });
 
-test("lane messages: Open on a lane that is not started says '<lane> is not started' with Start (the row's Start) and never attaches", () => {
+test("lane messages: Open on a stopped lane says '<lane> is stopped' with Start (the row's Start) and never attaches", () => {
   const s = stateHarness({ "core-1": "not-started" });
   s.n.open("core-1");
   assert.deepEqual(s.opened, [], "never attached");
-  assert.deepEqual(s.toasts.map((t) => [t.text, t.button]), [["core-1 is not started", "Start"]]);
-  assert.ok(s.logs.some((l) => /lane core-1: Open: not started: message with Start/.test(l)));
+  assert.deepEqual(s.toasts.map((t) => [t.text, t.button]), [["core-1 is stopped", "Start"]]);
+  assert.ok(s.logs.some((l) => /lane core-1: Open: stopped: message with Start/.test(l)));
   s.toasts[0]?.run();
   assert.deepEqual(s.started, ["core-1"]);
   assert.deepEqual(s.opened, []);
@@ -127,9 +127,9 @@ test("lane messages: Open on a lane that is not started says '<lane> is not star
   const bare = stateHarness({ "core-1": "not-started" }, [], []);
   bare.n.open("core-1");
   assert.deepEqual(bare.toasts, []);
-  assert.deepEqual(bare.infos, ["core-1 is not started"]);
+  assert.deepEqual(bare.infos, ["core-1 is stopped"]);
   assert.deepEqual(bare.opened, []);
-  assert.ok(bare.logs.some((l) => /not started, and its row offers no Start/.test(l)));
+  assert.ok(bare.logs.some((l) => /stopped, and its row offers no Start/.test(l)));
 });
 
 test("lane messages: a new message for a lane that is not started has Start in place of Open", () => {
@@ -148,7 +148,7 @@ test("lane messages: bringForward with a lane that is not started opens nothing 
   h.n.update(laneMessages([msg("1", "ops-1"), msg("2", "ops-2")]));
   assert.deepEqual(h.opened, ["ops-2"], "only the running lane's terminal opens");
   assert.deepEqual(h.toasts.map((t) => [t.text, t.button]), [["ops-1: t1 (from lane-x)", "Start"]]);
-  assert.ok(h.logs.some((l) => /lane message for ops-1 \(bringForward\): t1 \(1\): not started: toast with Start/.test(l)));
+  assert.ok(h.logs.some((l) => /lane message for ops-1 \(bringForward\): t1 \(1\): stopped: toast with Start/.test(l)));
   assert.ok(!h.logs.some((l) => /ops-1.*its terminal opens/.test(l)), "never says its terminal opens");
   h.toasts[0]?.run();
   assert.deepEqual(h.started, ["ops-1"]);
