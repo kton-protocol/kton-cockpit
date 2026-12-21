@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "../src/sessions/chat-window.js";
+import { CHAT_WINDOW_LOG, NO_HANDOFF_LOG, OPENING_NO_HANDOFF_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
 
 test("a chat window: a hand-off found at the start, the workbench never starts here (whatever the configuration)", () => {
   for (const cockpitConfig of [true, false]) {
@@ -34,4 +34,28 @@ test("the cockpit's configuration rule: .kton/cockpit.config.json in the folder,
   assert.equal(await found("/work/lane-a", { COCKPIT_REPO_DIR: "/work/repo" }), true, "the cockpit is told another folder");
   const failing = await cockpitConfigFound({ folder: "/x", env: {}, exists: () => false, gitRoot: () => Promise.reject(new Error("no git")) });
   assert.equal(failing, false);
+});
+
+test("a quiet window: the status bar and every workbench view name the session's conversation and send back to the first tab", () => {
+  assert.deepEqual(quietWindow("s-q"), {
+    statusText: "s-q conversation · close this tab to hand it back",
+    statusTooltip: "Opened by Open conversation. The workbench runs in your first tab.",
+    viewLine: "s-q conversation. The workbench runs in your first tab; close this tab to hand it back.",
+  });
+  assert.equal(quietWindow("  ").viewLine, "This conversation. The workbench runs in your first tab; close this tab to hand it back.");
+});
+
+test("the end of the hand-off wait: a hand-off keeps the window quiet; none starts the workbench in a window quiet by its opening marker alone, or one that waited", () => {
+  for (const result of ["none", "opened", "refused", "failed"] as const) {
+    assert.deepEqual(workbenchAtWaitEnd({ quietBy: "hand-off", awaiting: false, result }), { start: false });
+  }
+  assert.deepEqual(workbenchAtWaitEnd({ quietBy: "opening", awaiting: false, result: "none" }), { start: true, log: OPENING_NO_HANDOFF_LOG });
+  assert.deepEqual(workbenchAtWaitEnd({ quietBy: undefined, awaiting: true, result: "none" }), { start: true, log: NO_HANDOFF_LOG });
+  // a window by hand on the folder with a cockpit configuration: its workbench runs already
+  assert.deepEqual(workbenchAtWaitEnd({ quietBy: undefined, awaiting: false, result: "none" }), { start: false });
+});
+
+test("an opening marker found at the start: the workbench never starts there (whatever the configuration)", () => {
+  // activate() counts a fresh opening marker as handed
+  assert.deepEqual(workbenchAtStart({ handed: true, waiting: true, cockpitConfig: true, folder: "/work/one" }), { start: "never", log: CHAT_WINDOW_LOG });
 });

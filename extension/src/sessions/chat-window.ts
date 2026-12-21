@@ -22,7 +22,7 @@ export async function cockpitConfigFound(o: {
 
 /**
  * The workbench at a window's start:
- *   - a fresh hand-off was found for its first folder: never here (a chat window);
+ *   - a fresh hand-off or opening marker was found for its first folder: never here (a chat window);
  *   - no cockpit configuration the cockpit would find, and a hand-off may still come (the window is waiting for one): it
  *     starts only when the wait ends without one, so a chat window that gets its hand-off late never polls a cockpit that is
  *     not there;
@@ -39,4 +39,44 @@ export function workbenchAtStart(o: { handed: boolean; waiting: boolean; cockpit
     return { start: "after the wait", log: `no cockpit configuration for ${o.folder} (.kton/cockpit.config.json in it or at its repository's root), and a chat hand-off may still come: the workbench starts if none comes` };
   }
   return { start: "now" };
+}
+
+/**
+ * What made a window a conversation window: its opening marker at the start (written by the window that opened it, right
+ * before; chat-handoff.ts openingName) or its hand-off. A window opened by hand on the same folder has neither and stays a
+ * full workbench.
+ */
+export type QuietBy = "opening" | "hand-off";
+
+/**
+ * A conversation window is quiet: no workbench status, toasts, polls or badges (the first window owns all of that). The
+ * status bar says what the window is for and every workbench view shows one line instead of its contents, without buttons.
+ */
+export interface QuietWindow {
+  readonly statusText: string;
+  readonly statusTooltip: string;
+  readonly viewLine: string;
+}
+
+export function quietWindow(session: string): QuietWindow {
+  const name = session.trim() || "This";
+  return {
+    statusText: `${name} conversation · close this tab to hand it back`,
+    statusTooltip: "Opened by Open conversation. The workbench runs in your first tab.",
+    viewLine: `${name} conversation. The workbench runs in your first tab; close this tab to hand it back.`,
+  };
+}
+
+export const OPENING_NO_HANDOFF_LOG = "an opening marker but no hand-off within the wait: this is not a conversation window, the workbench starts";
+export const NO_HANDOFF_LOG = "no chat hand-off came: the workbench starts";
+
+/**
+ * The end of the hand-off wait. A hand-off came: the window stays quiet. None came: a window quiet by its opening marker alone
+ * was not opened for a conversation after all (its opener gave up) and starts the workbench, as does a window that waited for
+ * the end of the wait (no cockpit configuration). Otherwise nothing changes.
+ */
+export function workbenchAtWaitEnd(o: { quietBy: QuietBy | undefined; awaiting: boolean; result: "none" | "opened" | "refused" | "failed" }): { readonly start: false } | { readonly start: true; readonly log: string } {
+  if (o.quietBy === "hand-off" || o.result !== "none") return { start: false };
+  if (o.quietBy === "opening") return { start: true, log: OPENING_NO_HANDOFF_LOG };
+  return o.awaiting ? { start: true, log: NO_HANDOFF_LOG } : { start: false };
 }

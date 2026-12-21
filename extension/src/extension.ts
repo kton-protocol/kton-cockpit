@@ -7,8 +7,8 @@ import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, st
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath } from "./sessions/open-tabs.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince } from "./sessions/chat-handoff.js";
-import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, workbenchAtStart } from "./sessions/chat-window.js";
+import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, takeOpening } from "./sessions/chat-handoff.js";
+import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
  * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
@@ -289,7 +289,7 @@ class VsHost implements UiHost {
   /** The latest handler per panel: a rebuilt workbench (changed setting) takes over open panels. */
   private readonly handlers = new Map<string, (msg: unknown) => void>();
   readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree(), decisions: new Tree() };
-  /** the tree views that show a count badge (the Decisions view), once created */
+  /** Home, Inbox and Decisions, once created (the Decisions view shows a count badge; a quiet window shows its line in each) */
   readonly views = new Map<ViewId, vscode.TreeView<TreeNode>>();
   readonly out = vscode.window.createOutputChannel("kton cockpit workbench");
   /** host@1: the window's host-action config and what runs a line it maps */
@@ -301,6 +301,7 @@ class VsHost implements UiHost {
   private indexTimer: ReturnType<typeof setInterval> | undefined;
   private indexGate: AskGate | undefined;
   watchIndex(gate: AskGate): void {
+    if (this.quietAs) return;
     this.indexGate = gate;
     gate.onChange(() => this.showIndex());
     if (!this.indexTimer) {
@@ -364,9 +365,54 @@ class VsHost implements UiHost {
       ctx.subscriptions.push(s);
       this.status.set(id, s);
     });
-    ctx.subscriptions.push(this.out, this.hostActions);
+    this.quietItem = vscode.window.createStatusBarItem("ktonWorkbench.conversation", vscode.StatusBarAlignment.Left, 101);
+    this.quietItem.name = "kton workbench conversation";
+    ctx.subscriptions.push(this.out, this.hostActions, this.quietItem);
+  }
+  /**
+   * A conversation window (opened by Open conversation: its opening marker or its hand-off) is quiet: every workbench status
+   * item hidden and one item saying what the window is for, each workbench view one line instead of its contents (no buttons:
+   * kton.quiet), no badge, no panel, and no toast, status or tree from work still in flight (the guards below). The hand-off's
+   * own notices (a refused open, a chat that did not resume) still show.
+   */
+  private quietAs: QuietWindow | undefined;
+  private readonly quietItem: vscode.StatusBarItem;
+  get quiet(): boolean {
+    return this.quietAs !== undefined;
+  }
+  beQuiet(session: string): void {
+    this.quietAs = quietWindow(session);
+    this.indexGate = undefined;
+    this.statusMsg?.dispose();
+    this.statusMsg = undefined;
+    this.statusText = "";
+    for (const t of Object.values(this.trees)) t.set([]);
+    for (const p of [...this.panels.values()]) p.dispose();
+    this.applyQuiet();
+  }
+  /** an opening marker with no hand-off after it: the window is a workbench after all */
+  endQuiet(): void {
+    this.quietAs = undefined;
+    this.applyQuiet();
+  }
+  /** the quiet state on screen; again once the views exist (activate) */
+  applyQuiet(): void {
+    const q = this.quietAs;
+    if (q) {
+      for (const s of this.status.values()) s.hide();
+      this.quietItem.text = q.statusText;
+      this.quietItem.tooltip = q.statusTooltip;
+      this.quietItem.show();
+    } else this.quietItem.hide();
+    for (const v of this.views.values()) {
+      v.message = q?.viewLine ?? "";
+      if (q) v.badge = undefined;
+    }
+    this.sideBar?.setQuiet(q !== undefined);
+    void vscode.commands.executeCommand("setContext", "kton.quiet", q !== undefined);
   }
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void {
+    if (this.quietAs) return;
     const s = this.status.get(id);
     if (!s) return;
     if (text === "") {
@@ -381,11 +427,12 @@ class VsHost implements UiHost {
     s.show();
   }
   setTree(view: ViewId, nodes: readonly TreeNode[]): void {
+    if (this.quietAs) return;
     this.trees[view].set(nodes);
   }
   setBadge(view: "decisions", count: number, tooltip: string): void {
     const v = this.views.get(view);
-    if (!v) return;
+    if (!v || this.quietAs) return;
     // a badge set again unchanged is left alone; a badge never redraws the rows
     const next = count > 0 ? { value: count, tooltip } : undefined;
     if (v.badge?.value !== next?.value || v.badge?.tooltip !== next?.tooltip) v.badge = next;
@@ -394,6 +441,7 @@ class VsHost implements UiHost {
     return [...this.panels.keys()];
   }
   showPanel(key: string, title: string, html: string, onMessage?: (msg: unknown) => void, reveal = true, column: vscode.ViewColumn = vscode.ViewColumn.Active): void {
+    if (this.quietAs) return;
     if (onMessage) this.handlers.set(key, onMessage);
     else this.handlers.delete(key);
     let p = this.panels.get(key);
@@ -416,6 +464,7 @@ class VsHost implements UiHost {
    * plan uses, written (already checked against their tree ids) to a folder named by tree id.
    */
   showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): ReturnType<UiHost["showComposition"]> {
+    if (this.quietAs) return { post: () => undefined, urls: new Map() };
     const kit = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web");
     const design = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "workbench", "design");
     const store = vscode.Uri.joinPath(this.ctx.globalStorageUri, "viewers");
@@ -468,6 +517,7 @@ class VsHost implements UiHost {
   }
   /** A leaf: the vendored viewer's own page (its tree was checked against the package's pin at load). */
   showLeaf(key: string, title: string, leaf: LeafViewer, onMessage: (msg: unknown) => void): { post: (msg: unknown) => void } {
+    if (this.quietAs) return { post: () => undefined };
     const kit = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web");
     this.handlers.set(key, onMessage);
     let p = this.panels.get(key);
@@ -715,40 +765,48 @@ class VsHost implements UiHost {
     return Promise.resolve(vscode.window.showInputBox(value === undefined ? { prompt } : { prompt, value }));
   }
   toast(text: string, button: string): Promise<boolean> {
+    if (this.quietAs) return Promise.resolve(false);
     return Promise.resolve(vscode.window.showInformationMessage(text, button)).then((a) => a === button);
   }
   openInbox(): void {
+    if (this.quietAs) return;
     void vscode.commands.executeCommand("ktonWorkbench.inbox.focus");
   }
   info(text: string): void {
+    if (!this.quietAs) void vscode.window.showInformationMessage(text);
+  }
+  /** the hand-off's own notices: shown in a quiet window too */
+  private notice(text: string): void {
     void vscode.window.showInformationMessage(text);
   }
   warn(text: string): void {
-    void vscode.window.showWarningMessage(text);
+    if (!this.quietAs) void vscode.window.showWarningMessage(text);
   }
   error(text: string): void {
-    void vscode.window.showErrorMessage(text);
+    if (!this.quietAs) void vscode.window.showErrorMessage(text);
   }
   progress<T>(title: string, work: () => Promise<T>): Promise<T> {
+    if (this.quietAs) return work();
     return Promise.resolve(vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, () => work()));
   }
   /** the status bar message shown now: a new one replaces it, an empty text clears it */
   private statusMsg: vscode.Disposable | undefined;
   private statusText = "";
   statusMessage(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void {
-    if (o?.onlyIf !== undefined && this.statusText !== o.onlyIf) return;
+    if (this.quietAs || (o?.onlyIf !== undefined && this.statusText !== o.onlyIf)) return;
     this.statusMsg?.dispose();
     this.statusText = text;
     this.statusMsg = text ? (o?.sticky ? vscode.window.setStatusBarMessage(text) : vscode.window.setStatusBarMessage(text, 8000)) : undefined;
   }
   waitNotice(text: string): { close(): void } {
+    if (this.quietAs) return { close: () => undefined };
     let close: () => void = () => undefined;
     const done = new Promise<void>((r) => (close = r));
     void vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: text }, () => done);
     return { close };
   }
   warning(text: string): void {
-    void vscode.window.showWarningMessage(text);
+    if (!this.quietAs) void vscode.window.showWarningMessage(text);
   }
   /** A session opened here: a terminal in the editor area running the module's command line in the session's folder. */
   sessionTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("./sessions/open-tabs.js").OpenedTab {
@@ -938,7 +996,7 @@ class VsHost implements UiHost {
     return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id, undefined, start) });
   }
   /** At the window's start: a hand-off for its first folder (waited for while a chat is set) opens the agent extension's chat on that conversation. */
-  openHandedChat(onHanded: () => void): ReturnType<typeof awaitHandedChat> {
+  openHandedChat(onHanded: (session: string) => void): ReturnType<typeof awaitHandedChat> {
     // the extension named in the settings, whether installed or not (chatSettings() leaves out a chat whose extension is missing)
     const c = vscode.workspace.getConfiguration("kton.sessions.chat");
     const cs = chatSettings() ?? (c.get<string>("openCommand") ? { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "", settleMs: 0 } : undefined);
@@ -967,23 +1025,18 @@ class VsHost implements UiHost {
               // the call shape of the chat's open command: the conversation id, no prompt, the chat where it prefers to open
               run: () => vscode.commands.executeCommand(cs.open, id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" }),
               log: (l) => this.log(l),
-              say: (text) => this.info(text),
+              say: (text) => this.notice(text),
               timings: { settleMs: typeof settle === "number" && settle > 0 ? settle : 0 },
             });
             if (cs.viewType) this.log(vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, cs.viewType))) ? "chat hand-off: the chat tab is open" : "chat hand-off: no chat tab is open yet");
           }
         : undefined,
-      say: (text) => this.info(text),
+      say: (text) => this.notice(text),
       log: (l) => this.log(l),
       // the window was opened for this chat only: once the reason has been shown, it closes instead of staying open, empty
       close: (ms) => void setTimeout(() => void vscode.commands.executeCommand("workbench.action.closeWindow"), ms),
     });
     return w;
-  }
-  /** A chat window: no workbench status items (the workbench does not run here). */
-  clearStatus(): void {
-    this.indexGate = undefined;
-    for (const s of this.status.values()) s.hide();
   }
   /** End a session tab's process a reload left running: only while its command line still names the conversation (a pid can be reused). */
   endTabProcess(pid: number, mark: string, start?: string): import("./sessions/open-tabs.js").Ended {
@@ -1082,6 +1135,8 @@ async function build(host: VsHost): Promise<void> {
   }
   await host.hostActions.setFolder(folder);
   const hint = await readIdentityHint(folder);
+  // a hand-off that arrived meanwhile (or a newer build): nothing more of this one
+  if (mine !== generation) return;
   // Keys come only from the settings: a missing one stays missing (no fallback to the other key or to
   // the identity file's name).
   const personKey = cfg.get<string>("identity.personKey") || "";
@@ -1157,8 +1212,15 @@ async function build(host: VsHost): Promise<void> {
 
   const queries = await loadQueries(cfg.get<string>("queries.dir") || `${folder}/.kton/queries`);
   const initial = cfg.get<string>("surfaces.current");
-  // A newer build started while this one read its files: it owns the window (one poller, C1.6).
-  if (mine !== generation) return;
+  // A newer build started while this one read its files: it owns the window (one poller, C1.6). A hand-off that arrived
+  // meanwhile counts as one: this build's serve connection ends here (it was made after the hand-off's stop).
+  if (mine !== generation) {
+    if (raw instanceof StdioTransport) {
+      raw.dispose();
+      if (stdio === raw) stdio = undefined;
+    }
+    return;
+  }
   wb = new Workbench(transport, host, queries, identity, {
     ...DEFAULT_CONFIG,
     personTiers: cfg.get<string[]>("identity.personTiers") ?? [],
@@ -1203,8 +1265,10 @@ function guardRulesSetting(v: string | undefined): GuardMode {
 }
 /** the window's first workbench (kton.home.openOnStart applies to it only) */
 let firstBuild = true;
-/** this window was opened for a session's chat (a hand-off for its first folder): no workbench here */
+/** this window was opened for a session's chat (a hand-off or an opening marker for its first folder): no workbench here */
 let chatOnly = false;
+/** what made it one: the opening marker at the start, or the hand-off */
+let quietBy: QuietBy | undefined;
 /** no cockpit configuration here, and a chat hand-off may still come: the workbench waits for the end of that wait */
 let awaitingHandoff = false;
 /** the git working tree's top level containing a folder (the cockpit's git backend's root); undefined outside one */
@@ -1221,9 +1285,22 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   host.startHeartbeat();
   host.trace(`activate (activation ${host.windowMark})`);
   // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once. Such a
-  // window runs no workbench: found at the start, it never starts; found later (up to 120 s), the running one stops.
+  // window runs no workbench and is quiet. The window that opened it left an opening marker right before (the hand-off follows
+  // only after the take): found at the start, the workbench never starts here. A hand-off found later (up to 120 s) in a
+  // window without the marker stops the running workbench, and nothing of it stays on screen.
+  const first = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const opening = first ? takeOpening(chatHandoffs(ctx), first, Date.now()) : ({ kind: "none" } as const);
+  if (opening.kind === "stale") host.log(`opening marker for ${first}: ${opening.why}, removed and ignored`);
+  if (opening.kind === "fresh") {
+    chatOnly = true;
+    quietBy = "opening";
+    host.beQuiet(opening.session);
+    host.log(`opened by Open conversation for session ${opening.session}: this window stays quiet, its hand-off follows`);
+  }
   let activated = false;
-  const handed = host.openHandedChat(() => {
+  const handed = host.openHandedChat((session) => {
+    quietBy = "hand-off";
+    host.beQuiet(session);
     if (chatOnly) return;
     chatOnly = true;
     if (!activated) return;
@@ -1234,11 +1311,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     wb = undefined;
     stdio?.dispose();
     stdio = undefined;
-    host.clearStatus();
     host.log(had ? CHAT_WINDOW_LATE_LOG : CHAT_WINDOW_LOG);
   });
   ctx.subscriptions.push({ dispose: () => handed.stop() });
-  const first = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const configured = chatOnly || !first || !handed.waiting() ? true : await cockpitConfigFound({ folder: first, env: process.env, exists: existsSync, gitRoot });
   // read after the look for the configuration: a hand-off found meanwhile counts as found at the start
   const at = workbenchAtStart({ handed: chatOnly, waiting: handed.waiting(), folder: first, cockpitConfig: configured });
@@ -1247,13 +1322,20 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   if (at.start === "after the wait") {
     awaitingHandoff = true;
     host.log(at.log);
-    void handed.done.then(() => {
-      if (chatOnly || !awaitingHandoff) return;
-      awaitingHandoff = false;
-      host.log("no chat hand-off came: the workbench starts");
-      void build(host);
-    });
   }
+  // the end of the wait: no hand-off came to a window that waited for it, or to one quiet by its opening marker alone
+  void handed.done.then((result) => {
+    const next = workbenchAtWaitEnd({ quietBy, awaiting: awaitingHandoff, result });
+    if (!next.start) return;
+    host.log(next.log);
+    if (quietBy === "opening") {
+      quietBy = undefined;
+      chatOnly = false;
+      host.endQuiet();
+    }
+    awaitingHandoff = false;
+    void build(host);
+  });
   // H13: the sandboxed Mermaid frame from 127.0.0.1, reached through asExternalUri; without it diagrams say why
   try {
     const m = await startMermaidServer(join(ctx.extensionUri.fsPath, "media", "kton-web"));
@@ -1270,6 +1352,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     // the Guard rules node asks its rules when it is expanded (kton.home.guardRules)
     (() => {
       const v = vscode.window.createTreeView("ktonWorkbench.home", { treeDataProvider: host.trees.home });
+      host.views.set("home", v);
       v.onDidExpandElement((e) => void wb?.nodeToggled(e.element.id, true));
       v.onDidCollapseElement((e) => void wb?.nodeToggled(e.element.id, false));
       return v;
@@ -1289,7 +1372,11 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     vscode.workspace.registerTextDocumentContentProvider(DECL_SCHEME, { provideTextDocumentContent: (uri) => host.texts.get(uri.path) ?? "not shown: this text is no longer held" }),
     // run artifacts: read-only, each read checked against the claim's sha256
     vscode.workspace.registerFileSystemProvider(ART_SCHEME, new ArtifactFs(), { isReadonly: true, isCaseSensitive: true }),
-    vscode.window.registerTreeDataProvider("ktonWorkbench.inbox", host.trees.inbox),
+    (() => {
+      const v = vscode.window.createTreeView("ktonWorkbench.inbox", { treeDataProvider: host.trees.inbox });
+      host.views.set("inbox", v);
+      return v;
+    })(),
     // the Decisions view: its badge counts the decisions waiting for this person
     (() => {
       const v = vscode.window.createTreeView("ktonWorkbench.decisions", { treeDataProvider: host.trees.decisions });
@@ -1310,6 +1397,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       if (e.affectsConfiguration("kton")) void build(host);
     }),
   );
+  // a window quiet since its start: its views and side bar exist only now
+  if (host.quiet) host.applyQuiet();
   await build(host);
 }
 

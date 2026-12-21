@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, chatWindow, handoffFiles, handoffName, openChatWhenReady, releasedName, releasedSince, takeHandoff, writeHandoff, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, chatWindow, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import type { Ticks } from "../src/sessions/chat-tab.js";
 
 function mem() {
@@ -338,4 +338,48 @@ test("the new window: a refused hand-off closes the window it was opened for, af
   tk2.step();
   assert.equal(await w2.done, "opened");
   assert.deepEqual(closes2, []);
+});
+
+test("the new window is told the hand-off's session (its quiet status names it)", async () => {
+  const { f } = mem();
+  const tk = ticks();
+  const seen: string[] = [];
+  writeHandoff(f, { session: "s-q", id: "c0ffee", dir: "/work/one" }, tk.now());
+  const w = awaitHandedChat({ folder: "/work/one", files: f, open: async () => undefined, say: () => undefined, log: () => undefined, onHanded: (s) => seen.push(s), ticks: tk.t });
+  assert.equal(await w.done, "opened");
+  assert.deepEqual(seen, ["s-q"]);
+});
+
+test("the opening marker: beside the hand-off, read fresh once (deleted as it is read) with its session; stale after 120 s; another folder's is not this one's", () => {
+  const { f, m } = mem();
+  assert.equal(openingName("/work/one"), handoffName("/work/one").replace(/\.json$/, ".opening.json"));
+  assert.deepEqual(takeOpening(f, "/work/one", 1000), { kind: "none" });
+  writeOpening(f, { session: "s-q", dir: "/work/one" }, 1000);
+  assert.deepEqual(takeOpening(f, "/work/one/", 1000 + HANDOFF_FRESH_MS), { kind: "fresh", session: "s-q" });
+  assert.equal(m.size, 0, "used once");
+  assert.deepEqual(takeOpening(f, "/work/one", 1000), { kind: "none" });
+  writeOpening(f, { session: "s-q", dir: "/work/one" }, 1000);
+  assert.deepEqual(takeOpening(f, "/work/one", 1001 + HANDOFF_FRESH_MS), { kind: "stale", why: "120 s old" });
+  assert.equal(m.size, 0, "a stale one is removed");
+  m.set(openingName("/work/one"), "{");
+  assert.deepEqual(takeOpening(f, "/work/one", 1000), { kind: "stale", why: "not readable" });
+  m.set(openingName("/work/one"), JSON.stringify({ v: 1, session: "s-q", dir: "/work/two", at: 1000 }));
+  assert.deepEqual(takeOpening(f, "/work/one", 1000), { kind: "stale", why: "for another folder (/work/two)" });
+  // the marker never counts as a hand-off, nor the hand-off as a marker
+  writeOpening(f, { session: "s-q", dir: "/work/one" }, 1000);
+  assert.deepEqual(takeHandoff(f, "/work/one", 1000), { kind: "none" });
+});
+
+test("the opening window writes the opening marker before it opens the second window; a window that did not open leaves none", async () => {
+  const { f, m } = mem();
+  const logs: string[] = [];
+  let atOpen: string | undefined;
+  const cw = chatWindow({ files: f, openFolder: async () => void (atOpen = m.get(openingName("/work/one"))), kill: () => undefined, log: (l) => logs.push(l), now: () => 5000 });
+  await cw.openWindow("/work/one", "s-q");
+  assert.deepEqual(JSON.parse(atOpen ?? "null"), { v: 1, session: "s-q", dir: "/work/one", at: 5000 }, "there when the window opens");
+  assert.deepEqual(logs, [`session s-q: opening marker for the second window written (chat-handoff/${openingName("/work/one")})`]);
+  const failing = chatWindow({ files: f, openFolder: () => Promise.reject(new Error("blocked")), kill: () => undefined, log: () => undefined, now: () => 5000 });
+  m.clear();
+  await assert.rejects(failing.openWindow("/work/one", "s-q"), /blocked/);
+  assert.equal(m.size, 0);
 });
