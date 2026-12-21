@@ -12,6 +12,10 @@
   value in one word (`--<option>=<id>`, never a word that only contains the id), and the log says when a process was
   not ended (the hand back refused, session.held, because the view's process was still alive). A view the window ends
   itself now releases its take, then hands the lane back once its process is gone.
+- **A stopped lane is called stopped everywhere**: the toast of a message for a stopped lane says `<lane> is stopped`
+  (with Start), a click on its row says `<lane> is stopped: nothing to open`, and a row from a cockpit without
+  `status` says `— stopped`, as `cockpit session list` and the rows with a status do (#940). Before, these said
+  "not started".
 - **A window opened by Open conversation stays quiet** (#944): the second window (in a browser, the second
   tab) on the lane's folder ran a full workbench, because it opens at the click and the hand-off comes only after the
   take: the identity check's error toast, the poll status and the trees showed there too, and a late stop left a build
