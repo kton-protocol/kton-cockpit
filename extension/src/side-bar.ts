@@ -248,6 +248,8 @@ export function pendingOf(row: Row): number {
   const t = (row["pending"] ?? "").trim();
   return /^\d+$/.test(t) ? Number(t) : 0;
 }
+/** The module's words a row keeps while this window's tab holds the lane: the row says OPEN_HERE for them (see sessionStateText). */
+export const openHereStatus = (st: string): boolean => st === "conversation" || st === "held" || st === "stopped";
 /** A conversation view that holds the lane in another window: the row says so in place of OPEN_HERE. */
 export const OPEN_IN_CONVERSATION = "open in a conversation";
 /**
@@ -258,11 +260,14 @@ export function sessionStateText(row: Row, tabHere: boolean): string | undefined
   const st = statusOf(row);
   if (st === "") return runStateText(row);
   const word =
-    st === "stopped" ? "— not started"
+    // this window's tab holds the lane: its conversation runs here, whatever the module's word. The module says held for a view in a
+    // terminal tab (its conversation word is for the editor's panel), and stopped for a moment after the tmux session ends
+    tabHere && openHereStatus(st) ? `● running · ${OPEN_HERE}`
+    : st === "stopped" ? "— not started"
     // the module's own word: idle (at its prompt, nothing to do) is not running (working); the person sees which, as session list says
     : st === "idle" ? "● idle"
     : st === "running" ? "● running"
-    : st === "conversation" ? `● running · ${tabHere ? OPEN_HERE : OPEN_IN_CONVERSATION}`
+    : st === "conversation" ? `● running · ${OPEN_IN_CONVERSATION}`
     : `● running · ${st}`;
   const n = pendingOf(row);
   return n > 0 ? `${word} · ${n} new` : word;
@@ -456,7 +461,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const said = [lane ?? joined(row, "state"), host ? `@${host}` : "", open.length ? `${open.length} open` : "", others ?? ""].filter(Boolean).join(" · ") || undefined;
       const cols = attached && !/(^| · )(● running · )?attached( · |$)/.test(said ?? "") ? [said, "attached"].filter(Boolean).join(" · ") : said;
       // a status that says the conversation is open here has said it already
-      const openSaid = hasStatus && statusOf(row) === "conversation";
+      const openSaid = hasStatus && openHereStatus(statusOf(row));
       const desc = state?.text ?? (tabHere ? (openSaid ? cols : [cols, OPEN_HERE].filter(Boolean).join(" · ")) : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);
       const click = clickLine(session, { tabHere, attach: clickAttaches, stopped: isStopped(row), taken: hold?.state === "held" ? holdText(hold, ctx.scope?.isMe) : undefined });
       const lines = [

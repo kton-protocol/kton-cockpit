@@ -176,10 +176,10 @@ test("conversation notice: pending 2 in this window's conversation view is one t
   assert.equal(conversationNoticeText("x", 1), "x: 1 new, type check");
 });
 
-test("conversation notice: pending 0, a status other than conversation, or another window's view is no toast", () => {
+test("conversation notice: pending 0, a status other than conversation or held, or another window's view is no toast", () => {
   const c = conv();
   assert.equal(c.n.update([c.row(0)]), 0);
-  for (const status of ["idle", "running", "attached", "held", "stopped", ""]) assert.equal(c.n.update([c.row(2, { status })]), 0, status);
+  for (const status of ["idle", "running", "attached", "stopped", ""]) assert.equal(c.n.update([c.row(2, { status })]), 0, status);
   assert.equal(c.n.update([c.row(2, { here: false })]), 0, "another window's conversation view: the row text only");
   assert.deepEqual(c.infos, []);
 });
@@ -205,4 +205,12 @@ test("conversation notice: two session trees reading disjoint rows in turn toast
   assert.deepEqual(c.infos, ["A: 2 new, type check"], "the other tree's read keeps A's mark");
   c.n.update([c.row(3, { session: "A", lane: "A" })]);
   assert.deepEqual(c.infos, ["A: 2 new, type check", "A: 3 new, type check"], "a rise is still told");
+});
+
+test("conversation notice: held (the module's word for a view in a terminal tab) with this window's tab is told; held elsewhere is not", () => {
+  const c = conv();
+  assert.equal(c.n.update([c.row(1, { status: "held" })]), 1);
+  assert.deepEqual(c.infos, ["lane-a: 1 new, type check"]);
+  assert.equal(c.n.update([c.row(1, { status: "held" })]), 0, "the same count: no toast");
+  assert.equal(c.n.update([c.row(2, { status: "held", session: "b", lane: "b", here: false })]), 0, "another window's take: no toast");
 });

@@ -578,7 +578,8 @@ export class OpenTabs {
       }
     }
     if (!r.ok) {
-      this.host.log(`session ${session}: release was refused: ${r.refusal.reason}`);
+      // a take that lapsed (no window client) is released already: said as that, not as a refusal
+      this.host.log(/is not held/.test(r.refusal.reason) ? `session ${session}: released already (its take had lapsed)` : `session ${session}: release was refused: ${r.refusal.reason}`);
       return 0;
     }
     const kept = keptWakes(r.value);
