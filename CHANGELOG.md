@@ -53,6 +53,16 @@ their branch) is proposed. It carries kernel v0.5.7 (kton, plankton and nekton) 
   `TestTwoWakesNewestIsTheSecond`, `TestWakeWithoutThemOmitsNewest`, `TestWakeIgnoresNonStringFields`,
   `TestAFlushThatKeepsAgainKeepsTheNewest`.
 
+- **The Sessions pane's rows say the module's status** (ui-shell, #928): idle, running, attached, `conversation` here
+  or elsewhere, held with its take, stopped; `· N new` while wakes are kept; a lane open in this window's
+  conversation view gets one toast `<lane>: N new, type check` each time the count rises. An older cockpit without
+  `status` shows its `state`.
+- **Open conversation opens the conversation view again** (ui-shell, #926), next to Open in terminal. Closing a view
+  or the window hands the lane back to its session; the watchdog says on the status bar when it ended a view left
+  without a window client.
+- **Open in editor attaches like Open in terminal, and no row action takes a lane** (ui-shell, #919).
+- **Stop on a running session row, always asked first** (ui-shell, #921).
+
 ### Changed
 
 - **A listen-rule's action gets the matched claim decoded** (`module.ActionInput.Template` and `Fields`; SPEC §12.7,
@@ -86,7 +96,8 @@ their branch) is proposed. It carries kernel v0.5.7 (kton, plankton and nekton) 
   an old `recorder.sh` line. Install removes an earlier install's `share/kton/r/kton-R` (only ours, by its header).
   The kton-recorder extension runs a reproduction's R as `<kton.recorder.cockpitPath> recorder r -- …`; the
   `kton.recorder.ktonRPath` setting is retired (kton-recorder 0.7.3). Feature words `recorder.env`, `recorder.r`.
-- **docs/lanes-from-a-fresh-machine.md is for v0.5.40** (MH 18.12.): every step is a released command of v0.5.40.
+- **docs/lanes-from-a-fresh-machine.md was made for v0.5.40, and is for v0.5.41 since this release** (MH 18.12.):
+  every step is a released command of the release it names.
   The cockpit, the package tarballs (`package-<name>-<n>.tar.gz`) and the workbench VSIX are downloaded from the
   release and checked against its `SHA256SUMS`; the packages are installed from the extracted tarballs (#866);
   `cockpit index install` fetches Oxigraph (#896, #897); the listener's and the window's keys are `keygen --agent`
