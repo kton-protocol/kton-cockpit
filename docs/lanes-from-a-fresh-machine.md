@@ -14,18 +14,17 @@ each. The PR that fixes a fault changes this page too.
 
 ## Open faults
 
-Every step below uses only released commands and release assets. The bb3 run of v0.5.42 found three faults in
-section 4. v0.5.43 carries a fix for each; they stay listed until the bb3 recheck on v0.5.43 passes them:
+Every step below uses only released commands and release assets. The bb3 run of v0.5.42 found FAULT 9, 10 and 13
+in section 4; v0.5.43 fixes all three (#941, #943, #940), and the bb3 recheck on v0.5.43 passed them. The recheck
+found two more:
 
-- **FAULT 9** (session module): a message that arrives while you are typing in a terminal of item 9 is kept, as it
-  should be. But after the prompt is cleared and the terminal closed, it was never typed in: the lane stayed idle
-  with one message waiting. Fixed in v0.5.43 (#941): the host's sweep types kept messages to a lane whose input line
-  is empty and that nobody holds.
-- **FAULT 10** (extension): Open conversation opened Claude Code in a terminal tab, with its history, not in the
-  Claude Code conversation view. Fixed in v0.5.43 (#943): in a browser, Open conversation opens a second tab on the
-  lane's folder, where the conversation view of the extension installed in 3.1 opens.
-- **FAULT 13** (extension): the row's words differed from `cockpit session list`'s `status`. Fixed in v0.5.43
-  (#940): the row says the `status` word itself (`● idle`, `● attached`, `● conversation`, `— stopped`, …).
+- **FAULT 10/11, fixed on this page** (code-server): after Open conversation's second tab, the window's address
+  opened the lane's folder instead of `~/lanes`, with no Sessions pane. 3.5's `ignore-last-opened: true` (#947)
+  fixes it; it stays listed until a recheck passes it.
+- **FAULT 11** (session module and extension): closing the whole window while a lane's conversation is open ends
+  the view and releases the lane after about 11 minutes. But the hand-back is refused (`session.held`), and nobody
+  starts the lane back: it stays `conversation`, and a message waits, until a window connects again. Fixed when
+  closing the window hands the lane back to its own session, as closing the tab does.
 
 ## 1 The machine
 
