@@ -4804,11 +4804,18 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   container and whose process is gone there (no `SessionEnd`: killed, or its window removed), when no take holds it:
   the marker goes, `handover` resumes it in tmux and the kept wakes are typed once settled; a panel whose process
   still runs, one with no container recorded and one a take holds MUST be left as they are; `--json` lists these as
-  `gone` (checked by `TestTheSweepHandsBackAViewWhoseProcessIsGone`). In a window the sweep MUST be refused with
+  `gone` (checked by `TestTheSweepHandsBackAViewWhoseProcessIsGone`). The sweep MUST also type the kept wakes of each
+  session that is ready for them, through `flush` (typed under the typing lock and recorded as delivered): one that
+  runs in its tmux pane as the terminal's, no take holds and no panel owns, with a kept wake that waits for a turn,
+  no dialog, no turn running and an empty input line, a terminal attached or not; a session not ready MUST keep its
+  wakes untouched. Nothing flushes when a person clears a half-typed input line or detaches, so a wake kept at their
+  typed input waited for ever before. `--json` lists the sessions it typed to as `delivered` (checked by
+  `TestTheSweepTypesAWakeKeptAtTypedInputOnceTheInputIsEmpty`, `TestTheSweepTypesAKeptWakeToADetachedIdleSession`,
+  `TestTheSweepKeepsWakesOfASessionNotReady`). In a window the sweep MUST be refused with
   `session.sweep-window` (checked by `TestSweepRefusedInAWindow`).
 - **After a listener's pass** (§12.7) the module MUST register the sweep with a result (`listenmod.AfterPassResult`)
   as `session.sweep`, every 30 s, so that the pass line says `released N, left held M` (and `, views gone G, handed
-  back B` when it found a view gone); the listener runs it at most
+  back B` when it found a view gone, `, delivered kept wakes to <names>` when it typed kept wakes); the listener runs it at most
   once per that interval (checked by `TestSweepIsRegisteredWithItsResultEvery30s`, `TestSweepIsRegisteredAfterAPass`,
   `TestAfterPassSweepResultText`, `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`). It MUST sweep the home
   `$KTON_SESSION_HOME` names, else `~/.local/state/kton-session`, and a home that does not exist MUST be swept as

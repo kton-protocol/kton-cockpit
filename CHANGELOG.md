@@ -4,6 +4,17 @@
 
 ### Fixed
 
+- **A wake kept at a person's typed input is typed once the input line is empty** (cockpit-runtime; ui-dryrun bb3
+  on v0.5.42, item 9). A wake that came while a person was attached with half-typed text was kept, rightly; but
+  when they then cleared the line (C-u) and their terminal detached, nothing flushed (neither runs a hook), and
+  `session list` showed the lane idle with the wake waiting for ever. The host's sweep (every 30 s after a
+  listener's pass, and `session sweep`) now also flushes the kept wakes of each session that is ready for them: in
+  its tmux pane as the terminal's, no take or panel holding it, a kept wake that waits for a turn, no dialog, no
+  turn running, an empty input line, attached or not. They are typed and recorded as `flush` does; a session not
+  ready keeps them untouched, and only sessions with kept wakes have their screen read. `session sweep --json` adds
+  `delivered` (the sessions it typed to), and the pass line adds `, delivered kept wakes to <names>` when there are
+  any. Checked by `TestTheSweepTypesAWakeKeptAtTypedInputOnceTheInputIsEmpty`,
+  `TestTheSweepTypesAKeptWakeToADetachedIdleSession`, `TestTheSweepKeepsWakesOfASessionNotReady`.
 - **Three recorder lines say what happens** (cockpit-runtime; comms on v0.5.40, examples #151/#152). Words only;
   what is signed is unchanged.
   - The corpus line for a run after `cockpit recorder base-on` said "(this run read inputs base-on brought of that

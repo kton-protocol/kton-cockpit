@@ -35,7 +35,11 @@ The module runs Claude Code through its adapter (`claude.go`):
   started by the `SessionStart` hook; kept when no prompt comes within 10 s).
 - **Wakes and an attached terminal.** A wake is typed when the program is idle at an empty input line, also while a
   terminal is attached (a closed editor window keeps its terminal attached). Text typed in the input line is the
-  person's: the wake is kept and goes with their next prompt, or is typed by the next flush at an empty prompt.
+  person's: the wake is kept and goes with their next prompt, or is typed by the next flush at an empty prompt. The
+  host's sweep (every 30 s after a listener's pass, or `session sweep`) is such a flush: it types the kept wakes of
+  every session idle in tmux at an empty input line that no take or panel holds, so a wake kept at typed input goes
+  once the person clears the line or detaches (neither runs a hook); `session sweep --json` lists those sessions as
+  `delivered`.
 - **Conversation open, and back.** `session open` hands the conversation to a window's view (the panel); nothing
   is typed into it: wakes are kept and the person's next prompt there carries them as context. Closing the view
   (`SessionEnd`) runs `session handover`, which resumes the conversation in tmux once the view's process has ended
