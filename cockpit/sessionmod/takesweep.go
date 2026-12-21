@@ -36,6 +36,18 @@ func parseStamp(s string) (time.Time, error) {
 // RefreshTake says that the take of exactly node, held by by ("" = $USER, as TakeNode), is still wanted: it sets
 // RefreshedAt to now and TTL to ttl seconds (0 = keep the take's TTL, else defaultTTL).
 func (h *Host) RefreshTake(node, by string, ttl int) (Take, error) {
+	return h.refreshTake(node, by, ttl, false)
+}
+
+// refreshTake is RefreshTake that, with conv, also marks the take Conversation (take --refresh --conversation: a
+// window that opened its view before it passed --conversation marks its take at its next refresh). Without conv the
+// mark stays as it is: a refresh never clears it.
+func (h *Host) refreshTake(node, by string, ttl int, conv bool) (Take, error) {
+	if conv {
+		if n := h.build().nodes[node]; n != nil && n.Kind != "session" {
+			return Take{}, fmt.Errorf("session.not-session: %q is a group: a conversation view holds one session", node)
+		}
+	}
 	if by == "" {
 		by = os.Getenv("USER")
 	}
@@ -60,6 +72,9 @@ func (h *Host) RefreshTake(node, by string, ttl int) (Take, error) {
 			t[i].TTL = defaultTTL
 		}
 		t[i].RefreshedAt = stamp()
+		if conv {
+			t[i].Conversation = true
+		}
 		if err := h.saveTakes(t); err != nil {
 			return Take{}, err
 		}

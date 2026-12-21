@@ -86,6 +86,10 @@ type Take struct {
 	// sessions back (takesweep.go). A take never refreshed is never swept (windows from before).
 	RefreshedAt string `json:"refreshedAt,omitempty"`
 	TTL         int    `json:"ttl,omitempty"`
+	// Conversation: a window's conversation view holds the session with this take (take --conversation, only on a
+	// session node); its Status is conversation, not held (MH 21.12.: open in a conversation is not a hold). A refresh
+	// keeps it.
+	Conversation bool `json:"conversation,omitempty"`
 }
 
 const defaultRoot = "local"
@@ -370,9 +374,26 @@ func (h *Host) markTakes(l []State) {
 // stays under that take (returned, nothing changes). Takes of nodes below it are merged into the new one: the
 // person widens their own hold.
 func (h *Host) TakeNode(node, by string) (Take, []string, error) {
+	return h.takeNode(node, by, false)
+}
+
+// TakeConversation is TakeNode for a window's conversation view: the take is marked Conversation, so the session's
+// Status says conversation, not held. node MUST be a session node (session.not-session). A take of exactly node by
+// the same person is marked and returned; any other take that already covers node is returned unchanged.
+func (h *Host) TakeConversation(node, by string) (Take, []string, error) {
+	return h.takeNode(node, by, true)
+}
+
+func (h *Host) takeNode(node, by string, conv bool) (Take, []string, error) {
 	b := h.build()
 	if b.nodes[node] == nil {
 		return Take{}, nil, fmt.Errorf("session.node-unknown: %q is not a node of the tree (session tree lists them)", node)
+	}
+	if conv && b.nodes[node].Kind != "session" {
+		return Take{}, nil, fmt.Errorf("session.not-session: %q is a group: a conversation view holds one session", node)
+	}
+	if by == "" {
+		by = os.Getenv("USER")
 	}
 	t, err := h.takes()
 	if err != nil {
@@ -380,6 +401,18 @@ func (h *Host) TakeNode(node, by string) (Take, []string, error) {
 	}
 	holds, _ := b.holds(t)
 	if x, ok := b.cover(holds, node); ok {
+		if !conv || x.Node != node || x.By != by || x.Conversation {
+			return x, nil, nil
+		}
+		for i := range t {
+			if t[i].ID == x.ID {
+				t[i].Conversation = true
+				x = t[i]
+			}
+		}
+		if err := h.saveTakes(t); err != nil {
+			return Take{}, nil, err
+		}
 		return x, nil, nil
 	}
 	under := map[string]bool{}
@@ -395,10 +428,7 @@ func (h *Host) TakeNode(node, by string) (Take, []string, error) {
 		}
 		keep = append(keep, x)
 	}
-	if by == "" {
-		by = os.Getenv("USER")
-	}
-	nt := Take{ID: newID(), Node: node, By: by, Since: now()}
+	nt := Take{ID: newID(), Node: node, By: by, Since: now(), Conversation: conv}
 	if err := h.saveTakes(append(keep, nt)); err != nil {
 		return Take{}, nil, err
 	}
