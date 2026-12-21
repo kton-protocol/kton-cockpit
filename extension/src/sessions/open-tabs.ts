@@ -24,13 +24,13 @@ import { dirname, join } from "node:path";
 
 /** The session module calls this needs (a Transport's optional session-tab calls). */
 export interface SessionTabCalls {
-  sessionTake?(node: string, as: string): Promise<Outcome<unknown>>;
+  sessionTake?(node: string, as: string, conversation?: boolean): Promise<Outcome<unknown>>;
   sessionOpen?(name: string): Promise<Outcome<SessionOpened>>;
   sessionHandover?(name: string, waitPid?: number): Promise<Outcome<unknown>>;
   sessionRelease?(node: string): Promise<Outcome<unknown>>;
   /** whether the module refreshes takes (feature word session.take-refresh); absent or false: no refresh is ever sent */
   sessionTakeRefreshAvailable?(): Promise<boolean>;
-  sessionTakeRefresh?(node: string, as: string, ttl: number): Promise<Outcome<unknown>>;
+  sessionTakeRefresh?(node: string, as: string, ttl: number, conversation?: boolean): Promise<Outcome<unknown>>;
 }
 
 /** A tab the host opened: its process (for --wait-pid), a way to close it, and its closing (with the process' exit code when known). */
@@ -347,7 +347,8 @@ export class OpenTabs {
       refused(`it is open as a conversation (${heldAs}) in another window`);
       return this.host.warn(say);
     }
-    const taken = await c.sessionTake(session, this.identity()).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
+    // the conversation view's take: the module says conversation for the lane, not held (sent where it lists the feature)
+    const taken = await c.sessionTake(session, this.identity(), true).catch((e: unknown) => ({ ok: false as const, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } }));
     if (!taken.ok) {
       this.host.log(`session ${session}: take refused (${taken.refusal.code}): ${taken.refusal.reason}`);
       refused(taken.refusal.code === SESSION_OPEN_UNAVAILABLE ? "this cockpit has no session open" : taken.refusal.reason);
@@ -958,7 +959,8 @@ export class OpenTabs {
     r.busy = true;
     let out: Outcome<unknown>;
     try {
-      out = await send(session, r.as, TAKE_TTL_S);
+      // conversation: a take made before the module knew the mark gets it at its next refresh
+      out = await send(session, r.as, TAKE_TTL_S, true);
     } catch (e) {
       if (this.refreshing.get(session) === r) this.host.log(`session ${session}: take refresh failed, tried again in ${REFRESH_MS / 1000} s: ${e instanceof Error ? e.message : String(e)}`);
       return;

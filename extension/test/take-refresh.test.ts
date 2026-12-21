@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
-import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, type Outcome, type SessionOpened } from "../src/transport/port.js";
+import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, cockpitHasTakeConversation, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 const settle = async (): Promise<void> => {
@@ -14,16 +14,18 @@ type Answer = Outcome<unknown> | "throws";
 
 function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean }> = {}) {
   const calls: string[] = [];
+  const refreshConversation: string[] = [];
   const answers = over.answers ?? [];
   const c: SessionTabCalls = {
-    sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
+    sessionTake: async (node, as, conv) => (calls.push(`take ${node} --as ${as}${conv ? " --conversation" : ""}`), { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
     sessionOpen: async (name) => (calls.push(`open ${name}`), { ok: true, value: OPENED }),
     sessionHandover: async (name, pid) => (calls.push(`handover ${name}${pid !== undefined ? ` --wait-pid ${pid}` : ""}`), { ok: true, value: {} }),
     sessionRelease: async (node) => (calls.push(`release ${node}`), { ok: true, value: [] }),
     ...(over.noRefresh ? {} : {
       sessionTakeRefreshAvailable: async () => (calls.push("feature?"), over.feature ?? true),
-      sessionTakeRefresh: async (node: string, as: string, ttl: number) => {
+      sessionTakeRefresh: async (node: string, as: string, ttl: number, conv?: boolean) => {
         calls.push(`refresh ${node} --as ${as} --ttl ${ttl}`);
+        if (conv) refreshConversation.push(node);
         const a = answers.shift() ?? { ok: true, value: { node, by: as, refreshedAt: "2026-12-16T10:00:00Z", ttl } };
         if (a === "throws") throw new Error("cockpit timed out");
         return a;
@@ -76,7 +78,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     await settle();
   };
   const refreshes = () => calls.filter((l) => l.startsWith("refresh "));
-  return { ct, calls, timers, running, tick, logs, warned, infos, statuses, tabs, refreshes, ended, changes: () => changes };
+  return { ct, calls, timers, running, tick, logs, warned, infos, statuses, tabs, refreshes, ended, refreshConversation, changes: () => changes };
 }
 
 test("a take this window made is refreshed at once and then every 30 s, with --ttl 300 and the take's --as; one start line, no line per refresh", async () => {
@@ -92,7 +94,7 @@ test("a take this window made is refreshed at once and then every 30 s, with --t
   assert.deepEqual(f.refreshes(), Array(3).fill("refresh s-a --as window-a --ttl 300"));
   assert.ok(f.ct.isRefreshing("s-a"));
   assert.deepEqual(f.logs.filter((l) => /refresh/.test(l)), ["session s-a: refreshing its take every 30 s (ttl 300 s, as window-a)"]);
-  assert.equal(f.calls.indexOf("take s-a --as window-a"), 0, "the take comes first");
+  assert.equal(f.calls.indexOf("take s-a --as window-a --conversation"), 0, "the take comes first");
 });
 
 test("no timer and no refresh while no take is held", async () => {
@@ -109,13 +111,13 @@ test("without the feature: no refresh call and no timer; the open goes as before
   await settle();
   assert.equal(f.timers.length, 0);
   assert.deepEqual(f.refreshes(), []);
-  assert.deepEqual(f.calls, ["take s-a --as window-a", "feature?", "open s-a"]);
+  assert.deepEqual(f.calls, ["take s-a --as window-a --conversation", "feature?", "open s-a"]);
   assert.ok(f.ct.isOpen("s-a"));
   const g = fake({ noRefresh: true });
   await g.ct.openTab("s-a", "lane-a");
   await settle();
   assert.equal(g.timers.length, 0);
-  assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a"], "a transport without the calls: exactly as today");
+  assert.deepEqual(g.calls, ["take s-a --as window-a --conversation", "open s-a"], "a transport without the calls: exactly as today");
 });
 
 test("closing the tab stops refreshing before the release; nothing more is refreshed", async () => {
@@ -544,4 +546,54 @@ test("kton-review 926: watchdog: a client back during the busy look ends nothing
   await f.ct.presenceLook();
   assert.deepEqual(f.ended, [], "a client came back during the look: nothing ended");
   assert.ok(f.ct.isOpen("s-a"));
+});
+
+test("the conversation view's take and its refreshes ask for the conversation mark (kton-cockpit #933): the lane says conversation, not held", async () => {
+  const f = fake();
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.equal(f.calls[0], "take s-a --as window-a --conversation");
+  await f.tick();
+  assert.ok(f.refreshConversation.includes("s-a"), "a refresh keeps or sets the mark");
+});
+
+test("the feature word session.take-conversation", () => {
+  assert.equal(cockpitHasTakeConversation(JSON.stringify({ cockpit: "v0.5.42", features: ["session.take-refresh", "session.take-conversation"] })), true);
+  assert.equal(cockpitHasTakeConversation(JSON.stringify({ cockpit: "v0.5.41", features: ["session.take-refresh"] })), false);
+  assert.equal(cockpitHasTakeConversation("cockpit v0.5.31"), false);
+});
+
+test("the CLI sends --conversation only where the module lists session.take-conversation (an older module refuses the flag)", async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { CliTransport } = await import("../src/transport/cli.js");
+  const run = async (features: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "takeconv-"));
+    writeFileSync(join(dir, "version.json"), JSON.stringify({ cockpit: "v0.6.0", kernels: [], features }));
+    const bin = join(dir, "cockpit");
+    writeFileSync(bin, [
+      "#!/bin/sh",
+      'd=$(dirname "$0")',
+      'echo "$*" >> "$d/calls.log"',
+      'case "$1 $2" in',
+      '  "version --json") cat "$d/version.json" ;;',
+      '  "session take") echo \'{"take":"t1"}\' ;;',
+      '  *) echo "cockpit: unknown $*" >&2; exit 1 ;;',
+      "esac",
+    ].join("\n") + "\n");
+    chmodSync(bin, 0o755);
+    const t = new CliTransport({ executable: bin, cwd: dir });
+    const calls = () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter((l) => l.startsWith("session take")) : []);
+    return { t, calls };
+  };
+  const on = await run(["session.open", "session.take-refresh", "session.take-conversation"]);
+  assert.equal((await on.t.sessionTake("lane-a", "window-a", true)).ok, true);
+  await on.t.sessionTakeRefresh("lane-a", "window-a", TAKE_TTL_S, true);
+  await on.t.sessionTake("lane-b", "window-a");
+  assert.deepEqual(on.calls(), ["session take lane-a --as window-a --conversation", "session take lane-a --as window-a --refresh --ttl 300 --conversation", "session take lane-b --as window-a"]);
+  const off = await run(["session.open", "session.take-refresh"]);
+  await off.t.sessionTake("lane-a", "window-a", true);
+  await off.t.sessionTakeRefresh("lane-a", "window-a", TAKE_TTL_S, true);
+  assert.deepEqual(off.calls(), ["session take lane-a --as window-a", "session take lane-a --as window-a --refresh --ttl 300"], "no flag without the feature");
 });
