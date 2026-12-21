@@ -1,10 +1,10 @@
 # Lanes from a fresh machine
 
-**This page is for release v0.5.43.** Every command on it is a released command of v0.5.43.
+**This page is for release v0.5.44.** Every command on it is a released command of v0.5.44.
 
 This page sets up the lane system from nothing: a lead, two lanes with their own Claude Code sessions, two
 persona users, the listener that wakes the sessions, and a VS Code window over all of them. The commands run
-in this order in a clean `ubuntu:24.04` container with release v0.5.43. A counting run names the commit of this
+in this order in a clean `ubuntu:24.04` container with release v0.5.44. A counting run names the commit of this
 page it ran from.
 
 The rule for this page: a step needs only the released cockpit (with its release assets), git, tmux and
@@ -23,8 +23,9 @@ found two more:
   fixes it; it stays listed until a recheck passes it.
 - **FAULT 11** (session module and extension): closing the whole window while a lane's conversation is open ends
   the view and releases the lane after about 11 minutes. But the hand-back is refused (`session.held`), and nobody
-  starts the lane back: it stays `conversation`, and a message waits, until a window connects again. Fixed when
-  closing the window hands the lane back to its own session, as closing the tab does.
+  starts the lane back: it stays `conversation`, and a message waits, until a window connects again. Fixed in
+  v0.5.44: the window ends its view and hands the lane back (#948), and the sweep does when the window's take lapsed
+  (#950); it stays listed until the bb3 recheck passes it.
 
 ## 1 The machine
 
@@ -37,14 +38,14 @@ apt-get install -y ca-certificates curl git openssh-client tmux
 useradd -m -s /bin/bash tester
 mkdir -p /root/dl
 cd /root/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.43
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.44
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
 install -m 0755 cockpit-lanes-linux-amd64 /usr/local/bin/cockpit
 cockpit version
 ```
-`cockpit version` says `v0.5.43` and the preset `lanes`.
+`cockpit version` says `v0.5.44` and the preset `lanes`.
 
 `tester` is the lead: it runs the index, the session module, the listener and the window. As `tester`
 (`su - tester`), install Claude Code with its installer (it puts `claude` in `~/.local/bin`), and download
@@ -53,7 +54,7 @@ the release's package tarballs and the workbench extension, checked against the 
 curl -fsSL https://claude.ai/install.sh | bash
 mkdir -p ~/dl
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.43
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.44
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/package-lane-1.tar.gz
 curl -fsSLO $B/package-threads-1.tar.gz
@@ -146,7 +147,7 @@ binary as a process; install it once per machine:
 ```sh
 cockpit index install
 ```
-It downloads the v0.5.43 release's asset `oxigraph-0.5.11-linux-amd64` itself (else upstream's binary), checks
+It downloads the v0.5.44 release's asset `oxigraph-0.5.11-linux-amd64` itself (else upstream's binary), checks
 it against the sha256 compiled into the cockpit, and places it in `~/.cache/kton-cockpit/oxigraph/0.5.11/`.
 Bytes that are not the pinned ones are refused. Offline, give it the same asset, downloaded and checked
 against `SHA256SUMS` as in section 1: `cockpit index install --from oxigraph-0.5.11-linux-amd64`.
@@ -201,7 +202,7 @@ released cockpit:
 ```sh
 mkdir -p ~/dl ~/.local/bin
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.43
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.44
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
@@ -320,7 +321,7 @@ time; the sessions are adopt's. `look` is typed as written into every woken sess
 it has to say where to run the query and how a session finds its own lane name, or a session looks in its own
 folder and finds nothing, and how to answer and how to propose, or a session reads its message and stops (or
 answers a request for a decision with a post). Only a `posts` with
-`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: v0.5.43's `lane@1` leaves out the listener's own
+`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: v0.5.44's `lane@1` leaves out the listener's own
 `listen-ran` rows. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
 
 ### 2.15 Start the sessions and the listener

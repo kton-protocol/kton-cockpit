@@ -2,9 +2,25 @@
 
 ## Unreleased
 
+## v0.5.44 — 2026-12-21
+
+bb3 FAULT 11 on v0.5.43 (MH 21.12.): closing the whole window while a lane's conversation is open hands the lane back
+to its own session, from a browser's second tab (#948) and from a host view whose take lapsed (#950). The window
+opened by Open conversation stays quiet (#944); a stopped lane is called stopped everywhere (#946). The lanes page
+sets code-server's `ignore-last-opened: true`. Releases are now tested as a release candidate before they are tagged.
+It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.43 did.
+
 ### Fixed
 
-- **A closed browser hands a lane back from the conversation view in a second tab too**: with no window client for
+- **Closing the window hands a lane back from a host conversation view** (cockpit-runtime, #950; bb3 FAULT 11 on
+  v0.5.43): a window on the host writes a panel marker with no container, so when its take lapsed the sweep left the
+  lane held for good. The marker now records `host`; the sweep ends a live host view that resumes the lane's
+  conversation (TERM, then KILL), removes the marker, releases the take and hands the lane back, and counts a gone or
+  reused pid as gone without signalling it. A marker from before `host` is ended only when its view is found live
+  here. SPEC §12.9. Checked by `TestSweepEndsAHostViewOfALapsedConversationTake`, `TestSweepHostViewAlreadyGone`,
+  `TestSweepHostViewOfAnotherSession`, `TestSweepEndsALapsedConversationTakeInAContainer`,
+  `TestSweepGoneHandsBackAHostView`, `TestMarkerRecordsAHostPanel`.
+- **A closed browser hands a lane back from the conversation view in a second tab too** (ui-shell, #948): with no window client for
   `kton.sessions.leftOpenMinutes`, the window ends its idle conversation view's process and hands the lane back. The
   agent extension's chat starts that process with `--resume=<id>` in one word, but the end only knew `--resume <id>`
   in two words, so it left the process running (and logged it as ended); the take was released while the chat kept
@@ -12,7 +28,7 @@
   value in one word (`--<option>=<id>`, never a word that only contains the id), and the log says when a process was
   not ended (the hand back refused, session.held, because the view's process was still alive). A view the window ends
   itself now releases its take, then hands the lane back once its process is gone.
-- **A stopped lane is called stopped everywhere**: the toast of a message for a stopped lane says `<lane> is stopped`
+- **A stopped lane is called stopped everywhere** (ui-shell, #946): the toast of a message for a stopped lane says `<lane> is stopped`
   (with Start), a click on its row says `<lane> is stopped: nothing to open`, and a row from a cockpit without
   `status` says `— stopped`, as `cockpit session list` and the rows with a status do (#940). Before, these said
   "not started".
@@ -28,6 +44,12 @@
 
 ### Docs
 
+- **Releases are tested before they are tagged** (MH 21.12.; AGENTS.md, "Releasing"): a release candidate
+  `vX.Y.Z-rcN` (a GitHub pre-release with the same assets) is what the lane rechecks run on, and the release tag goes
+  on the same commit once they pass; the release prep goes into the release's last PR; the tag goes on the commit CI
+  passed on, without waiting for main CI again, only when that commit is exactly the one tagged.
+- **The lanes page is for v0.5.44** and names FAULT 11's fix (#948, #950); it stays listed until the bb3 recheck
+  passes it.
 - **The lanes page's Open faults after the bb3 recheck on v0.5.43** (ui-dryrun): FAULT 9, 10 and 13 are off (fixed
   in v0.5.43 and passed); FAULT 10/11 (the window's address, fixed on the page by #947) and FAULT 11 (closing the
   whole window with a conversation open never hands the lane back) are on.
