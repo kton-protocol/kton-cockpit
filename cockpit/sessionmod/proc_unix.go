@@ -50,3 +50,22 @@ func where(pid int) string {
 	}
 	return " in tmux " + server + " pane " + pane
 }
+
+// lockFile holds an exclusive flock on path (created if missing) until unlock runs. flock locks the open file, so
+// two holders in one process exclude each other as two processes do.
+func lockFile(path string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil // closing the file releases the lock
+}

@@ -107,6 +107,17 @@ their branch) is proposed. It carries kernel v0.5.7 (kton, plankton and nekton) 
 
 ### Fixed
 
+- **Kept wakes are no longer lost to a concurrent take or rewrite** (cockpit-runtime; kton-review on #927). A
+  session's kept wakes, `state/<name>.pending`, were read and then removed by a take (a flush, the hook's hand-over)
+  and, since #927, read, changed and renamed into place by a call that joins a rule's look; a wake another process
+  kept in between (a `session wake`, a rule's look, a flush keeping them again) was removed unseen or written to the
+  file the rename replaced. Every append, take and rewrite now holds an exclusive `flock` on
+  `state/<name>.pending.lock`, only for the file's own work (unix; elsewhere the lock does nothing). A flush also
+  delivered what it had read before waiting for the prompt (up to 10 s with `--settle`) and then removed whatever
+  was kept by then: a wake kept during that wait was lost. It now delivers what its take removed, and keeps them
+  again in one write when the wake fails. SPEC §12.9 (**Kept wakes are never lost**). Checked by
+  `TestKeptWakesAreNotLostToATake`, `TestKeptWakesAreNotLostToSetAbout`, `TestAKeptWakeWaitsForAnotherProcesssLock`,
+  `TestAWakeKeptWhileAFlushSettlesIsDeliveredWithIt`.
 - **A wake kept while a session was held is typed when the session starts again, not handed over as context**
   (cockpit-runtime; ui-dryrun run bb2 on v0.5.40). A take held lane-a while a window ran the program outside tmux,
   and a wake was kept. When that process ended, the session module started lane-a again in tmux, and its

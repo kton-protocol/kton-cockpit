@@ -85,10 +85,15 @@ func aboutOf(fields map[string]any) Newest {
 	return Newest{Area: str("area"), Subject: str("subject"), Thread: str("thread")}
 }
 
-// setAbout gives the kept wake with this id what about says, rewriting the kept wakes whole (renamed into place).
-// Nothing changes when they already say it, or when the wake is gone (taken by a flush or a prompt meanwhile); a
-// flush taking them at the same moment may see the look once more: rare, and a look read twice is harmless.
+// setAbout gives the kept wake with this id what about says, rewriting the kept wakes whole (renamed into place)
+// under the kept-wakes lock, so a wake kept meanwhile is not lost. Nothing changes when they already say it, or when
+// the wake is gone (taken by a flush or a prompt meanwhile).
 func (h *Host) setAbout(name, id string, about Newest) error {
+	unlock, err := h.lockPending(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	p := h.pending(name)
 	i := slices.IndexFunc(p, func(x Pending) bool { return x.ID == id })
 	if i < 0 || (Newest{Area: p[i].Area, Subject: p[i].Subject, Thread: p[i].Thread}) == about {
