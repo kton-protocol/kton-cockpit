@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.5.41 — 2026-12-21
+
+The lane states (MH 19.12.): how a lane behaves in each state of the Sessions pane. A message for a lane that is idle
+or open in a terminal is typed in; "Open conversation" is back next to "Open in terminal" and opens the lane in the
+conversation view, where the window says what is new ("lane-a: 2 new, type check") and `check` hands it over; closing
+a view or the window, even with the extension host kept alive, hands the lane back to its own session; only Stop, asked
+first, ends one; `session list` names each state (`idle`, `running`, `attached`, `conversation`, `held`, `stopped`).
+A listen-rule's action gets the matched claim decoded, so `session.wake` says what the newest wake is about. The guide
+docs/lanes-from-a-fresh-machine.md is for v0.5.41, and its section 4 checks each state. ADR-039 (everyone works on
+their branch) is proposed. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.40 did.
+
 ### Added
 
 - **tools@1, the words for tools** (ADR-038 section 6, build step B1; SPEC §8.13): a neutral package in
