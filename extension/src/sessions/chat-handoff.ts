@@ -77,6 +77,43 @@ export function releasedSince(files: HandoffFiles, dir: string, session: string,
   }
 }
 
+/**
+ * A folder's opening marker: the opening window writes it right before it opens the new window, which takes it at its start.
+ * The hand-off itself follows only after the take (seconds later); the marker tells the new window from its first moment that
+ * it was opened for a session's conversation, so no workbench starts there meanwhile. A window opened by hand on the folder
+ * finds none.
+ */
+export function openingName(dir: string): string {
+  return handoffName(dir).replace(/\.json$/, ".opening.json");
+}
+
+export function writeOpening(files: HandoffFiles, h: { session: string; dir: string }, now: number): string {
+  const name = openingName(h.dir);
+  files.write(name, JSON.stringify({ v: 1, session: h.session, dir: h.dir, at: now }));
+  return name;
+}
+
+/** The opening marker for a window's first folder, deleted as it is read (used once): none, stale (or unreadable), or fresh with its session. */
+export type TakenOpening = { kind: "none" } | { kind: "stale"; why: string } | { kind: "fresh"; session: string };
+
+export function takeOpening(files: HandoffFiles, folder: string, now: number): TakenOpening {
+  const name = openingName(folder);
+  const text = files.read(name);
+  if (text === undefined) return { kind: "none" };
+  files.remove(name);
+  let m: Record<string, unknown>;
+  try {
+    m = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return { kind: "stale", why: "not readable" };
+  }
+  if (m?.["v"] !== 1 || typeof m["session"] !== "string" || typeof m["dir"] !== "string" || typeof m["at"] !== "number") return { kind: "stale", why: "not readable" };
+  if (resolve(m["dir"]) !== resolve(folder)) return { kind: "stale", why: `for another folder (${m["dir"]})` };
+  const age = now - m["at"];
+  if (age > HANDOFF_FRESH_MS || age < -HANDOFF_FRESH_MS) return { kind: "stale", why: `${Math.round(age / 1000)} s old` };
+  return { kind: "fresh", session: m["session"] };
+}
+
 /** Leave the hand-off for the window on `h.dir`; its file name. A released marker of an earlier hand-off is removed first. */
 export function writeHandoff(files: HandoffFiles, h: { session: string; dir: string } & ({ id: string } | { refused: string }), now: number): string {
   files.remove(releasedName(h.dir));
@@ -111,8 +148,8 @@ export function takeHandoff(files: HandoffFiles, folder: string, now: number): T
 
 /** The opening window's part (src/sessions/open-tabs.ts): open the folder's window, leave the hand-off, watch the chat's process. */
 export interface ChatWindow {
-  /** Open `dir` in a new window (in a browser: a new tab). */
-  openWindow(dir: string): Promise<void>;
+  /** Open `dir` in a new window (in a browser: a new tab) for `session`'s conversation: its opening marker is written first. */
+  openWindow(dir: string, session: string): Promise<void>;
   /** Watch for the chat's process on `id` (call before the hand-off: what resumes `id` now is never the chat's own). */
   watch(id: string): OpenedTab;
   /** Leave the hand-off: the conversation to open, or why the session was not opened. */
@@ -132,7 +169,16 @@ export function chatWindow(o: {
 }): ChatWindow {
   const procs = o.procs ?? linuxProcs;
   return {
-    openWindow: async (dir) => void (await o.openFolder(dir)),
+    openWindow: async (dir, session) => {
+      const name = writeOpening(o.files, { session, dir }, o.now());
+      try {
+        await o.openFolder(dir);
+      } catch (e) {
+        o.files.remove(name);
+        throw e;
+      }
+      o.log(`session ${session}: opening marker for the second window written (chat-handoff/${name})`);
+    },
     watch: (id) => {
       // the processes that resume this conversation already (none, after session open): never taken for the chat's own
       const before = new Set(procs.pids().filter((p) => resumes(procs.argv(p) ?? [], id)));
@@ -164,8 +210,8 @@ export function awaitHandedChat(o: {
   open: ((id: string, session: string, at: number) => PromiseLike<unknown>) | undefined;
   say: (text: string) => void;
   log: (line: string) => void;
-  /** a fresh hand-off was found (opening or refused): this window was opened for a chat. Called before it is used. */
-  onHanded?: () => void;
+  /** a fresh hand-off was found (opening or refused): this window was opened for a chat (the hand-off's session). Called before it is used. */
+  onHanded?: (session: string) => void;
   /** a refused hand-off: close this window after REFUSED_CLOSE_MS (VS Code: workbench.action.closeWindow), the reason shown meanwhile */
   close?: (afterMs: number) => void;
   ticks?: Ticks;
@@ -213,7 +259,7 @@ export function awaitHandedChat(o: {
     if (t.kind === "fresh") {
       timer?.stop();
       over = true;
-      o.onHanded?.();
+      o.onHanded?.(t.h.session);
       void use(t.h);
       return;
     }

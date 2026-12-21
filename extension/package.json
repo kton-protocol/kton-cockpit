@@ -478,47 +478,47 @@
         },
         {
           "command": "ktonWorkbench.openById",
-          "when": "view == ktonWorkbench.inbox",
+          "when": "view == ktonWorkbench.inbox && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.switchSurface",
-          "when": "view == ktonWorkbench.home",
+          "when": "view == ktonWorkbench.home && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.refresh",
-          "when": "view == ktonWorkbench.home",
+          "when": "view == ktonWorkbench.home && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.treeRefresh1",
-          "when": "view == ktonWorkbench.tree1",
+          "when": "view == ktonWorkbench.tree1 && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.treeRefresh2",
-          "when": "view == ktonWorkbench.tree2",
+          "when": "view == ktonWorkbench.tree2 && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.treeRefresh3",
-          "when": "view == ktonWorkbench.tree3",
+          "when": "view == ktonWorkbench.tree3 && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.treeRefresh4",
-          "when": "view == ktonWorkbench.tree4",
+          "when": "view == ktonWorkbench.tree4 && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.treeRefresh5",
-          "when": "view == ktonWorkbench.tree5",
+          "when": "view == ktonWorkbench.tree5 && !kton.quiet",
           "group": "navigation"
         },
         {
           "command": "ktonWorkbench.treeRefresh6",
-          "when": "view == ktonWorkbench.tree6",
+          "when": "view == ktonWorkbench.tree6 && !kton.quiet",
           "group": "navigation"
         }
       ],

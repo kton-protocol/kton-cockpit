@@ -80,8 +80,24 @@ export class VsSideBar implements SideBarPort {
     return r?.i;
   }
 
+  /** a conversation window: every slot view hidden and left so (src/sessions/chat-window.ts quietWindow) */
+  private quiet = false;
+  setQuiet(on: boolean): void {
+    if (this.quiet === on) return;
+    this.quiet = on;
+    if (!on) return;
+    this.sessionViews = "[]";
+    void vscode.commands.executeCommand("setContext", "kton.sessionTrees", []);
+    this.trees.forEach((t, i) => {
+      this.held[i] = false;
+      void vscode.commands.executeCommand("setContext", `kton.tree${i + 1}`, false);
+      t.set([]);
+    });
+  }
+
   private sessionViews = "";
   show(slots: ReadonlyArray<SlotView | undefined>): void {
+    if (this.quiet) return;
     // the views of session trees: their title has the Status button (package.json: view in kton.sessionTrees)
     const ids = slots.flatMap((s, i) => (s?.sessions ? [VIEW_ID(i)] : []));
     if (JSON.stringify(ids) !== this.sessionViews) {

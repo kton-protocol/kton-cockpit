@@ -319,7 +319,7 @@ export class OpenTabs {
     let early = cw ? known : undefined;
     if (cw && early) {
       try {
-        await cw.openWindow(early);
+        await cw.openWindow(early, session);
         this.host.log(`session ${session}: ${early} opens in a second window, before the take`);
       } catch (e) {
         this.host.log(`session ${session}: the second window did not open, a terminal tab instead: ${e instanceof Error ? e.message : String(e)}`);
@@ -401,7 +401,7 @@ export class OpenTabs {
           this.host.log(`session ${session}: its folder is ${o.dir}, not ${early}: that window opens now, and the browser may block it`);
           early = undefined;
         }
-        if (early === undefined) await cw.openWindow(o.dir);
+        if (early === undefined) await cw.openWindow(o.dir, session);
         const chat = cw.watch(o.id);
         cw.handOff({ session, id: o.id, dir: o.dir });
         this.chatWindows.set(session, { cw, dir: o.dir });
