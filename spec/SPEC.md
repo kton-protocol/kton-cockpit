@@ -4696,8 +4696,10 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   in that server; a refused fresh start MUST leave the session's id as it was; a wake there is kept for the host's
   next start (checked by `TestAWindowNeverStartsASession`, `TestAWindowHandsTheLaneBackWhileTheHostsServerRuns`,
   `TestReview654_AFreshStartInAWindowKeepsTheSessionsID`). A marker written there MUST record the container
-  `KTON_SESSION_CONTAINER` names and that container's id, and none on the host or in an unnamed window (checked by
-  `TestMarkerRecordsTheWindowContainer`, `TestMarkerRecordsTheContainerID`, `TestContainerIDFromMountinfo`).
+  `KTON_SESSION_CONTAINER` names and that container's id, and none on the host or in an unnamed window; a panel's
+  marker written on the host (without `KTON_SESSION_NO_START`) MUST record `host` (checked by
+  `TestMarkerRecordsTheWindowContainer`, `TestMarkerRecordsTheContainerID`, `TestContainerIDFromMountinfo`,
+  `TestMarkerRecordsAHostPanel`).
 - **The action `session.wake`** (§12.7, ADR-026 amendment A1). The module MUST register it; a rule names the session
   in its hole, and the claim's value is not used. It MUST keep the instance's `look` line for that session and start
   one flush in the background, answering `queued` with the wake's id as `joined`; a call while that look is still
@@ -4790,8 +4792,14 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestRefreshTake_RefusesANegativeTTL`). `session sweep` MUST release a refreshed take not refreshed within its TTL:
   end the window's process of each session below it in its container, remove its marker, release the take and hand
   back to host tmux only the sessions whose window process it ended, with one line in `state/sweep.log` (checked by
-  `TestSweepEndsReleasesAndHandsBack`, `TestSweepHandsBackOnlyTheWindowsSessions`, `TestSweepContainerGoneIsGone`). It
-  MUST leave held a take never refreshed, a fresh one, one whose window process has no container recorded, one whose
+  `TestSweepEndsReleasesAndHandsBack`, `TestSweepHandsBackOnlyTheWindowsSessions`, `TestSweepContainerGoneIsGone`,
+  `TestSweepEndsALapsedConversationTakeInAContainer`). A window on the host records no container: a panel process of
+  this machine that resumes the session's conversation MUST be ended there, and with a `host` marker a pid that is
+  gone or another process's MUST count as gone, never signalled; the take is released and the session handed back
+  as above (checked by `TestSweepEndsAHostViewOfALapsedConversationTake`, `TestSweepHostViewAlreadyGone`,
+  `TestSweepHostViewOfAnotherSession`). It
+  MUST leave held a take never refreshed, a fresh one, one whose window process has no container nor `host` recorded
+  and is not found live on this machine, one whose
   process cannot be ended, and one where docker cannot tell whether the container was recreated; a container recreated
   under the same name MUST NOT have its process signalled (checked by `TestSweepLeavesATakeNeverRefreshed`,
   `TestSweepLeavesAFreshTake`, `TestSweepSkipsAPanelWithoutContainer`,
@@ -4803,8 +4811,9 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   is, unrefreshed (checked by `TestTakeTTLUnderATakeAboveAnswersThatTakeUnrefreshed`). The sweep MUST also hand back a session whose panel marker records a
   container and whose process is gone there (no `SessionEnd`: killed, or its window removed), when no take holds it:
   the marker goes, `handover` resumes it in tmux and the kept wakes are typed once settled; a panel whose process
-  still runs, one with no container recorded and one a take holds MUST be left as they are; `--json` lists these as
-  `gone` (checked by `TestTheSweepHandsBackAViewWhoseProcessIsGone`). The sweep MUST also type the kept wakes of each
+  still runs, one with neither a container nor `host` recorded and one a take holds MUST be left as they are; a
+  `host` marker's process is gone when no process of this machine has its pid or another one has it; `--json`
+  lists these as `gone` (checked by `TestTheSweepHandsBackAViewWhoseProcessIsGone`, `TestSweepGoneHandsBackAHostView`). The sweep MUST also type the kept wakes of each
   session that is ready for them, through `flush` (typed under the typing lock and recorded as delivered): one that
   runs in its tmux pane as the terminal's, no take holds and no panel owns, with a kept wake that waits for a turn,
   no dialog, no turn running and an empty input line, a terminal attached or not; a session not ready MUST keep its

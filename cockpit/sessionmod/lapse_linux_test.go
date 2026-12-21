@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,43 @@ func TestSweepHostViewAlreadyGone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A live panel process of this machine that resumes another session's conversation is not this session's view:
+// never signalled; a marker from before keeps its take held, a Host marker's view counts as gone.
+func TestSweepHostViewOfAnotherSession(t *testing.T) {
+	for _, host := range []bool{false, true} {
+		t.Run(strconv.FormatBool(host), func(t *testing.T) {
+			h, _ := sweepHost(t)
+			pid, done := viewProc(t, h.Config.Sessions["a"].ID)
+			panelOf(h, pid)
+			writeJSON(h.markerPath("b"), &Marker{Owner: "panel", PID: pid, Since: now(), Host: host})
+			conversationTake(t, h)
+			r, err := h.Sweep(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+				t.Fatal("signalled another session's view")
+			default:
+			}
+			_, held := takeOf(t, h, "sb")
+			if held != !host || len(r.Released) != boolInt(host) {
+				t.Fatalf("report %+v, held %v", r, held)
+			}
+			if host && (len(r.Released[0].Ended) != 1 || r.Released[0].Ended[0].How != "gone") {
+				t.Fatalf("released %+v", r.Released[0])
+			}
+		})
+	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // With no take, a host view whose process is gone (no SessionEnd) is handed back; a live one, and a marker from
