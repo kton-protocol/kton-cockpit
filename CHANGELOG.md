@@ -65,6 +65,20 @@ their branch) is proposed. It carries kernel v0.5.7 (kton, plankton and nekton) 
 
 ### Changed
 
+- **A signature's keyid picks the one trusted key it is checked against** (SPEC §9.1; kton lane, 21.12.): a
+  signature whose keyid names a trusted key is checked against that key alone, one whose non-empty keyid names no
+  trusted key is untrusted without a check, and one with an empty keyid is still tried against every trusted key. A
+  relabelled but genuine signature now reads as untrusted, never as another key's. Reading a store full of
+  strangers' records no longer costs one check per record and trusted key (`ask feed` on a 38-branch hub: 4,356
+  untrusted records × 182 keys). One helper, `internal/verify/signedby`, used by `SignersOf`, `ResolveTier`,
+  `Tiers`, `FotonByID`, the federation status, `say`'s subject and other-writer checks, `fetch` and `reproduce`.
+  A package's labels keep checking every key in its own `keys/`: those are not trusted keys. No cache. Checked by
+  `TestSignersOf_AKeyidRelabelledToAnUntrustedIDReadsAsUntrusted`,
+  `TestSignersOf_AnEmptyKeyidIsTriedAgainstEveryTrustedKey`,
+  `TestSignersOf_AKeyidNamingOneTrustedKeySignedByAnotherReadsAsUntrusted`,
+  `TestSignersOf_TwoTrustedKeysWithTheirOwnKeyidsAreBothNamed`,
+  `TestSigners_ARelabelledSignatureIsNotTriedAgainstEveryTrustedKey`.
+
 - **A listen-rule's action gets the matched claim decoded** (`module.ActionInput.Template` and `Fields`; SPEC §12.7,
   ADR-026 amendment A1): its template and its field values, as the listener read them, next to the rule's and the
   claim's ids and the value. An action such as `session.wake` can name what arrived (area, subject, thread) without

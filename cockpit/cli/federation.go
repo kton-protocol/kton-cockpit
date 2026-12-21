@@ -13,7 +13,6 @@ package cli
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -25,6 +24,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/source"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/verify/signedby"
 	"kton.dev/plankton/core"
 )
 
@@ -316,13 +316,14 @@ func sourceStatus(ctx context.Context, cfg *config.Config, name string) SourceSt
 		return st
 	}
 	keys, _ := binaries.TrustKeys(cfg, "")
+	idx := signedby.Index(keys)
 	signers := map[string]bool{}
 	for _, reg := range regs {
 		if binaries.Exists(reg.PlanktonDir) {
 			if p, err := binaries.OpenPlanktonSource(reg.PlanktonDir); err == nil {
 				for _, r := range p.Records(0) {
 					st.Records++
-					st.VerifiedRecords += verifiedBy(r.Envelope, keys, signers)
+					st.VerifiedRecords += verifiedBy(r.Envelope, idx, signers)
 				}
 			}
 		}
@@ -330,7 +331,7 @@ func sourceStatus(ctx context.Context, cfg *config.Config, name string) SourceSt
 			if n, err := binaries.OpenNektonSource(reg.NektonDir); err == nil {
 				for _, r := range n.Records(0) {
 					st.Claims++
-					st.VerifiedClaims += verifiedBy(r.Envelope, keys, signers)
+					st.VerifiedClaims += verifiedBy(r.Envelope, idx, signers)
 				}
 			}
 		}
@@ -371,8 +372,8 @@ func describeSource(ctx context.Context, cfg *config.Config, name string) {
 	}
 }
 
-func verifiedBy(env core.Envelope, keys []ed25519.PublicKey, signers map[string]bool) int {
-	if id := core.VerifiedSignerKeyID(env, keys); id != "" {
+func verifiedBy(env core.Envelope, keys signedby.Keys, signers map[string]bool) int {
+	if id := keys.Signer(env); id != "" {
 		signers[id] = true
 		return 1
 	}
