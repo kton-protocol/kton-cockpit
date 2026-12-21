@@ -53,7 +53,9 @@ The module runs Claude Code through its adapter (`claude.go`):
 `session list --json` gives each session, besides the fields it always had, `status` (what a Sessions pane shows:
 `stopped`, `conversation`, `held`, `attached`, `running` or `idle`) and, when its newest kept wake says what it is about,
 `newest` (`area`, `subject`, `thread`); `pending` counts the kept wakes. `state` keeps its own words (`held` there is
-the panel's).
+the panel's). The action `session.wake` takes `newest` from the claim that matched its rule: its `area`, `subject` and
+`thread` fields, when they are strings; a later call that joins the same look gives it its own, so `newest` says what
+the latest call is about.
 
 ```json
 { "name": "lane-a", "running": true, "owner": "panel", "pid": 4242, "busy": false, "attached": 0, "pending": 2,

@@ -2,11 +2,13 @@ package sessionmod
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 )
@@ -20,7 +22,12 @@ import (
 // value the rule takes from the claim is not used. It says and publishes nothing.
 //
 // An error only for a wake that can never be delivered: no session named, an unknown one, no look line.
-func (h *Host) RuleWake(name string) (joined string, err error) {
+func (h *Host) RuleWake(name string) (joined string, err error) { return h.wakeAbout(name, Newest{}) }
+
+// wakeAbout is RuleWake with what the matched claim says the wake is about (its area, subject and thread,
+// SPEC §12.9): kept on the look, which session list shows as newest. A call that joins the look gives it its own, so
+// the look says what the latest call is about (none: it says nothing).
+func (h *Host) wakeAbout(name string, about Newest) (joined string, err error) {
 	if name == "" {
 		return "", errors.New("session.wake: the rule names no session (its hole)")
 	}
@@ -36,11 +43,12 @@ func (h *Host) RuleWake(name string) (joined string, err error) {
 	}
 	for _, p := range h.pending(name) {
 		if p.Why == whyRule && p.ID != "" {
-			return p.ID, nil
+			return p.ID, h.setAbout(name, p.ID, about)
 		}
 	}
 	id := newID()
-	if err := h.keepPending(name, Pending{Text: h.Config.Look, Why: whyRule, At: now(), ID: id}); err != nil {
+	look := Pending{Text: h.Config.Look, Why: whyRule, At: now(), ID: id, Area: about.Area, Subject: about.Subject, Thread: about.Thread}
+	if err := h.keepPending(name, look); err != nil {
 		return "", err
 	}
 	if err := h.background("flush", name); err != nil {
@@ -54,12 +62,49 @@ func ruleWake(_ context.Context, _ string, in module.ActionInput) (module.Action
 	if err != nil {
 		return module.ActionResult{}, err
 	}
-	joined, err := h.RuleWake(in.Hole)
+	return h.wakeAction(in)
+}
+
+// wakeAction is session.wake on h: the session its hole names is woken, about what the matched claim's fields say.
+func (h *Host) wakeAction(in module.ActionInput) (module.ActionResult, error) {
+	joined, err := h.wakeAbout(in.Hole, aboutOf(in.Fields))
 	if err != nil {
 		return module.ActionResult{}, err
 	}
 	return module.ActionResult{State: module.ActionQueued, Joined: joined,
 		Detail: map[string]string{"session": in.Hole, "claim": in.Claim}}, nil
+}
+
+// aboutOf is what a claim's fields say a wake is about: its area, subject and thread, each only when the field is
+// a string (the listener hands a string field as the statement holds it); a missing or other field says nothing.
+func aboutOf(fields map[string]any) Newest {
+	str := func(k string) string {
+		s, _ := fields[k].(string)
+		return s
+	}
+	return Newest{Area: str("area"), Subject: str("subject"), Thread: str("thread")}
+}
+
+// setAbout gives the kept wake with this id what about says, rewriting the kept wakes whole (renamed into place).
+// Nothing changes when they already say it, or when the wake is gone (taken by a flush or a prompt meanwhile); a
+// flush taking them at the same moment may see the look once more: rare, and a look read twice is harmless.
+func (h *Host) setAbout(name, id string, about Newest) error {
+	p := h.pending(name)
+	i := slices.IndexFunc(p, func(x Pending) bool { return x.ID == id })
+	if i < 0 || (Newest{Area: p[i].Area, Subject: p[i].Subject, Thread: p[i].Thread}) == about {
+		return nil
+	}
+	p[i].Area, p[i].Subject, p[i].Thread = about.Area, about.Subject, about.Thread
+	var b bytes.Buffer
+	for _, x := range p {
+		line, _ := json.Marshal(x)
+		b.Write(append(line, '\n'))
+	}
+	tmp := h.pendingPath(name) + ".tmp"
+	if err := os.WriteFile(tmp, b.Bytes(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, h.pendingPath(name))
 }
 
 // WakeState is where a wake with an id stands (the id a listen-ran names as joined): kept for a session, or

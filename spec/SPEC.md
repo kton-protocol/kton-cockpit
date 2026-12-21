@@ -4692,9 +4692,14 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   attached: its wakes are kept),
   `attached`, `running` (in tmux, in a turn or at a dialog) or `idle`; `pending` counts its kept wakes; and `newest`,
   the `area`, `subject` and `thread` its newest kept wake's line carries, left out when there are no kept wakes or the
-  line carries none of them (today no writer sets them: a rule wake knows its rule, claim, hole and value only).
-  These fields are added: every existing field stays byte for byte (checked by `TestStatusIsTheWordAPaneRenders`,
-  `TestListCarriesStatusPendingAndNewest`, `TestListTableShowsATakenSessionAsHeld`, `TestListJSONUnchanged`).
+  line carries none of them. These fields are added: every existing field stays byte for byte (checked by
+  `TestStatusIsTheWordAPaneRenders`, `TestListCarriesStatusPendingAndNewest`, `TestListTableShowsATakenSessionAsHeld`,
+  `TestListJSONUnchanged`). `newest` MUST be filled from the matched claim's fields: `session.wake` keeps on its look
+  the claim's `area`, `subject` and `thread`, each only when it is a string (a missing field, or a number, list or
+  object, says nothing); a later call that joins the look MUST give it its own, so `newest` says what the latest
+  call is about (a call without them leaves it out); and a flush that keeps the wakes again as one MUST keep the
+  newest one's (checked by `TestWakeActionFieldsAreTheNewest`, `TestTwoWakesNewestIsTheSecond`,
+  `TestWakeWithoutThemOmitsNewest`, `TestWakeIgnoresNonStringFields`, `TestAFlushThatKeepsAgainKeepsTheNewest`).
 - **A lane whose conversation is open.** A wake to a session a panel holds MUST be kept, never typed, and counted in
   `pending`; the panel's next `UserPromptSubmit` MUST carry it as context, once (checked by
   `TestAWakeToAnOpenViewIsKeptAndGivenAtTheNextPromptOnce`). Closing the view (`SessionEnd`) MUST hand the session
