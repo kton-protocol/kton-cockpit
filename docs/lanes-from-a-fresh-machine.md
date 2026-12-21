@@ -402,8 +402,11 @@ offered: its host source workgroup/sessions is not mapped in .kton/local/host.js
   conversation view, also `kton.sessions.chat.extension` `anthropic.claude-code` and `kton.sessions.chat.openCommand`
   `claude-vscode.editor.open`. Left empty, Open conversation opens a terminal tab. They go in the user settings, so
   the window on the lane's folder has them too. In a test setup, add `kton.identity.testKeys` `true`.
-- `~/.config/code-server/config.yaml`: `bind-addr`, `auth: password`, `cert: false`. In a container on its
-  own network, bind `0.0.0.0:<port>` and open the container's address.
+- `~/.config/code-server/config.yaml`: `bind-addr`, `auth: password`, `cert: false`, `ignore-last-opened: true`.
+  Open conversation opens a second tab on the lane's folder (item 10). code-server remembers the last folder any
+  tab opened and sends the bare address there. Without `ignore-last-opened`, the window's address would then open
+  the lane's folder instead of `~/lanes`. In a container on its own network, bind `0.0.0.0:<port>` and open the
+  container's address.
 
 Then start the window:
 ```sh

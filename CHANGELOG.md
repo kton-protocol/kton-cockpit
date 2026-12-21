@@ -14,6 +14,12 @@
   poll or badge. A window opened by hand on the folder stays a full workbench; a marker with no hand-off within the
   wait starts the workbench after all.
 
+### Docs
+
+- **The lanes page sets code-server's `ignore-last-opened: true`** (ui-shell; ui-dryrun's bb3 recheck on v0.5.43,
+  items 10 and 11): code-server sends its bare address to the last folder any tab opened, so after Open
+  conversation's second tab on a lane's folder the window's address opened that lane instead of `~/lanes`.
+
 ## v0.5.43 — 2026-12-21
 
 The fixes for bb3 on v0.5.42 (MH 21.12.): a message kept while a person typed is typed once the input line is empty
