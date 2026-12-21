@@ -767,7 +767,7 @@ test("review682: on start, a chat the reload did not keep is marked released for
 
 const settled = () => new Promise((r) => setImmediate(r));
 
-test("in a browser (code-server) Open conversation never opens a second window: a session in this window's folder opens its chat here", async () => {
+test("in a browser (code-server) a session in this window's folder opens its chat here: no second tab", async () => {
   const f = fake({ chat: "window", web: true, folder: "/work/lane-a", chatHere: "ok" });
   await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
   assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"], "no window, no hand-off");
@@ -778,15 +778,36 @@ test("in a browser (code-server) Open conversation never opens a second window: 
   await settled();
   await settled();
   assert.deepEqual(f.calls.slice(3), ["handover s-a --wait-pid 6161", "release s-a"]);
+  // its folder not known before the take: still no second tab, once the open says it is this window's
+  const g = fake({ chat: "window", web: true, folder: "/work/lane-a", chatHere: "ok" });
+  await g.ct.openTab("s-a", "lane-a", undefined, "Core");
+  assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"]);
 });
 
-test("in a browser, a session in another folder opens in a terminal tab here, named '<surface> conversation', in the session's folder; a chat that does not resume here falls back to it", async () => {
+test("in a browser, a session in another folder opens in a second browser tab on its folder, as on the desktop: the tab before the take, then the hand-off", async () => {
   const f = fake({ chat: "window", web: true, folder: "/work/other", chatHere: "ok" });
+  await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.deepEqual(f.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
+  assert.ok(!f.calls.some((c) => c.startsWith("chat here")));
+  assert.equal(f.ct.isOpen("s-a"), true);
+  // closing it hands it back
+  f.tabs[0]?.close();
+  await settled();
+  await settled();
+  assert.deepEqual(f.calls.slice(5), ["handover s-a --wait-pid 5151", "release s-a", "released s-a /work/lane-a"], "its second tab is told it was released");
+});
+
+test("in a browser with no chat set, or a second tab that does not open, a session in another folder opens in a terminal tab here, named '<surface> conversation', in its folder; a chat that does not resume here falls back to it", async () => {
+  const f = fake({ web: true, folder: "/work/other", chatHere: "ok" });
   await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
   assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a"]);
   assert.equal(f.tabs[0]?.o.title, "Core conversation");
   assert.equal(f.tabs[0]?.o.cwd, "/work/lane-a");
   assert.equal(f.tabs[0]?.o.program, "agent");
+  const h = fake({ chat: "throws", web: true, folder: "/work/other", chatHere: "ok" });
+  await h.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
+  assert.deepEqual(h.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a"]);
+  assert.equal(h.tabs.at(-1)?.o.title, "Core conversation");
   const g = fake({ web: true, folder: "/work/lane-a", chatHere: "throws" });
   await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
   assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"]);

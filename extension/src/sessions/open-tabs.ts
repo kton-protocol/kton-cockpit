@@ -107,7 +107,7 @@ export interface TabHost {
   every?(ms: number, f: () => void): () => void;
   /** An information message (a chat that did not start). */
   info?(text: string): void;
-  /** Whether the window runs in a browser (code-server): then nothing opens a browser tab or a new window; the conversation stays here. */
+  /** Whether the window runs in a browser (code-server): a second window is then a second browser tab, and a window on the session's folder opens its chat here. */
   web?(): boolean;
   /** This window's folder: in a browser, a session in it opens its conversation in the chat here. */
   folder?(): string | undefined;
@@ -310,11 +310,13 @@ export class OpenTabs {
   private async openTabNow(session: string, lane: string, dir?: string, surface?: string, heldAs?: string): Promise<void> {
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
-    // in a browser a new window is a new browser tab: never; the conversation opens in this window (its chat when the window is on the
-    // session's folder, else the module's program in a terminal tab here, in that folder)
+    // in a browser (code-server) a second window is a second browser tab on the session's folder, as on the desktop (the agent
+    // extension resumes a conversation only in a window on its folder); a window already on that folder opens its chat here instead
     const web = this.host.web?.() ?? false;
-    let cw = web ? undefined : this.host.chat?.();
-    let early = cw ? (dir ?? this.host.dirs?.get(session)) : undefined;
+    const known = dir ?? this.host.dirs?.get(session);
+    const here = web && known !== undefined && this.host.chatHere !== undefined && this.host.folder?.() === known;
+    let cw = here ? undefined : this.host.chat?.();
+    let early = cw ? known : undefined;
     if (cw && early) {
       try {
         await cw.openWindow(early);
@@ -390,6 +392,8 @@ export class OpenTabs {
     }
     const o = opened.value;
     this.host.dirs?.set(session, o.dir);
+    // a browser window on the session's folder: its chat here (not known before the take: no second tab was opened yet)
+    if (web && early === undefined && this.host.chatHere && this.host.folder?.() === o.dir) cw = undefined;
     if (cw) {
       try {
         if (early !== undefined && early !== o.dir) {
