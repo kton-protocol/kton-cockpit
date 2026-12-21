@@ -96,11 +96,17 @@ func (k Keys) Signers(env core.Envelope) []string {
 	return out
 }
 
-// Signer is the keyid of the first trusted key that signed env by the policy above, or "" when none did: the
-// policy's form of core.VerifiedSignerKeyID.
+// Signer is the keyid of the first trusted key, in the order the keys were given (trust.tiers), that signed env by
+// the policy above, or "" when none did: the policy's form of core.VerifiedSignerKeyID.
 func (k Keys) Signer(env core.Envelope) string {
-	if s := k.Signers(env); len(s) > 0 {
-		return s[0]
+	verified := map[string]bool{}
+	for _, id := range k.Signers(env) {
+		verified[id] = true
+	}
+	for _, id := range k.ids { // the first configured key (trust.tiers order) that verifies, as core.VerifiedSignerKeyID
+		if verified[id] {
+			return id
+		}
 	}
 	return ""
 }

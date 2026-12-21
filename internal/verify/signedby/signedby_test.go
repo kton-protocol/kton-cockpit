@@ -89,3 +89,16 @@ func TestSigners_EachKeyOnceInSignatureOrder(t *testing.T) {
 		t.Errorf("Signer: wrong answer for no keys or alice alone")
 	}
 }
+
+// Signer names the first trusted key in the order configured (trust.tiers) that verifies, not the first signature:
+// a record a colleague signed first and this key countersigned resolves to this key, as core.VerifiedSignerKeyID.
+func TestSigner_IsTheFirstConfiguredKeyNotTheFirstSignature(t *testing.T) {
+	aPub, aPriv, _ := ed25519.GenerateKey(rand.Reader) // listed first (tier self)
+	bPub, bPriv, _ := ed25519.GenerateKey(rand.Reader) // listed second (a colleague)
+	keys := []ed25519.PublicKey{aPub, bPub}
+	env := signed(t, bPriv, core.KeyIDHex(bPub))
+	env.Signatures = append(env.Signatures, signed(t, aPriv, core.KeyIDHex(aPub)).Signatures...)
+	if old, now := core.VerifiedSignerKeyID(env, keys), Signer(env, keys); old != now || now != core.KeyIDHex(aPub) {
+		t.Errorf("want the first configured key (%s): kernel %s, policy %s", core.KeyIDHex(aPub)[:8], old, now)
+	}
+}

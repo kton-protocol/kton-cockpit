@@ -2085,7 +2085,7 @@ A record's signers are the keys its signatures verify under, in signature order,
 > `TestSignersOf_AKeyidNamingOneTrustedKeySignedByAnotherReadsAsUntrusted`,
 > `TestSignersOf_TwoTrustedKeysWithTheirOwnKeyidsAreBothNamed`,
 > `TestSigners_ARelabelledSignatureIsNotTriedAgainstEveryTrustedKey`,
-> `TestSigners_EachKeyOnceInSignatureOrder`.
+> `TestSigners_EachKeyOnceInSignatureOrder`, `TestSigner_IsTheFirstConfiguredKeyNotTheFirstSignature`.
 
 A checkout whose own signing key no trust tier holds leaves its own records out of every answer it
 reads, and an empty answer then looks like "nothing is there". Every `ask` answer
