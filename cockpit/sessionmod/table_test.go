@@ -37,7 +37,8 @@ func tableOf(t *testing.T, l []State) string {
 }
 
 // The table: a first line with the time and the counts, then one line per session, those waiting for a person
-// first, then busy, running, held and not started, each kind by name; a long name is cut with "…".
+// first, then busy, running (a conversation among them), held and stopped, each kind by name; one word per state
+// (ui-design 21.12.); a long name is cut with "…".
 func TestListTableShapeAndOrder(t *testing.T) {
 	want := "2026-12-16 09:41 · 8 sessions · 1 waiting for you\n" +
 		"delta                         ● running · waiting for you  attached  3 open\n" +
@@ -45,9 +46,9 @@ func TestListTableShapeAndOrder(t *testing.T) {
 		"epsilon                       ● running · busy             attached\n" +
 		"a-very-long-session-name-th…  ● running\n" +
 		"beta                          ● running\n" +
-		"gamma                         ● running · conversation\n" +
-		"eta                           — not started\n" +
-		"zeta                          — not started                          2 open\n"
+		"gamma                         ● conversation\n" +
+		"eta                           — stopped\n" +
+		"zeta                          — stopped                              2 open\n"
 	in := tableStates()
 	if got := tableOf(t, in); got != want {
 		t.Fatalf("table:\n%s\nwant:\n%s", got, want)
@@ -58,22 +59,24 @@ func TestListTableShapeAndOrder(t *testing.T) {
 }
 
 // Every kind of session the order tells apart, each placed by its kind before its name: a session named to sort
-// first by name in each kind is still below every kind before it. Swapping two ranks fails this.
+// first by name in each kind is still below every kind before it. Swapping two ranks fails this. A conversation (f)
+// goes with running, by name (ui-design 21.12.): after c, before the held b.
 func TestListTableOrderIsByKindFirst(t *testing.T) {
 	l := []State{
 		{Name: "a", State: "stopped"},
-		{Name: "b", Running: true, Owner: "panel", Busy: true, State: "held"},
+		{Name: "b", Running: true, Owner: "terminal", Busy: true, State: "busy", Taken: "t1"},
 		{Name: "c", Running: true, State: "idle"},
 		{Name: "d", Running: true, Busy: true, State: "busy"},
 		{Name: "e", Running: true, Busy: true, State: "prompt"},
+		{Name: "f", Running: true, Owner: "panel", Busy: true, State: "held"},
 	}
 	lines := strings.Split(strings.TrimSuffix(tableOf(t, l), "\n"), "\n")[1:]
 	var names []string
 	for _, ln := range lines {
 		names = append(names, strings.Fields(ln)[0])
 	}
-	if got := strings.Join(names, ""); got != "edcba" {
-		t.Fatalf("order %q, want edcba:\n%s", got, strings.Join(lines, "\n"))
+	if got := strings.Join(names, ""); got != "edcfba" {
+		t.Fatalf("order %q, want edcfba:\n%s", got, strings.Join(lines, "\n"))
 	}
 }
 
@@ -154,7 +157,7 @@ func TestCmdListTableByDefaultJSONWithFlag(t *testing.T) {
 }
 
 // A take holds a session as a panel does: session list's table shows a running session below a taken node as
-// held, and running again once released; a stopped one stays not started. --json is List's answer as before (the
+// held, and running again once released; a stopped one stays stopped. --json is List's answer as before (the
 // take is session tree's to say).
 func TestListTableShowsATakenSessionAsHeld(t *testing.T) {
 	h := treeHost(t)
@@ -194,7 +197,7 @@ func TestListTableShowsATakenSessionAsHeld(t *testing.T) {
 	if _, _, err := h.TakeNode("h", "mh-window"); err != nil { // h holds b; a is in g, above h; c is under the root
 		t.Fatal(err)
 	}
-	if got := rows(); got["b"] != "● running · held" || got["a"] != "● running" || got["c"] != "— not started" {
+	if got := rows(); got["b"] != "● running · held" || got["a"] != "● running" || got["c"] != "— stopped" {
 		t.Fatalf("taken: %q", got)
 	}
 	// --json: only status says the take (b held); every other field, state included, is as before
@@ -205,7 +208,7 @@ func TestListTableShowsATakenSessionAsHeld(t *testing.T) {
 	if _, _, err := h.TakeNode("mh", "mh-window"); err != nil { // the root: every session, c stopped
 		t.Fatal(err)
 	}
-	if got := rows(); got["a"] != "● running · held" || got["b"] != "● running · held" || got["c"] != "— not started" {
+	if got := rows(); got["a"] != "● running · held" || got["b"] != "● running · held" || got["c"] != "— stopped" {
 		t.Fatalf("root taken: %q", got)
 	}
 	if _, _, err := h.Release("mh"); err != nil {
@@ -217,7 +220,8 @@ func TestListTableShowsATakenSessionAsHeld(t *testing.T) {
 }
 
 // MH 21.12.: the table says conversation where status is conversation (a panel, or a take marked conversation, also
-// with a terminal attached), held only where status is held, in the same place in the order.
+// with a terminal attached), held only where status is held. ui-design 21.12.: one word, "● conversation" (nothing
+// may run yet), in running's place in the order; "— stopped" where status is stopped.
 func TestListTableSaysConversationWhereStatusIsConversation(t *testing.T) {
 	l := []State{
 		{Name: "a", Running: true, Owner: "panel", State: "held"},
@@ -226,33 +230,33 @@ func TestListTableSaysConversationWhereStatusIsConversation(t *testing.T) {
 		{Name: "d", Running: true, Owner: "terminal", State: "idle", Taken: "t3"},
 		{Name: "e", Running: true, Owner: "terminal", Attached: 1, State: "attached", Taken: "t4"},
 		// MH/bb3 21.12. (v0.5.44): a marked take whose view is not up yet says conversation, as its status does; was
-		// "not started" (#933)
+		// "not started" (#933), then "running · conversation"
 		{Name: "f", Owner: "panel", State: "stopped", Taken: "t5", TakenConversation: true},
 		{Name: "g", Running: true, State: "idle", TakenConversation: true},
-		{Name: "h", State: "stopped", Taken: "t6"},               // a plain take, not running: not started
-		{Name: "i", State: "stopped", TakenConversation: true},   // the mark without a take (released): not started
+		{Name: "h", State: "stopped", Taken: "t6"},               // a plain take, not running: stopped
+		{Name: "i", State: "stopped", TakenConversation: true},   // the mark without a take (released): stopped
 		{Name: "j", Owner: "panel", PID: 4242, State: "stopped"}, // a panel without a take, its pid dead
 	}
 	want := "2026-12-16 09:41 · 10 sessions · 0 waiting for you\n" +
+		"a  ● conversation\n" +
+		"b  ● conversation\n" +
+		"c  ● conversation               attached\n" +
+		"f  ● conversation\n" +
 		"g  ● running\n" +
-		"a  ● running · conversation\n" +
-		"b  ● running · conversation\n" +
-		"c  ● running · conversation     attached\n" +
 		"d  ● running · held\n" +
 		"e  ● running · held             attached\n" +
-		"f  ● running · conversation\n" +
-		"h  — not started\n" +
-		"i  — not started\n" +
-		"j  — not started\n"
+		"h  — stopped\n" +
+		"i  — stopped\n" +
+		"j  — stopped\n"
 	if got := tableOf(t, l); got != want {
 		t.Fatalf("table:\n%s\nwant:\n%s", got, want)
 	}
 	for _, st := range l { // the table and status agree, row by row
 		_, word := kind(st)
-		if conv := statusOf(st) == "conversation"; conv != strings.HasSuffix(word, "conversation") {
+		if conv := statusOf(st) == "conversation"; conv != (word == "● conversation") {
 			t.Errorf("%s: status %q, table %q", st.Name, statusOf(st), word)
 		}
-		if stopped := statusOf(st) == "stopped"; stopped != (word == "— not started") {
+		if stopped := statusOf(st) == "stopped"; stopped != (word == "— stopped") {
 			t.Errorf("%s: status %q, table %q", st.Name, statusOf(st), word)
 		}
 	}

@@ -440,7 +440,7 @@ func TestATakeMarkedConversationSaysConversationAPlainTakeHeld(t *testing.T) {
 	if err := writeList(&tb, l, false, tableAt()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(tb.String(), "\na  ● running · conversation\n") || !strings.Contains(tb.String(), "\nb  ● running · held\n") {
+	if !strings.Contains(tb.String(), "\na  ● conversation\n") || !strings.Contains(tb.String(), "\nb  ● running · held\n") {
 		t.Fatalf("session list:\n%s", tb.String())
 	}
 	h.canWrite = func() bool { return false } // the host's list a read-only reader shows says the same
@@ -534,30 +534,30 @@ func TestAMarkedTakeSaysConversationBeforeTheViewRuns(t *testing.T) {
 		t.Fatalf("%s is not in the table:\n%s", name, b.String())
 		return "", ""
 	}
-	if s, row := look("a"); s != "stopped" || row != "— not started" {
+	if s, row := look("a"); s != "stopped" || row != "— stopped" {
 		t.Fatalf("a, nothing runs, no take: %q %q", s, row)
 	}
 	if _, err := takeCmd(t, h, "sa", "--as", "win-user", "--conversation", "--ttl", "300"); err != nil {
 		t.Fatal(err)
 	}
-	if s, row := look("a"); s != "conversation" || row != "● running · conversation" {
+	if s, row := look("a"); s != "conversation" || row != "● conversation" {
 		t.Fatalf("a, a marked take, the view not up yet: %q %q, want conversation", s, row)
 	}
 	h.canWrite = func() bool { return false } // the host's list a read-only reader shows says the same
-	if s, row := look("a"); s != "conversation" || row != "● running · conversation" {
+	if s, row := look("a"); s != "conversation" || row != "● conversation" {
 		t.Fatalf("the reader: %q %q, want conversation", s, row)
 	}
 	h.canWrite = nil
 	if _, err := takeCmd(t, h, "sb", "--as", "mh"); err != nil {
 		t.Fatal(err)
 	}
-	if s, row := look("b"); s != "stopped" || row != "— not started" {
+	if s, row := look("b"); s != "stopped" || row != "— stopped" {
 		t.Fatalf("b, a plain take, nothing runs: %q %q, want stopped", s, row)
 	}
 	if _, _, err := h.Release("sa"); err != nil {
 		t.Fatal(err)
 	}
-	if s, row := look("a"); s != "stopped" || row != "— not started" {
+	if s, row := look("a"); s != "stopped" || row != "— stopped" {
 		t.Fatalf("a, the take released: %q %q, want stopped", s, row)
 	}
 	// a lapse: the sweep releases a marked take not refreshed within its TTL; a lane whose view never came up
@@ -574,7 +574,7 @@ func TestAMarkedTakeSaysConversationBeforeTheViewRuns(t *testing.T) {
 	if r, err := h.Sweep(context.Background()); err != nil || len(r.Released) != 1 {
 		t.Fatalf("sweep: %+v %v", r, err)
 	}
-	if s, row := look("a"); s != "stopped" || row != "— not started" {
+	if s, row := look("a"); s != "stopped" || row != "— stopped" {
 		t.Fatalf("a, the take lapsed: %q %q, want stopped", s, row)
 	}
 }

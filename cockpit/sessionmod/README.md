@@ -60,8 +60,8 @@ The module runs Claude Code through its adapter (`claude.go`):
 the panel's). A lane open in a window's conversation view is `conversation`, not `held`: the panel holds it, or a take
 made with `session take <node> --conversation` (a session node only; the take records `"conversation": true` and a
 refresh keeps it; `--refresh --conversation` marks a take its owner made without it). `held` is a take by a person
-(any take without the mark). The table `session list` prints says the same: `● running · conversation` for
-the one, `● running · held` for the other. A window passes `--conversation` when the module lists the feature
+(any take without the mark). The table `session list` prints says the same: `● conversation` for
+the one (with running in its order), `● running · held` for the other; a session that does not run says `— stopped`. A window passes `--conversation` when the module lists the feature
 `session.take-conversation`; an older module refuses the flag. The action `session.wake` takes `newest` from the claim that matched its rule: its `area`, `subject` and
 `thread` fields, when they are strings; a later call that joins the same look gives it its own, so `newest` says what
 the latest call is about.
