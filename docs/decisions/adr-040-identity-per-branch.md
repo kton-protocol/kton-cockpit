@@ -45,5 +45,8 @@ v0.5.40 and later.
   right signer, publish included.
 - Two people who switch branches in one folder still step on each other's uncommitted files. The guides recommend a
   worktree each where work runs at the same time.
-- SPEC §8.7 and SPEC §12.8 gain clauses. The build has tests for: switching branch switches the signer; an unknown key or
-  a key in no trust tier is refused; local mode refuses; the map is never persisted.
+- A listener or another long-running process signs as the branch checked out when it writes, so switching branch in
+  its folder changes its signer mid-run. Give it its own worktree.
+- SPEC §8.7 and SPEC §12.8 gain clauses. The build has tests for: switching branch switches the signer; an unknown key
+  or a key in no trust tier is refused; local mode refuses; the map is never committed (it stays in `.kton/local`,
+  which git ignores); a key is never written into it, only its name.
