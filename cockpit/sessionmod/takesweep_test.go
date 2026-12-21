@@ -68,16 +68,23 @@ func sweepHost(t *testing.T) (*Host, *fakeDocker) {
 	return h, d
 }
 
-// expire sets the take of node as refreshed secs ago.
+// expire sets the take of node as refreshed secs ago. It stops the host's clock at the whole second it first
+// reads (a test that expires a take runs on that time from then on): a lapse is told within a second of its TTL
+// (301 s on 300), and a wall clock that steps between the stamp and the sweep's look turned that second around
+// (a WSL clock stepped back 15 s and the lapse of TestSweepEndsALapsedConversationTakeInAContainer was not seen).
 func expire(t *testing.T, h *Host, node string, secs int) {
 	t.Helper()
+	if h.clock == nil {
+		at := time.Now().Truncate(time.Second)
+		h.clock = func() time.Time { return at }
+	}
 	tk, err := h.takes()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range tk {
 		if tk[i].Node == node {
-			tk[i].RefreshedAt = time.Now().Add(-time.Duration(secs) * time.Second).Format(time.RFC3339)
+			tk[i].RefreshedAt = h.now().Add(-time.Duration(secs) * time.Second).Format(time.RFC3339)
 		}
 	}
 	if err := h.saveTakes(tk); err != nil {

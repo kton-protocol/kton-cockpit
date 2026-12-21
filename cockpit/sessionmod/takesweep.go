@@ -23,8 +23,9 @@ import (
 // defaultTTL is a refreshed take's TTL in seconds when none is given: three missed refreshes.
 const defaultTTL = 90
 
-// stamp is a refresh's time: RFC 3339 with the zone offset, since a window container's zone need not be the host's.
-func stamp() string { return time.Now().Format(time.RFC3339) }
+// stamp is a refresh's time (the host's now): RFC 3339 with the zone offset, since a window container's zone need
+// not be the host's.
+func (h *Host) stamp() string { return h.now().Format(time.RFC3339) }
 
 // parseStamp reads a refresh's time: RFC 3339, or now()'s local form without a zone.
 func parseStamp(s string) (time.Time, error) {
@@ -72,7 +73,7 @@ func (h *Host) refreshTake(node, by string, ttl int, conv bool) (Take, error) {
 		case t[i].TTL == 0:
 			t[i].TTL = defaultTTL
 		}
-		t[i].RefreshedAt = stamp()
+		t[i].RefreshedAt = h.stamp()
 		if conv {
 			t[i].Conversation = true
 		}
@@ -286,7 +287,7 @@ func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sw
 // (hostView); a take with a session open in a panel that can't be told (a window from before) is left held. Then it types the kept wakes of each session that is ready for them now (sweepKept). The sweep is the
 // host's: in a window it is refused.
 func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
-	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}, Delivered: []string{}}
+	rep := SweepReport{At: h.stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}, Delivered: []string{}}
 	if NoStart() {
 		return rep, fmt.Errorf("session.sweep-window: this cockpit runs in a window (%s); the sweep is the host's", noStartEnv)
 	}
@@ -294,6 +295,7 @@ func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	now := h.now()
 	for _, x := range t {
 		if err := ctx.Err(); err != nil {
 			return rep, err
@@ -310,7 +312,7 @@ func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 		if ttl <= 0 {
 			ttl = defaultTTL
 		}
-		if !at.Add(time.Duration(ttl) * time.Second).Before(time.Now()) {
+		if !at.Add(time.Duration(ttl) * time.Second).Before(now) {
 			continue
 		}
 		s, skip := h.sweepTake(ctx, x, ttl)
@@ -425,7 +427,7 @@ func (h *Host) sweepGone(ctx context.Context, name string) (GoneView, bool) {
 
 // sweepTake releases one expired take; skip says why it was left held instead.
 func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
-	s := Swept{At: stamp(), Take: x.ID, Node: x.Node, By: x.By, RefreshedAt: x.RefreshedAt, TTL: ttl,
+	s := Swept{At: h.stamp(), Take: x.ID, Node: x.Node, By: x.By, RefreshedAt: x.RefreshedAt, TTL: ttl,
 		Ended: []Ended{}, HandedBack: []string{}, Errors: []string{}}
 	b := h.build()
 	var sessions []string
