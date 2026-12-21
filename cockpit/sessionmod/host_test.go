@@ -838,7 +838,7 @@ func TestClaudeDialog(t *testing.T) {
 		" Is this a directory you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel\n",
 		"  You have 1 unsent feedback draft\n  Enter to review & send · Esc to discard and exit\n",
 		"Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n",
-		// seen on ai1 03.12. (an --add-dir trust prompt at resume)
+		// seen on a test machine 03.12. (an --add-dir trust prompt at resume)
 		" ❯ No, exit\n   Yes, add it\n Esc to exit · To add it, press ↓ to Yes, then Enter (your text is kept)\n",
 	} {
 		if !a.Dialog(d) {

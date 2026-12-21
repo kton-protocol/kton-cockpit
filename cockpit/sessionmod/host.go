@@ -177,6 +177,10 @@ type Marker struct {
 	// recreated under the same name has another id, so the sweep never signals a pid of the new one by the old
 	// marker. Empty when it could not be read.
 	ContainerID string `json:"containerId,omitempty"`
+	// Host says a panel's marker was written without KTON_SESSION_NO_START: PID is a process of the host's own
+	// machine, which the host's sweep reads and signals directly. A marker from before has neither Host nor
+	// Container: its pid is only trusted when it is this session's view (hostView).
+	Host bool `json:"host,omitempty"`
 }
 
 func (h *Host) markerPath(name string) string { return filepath.Join(h.Home, "state", name+".json") }

@@ -69,3 +69,28 @@ func lockFile(path string) (unlock func(), err error) {
 	}
 	return func() { f.Close() }, nil // closing the file releases the lock
 }
+
+// cmdline is a process's command line, its arguments joined by spaces; ok is false when it can't be read (gone,
+// another user's, or no /proc).
+func cmdline(pid int) (string, bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimRight(strings.ReplaceAll(string(b), "\x00", " "), " "), true
+}
+
+// signalLocal sends sig ("0", "TERM" or "KILL") to a process of this machine: nil when sent, errGone when there is
+// no such process.
+func signalLocal(pid int, sig string) error {
+	s := map[string]syscall.Signal{"0": 0, "TERM": syscall.SIGTERM, "KILL": syscall.SIGKILL}
+	n, ok := s[sig]
+	if !ok || pid <= 0 {
+		return errors.New("signal " + sig + " to pid " + strconv.Itoa(pid) + ": not sent")
+	}
+	err := syscall.Kill(pid, n)
+	if errors.Is(err, syscall.ESRCH) {
+		return errGone
+	}
+	return err
+}

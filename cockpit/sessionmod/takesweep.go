@@ -159,8 +159,19 @@ func (h *Host) sameContainer(ctx context.Context, container, id string) (bool, e
 // endInContainer ends pid in container: TERM, up to 10 s for it to go, then KILL. how is "gone" (it was not
 // there), "term" or "kill".
 func (h *Host) endInContainer(ctx context.Context, container string, pid int) (string, error) {
+	return h.endWith(pid, "container "+container, func(sig string) error { return h.signal(ctx, container, pid, sig) })
+}
+
+// endOnHost ends pid, a process of this machine, as endInContainer ends one in a container.
+func (h *Host) endOnHost(pid int) (string, error) {
+	return h.endWith(pid, "this machine", func(sig string) error { return signalLocal(pid, sig) })
+}
+
+// endWith ends pid through send (a signal by name, errGone when the process is not there): TERM, up to 10 s for it
+// to go, then KILL. where names where it runs, for the error.
+func (h *Host) endWith(pid int, where string, send func(sig string) error) (string, error) {
 	gone := func(sig string) (bool, error) {
-		err := h.signal(ctx, container, pid, sig)
+		err := send(sig)
 		if errors.Is(err, errGone) {
 			return true, nil
 		}
@@ -187,7 +198,33 @@ func (h *Host) endInContainer(ctx context.Context, container string, pid int) (s
 			return "kill", err
 		}
 	}
-	return "", fmt.Errorf("session.sweep: pid %d in container %s still runs after KILL", pid, container)
+	return "", fmt.Errorf("session.sweep: pid %d in %s still runs after KILL", pid, where)
+}
+
+// hostView says what the process of a panel marker with no container is on this machine: "live" when it is this
+// session's view (the program's panel process resuming this session's conversation), "gone" when no process has
+// its pid or another one has it (its pid was reused), "" when that can't be told (its command line can't be
+// read). A marker from before Host was recorded may hold a pid of another machine's namespace (a window from
+// before): only "live" is believed of it, never "gone".
+func (h *Host) hostView(name string, m *Marker) string {
+	s := h.Config.Sessions[name]
+	if !alive(m.PID) {
+		if m.Host {
+			return "gone"
+		}
+		return ""
+	}
+	line, ok := cmdline(m.PID)
+	if !ok {
+		return ""
+	}
+	if s != nil && s.ID != "" && h.Adapter.Panel(m.PID) && strings.Contains(line, s.ID) {
+		return "live"
+	}
+	if m.Host {
+		return "gone"
+	}
+	return ""
 }
 
 // Ended is one window process the sweep ended: how is term, kill, or gone (it was not running any more).
@@ -245,8 +282,8 @@ func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sw
 // Sweep is one pass over the takes: each refreshed one not refreshed within its TTL is released. The window
 // processes of its sessions are ended in their containers and their markers removed, the take is released (kept
 // wakes are flushed), and each session whose window process it ended is handed back to host tmux (no other: a
-// stopped session stays stopped); one line per released take goes to state/sweep.log. A take with a session open in a panel whose container is unknown (a window from before) is
-// left held. Then it types the kept wakes of each session that is ready for them now (sweepKept). The sweep is the
+// stopped session stays stopped); one line per released take goes to state/sweep.log. A panel with no container is ended on this machine when it is this session's view there
+// (hostView); a take with a session open in a panel that can't be told (a window from before) is left held. Then it types the kept wakes of each session that is ready for them now (sweepKept). The sweep is the
 // host's: in a window it is refused.
 func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 	rep := SweepReport{At: stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}, Delivered: []string{}}
@@ -337,12 +374,13 @@ func (h *Host) sweepKept(name string) bool {
 // sweepGone hands a session back to tmux when a window's view had it open and its process is gone without a
 // SessionEnd (killed, or its window removed): its marker goes, and Handover resumes it in tmux, where its
 // SessionStart hook types the kept wakes once the prompt is drawn (flush --settle). ok is false when there is
-// nothing to do: no panel marker, a panel with no container (a host panel's pid, or a window's from before, can't
-// be told apart here: left as it is), a take holding the session (its release or lapse decides), or a process
-// that still runs. A docker error leaves the marker and is reported.
+// nothing to do: no panel marker, a panel with no container from before Host was recorded (a host panel's pid, or
+// a window's from before, can't be told apart: left as it is), a take holding the session (its release or lapse
+// decides), or a process that still runs. A host panel (Host) is gone when hostView says so: no process has its
+// pid, or one that is not this session's view. A docker error leaves the marker and is reported.
 func (h *Host) sweepGone(ctx context.Context, name string) (GoneView, bool) {
 	m := h.marker(name)
-	if m == nil || m.Owner != "panel" || m.Container == "" {
+	if m == nil || m.Owner != "panel" || (m.Container == "" && !m.Host) {
 		return GoneView{}, false
 	}
 	if _, held := h.takenBy(name); held {
@@ -350,7 +388,12 @@ func (h *Host) sweepGone(ctx context.Context, name string) (GoneView, bool) {
 	}
 	g := GoneView{Session: name, Container: m.Container, PID: m.PID}
 	gone := false
-	if m.ContainerID != "" {
+	if m.Container == "" { // a host panel: its pid is this machine's
+		if h.hostView(name, m) != "gone" {
+			return GoneView{}, false
+		}
+		gone = true
+	} else if m.ContainerID != "" {
 		same, err := h.sameContainer(ctx, m.Container, m.ContainerID)
 		if err != nil {
 			g.Error = err.Error()
@@ -358,7 +401,7 @@ func (h *Host) sweepGone(ctx context.Context, name string) (GoneView, bool) {
 		}
 		gone = !same
 	}
-	if !gone {
+	if !gone && m.Container != "" {
 		err := h.signal(ctx, m.Container, m.PID, "0")
 		switch {
 		case errors.Is(err, errGone):
@@ -393,15 +436,32 @@ func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
 			}
 		}
 	}
-	// a panel with no container is a window from before: its process can't be reached, so the take stays
+	// a panel with no container runs on this machine (a window on the host, bb3 FAULT 11 on v0.5.43: its take
+	// lapsed and was left held beside its live view) or is a window from before, whose process can't be reached:
+	// only one hostView can tell keeps the take
+	host := map[string]string{}
 	for _, name := range sessions {
 		if m := h.marker(name); m != nil && m.Owner == "panel" && m.Container == "" {
-			return s, fmt.Sprintf("session %s is open in a panel with no container (pid %d): left held", name, m.PID)
+			if host[name] = h.hostView(name, m); host[name] == "" {
+				return s, fmt.Sprintf("session %s is open in a panel with no container (pid %d): left held", name, m.PID)
+			}
 		}
 	}
 	for _, name := range sessions {
 		m := h.marker(name)
 		if m == nil || m.Owner != "panel" {
+			continue
+		}
+		if m.Container == "" {
+			how, err := "gone", error(nil)
+			if host[name] == "live" {
+				how, err = h.endOnHost(m.PID)
+			}
+			if err != nil {
+				return s, fmt.Sprintf("session %s: %v", name, err)
+			}
+			s.Ended = append(s.Ended, Ended{Session: name, PID: m.PID, How: how})
+			os.Remove(h.markerPath(name))
 			continue
 		}
 		how, err := "gone", error(nil)
