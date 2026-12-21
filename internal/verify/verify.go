@@ -2,8 +2,8 @@
 // the envelope's declared keyid/by field. This is the mechanical half of the "verified, not
 // declared" requirement (SPEC §9.1).
 //
-// It adds no cryptography of its own. `core.VerifiedSignerKeyID` is the kernel's own answer to
-// exactly this question — "which of these keys signed this, if any" — and the tier is then a lookup
+// It adds no cryptography of its own. Which configured keys signed a record is the reader policy in
+// signedby (SPEC §9.1), whose every check is the kernel's core.VerifiedKeys, and the tier is then a lookup
 // from the keyid it returns.
 //
 // This used to shell out to `plankton verify` / `nekton verify` once per configured key per record,
@@ -25,6 +25,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
+	"github.com/kton-protocol/kton-cockpit/internal/verify/signedby"
 	"kton.dev/plankton/core"
 )
 
@@ -61,7 +62,7 @@ func ResolveTier(ctx context.Context, r binaries.Reader, cfg *config.Config, idO
 	if err != nil {
 		return Untrusted, "", err
 	}
-	keyid := core.VerifiedSignerKeyID(env, keys)
+	keyid := signedby.Signer(env, keys)
 	if keyid == "" {
 		return Untrusted, "", nil
 	}
@@ -76,43 +77,19 @@ type Signer struct{ KeyID, Tier, Path string }
 // once: every configured key whose signature verifies one, in the order of its signatures, or none.
 // For a reader that checks many records in one call. A record two trusted keys signed names both.
 //
-// A signature is tried first against the key its keyid names, which is the one that verifies it
-// unless the keyid was relabelled; only then against the others. The keyid is a hint, never the
-// verdict: what is returned is what verified.
+// A signature is checked by the reader policy of SPEC §9.1 (signedby): against the trusted key its keyid
+// names and no other, not at all when its keyid names none, and against every trusted key not yet found
+// when its keyid is empty. The keyid is a hint, never the verdict: what is returned is what verified.
 func SignersOf(cfg *config.Config) (func(core.Envelope) []Signer, error) {
 	keys, byKeyID, err := tierKeys(cfg)
 	if err != nil {
 		return nil, err
 	}
-	pubs := map[string]ed25519.PublicKey{}
-	for _, k := range keys {
-		pubs[core.KeyIDHex(k)] = k
-	}
+	idx := signedby.Index(keys)
 	return func(env core.Envelope) []Signer {
 		var out []Signer
-		seen := map[string]bool{}
-		for i := range env.Signatures {
-			one := env
-			one.Signatures = env.Signatures[i : i+1]
-			if pub, ok := pubs[one.Signatures[0].KeyID]; ok && !seen[one.Signatures[0].KeyID] {
-				if ok, err := one.Verify(pub); ok && err == nil {
-					kid := one.Signatures[0].KeyID
-					seen[kid] = true
-					out = append(out, Signer{KeyID: kid, Tier: byKeyID[kid].tier, Path: byKeyID[kid].path})
-					continue
-				}
-			}
-			for _, pub := range keys {
-				kid := core.KeyIDHex(pub)
-				if seen[kid] {
-					continue
-				}
-				if ok, err := one.Verify(pub); ok && err == nil {
-					seen[kid] = true
-					out = append(out, Signer{KeyID: kid, Tier: byKeyID[kid].tier, Path: byKeyID[kid].path})
-					break
-				}
-			}
+		for _, kid := range idx.Signers(env) {
+			out = append(out, Signer{KeyID: kid, Tier: byKeyID[kid].tier, Path: byKeyID[kid].path})
 		}
 		return out
 	}, nil
@@ -267,12 +244,10 @@ func Tiers(ctx context.Context, r binaries.Reader, cfg *config.Config, id string
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, k := range keys {
-		if kid := core.VerifiedSignerKeyID(env, []ed25519.PublicKey{k}); kid != "" {
-			if t := byKeyID[kid].tier; !seen[t] {
-				seen[t] = true
-				out = append(out, t)
-			}
+	for _, kid := range signedby.Signers(env, keys) {
+		if t := byKeyID[kid].tier; !seen[t] {
+			seen[t] = true
+			out = append(out, t)
 		}
 	}
 	sort.Strings(out)

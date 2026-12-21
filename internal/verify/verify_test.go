@@ -1,10 +1,12 @@
 package verify
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,8 +130,8 @@ func signed(t *testing.T, priv ed25519.PrivateKey, pub ed25519.PublicKey) core.E
 }
 
 // A record two trusted keys signed names both, in signature order; a stranger's signature beside them
-// names nobody; and a signature whose keyid was relabelled to another trusted key is still credited
-// to the key that made it, because the keyid only says which key to try first.
+// names nobody; and a signature whose keyid was relabelled to another trusted key is credited to
+// nobody (SPEC §9.1): it is checked against the key its keyid names, and no other.
 func TestSignersOf_EveryTrustedKeyThatVerifiesARecord(t *testing.T) {
 	dir := t.TempDir()
 	pubA, privA, _ := ed25519.GenerateKey(rand.Reader)
@@ -158,11 +160,100 @@ func TestSignersOf_EveryTrustedKeyThatVerifiesARecord(t *testing.T) {
 
 	relabelled := signed(t, privA, pubA)
 	relabelled.Signatures[0].KeyID = core.KeyIDHex(pubB)
-	if got := names(relabelled); got != "alice.pub/self" {
-		t.Errorf("alice's signature labelled as bob's: got %q", got)
+	if got := names(relabelled); got != "" {
+		t.Errorf("alice's signature labelled as bob's: got %q, want untrusted", got)
 	}
 
 	if got := signersOf(signed(t, privX, pubX)); len(got) != 0 {
 		t.Errorf("a stranger's record: want no signer, got %+v", got)
 	}
+}
+
+// The reader policy of SPEC §9.1, case by case, through what callers use: SignersOf and ResolveTier.
+func TestSignersOf_AKeyidRelabelledToAnUntrustedIDReadsAsUntrusted(t *testing.T) {
+	dir := t.TempDir()
+	pubA, privA, _ := ed25519.GenerateKey(rand.Reader)
+	pubX, _, _ := ed25519.GenerateKey(rand.Reader)
+	cfg := cfgWithTier(dir, writeKey(t, dir, "alice.pub", pubA))
+	signersOf, err := SignersOf(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := signed(t, privA, pubA)
+	env.Signatures[0].KeyID = core.KeyIDHex(pubX) // a genuine signature by a trusted key, labelled as a stranger's
+	if got := signersOf(env); len(got) != 0 {
+		t.Errorf("a trusted key's signature labelled with an untrusted keyid: want untrusted, got %+v", got)
+	}
+	if tier, _, err := ResolveTier(context.Background(), nil, cfg, writeEnvelope(t, dir, env), Foton); err != nil || tier != Untrusted {
+		t.Errorf("ResolveTier: got tier %q, err %v; want untrusted", tier, err)
+	}
+}
+
+func TestSignersOf_AnEmptyKeyidIsTriedAgainstEveryTrustedKey(t *testing.T) {
+	dir := t.TempDir()
+	pubA, _, _ := ed25519.GenerateKey(rand.Reader)
+	pubB, privB, _ := ed25519.GenerateKey(rand.Reader)
+	cfg := cfgWithTier(dir, writeKey(t, dir, "alice.pub", pubA), writeKey(t, dir, "bob.pub", pubB))
+	signersOf, err := SignersOf(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := signed(t, privB, pubB)
+	env.Signatures[0].KeyID = ""
+	got := signersOf(env)
+	if len(got) != 1 || got[0].KeyID != core.KeyIDHex(pubB) || filepath.Base(got[0].Path) != "bob.pub" {
+		t.Errorf("bob's signature with an empty keyid: want bob, got %+v", got)
+	}
+	if tier, path, err := ResolveTier(context.Background(), nil, cfg, writeEnvelope(t, dir, env), Foton); err != nil || tier != "self" || filepath.Base(path) != "bob.pub" {
+		t.Errorf("ResolveTier: got tier %q path %q err %v; want self, bob.pub", tier, path, err)
+	}
+}
+
+func TestSignersOf_AKeyidNamingOneTrustedKeySignedByAnotherReadsAsUntrusted(t *testing.T) {
+	dir := t.TempDir()
+	pubA, _, _ := ed25519.GenerateKey(rand.Reader)
+	pubB, privB, _ := ed25519.GenerateKey(rand.Reader)
+	cfg := cfgWithTier(dir, writeKey(t, dir, "alice.pub", pubA), writeKey(t, dir, "bob.pub", pubB))
+	signersOf, err := SignersOf(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := signed(t, privB, pubB)
+	env.Signatures[0].KeyID = core.KeyIDHex(pubA)
+	if got := signersOf(env); len(got) != 0 {
+		t.Errorf("bob's signature labelled as alice's: want untrusted, got %+v", got)
+	}
+	if tier, _, err := ResolveTier(context.Background(), nil, cfg, writeEnvelope(t, dir, env), Foton); err != nil || tier != Untrusted {
+		t.Errorf("ResolveTier: got tier %q, err %v; want untrusted", tier, err)
+	}
+}
+
+func TestSignersOf_TwoTrustedKeysWithTheirOwnKeyidsAreBothNamed(t *testing.T) {
+	dir := t.TempDir()
+	pubA, privA, _ := ed25519.GenerateKey(rand.Reader)
+	pubB, privB, _ := ed25519.GenerateKey(rand.Reader)
+	signersOf, err := SignersOf(cfgWithTier(dir, writeKey(t, dir, "alice.pub", pubA), writeKey(t, dir, "bob.pub", pubB)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := signed(t, privA, pubA)
+	env.Signatures = append(env.Signatures, signed(t, privB, pubB).Signatures...)
+	got := signersOf(env)
+	if len(got) != 2 || got[0].KeyID != core.KeyIDHex(pubA) || got[1].KeyID != core.KeyIDHex(pubB) {
+		t.Errorf("co-signed by alice and bob: want both in signature order, got %+v", got)
+	}
+}
+
+// writeEnvelope writes env where ResolveTier reads an envelope that is not held by id.
+func writeEnvelope(t *testing.T, dir string, env core.Envelope) string {
+	t.Helper()
+	b, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "envelope.json")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

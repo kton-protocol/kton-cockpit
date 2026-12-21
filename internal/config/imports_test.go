@@ -136,4 +136,7 @@ var coreMayReach = map[string]bool{
 	"internal/trace":      true,
 	"internal/verify":     true,
 	"internal/vocab":      true,
+
+	// The reader policy of SPEC §9.1, below internal/verify so internal/binaries can use it; imports only the kernel.
+	"internal/verify/signedby": true,
 }

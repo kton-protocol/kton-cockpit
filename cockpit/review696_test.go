@@ -56,19 +56,25 @@ func TestReview696_HeadSignerIsNotTheDeclaredKeyID(t *testing.T) {
 	}
 }
 
-// A head a trusted colleague's key signed is named by that key, whatever keyid the record declares; a head
-// the window's own key signed is named by the own key and is no other writer's.
+// A head a trusted colleague's key signed is named by that key when the record declares its keyid or none; one
+// that declares another trusted key's keyid names nobody (SPEC §9.1: the keyid picks the one key it is checked
+// against) and is still another writer's. A head the window's own key signed is named by the own key and is no
+// other writer's.
 func TestSay_AHeadATrustedColleagueSignedNamesThatKey(t *testing.T) {
 	ownPub, ownPriv, _ := ed25519.GenerateKey(rand.Reader)
 	colleaguePub, colleaguePriv, _ := ed25519.GenerateKey(rand.Reader)
 	strangerPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	trusted := []ed25519.PublicKey{strangerPub, colleaguePub}
 
-	for _, declared := range []string{core.KeyIDHex(colleaguePub), core.KeyIDHex(strangerPub), ""} {
+	for declared, want := range map[string]string{
+		core.KeyIDHex(colleaguePub): core.KeyIDHex(colleaguePub),
+		"":                          core.KeyIDHex(colleaguePub),
+		core.KeyIDHex(strangerPub):  "",
+	} {
 		head, prev, signKey := signedHead(t, ownPub, colleaguePriv, declared)
 		keyid, other := headSignerOf(head, "sha256:seed", prev, signKey, trusted)
-		if !other || keyid != core.KeyIDHex(colleaguePub) {
-			t.Errorf("declared %q: want the colleague's verified keyid %s and other, got %q other=%v", declared, core.KeyIDHex(colleaguePub), keyid, other)
+		if !other || keyid != want {
+			t.Errorf("declared %q: want keyid %q and other, got %q other=%v", declared, want, keyid, other)
 		}
 	}
 

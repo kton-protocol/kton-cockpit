@@ -2039,8 +2039,8 @@ trace prints its lines instead.
 ### 9.1 Verified, not declared
 
 Every record a query finds MUST be verified before it is returned: the cockpit resolves its trust
-tier by checking the signature against the configured public keys, and MUST NOT use the `keyid` the
-envelope declares about itself, which its author wrote.
+tier by checking the signature against the configured public keys, and MUST NOT take the signer from
+the `keyid` the envelope declares about itself, which its author wrote.
 
 A record that no configured key verifies MUST be excluded from the answer, and its **content MUST
 NOT appear anywhere in the result.** It MUST still be accounted for as found-and-excluded: "nothing
@@ -2062,11 +2062,30 @@ key is refused outright, never skipped.
 The first row MUST NOT fail the call, for the mirror-image reason: this cockpit reads stores it did
 not write, and one record it cannot place would otherwise deny every answer that touched it.
 
+Which configured keys verify a record is decided per signature, and the `keyid` only selects the key a
+signature is checked against (kton §8); it never names the signer:
+
+- a signature whose `keyid` names a configured key MUST be checked against that key and no other; if it
+  does not verify, that signature is untrusted;
+- a signature whose non-empty `keyid` names no configured key is untrusted, and need not be checked. A
+  genuine signature by a configured key whose `keyid` was relabelled therefore reads as untrusted, never
+  as another key's;
+- a signature with an empty `keyid` MUST be checked against every configured key.
+
+A record's signers are the keys its signatures verify under, in signature order, each once.
+
 > **Checked by:** `TestAsk_ProducerFindsTheJustPublishedFotonAndVerifiesIt`,
 > `TestAsk_AboutExcludesAClaimThatVerifiesAgainstNoConfiguredTier`, `examples/05-trust-tiers`,
 > `TestTierKeys_AnUnusableKeyIsAnErrorNotASilentNarrowing`,
 > `TestTierKeys_IndexesEveryConfiguredKeyByItsKeyid`,
-> `TestVerifiedSignerKeyID_AStrangerIsUntrustedNotAnError`.
+> `TestVerifiedSignerKeyID_AStrangerIsUntrustedNotAnError`,
+> `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`,
+> `TestSignersOf_AKeyidRelabelledToAnUntrustedIDReadsAsUntrusted`,
+> `TestSignersOf_AnEmptyKeyidIsTriedAgainstEveryTrustedKey`,
+> `TestSignersOf_AKeyidNamingOneTrustedKeySignedByAnotherReadsAsUntrusted`,
+> `TestSignersOf_TwoTrustedKeysWithTheirOwnKeyidsAreBothNamed`,
+> `TestSigners_ARelabelledSignatureIsNotTriedAgainstEveryTrustedKey`,
+> `TestSigners_EachKeyOnceInSignatureOrder`, `TestSigner_IsTheFirstConfiguredKeyNotTheFirstSignature`.
 
 A checkout whose own signing key no trust tier holds leaves its own records out of every answer it
 reads, and an empty answer then looks like "nothing is there". Every `ask` answer

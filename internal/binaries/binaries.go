@@ -29,6 +29,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/cockpit/buildgen"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/keyload"
+	"github.com/kton-protocol/kton-cockpit/internal/verify/signedby"
 	"github.com/kton-protocol/kton-cockpit/internal/vocab"
 	nclaim "kton.dev/nekton/claim"
 	nregistry "kton.dev/nekton/registry"
@@ -2024,7 +2025,7 @@ func (r *Runner) FotonByID(ctx context.Context, id string) (*FotonDetail, error)
 		// candidates are this repo's configured keys, and a record signed by nobody it trusts
 		// reports no signer rather than reporting the signer it claims to have.
 		if keys, kerr := TrustKeys(r.cfg, ""); kerr == nil {
-			rec.SignerKeyID = core.VerifiedSignerKeyID(env, keys)
+			rec.SignerKeyID = signedby.Signer(env, keys)
 			if rec.EnvRef == "" && rec.Environment != "" {
 				ms, merr := r.unionMaterial(ctx, id)
 				if merr != nil {

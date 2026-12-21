@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/internal/verify/signedby"
 
 	"kton.dev/plankton/blobstore"
 	"kton.dev/plankton/core"
@@ -183,7 +184,7 @@ func Reproduce(ctx context.Context, c *cockpit.Cockpit, in ReproduceRequest) (*R
 	var why []string
 	signerTrusted := false
 	if keys, err := binaries.TrustKeys(cfg, ""); err == nil {
-		if env, ok := runEnvelope(ctx, cfg, in.Run); ok && core.VerifiedSignerKeyID(env, keys) != "" {
+		if env, ok := runEnvelope(ctx, cfg, in.Run); ok && signedby.Signer(env, keys) != "" {
 			signerTrusted = true
 		}
 	}
