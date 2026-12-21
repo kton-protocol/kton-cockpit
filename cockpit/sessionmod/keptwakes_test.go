@@ -116,7 +116,7 @@ func TestKeptWakesAreNotLostToSetAbout(t *testing.T) {
 func TestKeptWakesLockHolder(t *testing.T) {
 	path := os.Getenv("KTON_TEST_HOLD_LOCK")
 	if path == "" {
-		t.Skip("a helper process for TestAKeptWakeWaitsForAnotherProcesssLock")
+		return // only a helper process for TestAKeptWakeWaitsForAnotherProcesssLock; CI allows no skips
 	}
 	unlock, err := lockFile(path)
 	if err != nil {
