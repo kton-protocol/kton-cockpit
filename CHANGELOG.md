@@ -20,6 +20,13 @@
   `TestSigner_IsTheFirstConfiguredKeyNotTheFirstSignature`
   (a record's signer is still the first trusted key, in `trust.tiers` order, that verifies it).
 
+### Docs
+
+- **ADR-040 accepted: identity per branch** (`docs/decisions/adr-040-identity-per-branch.md`, MH 21.12.): `cockpit
+  branch <name> [--as <key>]` in the git backend maps a branch to the key the checkout signs with there
+  (`.kton/local/identity.json`, never committed), so switching branch switches the signer, `publish` included. There is
+  no `publish --as`. The build comes after the freeze; until then, a git worktree per signer.
+
 ## v0.5.41 — 2026-12-21
 
 The lane states (MH 19.12.): how a lane behaves in each state of the Sessions pane. A message for a lane that is idle
