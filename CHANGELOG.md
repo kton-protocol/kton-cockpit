@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **A window opened by Open conversation stays quiet** (ui-shell, #944): the second window (in a browser, the second
+- **A window opened by Open conversation stays quiet** (#944): the second window (in a browser, the second
   tab) on the lane's folder ran a full workbench, because it opens at the click and the hand-off comes only after the
   take: the identity check's error toast, the poll status and the trees showed there too, and a late stop left a build
   and a poll in flight. Now the opening window writes an opening marker for the folder right before it opens the
