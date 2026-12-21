@@ -1217,3 +1217,19 @@ test("the retry is only after this click's own hand back, and gives up after its
   assert.equal(stuck.warned.length, 1);
   assert.equal(stuck.calls.at(-1), "release s-a", "nothing is left taken");
 });
+
+test("a release refused because the take had lapsed is logged as released already, not as a refusal; another refusal still says its reason", async () => {
+  const f = fake({ release: { ok: false, refusal: { code: "session.free", reason: '"s-a" is not held' } } });
+  await f.ct.openTab("s-a", "lane-a");
+  f.tabs[0]?.close();
+  await settle();
+  await settle();
+  assert.ok(f.logs.includes("session s-a: released already (its take had lapsed)"), f.logs.join(" | "));
+  assert.ok(!f.logs.some((l) => l.includes("release was refused")));
+  const g = fake({ release: { ok: false, refusal: { code: "session.other", reason: "held by another identity" } } });
+  await g.ct.openTab("s-a", "lane-a");
+  g.tabs[0]?.close();
+  await settle();
+  await settle();
+  assert.ok(g.logs.includes("session s-a: release was refused: held by another identity"), g.logs.join(" | "));
+});
