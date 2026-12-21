@@ -259,7 +259,9 @@ export function sessionStateText(row: Row, tabHere: boolean): string | undefined
   if (st === "") return runStateText(row);
   const word =
     st === "stopped" ? "— not started"
-    : st === "idle" || st === "running" ? "● running"
+    // the module's own word: idle (at its prompt, nothing to do) is not running (working); the person sees which, as session list says
+    : st === "idle" ? "● idle"
+    : st === "running" ? "● running"
     : st === "conversation" ? `● running · ${tabHere ? OPEN_HERE : OPEN_IN_CONVERSATION}`
     : `● running · ${st}`;
   const n = pendingOf(row);

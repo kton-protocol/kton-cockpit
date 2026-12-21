@@ -1252,7 +1252,7 @@ test("kton-review 859: the row tooltip lists an untitled open message by its tex
 // conversation view holds the lane
 
 test("session rows: the state from the module's status (idle/running, attached, conversation here or elsewhere, held with its take, stopped), `· N new` on any status, and `state` when there is no status", () => {
-  assert.equal(sessionStateText({ status: "idle", state: "busy" }, false), "● running");
+  assert.equal(sessionStateText({ status: "idle", state: "busy" }, false), "● idle", "status wins over state");
   assert.equal(sessionStateText({ status: "running", state: "busy" }, false), "● running");
   assert.equal(sessionStateText({ status: "attached" }, false), "● running · attached");
   assert.equal(sessionStateText({ status: "conversation" }, false), "● running · open in a conversation");
@@ -1261,7 +1261,9 @@ test("session rows: the state from the module's status (idle/running, attached, 
   assert.equal(sessionStateText({ status: "stopped" }, false), "— not started");
   assert.equal(sessionStateText({ status: "conversation", pending: "2" }, true), "● running · open in a tab here · 2 new");
   assert.equal(sessionStateText({ status: "stopped", pending: "1" }, false), "— not started · 1 new");
-  assert.equal(sessionStateText({ status: "idle", pending: "0" }, false), "● running");
+  assert.equal(sessionStateText({ status: "idle", pending: "0" }, false), "● idle", "the module's idle is said as idle, as session list says it");
+  assert.equal(sessionStateText({ status: "running", pending: "0" }, false), "● running");
+  assert.equal(sessionStateText({ status: "idle", pending: "1" }, false), "● idle · 1 new");
   assert.equal(sessionStateText({ state: "busy", pending: "2" }, false), "● running · busy", "no status: the state's words, as before");
   assert.equal(sessionStateText({ state: "stopped" }, false), "— not started");
   const rows = [

@@ -195,3 +195,14 @@ test("conversation notice: a lane that leaves the conversation and comes back wi
   assert.equal(c.n.update([c.row(1, { session: "s9", lane: "Core 9" })]), 1);
   assert.equal(c.infos[c.infos.length - 1], "Core 9: 1 new, type check");
 });
+
+test("conversation notice: two session trees reading disjoint rows in turn toast a lane once, not on every poll (kton-review 928 F2)", () => {
+  const c = conv();
+  for (let i = 0; i < 3; i++) {
+    c.n.update([c.row(2, { session: "A", lane: "A" })]);
+    c.n.update([c.row(0, { session: "B", lane: "B", status: "idle", here: false })]);
+  }
+  assert.deepEqual(c.infos, ["A: 2 new, type check"], "the other tree's read keeps A's mark");
+  c.n.update([c.row(3, { session: "A", lane: "A" })]);
+  assert.deepEqual(c.infos, ["A: 2 new, type check", "A: 3 new, type check"], "a rise is still told");
+});
