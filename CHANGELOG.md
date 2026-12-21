@@ -24,8 +24,30 @@
   `TestNeutralPackages_ToolsQualification`, `TestNeutralPackages_ToolsClassStepsDescribedParts`,
   `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`, and the sealed-bytes test.
 
+- **Lane states for the Sessions pane** (MH 19.12.; SPEC §12.9): `session list --json`, `who` and the host's
+  `state/list.json` add `status` (`stopped`, `conversation`, `held`, `attached`, `running`, `idle`) and `newest` (the
+  `area`, `subject` and `thread` the newest kept wake carries), beside `pending`; every
+  existing field stays byte for byte. `session take <node> --ttl S` starts the lease with the take. The sweep also
+  hands back a session whose view (a panel with a container) is gone without a `SessionEnd` and no take holds; its
+  kept wakes are typed once the prompt is drawn; `sweep --json` lists these as `gone`. Checked by
+  `TestStatusIsTheWordAPaneRenders`, `TestListCarriesStatusPendingAndNewest`,
+  `TestAWakeToAnOpenViewIsKeptAndGivenAtTheNextPromptOnce`, `TestClosingTheViewHandsBackAndTypesTheKeptWakes`,
+  `TestHandoverNeverStartsBesideALiveView`, `TestTheSweepHandsBackAViewWhoseProcessIsGone`,
+  `TestATakeWithTTL300LapsesIntoAHandback`, `TestTakeTTLUnderATakeAboveAnswersThatTakeUnrefreshed`.
+
+- **`newest` says what the newest wake is about** (SPEC §12.9): the action `session.wake` keeps the matched claim's
+  `area`, `subject` and `thread` (string fields only) on its look, so `session list --json`, `who` and the host's
+  `state/list.json` show them as `newest`; a later call that joins the look gives it its own (the latest call's), and
+  a flush that keeps the wakes again keeps the newest's. Checked by `TestWakeActionFieldsAreTheNewest`,
+  `TestTwoWakesNewestIsTheSecond`, `TestWakeWithoutThemOmitsNewest`, `TestWakeIgnoresNonStringFields`,
+  `TestAFlushThatKeepsAgainKeepsTheNewest`.
+
 ### Changed
 
+- **A listen-rule's action gets the matched claim decoded** (`module.ActionInput.Template` and `Fields`; SPEC §12.7,
+  ADR-026 amendment A1): its template and its field values, as the listener read them, next to the rule's and the
+  claim's ids and the value. An action such as `session.wake` can name what arrived (area, subject, thread) without
+  reading the claim again (cockpit-runtime, for the lane notice, MH 19.12.).
 - **`federation pull` and `federation add` say that a `dir` source is read in place** (from comms' identity guide,
   which read the bare "no source to pull" as a failure). With nothing to pull but `dir` sources configured, the text
   form of `federation pull` names each, `<name> (dir): read in place, nothing to pull`, and its refusal says why;
@@ -93,8 +115,10 @@
   woken lane answers (`posts` with `kind=answer`, #909) and proposes (`proposes` with the asker's 16-hex key id as
   `decider`, #910); the personas on a second machine, one branch prefix on a shared remote, and 2.1's group for the
   local bare repository only (#911), and 2.7 creates the personas without it, adding them only with that repository
-  (#915). Section 4 checks the Sessions pane: Open in terminal, Open conversation in an editor tab, Start and Stop,
-  the row's state after each click, and that closing a view or the window stops no lane (MH 19.12.).
+  (#915). Section 4 checks how a lane behaves in each state of the Sessions pane (MH 19.12.): idle and
+  open nowhere, a message is typed in; Open in terminal, typed in too; Open conversation, the conversation view, where
+  the window says what is new and `check` hands it over; opening or closing a view or the window never stops or
+  holds a lane; only Stop ends one; and the row's state is right after each step.
 - **The recorder's shell, program and R in the docs and SPEC, after #905.** docs/BETA.md section 1 says
   `eval "$(cockpit recorder env)"` for a shell, the line `cockpit recorder install --profile` writes for it (with the
   cockpit that ran install; it replaces an earlier such line), `cockpit recorder exec -- <cmd>` for one program and

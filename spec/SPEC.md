@@ -4410,7 +4410,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   workflow MUST name its hole. A rule naming an action MUST count only when a linked module brings the action,
   `claims.allowedModules` names that module, and the template `listen-ran` takes either target, declares
   `action` and `joined`, and offers the states `succeeded`, `queued` and `failed`; otherwise `listen rules` MUST list it with why. A match MUST call the action once per
-  rule and claim, with the rule's and the claim's ids and the value, under a jobs-journal line of kind
+  rule and claim, with the rule's and the claim's ids, the value, and the claim's template and field values as the
+  listener decoded them, under a jobs-journal line of kind
   `action` and the same origin, so once per claim, the oldest of two listeners and no retry hold as for a
   workflow. An answer `done` or `queued` MUST end the call succeeded (`queued`: the module delivers later);
   an error MUST end it failed. Every call MUST end with one `listen-ran` about the triggering claim, naming
@@ -4685,7 +4686,28 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestListTableEmpty`, `TestListJSONUnchanged`, `TestCmdListTableByDefaultJSONWithFlag`). The table MUST show a
   running session a take holds (**Takes**, below), itself or through a node above it, as held, and as before once
   released; its state word in `--json` and `who` stays what the program does, and `session tree` names the take
-  (checked by `TestListTableShowsATakenSessionAsHeld`).
+  (checked by `TestListTableShowsATakenSessionAsHeld`). For a Sessions pane (MH 19.12.), `--json`, `who` and the
+  host's `state/list.json` MUST also give each session `status`, one of `stopped`, `conversation` (a window's conversation
+  view, the panel, runs it; before held: a window's view may also hold a take), `held` (a take holds it, before
+  attached: its wakes are kept),
+  `attached`, `running` (in tmux, in a turn or at a dialog) or `idle`; `pending` counts its kept wakes; and `newest`,
+  the `area`, `subject` and `thread` its newest kept wake's line carries, left out when there are no kept wakes or the
+  line carries none of them. These fields are added: every existing field stays byte for byte (checked by
+  `TestStatusIsTheWordAPaneRenders`, `TestListCarriesStatusPendingAndNewest`, `TestListTableShowsATakenSessionAsHeld`,
+  `TestListJSONUnchanged`). `newest` MUST be filled from the matched claim's fields: `session.wake` keeps on its look
+  the claim's `area`, `subject` and `thread`, each only when it is a string (a missing field, or a number, list or
+  object, says nothing); a later call that joins the look MUST give it its own, so `newest` says what the latest
+  call is about (a call without them leaves it out); and a flush that keeps the wakes again as one MUST keep the
+  newest one's (checked by `TestWakeActionFieldsAreTheNewest`, `TestTwoWakesNewestIsTheSecond`,
+  `TestWakeWithoutThemOmitsNewest`, `TestWakeIgnoresNonStringFields`, `TestAFlushThatKeepsAgainKeepsTheNewest`).
+- **A lane whose conversation is open.** A wake to a session a panel holds MUST be kept, never typed, and counted in
+  `pending`; the panel's next `UserPromptSubmit` MUST carry it as context, once (checked by
+  `TestAWakeToAnOpenViewIsKeptAndGivenAtTheNextPromptOnce`). Closing the view (`SessionEnd`) MUST hand the session
+  back to tmux with its conversation, and the wakes kept meanwhile MUST be typed once the resumed program shows its
+  empty prompt (the `SessionStart` hook's `flush --settle`) (checked by
+  `TestClosingTheViewHandsBackAndTypesTheKeptWakes`). A hand-back MUST NOT start the session beside a live view:
+  `handover` waits up to 30 s for the process `--wait-pid` names and refuses with `session.held` while a live panel
+  marker holds the session (checked by `TestHandoverNeverStartsBesideALiveView`).
 - **A reader that cannot write the instance** (a window mounting it read-only) MUST answer `list` and `who` from
   the host's `state/list.json`, with `seen`, and without folder, conversation id, owner or pid; it MUST NOT write the
   list, and refuses with `session.listing` when the host has written none. The host MUST write the list after every
@@ -4731,10 +4753,19 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   under the same name MUST NOT have its process signalled (checked by `TestSweepLeavesATakeNeverRefreshed`,
   `TestSweepLeavesAFreshTake`, `TestSweepSkipsAPanelWithoutContainer`,
   `TestSweep_AProcessThatCannotBeEndedLeavesTheTakeHeld`, `TestSweepAnInspectThatFailsLeavesTheTakeHeld`,
-  `TestSweepRecreatedContainer`). In a window the sweep MUST be refused with `session.sweep-window` (checked by
-  `TestSweepRefusedInAWindow`).
+  `TestSweepRecreatedContainer`). `session take <node> --ttl S` without `--refresh` MUST start that lease with the
+  take, and a refresh by its owner extends it; a take with `--ttl 300` lapses only after 300 s without a refresh, and
+  then the sweep ends the view's process, hands the session back and its kept wakes are typed once settled (checked
+  by `TestATakeWithTTL300LapsesIntoAHandback`); `--ttl` on a node held through a take above answers that take as it
+  is, unrefreshed (checked by `TestTakeTTLUnderATakeAboveAnswersThatTakeUnrefreshed`). The sweep MUST also hand back a session whose panel marker records a
+  container and whose process is gone there (no `SessionEnd`: killed, or its window removed), when no take holds it:
+  the marker goes, `handover` resumes it in tmux and the kept wakes are typed once settled; a panel whose process
+  still runs, one with no container recorded and one a take holds MUST be left as they are; `--json` lists these as
+  `gone` (checked by `TestTheSweepHandsBackAViewWhoseProcessIsGone`). In a window the sweep MUST be refused with
+  `session.sweep-window` (checked by `TestSweepRefusedInAWindow`).
 - **After a listener's pass** (§12.7) the module MUST register the sweep with a result (`listenmod.AfterPassResult`)
-  as `session.sweep`, every 30 s, so that the pass line says `released N, left held M`; the listener runs it at most
+  as `session.sweep`, every 30 s, so that the pass line says `released N, left held M` (and `, views gone G, handed
+  back B` when it found a view gone); the listener runs it at most
   once per that interval (checked by `TestSweepIsRegisteredWithItsResultEvery30s`, `TestSweepIsRegisteredAfterAPass`,
   `TestAfterPassSweepResultText`, `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`). It MUST sweep the home
   `$KTON_SESSION_HOME` names, else `~/.local/state/kton-session`, and a home that does not exist MUST be swept as

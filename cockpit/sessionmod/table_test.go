@@ -197,8 +197,10 @@ func TestListTableShowsATakenSessionAsHeld(t *testing.T) {
 	if got := rows(); got["b"] != "● running · held" || got["a"] != "● running" || got["c"] != "— not started" {
 		t.Fatalf("taken: %q", got)
 	}
-	if got := list("--json"); got != before {
-		t.Fatalf("--json changed by a take:\n%s\nbefore:\n%s", got, before)
+	// --json: only status says the take (b held); every other field, state included, is as before
+	got := list("--json")
+	if strings.Count(got, `"status": "held"`) != 1 || strings.Replace(got, `"status": "held"`, `"status": "idle"`, 1) != before {
+		t.Fatalf("--json changed by a take beyond b's status:\n%s\nbefore:\n%s", got, before)
 	}
 	if _, _, err := h.TakeNode("mh", "mh-window"); err != nil { // the root: every session, c stopped
 		t.Fatal(err)
