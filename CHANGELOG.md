@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.5.42 — 2026-12-21
+
+The lane states, finished for the bb3 run (MH 21.12.): a lane open in a window's conversation says `conversation`, not
+`held`, in `session list` and in the row, and the window's `<lane>: N new, type check` notice comes for it; kept wakes
+are never lost. Reading trust is faster: a signature's keyid picks the one trusted key it is checked against (`ask
+feed` on a 38-branch hub from 49.5 s to 1.3 s). ADR-040 (identity per branch) is accepted, to be built after the
+freeze. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.41 did.
+
 ### Changed
 
 - **A signature's keyid picks the one trusted key it is checked against** (SPEC §9.1; kton lane, 21.12.): a
@@ -21,6 +29,14 @@
   (a record's signer is still the first trusted key, in `trust.tiers` order, that verifies it).
 ### Fixed
 
+- **Kept wakes are never lost** (cockpit-runtime, #929): a session's kept wakes have one lock, so a wake appended while
+  a flush or a hand-over takes them, or while `newest` is rewritten, is no longer dropped; a flush delivers what it took.
+- **The notice and the row also for a conversation held in a terminal tab** (ui-shell, #932): `<lane>: N new, type
+  check` comes while this window's own tab holds the lane, whether the module says `conversation` or `held`; the row
+  says `● running · open in a tab here` (plus `· N new`).
+- **The conversation view takes the lane as a conversation** (ui-shell, #934): Open conversation's take and its
+  refresh pass `--conversation` where `version --json` lists `session.take-conversation`, so `session list` says
+  `conversation` (#933); an older module is not asked.
 - **A lane open in a window's conversation says conversation, not held** (MH 21.12.; SPEC §12.9):
   `session take <node> --conversation` marks the take a window's conversation view holds (`"conversation": true` on
   the take; a session node only, else `session.not-session`; a refresh keeps it, `--refresh --conversation` sets it),
@@ -33,6 +49,8 @@
 
 ### Docs
 
+- **docs/lanes-from-a-fresh-machine.md is for v0.5.42**: every v0.5.41 on it now names this release; nothing on the
+  release path (assets, lane@1, workgroup@1, the kernels) changed.
 - **ADR-040 accepted: identity per branch** (`docs/decisions/adr-040-identity-per-branch.md`, MH 21.12.): `cockpit
   branch <name> [--as <key>]` in the git backend maps a branch to the key the checkout signs with there
   (`.kton/local/identity.json`, never committed), so switching branch switches the signer, `publish` included. There is

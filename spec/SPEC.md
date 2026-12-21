@@ -1,6 +1,6 @@
 # kton-cockpit — what the cockpit guarantees
 
-### Cockpit release: v0.5.41
+### Cockpit release: v0.5.42
 ### Status: draft
 
 The header names the newest cockpit release. On `main` this document also holds the rules of the changes listed
