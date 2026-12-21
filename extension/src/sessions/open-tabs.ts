@@ -908,8 +908,8 @@ export class OpenTabs {
         waitPid = r.pid;
       }
     }
-    // released first: a handover while this window's take still holds the lane is refused (session.held); with no take and no live
-    // view the handover starts the lane in its tmux pane with its history and its kept wakes, with no window client and no sweep
+    // released first, then handed back: the handover refuses (session.held) while the view's process is still alive, so it comes once
+    // that process is gone; with no take and no live view it starts the lane in its tmux pane with its history and its kept wakes
     await this.release(session);
     await this.handover(session, waitPid);
     // a process that was not ours to end (its command line does not name the conversation, or processes cannot be read) is said so

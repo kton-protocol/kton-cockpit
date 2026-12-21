@@ -10,8 +10,8 @@
   in two words, so it left the process running (and logged it as ended); the take was released while the chat kept
   the lane, and `session list` said conversation for ever. The end and the process check now also take an option's
   value in one word (`--<option>=<id>`, never a word that only contains the id), and the log says when a process was
-  not ended. A view the window ends itself now releases its take before the hand back: the module refused a hand back
-  under the window's own take (session.held), and the lane waited for a start back that needs a sweep.
+  not ended (the hand back refused, session.held, because the view's process was still alive). A view the window ends
+  itself now releases its take, then hands the lane back once its process is gone.
 - **A window opened by Open conversation stays quiet** (#944): the second window (in a browser, the second
   tab) on the lane's folder ran a full workbench, because it opens at the click and the hand-off comes only after the
   take: the identity check's error toast, the poll status and the trees showed there too, and a late stop left a build
