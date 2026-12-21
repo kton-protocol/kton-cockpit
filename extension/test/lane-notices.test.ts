@@ -2,7 +2,7 @@
 // forward opens at once; a burst of more than 3 is one toast with Open Inbox; a message outside the window's surface is not told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BURST, LaneNotices, noticeText } from "../src/sessions/lane-notices.js";
+import { BURST, ConversationNotices, conversationNoticeText, LaneNotices, noticeText, type ConversationRow } from "../src/sessions/lane-notices.js";
 
 /** the messages by the lane each names in `to` (here a stand-in for its area's route) */
 function laneMessages(ms: ReadonlyArray<Record<string, string>>): Map<string, Array<Record<string, string>>> {
@@ -153,4 +153,56 @@ test("lane messages: bringForward with a lane that is not started opens nothing 
   h.toasts[0]?.run();
   assert.deepEqual(h.started, ["ops-1"]);
   assert.deepEqual(h.opened, ["ops-2"]);
+});
+
+// ---- the conversation notice: a lane open in this window's conversation view with new kept wakes (status conversation, pending)
+
+function conv() {
+  const infos: string[] = [];
+  const n = new ConversationNotices({ info: (t) => void infos.push(t), log: () => undefined });
+  const row = (pending: number, o: Partial<ConversationRow> = {}): ConversationRow => ({ session: "lane-a", lane: "lane-a", status: "conversation", pending, here: true, ...o });
+  return { n, infos, row };
+}
+
+test("conversation notice: pending 2 in this window's conversation view is one toast 'lane-a: 2 new, type check'; the same 2 again is none; 3 is one more", () => {
+  const c = conv();
+  assert.equal(c.n.update([c.row(2)]), 1);
+  assert.deepEqual(c.infos, ["lane-a: 2 new, type check"]);
+  assert.equal(c.n.update([c.row(2)]), 0, "not on every read");
+  assert.equal(c.n.update([c.row(3)]), 1);
+  assert.deepEqual(c.infos, ["lane-a: 2 new, type check", "lane-a: 3 new, type check"]);
+  assert.equal(c.n.update([c.row(3)]), 0);
+  assert.equal(c.n.update([c.row(2)]), 0, "not when it drops");
+  assert.equal(conversationNoticeText("x", 1), "x: 1 new, type check");
+});
+
+test("conversation notice: pending 0, a status other than conversation, or another window's view is no toast", () => {
+  const c = conv();
+  assert.equal(c.n.update([c.row(0)]), 0);
+  for (const status of ["idle", "running", "attached", "held", "stopped", ""]) assert.equal(c.n.update([c.row(2, { status })]), 0, status);
+  assert.equal(c.n.update([c.row(2, { here: false })]), 0, "another window's conversation view: the row text only");
+  assert.deepEqual(c.infos, []);
+});
+
+test("conversation notice: a lane that leaves the conversation and comes back with 1 is told; one whose count dropped is told at its next rise; the label names it", () => {
+  const c = conv();
+  c.n.update([c.row(2)]);
+  c.n.update([c.row(2, { status: "running" })]);
+  assert.equal(c.n.update([c.row(1)]), 1);
+  assert.deepEqual(c.infos.slice(1), ["lane-a: 1 new, type check"]);
+  c.n.update([c.row(0)]);
+  assert.equal(c.n.update([c.row(1)]), 1, "given its messages (0), the next new one is told");
+  assert.equal(c.n.update([c.row(1, { session: "s9", lane: "Core 9" })]), 1);
+  assert.equal(c.infos[c.infos.length - 1], "Core 9: 1 new, type check");
+});
+
+test("conversation notice: two session trees reading disjoint rows in turn toast a lane once, not on every poll (kton-review 928 F2)", () => {
+  const c = conv();
+  for (let i = 0; i < 3; i++) {
+    c.n.update([c.row(2, { session: "A", lane: "A" })]);
+    c.n.update([c.row(0, { session: "B", lane: "B", status: "idle", here: false })]);
+  }
+  assert.deepEqual(c.infos, ["A: 2 new, type check"], "the other tree's read keeps A's mark");
+  c.n.update([c.row(3, { session: "A", lane: "A" })]);
+  assert.deepEqual(c.infos, ["A: 2 new, type check", "A: 3 new, type check"], "a rise is still told");
 });

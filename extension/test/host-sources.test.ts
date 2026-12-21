@@ -234,3 +234,18 @@ test("a real process: stdout is kept whole, a failure is its first stderr line, 
   const gone = await captureCommand({ argv: ["/nonexistent/x"], env: {} }, { timeoutMs: 1000, cwd: process.cwd() });
   assert.match((gone as { line: string }).line, /not found/);
 });
+
+test("the session list (workgroup/sessions): the module's status and pending are kept beside the declared columns when a row has them; another source keeps the declared ones only; the frame gets the declared columns", async () => {
+  const out = JSON.stringify([{ name: "a", state: "idle", status: "conversation", pending: 2, id: "x" }, { name: "b", state: "idle" }]);
+  const s = new HostSources({ config: () => cfg("workgroup/sessions", "p/sessions"), capture: async () => ({ ok: true, stdout: out }) });
+  const wg = ref({ package: "workgroup" });
+  const a = await s.read(wg);
+  assert.ok(a.ok && a.format === "rows");
+  assert.deepEqual(a.rows, [{ name: "a", state: "idle", status: "conversation", pending: "2" }, { name: "b", state: "idle" }], "an older cockpit's row has no status: none is made up");
+  assert.deepEqual(a.columns, ["name", "state"]);
+  assert.deepEqual((frameAnswer(wg, a) as { head: { vars: string[] } }).head.vars, ["name", "state"]);
+  const other = await s.read(ref());
+  assert.ok(other.ok && other.format === "rows");
+  assert.deepEqual(other.rows[0], { name: "a", state: "idle" });
+  assert.deepEqual("rows" in parseRows(out, ["name", "pending"], ["status", "pending"]) ? (parseRows(out, ["name", "pending"], ["status", "pending"]) as { rows: unknown[] }).rows[0] : null, { name: "a", pending: "2", status: "conversation" }, "a declared column is not doubled");
+});
