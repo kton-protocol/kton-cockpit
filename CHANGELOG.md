@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Three recorder lines say what happens** (cockpit-runtime; comms on v0.5.40, examples #151/#152). Words only;
+  what is signed is unchanged.
+  - The corpus line for a run after `cockpit recorder base-on` said "(this run read inputs base-on brought of that
+    step, unchanged: any such run is a rerun of it until checkout --remove …)", which read as contradicting "based
+    on". The record is a new step whose corpus names that step, not a claim that it reproduces it; the line now says
+    "based on <short> (it read, unchanged, inputs that base-on brought from that step; every such run is based on it
+    until checkout --remove <id>)", and the rule's comments say the same.
+  - Counts of steps are said in the singular for one: check-in's "it comes from 1 step already checked in", "Checked
+    in <file> with 1 new step", the plan's "<file> comes from 1 step: …", and reproduce's "1 of 1 step reproduced".
+  - `cockpit recorder status` named who kept an input as is (`recorder select … --keep-as-is`) by git's author name
+    whenever the identity verb was off; it now names the key the checkout signs with, as check-in does (the
+    identity's session_id, read from the configuration). A new keep records it (`key` in
+    `.kton/local/inputs-changed.json`); a keep from before still shows the name it stored.
+  Checked by `TestTheBaseOnLineSaysTheRunIsBasedOnTheStep`, `TestCheckInCountsStepsInTheSingularAndThePlural`,
+  `TestCheckInCountsTwoNewSteps`, `TestReproLineCountsOneStep`, `TestStatusNamesTheKeyThatKeptAnInputAsIs`.
+
 ## v0.5.42 — 2026-12-21
 
 The lane states, finished for the bb3 run (MH 21.12.): a lane open in a window's conversation says `conversation`, not

@@ -360,7 +360,7 @@ func reproLine(steps []reproStep) string {
 			}
 		}
 	}
-	line := fmt.Sprintf("%d of %d steps reproduced", n["same"], len(steps))
+	line := fmt.Sprintf("%d of %s reproduced", n["same"], plural(len(steps), "step"))
 	if d := n["differs"]; d > 0 {
 		line += fmt.Sprintf(" · %d differ%s", d, map[bool]string{true: "s", false: ""}[d == 1])
 	}

@@ -60,7 +60,7 @@ func TestCheckInSaysWordsAboutAStepCheckedInWithoutThem(t *testing.T) {
 		return cmdCheckIn(ctx, []string{"report.html", "--describe", "R/04_gof.R=goodness of fit", "--rationale", "R/04_gof.R=the fit decides run2",
 			"--describe", "report.html=the report", "--describe", "R/02_qc.R=the QC"})
 	})
-	if !strings.Contains(said, "said describes about") || !strings.Contains(said, "said rationale about") || !strings.Contains(said, "with 1 new steps") {
+	if !strings.Contains(said, "said describes about") || !strings.Contains(said, "said rationale about") || !strings.Contains(said, "with 1 new step ") {
 		t.Errorf("check-in said:\n%s", said)
 	}
 	st := madeStep(t, storyOf(t, "figures/gof.txt"))
