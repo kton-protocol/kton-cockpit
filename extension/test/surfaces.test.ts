@@ -217,7 +217,7 @@ test("side bar: a changed scope draws the trees again from the rows they have, w
   const before = reads;
   scope = { sessions: new Set(["ops-1"]), held: new Map([["ops-1", { by: "carol", state: "held" }]]) };
   sb.rescope();
-  assert.deepEqual(shown.at(-1)?.[0]?.nodes.map((n) => [n.label, n.description]), [["ops-1", "— not started · taken by carol"]]);
+  assert.deepEqual(shown.at(-1)?.[0]?.nodes.map((n) => [n.label, n.description]), [["ops-1", "— stopped · taken by carol"]]);
   assert.equal(reads, before, "no new read of the rows");
 });
 

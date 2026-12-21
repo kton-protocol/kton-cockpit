@@ -114,11 +114,11 @@ test("lane messages: Open on a running lane opens its terminal", () => {
   assert.equal(h.toasts.length, 1, "no further message");
 });
 
-test("lane messages: Open on a lane that is not started says '<lane> is not started' with Start (the row's Start) and never attaches", () => {
+test("lane messages: Open on a lane that is not started says '<lane> is stopped' with Start (the row's Start) and never attaches", () => {
   const s = stateHarness({ "core-1": "not-started" });
   s.n.open("core-1");
   assert.deepEqual(s.opened, [], "never attached");
-  assert.deepEqual(s.toasts.map((t) => [t.text, t.button]), [["core-1 is not started", "Start"]]);
+  assert.deepEqual(s.toasts.map((t) => [t.text, t.button]), [["core-1 is stopped", "Start"]]);
   assert.ok(s.logs.some((l) => /lane core-1: Open: not started: message with Start/.test(l)));
   s.toasts[0]?.run();
   assert.deepEqual(s.started, ["core-1"]);
@@ -127,7 +127,7 @@ test("lane messages: Open on a lane that is not started says '<lane> is not star
   const bare = stateHarness({ "core-1": "not-started" }, [], []);
   bare.n.open("core-1");
   assert.deepEqual(bare.toasts, []);
-  assert.deepEqual(bare.infos, ["core-1 is not started"]);
+  assert.deepEqual(bare.infos, ["core-1 is stopped"]);
   assert.deepEqual(bare.opened, []);
   assert.ok(bare.logs.some((l) => /not started, and its row offers no Start/.test(l)));
 });

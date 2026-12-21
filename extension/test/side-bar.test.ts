@@ -570,7 +570,7 @@ test("a session moved (a tab closed, a take ended): a tree naming its session co
   const b = bar({ rows, bySurface: "name" });
   await b.sb.sync();
   await tick();
-  assert.equal(b.last()?.nodes[0]?.description, "— not started");
+  assert.equal(b.last()?.nodes[0]?.description, "— stopped");
   // the lane is back in tmux: the module says idle now
   state = "idle";
   await b.sb.refreshSessions();
@@ -675,10 +675,10 @@ test("session rows: the tooltip lists each button with its CLI line (Background:
   assert.equal(clickLine("x", { tabHere: false, attach: true, stopped: true }), undefined);
 });
 
-test("session rows: the row text says the state (● running / — not started), @host when another machine, N open with a mail icon and the messages in the tooltip, then the other columns", () => {
+test("session rows: the row text says the state (● running / — stopped), @host when another machine, N open with a mail icon and the messages in the tooltip, then the other columns", () => {
   assert.equal(runStateText({ state: "idle" }), "● running");
   assert.equal(runStateText({ state: "busy" }), "● running · busy");
-  assert.equal(runStateText({ state: "stopped" }), "— not started");
+  assert.equal(runStateText({ state: "stopped" }), "— stopped");
   assert.equal(runStateText({ state: "prompt" }), "● running · waiting for you");
   assert.equal(runStateText({ state: "held" }), "● running · held");
   const pr = sessionTree({ rows: [{ name: "p", state: "prompt" }], attach: attachOf().a });
@@ -695,7 +695,7 @@ test("session rows: the row text says the state (● running / — not started),
   assert.equal(b.nodes[0]?.description, "● running · @far · 2 open · 3 waiting");
   assert.equal(b.nodes[0]?.icon, "mail");
   assert.ok((b.nodes[0]?.tooltip ?? "").includes("2 open messages:\n  Please rerun · from lane-x · qa\n  Look · from lane-y · ops"));
-  assert.equal(b.nodes[1]?.description, "— not started");
+  assert.equal(b.nodes[1]?.description, "— stopped");
   assert.equal(b.nodes[1]?.icon, undefined);
   assert.ok((b.nodes[0]?.tooltip ?? "").includes("state: idle"), "the module's word stays in the tooltip");
 });
@@ -712,7 +712,7 @@ test("session rows: an attached terminal (the module's attached column, or this 
   const b = sessionTree({ attach: attachOf({ attached: ["a"] }).a });
   assert.equal(b.nodes[0]?.description, "● running · attached", "ours");
   assert.equal(b.nodes[1]?.description, "● running · busy · attached", "elsewhere");
-  assert.equal(b.nodes[2]?.description, "— not started");
+  assert.equal(b.nodes[2]?.description, "— stopped");
   assert.ok(b.nodes[0]?.tooltip?.includes("A terminal is attached: posts wait until it is closed"));
   assert.ok(!b.nodes[2]?.tooltip?.includes("A terminal is attached"));
   const st = sessionTree({ rows: [{ name: "e", state: "attached" }], attach: attachOf().a });
@@ -788,7 +788,7 @@ test("session row buttons: a Failed note stays until an act on the row is chosen
   b.clock.advance(60_000);
   assert.equal(b.last()?.nodes[2]?.description, "Failed · no such session");
   await b.sb.button(0, d, "start");
-  assert.equal(b.last()?.nodes[2]?.description, "— not started");
+  assert.equal(b.last()?.nodes[2]?.description, "— stopped");
 });
 
 // Stop (bb2): only Stop in the pane ends a session. Offered where the package's stop act is (mapped, its when holds) on a running
@@ -837,7 +837,7 @@ test("Stop asks first, naming the lane (Cancel first): Cancel or dismissing runs
   await tick();
   b.clock.advance(8100);
   assert.equal(b.last()?.nodes[0]?.contextValue, "session start", "the row is read again: not started, Start offered, no Stop");
-  assert.equal(b.last()?.nodes[0]?.description, "— not started");
+  assert.equal(b.last()?.nodes[0]?.description, "— stopped");
 });
 
 test("Stop is asked even when the act declares no confirm", async () => {
@@ -1030,10 +1030,10 @@ test("a session row's state is the module's alone: stopped (any case or spacing)
   await b.sb.sync();
   await tick();
   const [a, bb, d] = b.last()?.nodes ?? [];
-  assert.match(a?.description ?? "", /^— not started/, "this window's records never make it running");
+  assert.match(a?.description ?? "", /^— stopped/, "this window's records never make it running");
   assert.ok(!(a?.contextValue ?? "").includes("conversation"), "no Open conversation on a stopped row");
   assert.ok((a?.tooltip ?? "").includes("a conversation process from a closed window still runs (process 3989)"));
-  assert.match(bb?.description ?? "", /^— not started/, "any case");
+  assert.match(bb?.description ?? "", /^— stopped/, "any case");
   assert.equal(stateOf({ state: "", running: "false" }), "stopped", "no state, running false: stopped");
   assert.equal(d?.description, "● running");
   assert.ok(!(d?.tooltip ?? "").includes("closed window"), "only on a stopped row");
@@ -1062,7 +1062,7 @@ test("a lane's state by its name is its Sessions row's state column (stopped: no
   // a click that comes anyway on the not-started row: said in the log too, never attached
   await b.sb.openLane("d");
   assert.deepEqual(at.calls, []);
-  assert.ok(b.logs.some((l) => /session d: d is not started: nothing to open/.test(l)));
+  assert.ok(b.logs.some((l) => /session d: d is stopped: nothing to open/.test(l)));
   // a cockpit without attach: said, never silent
   const none = attachOf({ available: false });
   const c = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: none.a, acts: SESSION_ACTS, mapped: MAPPED });
@@ -1159,7 +1159,7 @@ test("a running lane a closed window's conversation holds: its row says so in pl
   const tree = sessionTree({ attach: attachOf().a, tabs, rows });
   assert.equal(tree.nodes[0]?.description, "● running · held by a closed window's conversation");
   assert.equal(tree.nodes[0]?.contextValue, "session open-terminal conversation stop click", "the buttons stay Open in terminal, Open conversation and Stop");
-  assert.match(tree.nodes[1]?.description ?? "", /^— not started$/, "a stopped row is not said to be held");
+  assert.match(tree.nodes[1]?.description ?? "", /^— stopped$/, "a stopped row is not said to be held");
   const at = attachOf();
   const sb = bar({ rows: () => rows, bySurface: "name", attach: { ...at.a, attach: async (s, l, t) => (order.push(`attach ${s}`), at.a.attach(s, l, t)) }, tabs, acts: SESSION_ACTS, mapped: MAPPED });
   await sb.sb.sync();
@@ -1227,7 +1227,7 @@ test("a lane open in a tab here whose row the module says stopped (it may while 
   assert.deepEqual(d?.command, { id: ATTACH_CMD, args: [d?.id] }, "the click shows the tab");
   // without the tab the stopped row is as before: not started, Start offered
   const plain = sessionTree({ attach: attachOf().a });
-  assert.match(plain.nodes[2]?.description ?? "", /— not started/);
+  assert.match(plain.nodes[2]?.description ?? "", /— stopped/);
   assert.match(plain.nodes[2]?.contextValue ?? "", /(^| )start( |$)/);
 });
 
@@ -1236,7 +1236,7 @@ test("kton-review 858: a lane open in a tab here that the module lists stopped i
   const b = bar({ rows: () => SESSION_ROWS, bySurface: "name", attach: at.a, acts: SESSION_ACTS, mapped: MAPPED, tabs: tabsOf(["d"]), result: async () => ({ ok: true, line: "started d" }) });
   await b.sb.sync();
   await tick();
-  assert.notEqual(b.sb.stateOfLane("d"), "not-started", "the toast would say 'd is not started'");
+  assert.notEqual(b.sb.stateOfLane("d"), "not-started", "the toast would say 'd is stopped'");
   assert.equal(b.sb.canStartLane("d"), false, "the toast would offer Start beside the open tab");
   await b.sb.startLane("d");
   assert.deepEqual(b.runs, [], "Start ran a second process of the lane");
@@ -1266,7 +1266,7 @@ test("session rows: the word is the module's status itself, as session list says
   assert.equal(sessionStateText({ status: "running", pending: "0" }, false), "● running");
   assert.equal(sessionStateText({ status: "idle", pending: "1" }, false), "● idle · 1 new");
   assert.equal(sessionStateText({ state: "busy", pending: "2" }, false), "● running · busy", "no status: the state's words, as before");
-  assert.equal(sessionStateText({ state: "stopped" }, false), "— not started");
+  assert.equal(sessionStateText({ state: "stopped" }, false), "— stopped");
   const rows = [
     { name: "a", state: "idle", status: "conversation", pending: "2", wakes: "2 waiting" },
     { name: "b", state: "idle", status: "conversation", pending: "0", wakes: "" },

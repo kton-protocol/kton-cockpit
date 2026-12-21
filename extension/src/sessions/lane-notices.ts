@@ -90,14 +90,14 @@ export class LaneNotices {
 
   /**
    * Open a lane (a toast's Open): its terminal when it runs; a lane that is not started is never attached: a message
-   * `<lane> is not started` with Start (when its row offers Start; else the message alone).
+   * `<lane> is stopped` with Start (when its row offers Start; else the message alone).
    */
   open(lane: string): void {
     if (!this.notStarted(lane)) {
       this.host.openLane(lane);
       return;
     }
-    const text = `${lane} is not started`;
+    const text = `${lane} is stopped`;
     if (this.startable(lane)) {
       this.host.log(`lane ${lane}: Open: not started: message with Start`);
       this.host.toast(text, "Start", () => this.start(lane));
