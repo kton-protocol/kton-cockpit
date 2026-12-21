@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Docs
+
+- **The lanes page has no open faults on v0.5.44** (ui-dryrun's bb3 recheck on v0.5.44-rc1, the commit v0.5.44
+  is tagged on): every item of section 4 passed.
+
 ## v0.5.44 — 2026-12-21
 
 bb3 FAULT 11 on v0.5.43 (MH 21.12.): closing the whole window while a lane's conversation is open hands the lane back
