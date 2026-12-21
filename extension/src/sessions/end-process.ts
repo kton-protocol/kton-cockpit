@@ -62,12 +62,21 @@ export function startOf(pid: number, p: ProcAccess = linux): string | undefined 
   return p.readable() ? p.start(pid) : undefined;
 }
 
-/** End `pid` if its command line has `mark` as one of its words; "gone" when it no longer runs, "other" when it is not ours (or cannot be told). */
+/**
+ * Whether a command line (NUL-separated words) names `mark`: as one of its words (`--resume <id>`), or as the value of an option
+ * in one word (`--resume=<id>`, as an agent extension's chat starts its process). A word that only contains it is not it.
+ */
+export function namesMark(line: string, mark: string): boolean {
+  if (mark === "") return false;
+  return line.split("\0").some((w) => w === mark || (w.startsWith("-") && w.endsWith(`=${mark}`) && !w.slice(0, -mark.length - 1).includes("=")));
+}
+
+/** End `pid` if its command line names `mark` (namesMark); "gone" when it no longer runs, "other" when it is not ours (or cannot be told). */
 export function endIfMarked(pid: number, mark: string, p: ProcAccess = linux, start?: string): Ended {
   if (!Number.isInteger(pid) || pid <= 1 || mark === "" || !p.readable()) return "other";
   const line = p.cmdline(pid);
   if (line === undefined) return "gone";
-  if (!line.split("\0").includes(mark)) return "other";
+  if (!namesMark(line, mark)) return "other";
   // a recorded start that differs: the pid is another process now, even on the same conversation
   if (start !== undefined && p.start(pid) !== start) return "other";
   try {
@@ -85,7 +94,7 @@ export function endIfMarked(pid: number, mark: string, p: ProcAccess = linux, st
 export type ProcessState = "runs" | "gone" | "other" | "unknown";
 
 /**
- * Whether a recorded process still runs (never ends it): "runs" while its command line has `mark` as one of its words and, when
+ * Whether a recorded process still runs (never ends it): "runs" while its command line names `mark` (namesMark) and, when
  * recorded, the same start time; "gone" when there is no such process; "other" when the pid runs something else; "unknown" when
  * processes cannot be read here.
  */
@@ -94,7 +103,7 @@ export function processState(pid: number, mark: string, p: ProcAccess = linux, s
   if (!p.readable()) return "unknown";
   const line = p.cmdline(pid);
   if (line === undefined) return "gone";
-  if (!line.split("\0").includes(mark)) return "other";
+  if (!namesMark(line, mark)) return "other";
   return start !== undefined && p.start(pid) !== start ? "other" : "runs";
 }
 

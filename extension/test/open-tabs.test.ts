@@ -7,7 +7,7 @@ import { OpenTabs, QUICK_EXIT_S, AFTER_HANDBACK_TRIES, AFTER_HANDBACK_MS, keptWa
 import { chatWindow, handoffName, releasedSince, takeHandoff, type ChatWindow, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import { CHAT_POLL_MS, CHAT_START_MS, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { ActivitySample } from "../src/sessions/activity.js";
-import { endIfMarked, ownRecordKept, processState, startOf, startOfStat, type ProcAccess, type ProcessState } from "../src/sessions/end-process.js";
+import { endIfMarked, namesMark, ownRecordKept, processState, startOf, startOfStat, type ProcAccess, type ProcessState } from "../src/sessions/end-process.js";
 import { activationRecords } from "../src/sessions/record-file.js";
 import { parseSessionOpened, sessionHelpHasOpen, sessionRefusal } from "../src/transport/cli.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type SessionOpened } from "../src/transport/port.js";
@@ -541,6 +541,32 @@ test("ending a remembered process: only while its command line names the convers
   assert.equal(endIfMarked(10, "", p), "other");
   assert.equal(endIfMarked(10, "c0ffee", proc({ 10: "agent\0c0ffee\0" }, false)), "other", "no /proc: nothing is ended");
   assert.deepEqual(killed, [10]);
+});
+
+test("an agent extension's chat starts its process with --resume=<id> in one word: it is ended and seen running; look-alikes are not", () => {
+  const killed: number[] = [];
+  const p: ProcAccess = {
+    cmdline: (pid) => ({
+      20: "/ext/native-binary/agent\0--output-format\0stream-json\0--resume=c0ffee\0--setting-sources=user,project,local\0",
+      21: "agent\0--resume=c0ffee-2\0",
+      22: "agent\0x=--resume=c0ffee\0",
+      23: "agent\0--note=a=c0ffee\0",
+      24: "agent\0notes=c0ffee\0",
+    } as Record<number, string>)[pid],
+    readable: () => true,
+    kill: (pid) => void killed.push(pid),
+    start: () => "100",
+  };
+  assert.equal(processState(20, "c0ffee", p), "runs");
+  assert.equal(endIfMarked(20, "c0ffee", p), "ended");
+  for (const pid of [21, 22, 23, 24]) {
+    assert.equal(processState(pid, "c0ffee", p), "other", `process ${pid}`);
+    assert.equal(endIfMarked(pid, "c0ffee", p), "other", `process ${pid}`);
+  }
+  assert.deepEqual(killed, [20]);
+  assert.equal(namesMark("agent\0--resume\0c0ffee\0", "c0ffee"), true, "two words, as before");
+  assert.equal(namesMark("agent\0--resume=c0ffee\0", "c0ffee"), true);
+  assert.equal(namesMark("agent\0--resume=c0ffee\0", ""), false, "an empty mark names nothing");
 });
 
 test("session open's env (kton-cockpit #655): a map of names to strings goes to the tab; absent or empty: none; anything else is an error", async () => {

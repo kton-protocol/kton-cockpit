@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **A closed browser hands a lane back from the conversation view in a second tab too**: with no window client for
+  `kton.sessions.leftOpenMinutes`, the window ends its idle conversation view's process and hands the lane back. The
+  agent extension's chat starts that process with `--resume=<id>` in one word, but the end only knew `--resume <id>`
+  in two words, so it left the process running (and logged it as ended); the take was released while the chat kept
+  the lane, and `session list` said conversation for ever. The end and the process check now also take an option's
+  value in one word (`--<option>=<id>`, never a word that only contains the id), and the log says when a process was
+  not ended.
 - **A window opened by Open conversation stays quiet** (#944): the second window (in a browser, the second
   tab) on the lane's folder ran a full workbench, because it opens at the click and the hand-off comes only after the
   take: the identity check's error toast, the poll status and the trees showed there too, and a late stop left a build

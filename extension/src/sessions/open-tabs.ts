@@ -899,14 +899,19 @@ export class OpenTabs {
   /** End a closed window's idle conversation processes (each only while it runs it), wait for them, then hand the session back once and release the take. */
   private async endLeft(session: string, rs: ReadonlyArray<{ pid: number; mark: string; start?: string }>, why = "", whose = "left by a closed window"): Promise<void> {
     let waitPid: number | undefined;
+    const notEnded: number[] = [];
     for (const r of rs) {
       const ended = this.host.endProcess?.(r.pid, r.mark, r.start) ?? "other";
       if (ended === "ended" && !(await this.untilEnded(r.pid, r.mark, r.start))) this.host.log(`session ${session}: process ${r.pid} still runs ${END_WAIT_MS / 1000} s after SIGTERM: the hand back waits for it`);
       if (ended !== "other") waitPid = r.pid;
+      else notEnded.push(r.pid);
     }
     await this.handover(session, waitPid);
     await this.release(session);
-    this.host.log(`session ${session}: ended a conversation ${whose} (process ${rs.map((r) => r.pid).join(", ")}), handed back${why}`);
+    // a process that was not ours to end (its command line does not name the conversation, or processes cannot be read) is said so
+    const ended = rs.map((r) => r.pid).filter((pid) => !notEnded.includes(pid));
+    const said = [ended.length ? `ended a conversation ${whose} (process ${ended.join(", ")})` : "", notEnded.length ? `did not end process ${notEnded.join(", ")} (its command line does not name the conversation)` : ""].filter(Boolean).join("; ");
+    this.host.log(`session ${session}: ${said}, handed back${why}`);
   }
 
   /** Wait until an ended process no longer runs its conversation, at most END_WAIT_MS: false when it still does. */

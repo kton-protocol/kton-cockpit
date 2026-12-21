@@ -12,7 +12,7 @@ const settle = async (): Promise<void> => {
 
 type Answer = Outcome<unknown> | "throws";
 
-function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean }> = {}) {
+function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean; endResult: "ended" | "other" }> = {}) {
   const calls: string[] = [];
   const refreshConversation: string[] = [];
   const answers = over.answers ?? [];
@@ -52,7 +52,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     status: (s) => void statuses.push(s),
     info: (s) => void infos.push(s),
     log: (l) => void logs.push(l),
-    endProcess: (pid) => (ended.push(pid), "ended"),
+    endProcess: (pid) => (ended.push(pid), over.endResult ?? "ended"),
     records: { get: () => records, set: (v) => void (records = v) },
     window: "w-new",
     processState: (pid) => over.states?.[pid] ?? "gone",
@@ -483,6 +483,20 @@ test("watchdog: with no client for leftOpenMinutes an idle view's process is end
   assert.equal(f.running().length, 0, "no view left: no watchdog, no refresh");
   await f.ct.presenceLook();
   assert.deepEqual(f.ended, [4242], "an ended view stays ended");
+});
+
+test("watchdog: a process the end refuses (its command line does not name the conversation) is said not ended, never 'ended'", async () => {
+  const clock = { t: 1_000_000 };
+  const f = fake({ clock, lastPresent: () => 1_000_000, leftOpenMs: 10 * MIN, states: { 4242: "runs" }, endResult: "other" });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  clock.t += 11 * MIN;
+  await f.ct.presenceLook();
+  assert.deepEqual(f.ended, [4242], "the end was asked");
+  const after = f.calls.slice(f.calls.indexOf("open s-a") + 1).filter((l) => !l.startsWith("refresh"));
+  assert.deepEqual(after, ["handover s-a", "release s-a"], "no wait for a process that was not ended");
+  assert.ok(f.logs.includes("session s-a: did not end process 4242 (its command line does not name the conversation), handed back"), f.logs.filter((l) => l.includes("handed back")).join(" | "));
+  assert.ok(!f.logs.some((l) => /ended a conversation/.test(l)));
 });
 
 test("watchdog: a busy view is not ended until it is idle", async () => {
