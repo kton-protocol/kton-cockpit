@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A claim that two rules of one lane match wakes the lane once** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT 14e): a
+  post to lane-b on a thread lane-b opened matched both its `to` rule and its `on-about-signer` rule, and lane-b was
+  woken twice, the second time after it had answered. Rules whose calls for one claim would be the same (the same
+  action, hole and value) now make it once; the later rule is skipped and names the first, also when the first ran in
+  an earlier pass. Workflows are not joined. SPEC §12.7. Checked by `TestListen_TwoRulesMakeOneCallForAClaim`.
+
 ## v0.5.45 — 2026-12-22
 
 Lane asks lane (MH's bb4 and bb6 on v0.5.44 and v0.5.45-rc1): an answer on a thread wakes the lane that opened it,
