@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The workbench log names its build at the start**: `kton workbench <version> from <folder>`, so a window that runs an
+  older copy (two versions installed side by side, as a remote server can keep) shows it in its first line.
+
 ## v0.5.45 — 2026-12-22
 
 Lane asks lane (MH's bb4 and bb6 on v0.5.44 and v0.5.45-rc1): an answer on a thread wakes the lane that opened it,
