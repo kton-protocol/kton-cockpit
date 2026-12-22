@@ -43,6 +43,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { activationRecords, HEARTBEAT_MS } from "./sessions/record-file.js";
+import { attachShell } from "./sessions/attach.js";
 import { eventsLog } from "./sessions/events-log.js";
 import { linuxProc, sampleTree } from "./sessions/activity.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
@@ -923,21 +924,20 @@ class VsHost implements UiHost {
     return processState(pid, mark, undefined, start);
   }
   sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
-    const errFile = join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`);
+    // the line through /bin/sh with its error kept in a file, or directly on Windows (attachShell)
+    const sh = attachShell(process.platform, o.argv, join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`));
     // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/attach.ts)
     const term = vscode.window.createTerminal({
       name: o.name,
-      shellPath: "/bin/sh",
-      // the wrapper ends with 0 and keeps the line's exit code in a file: a terminal whose process failed would stay open on VS Code's
-      // exit notice, and its close would come only when the person dismisses it
-      shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...o.argv],
-      env: { ...o.env, KTON_ATTACH_ERR: errFile },
+      shellPath: sh.shellPath,
+      shellArgs: sh.shellArgs,
+      env: { ...o.env, ...(sh.errFile !== undefined ? { KTON_ATTACH_ERR: sh.errFile } : {}) },
       ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
       iconPath: new vscode.ThemeIcon("terminal"),
     });
     this.ownTerminals.add(term);
     term.show();
-    return this.attachedOf(term, errFile);
+    return this.attachedOf(term, sh.errFile);
   }
   /** A terminal of this window as a session's attach terminal: its end reads the wrapper's error line and exit code (when it has the files). */
   private attachedOf(term: vscode.Terminal, errFile: string | undefined): import("./sessions/attach.js").AttachedTerminal {

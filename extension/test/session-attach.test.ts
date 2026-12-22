@@ -3,7 +3,7 @@
 // before Open in a tab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SessionTerminals, attachCli, attachKey, splitAttachKey, type AttachCalls, type AttachExit, type AttachedTerminal, type AttachRecords } from "../src/sessions/attach.js";
+import { SessionTerminals, attachCli, attachShell, attachKey, splitAttachKey, type AttachCalls, type AttachExit, type AttachedTerminal, type AttachRecords } from "../src/sessions/attach.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -589,4 +589,15 @@ test("attachState reads an other machine's key: its attach must name that machin
   assert.equal(attachState(1946, "a", proc(remote)), "other");
   assert.equal(attachState(1946, "a@buildhost", proc(WRAPPER("a"))), "other");
   assert.equal(attachState(1946, "a", proc(WRAPPER("a"))), "runs");
+});
+
+test("the attach terminal runs its line through /bin/sh with an error file on POSIX, and directly on Windows", () => {
+  const argv = ["/opt/cockpit", "session", "attach", "a", "--machine", "buildhost"];
+  const posix = attachShell("linux", argv, "/tmp/x.err");
+  assert.equal(posix.shellPath, "/bin/sh");
+  assert.equal(posix.shellArgs[0], "-c");
+  assert.deepEqual(posix.shellArgs.slice(2), argv);
+  assert.equal(posix.errFile, "/tmp/x.err");
+  const win = attachShell("win32", ["C:\\kton\\cockpit.exe", "session", "attach", "a", "--machine", "buildhost"], "C:\\t\\x.err");
+  assert.deepEqual(win, { shellPath: "C:\\kton\\cockpit.exe", shellArgs: ["session", "attach", "a", "--machine", "buildhost"] });
 });

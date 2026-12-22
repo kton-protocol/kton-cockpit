@@ -87,6 +87,17 @@ export const attachCli = (session: string, machine?: string): string => `cockpit
  * The key of a session's terminal here: its name, or `<name>@<machine>` for a session of another machine (never this PC's session of
  * the same name). The records keep it; attachState reads it back (src/sessions/end-process.ts).
  */
+/**
+ * How a session's attach terminal runs its line. On a POSIX system through /bin/sh: the wrapper ends with 0 and keeps the line's
+ * exit code and first error line in files (a terminal whose process failed would stay open on VS Code's exit notice, and its close
+ * would come only when the person dismisses it). On Windows there is no /bin/sh: the line runs directly, and its end gives only the
+ * terminal's own exit status (no error file).
+ */
+export function attachShell(platform: string, argv: readonly string[], errFile: string): { shellPath: string; shellArgs: string[]; errFile?: string } {
+  if (platform === "win32") return { shellPath: argv[0] ?? "", shellArgs: argv.slice(1) };
+  return { shellPath: "/bin/sh", shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...argv], errFile };
+}
+
 export const attachKey = (session: string, machine?: string): string => (machine !== undefined ? `${session}@${machine}` : session);
 /** A terminal's key read back: the session's name and, for another machine's, the machine. */
 export function splitAttachKey(key: string): { session: string; machine?: string } {
