@@ -569,27 +569,27 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
   const oldests = new Map<string, number | undefined>();
   // the rows' nodes: one parent level when the tree names one, else flat (`within`: the machine group they sit in)
   const place = (rows: readonly Row[], within: string): TreeNode[] => {
-    let nodes: TreeNode[];
-    if (col) {
-      const groups = new Map<string, Row[]>();
-      for (const r of rows) groups.set(r[col] ?? "", [...(groups.get(r[col] ?? "") ?? []), r]);
-      nodes = [...groups].map(([v, rs]) => {
-        // a lane of a counting tree whose only rows are repositories that cannot be read has nothing to show below it (its tooltip has the reasons): a leaf, no arrow;
-        // a lane with commits waiting (or reviewed ones) and an unreadable repository keeps its children
-        const bare = p.tree.count === "waiting" && rs.every((r) => (r["status"] ?? "") === "unavailable");
-        const group = { id: `slot${slot}:parent:${within}${v}`, label: v === "" ? "(none)" : v, ...(bare ? {} : { children: rs.map(leaf) }) };
-        if (p.tree.count !== "waiting") return { ...group, description: String(rs.length) };
-        const { oldest, ...lane } = laneNode(rs, ctx.now?.() ?? Date.now(), p.countRows ?? {});
-        oldests.set(group.id, oldest);
-        return { ...group, ...lane };
-      });
-      // lanes with commits waiting first, the one with the oldest commit first; then the lanes with nothing waiting; the lanes that cannot be read last
-      if (p.tree.count === "waiting") {
-        const rank = (n: TreeNode): number => (n.icon !== undefined ? 2 : n.description === undefined ? 1 : 0);
-        nodes = [...nodes].sort((a, b) => rank(a) - rank(b) || (oldests.get(a.id) ?? 0) - (oldests.get(b.id) ?? 0) || 0);
-      }
-    } else nodes = rows.map(leaf);
-    return nodes;
+  let nodes: TreeNode[];
+  if (col) {
+    const groups = new Map<string, Row[]>();
+    for (const r of rows) groups.set(r[col] ?? "", [...(groups.get(r[col] ?? "") ?? []), r]);
+    nodes = [...groups].map(([v, rs]) => {
+      // a lane of a counting tree whose only rows are repositories that cannot be read has nothing to show below it (its tooltip has the reasons): a leaf, no arrow;
+      // a lane with commits waiting (or reviewed ones) and an unreadable repository keeps its children
+      const bare = p.tree.count === "waiting" && rs.every((r) => (r["status"] ?? "") === "unavailable");
+      const group = { id: `slot${slot}:parent:${within}${v}`, label: v === "" ? "(none)" : v, ...(bare ? {} : { children: rs.map(leaf) }) };
+      if (p.tree.count !== "waiting") return { ...group, description: String(rs.length) };
+      const { oldest, ...lane } = laneNode(rs, ctx.now?.() ?? Date.now(), p.countRows ?? {});
+      oldests.set(group.id, oldest);
+      return { ...group, ...lane };
+    });
+    // lanes with commits waiting first, the one with the oldest commit first; then the lanes with nothing waiting; the lanes that cannot be read last
+    if (p.tree.count === "waiting") {
+      const rank = (n: TreeNode): number => (n.icon !== undefined ? 2 : n.description === undefined ? 1 : 0);
+      nodes = [...nodes].sort((a, b) => rank(a) - rank(b) || (oldests.get(a.id) ?? 0) - (oldests.get(b.id) ?? 0) || 0);
+    }
+  } else nodes = rows.map(leaf);
+  return nodes;
   };
   if (machines) {
     nodes = machines.map((m) => {
