@@ -31,9 +31,29 @@ func TestReadOnlyReaderShowsTheHostsList(t *testing.T) {
 	}
 	r := reader(t, h) // a window process reads the config at each call; this one after the adopt
 	os.Remove(h.listingPath())
-	if _, err := r.List(); err == nil || !strings.Contains(err.Error(), "session.listing") {
-		t.Fatalf("no list written yet: %v", err)
+	// no list yet is no sessions, not a fault (a person's machine with no session host; ui-dryrun bb5)
+	if l, err := r.List(); err != nil || l == nil || len(l) != 0 {
+		t.Fatalf("no list written yet: %v %+v", err, l)
 	}
+	if _, err := r.Who("a"); err == nil || !strings.Contains(err.Error(), "not in the host's list yet") {
+		t.Fatalf("who with no list yet: %v", err)
+	}
+	// a list there but not JSON stays a fault
+	if err := os.WriteFile(h.listingPath(), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.List(); err == nil || !strings.Contains(err.Error(), "session.listing") {
+		t.Fatalf("a list that is not JSON: %v", err)
+	}
+	os.Remove(h.listingPath())
+	// and so does a list that is there but cannot be read (here a folder in its place)
+	if err := os.Mkdir(h.listingPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.List(); err == nil || !strings.Contains(err.Error(), "session.listing") {
+		t.Fatalf("a list that cannot be read: %v", err)
+	}
+	os.Remove(h.listingPath())
 
 	only := func(want string, running, busy bool) {
 		t.Helper()

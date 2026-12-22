@@ -4775,7 +4775,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   marker holds the session (checked by `TestHandoverNeverStartsBesideALiveView`).
 - **A reader that cannot write the instance** (a window mounting it read-only) MUST answer `list` and `who` from
   the host's `state/list.json`, with `seen`, and without folder, conversation id, owner or pid; it MUST NOT write the
-  list, and refuses with `session.listing` when the host has written none. The host MUST write the list after every
+  list; a list the host has not written yet MUST answer no sessions (`[]`, exit 0; a person's machine with no
+  session host has none), and one that cannot be read or is not JSON refuses with `session.listing`. The host MUST write the list after every
   hook event and every operation that changes it, so that a reader always finds a whole list (checked by
   `TestReadOnlyReaderShowsTheHostsList`, `TestWritableInstance`, `TestTwoWritersOneReader`).
 - **serve** MUST offer `session/list`, `session/tree` and `session/wakes`, read only, on the serve process's own

@@ -83,6 +83,11 @@ nekton) and ktonpkg at a217d9a, as v0.5.44 did.
 
 ### Fixed
 
+- **A read-only instance whose host has written no list yet lists no sessions instead of an error** (ui-dryrun bb5,
+  a person's machine with no session host: the Sessions pane showed `session.listing … no list yet` as its one row).
+  `session list` answers `[]` with exit 0; `who` says the session is not in the host's list yet; a list there but not
+  readable or not JSON still refuses with `session.listing`. SPEC §12.9. Checked by
+  `TestReadOnlyReaderShowsTheHostsList`.
 - **An answer on a thread wakes the lane that opened it when the answer names the thread as the queries print it**
   (v0.5.45-rc1 run bb6, kton-coordination #960): lane-b read lane-a's thread from `new-for`, whose `thread` column
   is the projection's node `https://kton.dev/o/<hex>`, and said its `posts` about that IRI. The threads queries
