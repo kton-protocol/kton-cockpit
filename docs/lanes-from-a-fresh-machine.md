@@ -1,7 +1,7 @@
 # Lanes from a fresh machine
 
-**This page is for release v0.5.45.** Every command on it is a released command of v0.5.45, except in 5.6, which needs the
-release after it.
+**This page is for release v0.5.45.** Every command on it is a released command of v0.5.45, except in 5.6, which needs
+v0.5.45-rc2 or later.
 
 This page sets up the lane system from nothing: a lead, two lanes with their own Claude Code sessions, two
 persona users, the listener that wakes the sessions, and a VS Code window over all of them. The commands run
@@ -30,8 +30,8 @@ another does not work (item 14):
 
 They stay listed until the recheck of item 14 passes on v0.5.45's release candidate.
 
-Section 5.6 (the lanes of every machine in the person's window) needs the release after v0.5.45 and has four open
-faults of its own, **FAULT 5.6a** to **5.6d**, listed there.
+Section 5.6 (the lanes of every machine in the person's window) needs v0.5.45-rc2 or later and has one open fault of
+its own, **FAULT 5.6e**, listed there.
 
 ## 1 The machine
 
@@ -690,50 +690,58 @@ that fails is a FAULT, reported with its number and the prefix `5.`.
 ### 5.6 The lanes of every machine (person's machine)
 
 The person's Sessions pane lists the sessions of the lead's machine beside those of their own, each group named
-after its machine, and opens and stops them there over ssh. The lead's machine stays as sections 1 to 3 set it up;
-nothing on it changes but VS Code's server there with its extensions and remote settings (5.6.4). The person's machine runs no tmux and no
-session module: the cockpit only asks the other machine's cockpit over ssh.
+after its machine, and opens, stops and starts them there over ssh. The person's machine runs no tmux and no session
+module: its cockpit asks the lead's cockpit over ssh. Its list of other machines is kept in a session home inside
+the folder, `~/kton-test/session`; no user setting, shell profile or ssh configuration changes.
 
-5.6 needs the first release after v0.5.45 whose `cockpit version` lists the feature `session.machines` (kton-cockpit
-#965) and whose `kton-workbench.vsix` has the Sessions pane over machines (#964). Below, `R` is that release's tag.
-The lead's machine may stay on v0.5.45: the person's cockpit asks it only `session list --json`, `session attach` and
-`session stop`, which v0.5.45 has.
+5.6 needs **v0.5.45-rc2** or a later release, on both machines: its cockpit has the feature words `session.machines`
+and `session.open-request` (kton-cockpit #965), and its `kton-workbench.vsix` the Sessions pane over machines (#964).
+The lead's cockpit takes the open request of 5.6.5 and starts lanes asked over ssh.
 
 `<lead>` is how the person's ssh reaches `tester` on the lead's machine: an alias of their own ssh configuration, or
 `tester@<address>`. ssh must log in without asking anything: the cockpit runs it with `BatchMode=yes`, so a key with
 a passphrase needs the ssh agent, and the first connection's host key question is answered once by hand in 5.6.2.
-The same name is the Remote - SSH window's host in 5.6.4. Windows: `ssh.exe`, the OpenSSH client of Windows 10 and
-later, on PATH; the lead's machine runs a POSIX shell.
+The same name is the host of the Remote - SSH windows in 5.6.4 and 5.6.5. Windows: `ssh.exe`, the OpenSSH client of
+Windows 10 and later, on PATH. The lead's machine runs a POSIX shell.
 
-#### Open faults of 5.6
+#### Open fault of 5.6
 
-- **FAULT 5.6a** (#964): Open conversation on another machine's row opens a VS Code window on the lane's folder there,
-  and nothing more. Nothing tells that window to take the conversation: it starts as a full workbench on the lane's
-  folder, without the opening marker or hand-off a second window on this machine gets. 5.6.4's Open conversation
-  therefore does not open the conversation yet. Fix: #964's window over SSH takes the lane's conversation there as a
-  second window here does, with no further click.
-- **FAULT 5.6b** (#964, Windows): Open in terminal runs the attach line through `/bin/sh` (the extension's session
-  terminal), which a Windows machine does not have, so the terminal does not start. Fix: the session terminal starts
-  the line without a POSIX shell on Windows.
-- **FAULT 5.6c** (#965 and #964): the machines are kept in the session home the window's cockpit finds, and the window
-  can name no session home but its process's `KTON_SESSION_HOME`, else `~/.local/state/kton-session` (on Windows
-  `$HOME\.local\state\kton-session`). That folder is outside `~/kton-test`, against section 5's one-folder rule. `cockpit
-  session host-config --home` could name a home in the folder, but its mapping asks `session list --json` without
-  `--machines`, and the window gives `--machine` only to the session acts it maps itself; with it the pane shows this
-  machine alone. Fix: host-config maps `--machines` with `--home`, and the window gives `--machine` to the acts that
-  mapping names. Until then, never run `session host-config` in `work`.
-- **FAULT 5.6d** (#965): Start on another machine's row says "started" and the lane ends at once when the lead's tmux
-  server `kton-session` was not running (both lanes stopped): a new server takes the PATH of a command run over ssh,
-  which lacks `~/.local/bin`, where `claude` is. While one lane runs, Start works. Fix: the forwarded start finds
-  `claude` as a start on that machine does.
+- **FAULT 5.6e** (#964): Open in terminal and Open conversation on a row of the lead's machine run the window's
+  cockpit without the session home of `.kton/local/host.json`: the terminal runs `<cockpit> session attach lane-a
+  --machine lead`, and Open conversation `<cockpit> session open-request lane-a --machine lead`, each with the VS Code
+  process's environment, which has no `KTON_SESSION_HOME`. That cockpit finds no machine `lead` and says `session.machine:
+  no machine "lead" (configured: none; session machine add names one)`: the terminal ends with that line, and Open
+  conversation says `Can't open lane-a on lead: no machine "lead" (configured: none; session machine add names one)`
+  and opens no window. The list, Stop and Start use host.json's lines and work. Fix: the window runs the attach
+  terminal and the open request with the environment of host.json's `workgroup/attach` line. Items 7 to 9 of 5.6.6
+  fail until then.
 
-#### 5.6.1 The cockpit and the extension of `R` (person's machine)
+#### 5.6.1 The cockpit and the extension of v0.5.45-rc2
 
-Close the person's window first. Then, as 5.1 did for v0.5.45:
+**Lead's machine**, as root, as section 1 installed v0.5.45:
+```sh
+cd /root/dl
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2
+curl -fsSLO $B/SHA256SUMS
+curl -fsSLO $B/cockpit-lanes-linux-amd64
+sha256sum --check --ignore-missing SHA256SUMS
+install -m 0755 cockpit-lanes-linux-amd64 /usr/local/bin/cockpit
+cockpit version
+```
+Then as `tester`, the extension for the windows over SSH:
+```sh
+cd ~/dl
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2
+curl -fsSLO $B/SHA256SUMS
+curl -fsSLO $B/kton-workbench.vsix
+sha256sum --check --ignore-missing SHA256SUMS
+```
+The running lanes and the listener keep running; the next command of each uses the new cockpit.
+
+**Person's machine.** Close the person's window first. Then:
 ```sh
 cd ~/kton-test
-R=<the release tag>
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/$R
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 curl -fsSLO $B/kton-workbench.vsix
@@ -745,8 +753,7 @@ code --profile kton-test --install-extension ms-vscode-remote.remote-ssh
 ```
 ```powershell
 cd "$HOME\kton-test"
-$R = "<the release tag>"
-$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/$R"
+$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2"
 curl.exe -fsSLO "$B/SHA256SUMS"
 curl.exe -fsSLO "$B/cockpit-lanes-windows-amd64.exe"
 curl.exe -fsSLO "$B/kton-workbench.vsix"
@@ -759,10 +766,9 @@ Copy-Item -Force cockpit-lanes-windows-amd64.exe cockpit.exe
 code --profile kton-test --install-extension kton-workbench.vsix --force
 code --profile kton-test --install-extension ms-vscode-remote.remote-ssh
 ```
-`cockpit version` says `R`, the preset `lanes`, and lists `session.machines` among its features. Both extensions go
-into the profile `kton-test` only. Remote - SSH (`ms-vscode-remote.remote-ssh`) is what opens a window on the lead's
-machine (5.6.4); without it Open conversation there says "Can't open lane-a on lead: the Remote - SSH extension
-(ms-vscode-remote.remote-ssh) is needed to open a window on another machine".
+On both machines `cockpit version` says `v0.5.45-rc2`, the preset `lanes`, and lists `session.machines` and
+`session.open-request` among its features. On the person's machine both extensions go into the profile `kton-test`
+only; Remote - SSH (`ms-vscode-remote.remote-ssh`) opens the windows on the lead's machine.
 
 #### 5.6.2 ssh reaches the lead's cockpit (person's machine)
 
@@ -771,102 +777,139 @@ The same in a POSIX shell and in PowerShell:
 ssh <lead> cockpit version
 ssh <lead> cockpit session list --json
 ```
-The first says the lead's cockpit version, as 1 does. The second prints a JSON list with `lane-a` and `lane-b`,
-each with its `dir` on the lead's machine (`/home/tester/lane-work/lane-a`, …). Answer the first connection's
-question about the host key with `yes`; after that ssh asks nothing. If ssh asks for a password, `<lead>` has no key
-the person's ssh uses: fix that in the person's own ssh setup first.
+The first says `cockpit v0.5.45-rc2`. The second prints a JSON list with `lane-a` and `lane-b`, each with its `dir` on
+the lead's machine (`/home/tester/lane-work/lane-a`, …). Answer the first connection's question about the host key
+with `yes`; after that ssh asks nothing. If ssh asks for a password, `<lead>` has no key the person's ssh uses: fix
+that in the person's own ssh setup first.
 
 Two other answers and what they mean:
-- `cockpit: command not found`: the cockpit is not on the PATH a command over ssh gets there. Give its path with
-  `--cockpit /usr/local/bin/cockpit` in 5.6.3.
-- `session.listing: this instance is read-only and the host has written no list yet`, or `[]`: the lanes' session
-  home there is set only in an interactive shell. Give it with `--home <that folder>` in 5.6.3. On the lead of this
-  page it is the default, `~/.local/state/kton-session` (2.14), and neither flag is needed.
+- `cockpit: command not found`: the cockpit is not on the PATH a command over ssh gets there. Add `--cockpit
+  /usr/local/bin/cockpit` to `machine add` in 5.6.3.
+- `[]`: the lanes' session home there is set only in an interactive shell. Add `--home <that folder>` to `machine
+  add` in 5.6.3. On the lead of this page it is the default, `~/.local/state/kton-session` (2.14), and neither flag
+  is needed.
 
-#### 5.6.3 The lead's machine for the Sessions pane (person's machine)
+#### 5.6.3 The lead's machine in the folder's session home (person's machine)
 
-The machines belong to the session home of the person's cockpit, here the default one (FAULT 5.6c). In a shell
-that sets no `KTON_SESSION_HOME`:
+`KTON_SESSION_HOME` names the folder's session home for these commands, in this shell only (as `KTON_KEYS` did in
+5.2). `session host-config` writes it into the checkout's `.kton/local/host.json`, where the window reads it: nothing
+else needs it.
 ```sh
 cd ~/kton-test/work
+export KTON_SESSION_HOME=~/kton-test/session
 ../cockpit session machine add lead --ssh <lead>
 ../cockpit session machine list
+../cockpit session host-config
 ../cockpit session list --json --machines
 ```
 ```powershell
 cd "$HOME\kton-test\work"
+$env:KTON_SESSION_HOME = "$HOME\kton-test\session"
 ..\cockpit.exe session machine add lead --ssh <lead>
 ..\cockpit.exe session machine list
+..\cockpit.exe session host-config
 ..\cockpit.exe session list --json --machines
 ```
-`machine add` says `lead: added (ssh <lead>, cockpit session …)` and writes `machines` into the session home's
-`config.json` (`~/.local/state/kton-session/config.json`, made if it is not there); it changes no ssh configuration.
-`machine list` says `lead: ssh <lead>, cockpit session …, its own session home`. `session list --json --machines`
-answers `{"machines": [...], "problems": []}`: first this machine (`machine` its host name, `local: true`, `sessions`
-`[]`), then `lead` (`dest` `<lead>`, `stale: false`, an `asOf` time, and the rows of 5.6.2). A machine that does not
-answer within 15 seconds is in `problems` with its reason, and its group keeps its last good rows with `stale:
-true`. `--cockpit` and `--home` of 5.6.2 go on `machine add`; `machine add` of the name again changes it, and
-`session machine remove lead` takes it away.
+`machine add` says `lead: added (ssh <lead>, cockpit session …)`, makes `~/kton-test/session` and writes `machines`
+into its `config.json`. `machine list` says `lead: ssh <lead>, cockpit session …, its own session home`.
 
-#### 5.6.4 The window over both machines (person's machine, VS Code server on the lead's machine)
+`host-config` says `wrote …/kton-test/work/.kton/local/host.json` and the four lines it mapped, each with the folder's
+session home and cockpit:
+```
+  workgroup/sessions: KTON_SESSION_HOME=…/kton-test/session …/kton-test/cockpit session list --json --machines
+  workgroup/attach: KTON_SESSION_HOME=…/kton-test/session …/kton-test/cockpit session attach '${name}' [--machine M]
+  workgroup/start: KTON_SESSION_HOME=…/kton-test/session …/kton-test/cockpit session start '${name}' [--machine M]
+  workgroup/stop: KTON_SESSION_HOME=…/kton-test/session …/kton-test/cockpit session stop '${name}' [--machine M]
+```
+In the file each of the four entries has `"env": {"KTON_SESSION_HOME": …}` and `"machines": true`: the window reads
+the list as one of every machine, and adds `--machine lead` to start, stop and attach on a row of `lead`. `host.json`
+is local to the checkout and never committed.
 
-Open the window again (`code --profile kton-test ~/kton-test/kton-test.code-workspace`). The Sessions pane has one
-group per machine, open: first `lead` with `2 sessions` (`· 1 waiting for you` when one waits), then this machine,
-named by its host name, with `0 sessions`. The tooltip of `lead` says `lead over SSH (<lead>)`. The rows under `lead`
-are lane-a and lane-b with their state (`● running`, `idle`, …), read again every 10 seconds; a lane of the same
-name on two machines is two rows.
+`session list --json --machines` answers `{"machines": [...], "problems": []}`: first this machine (`machine` its
+host name, `local: true`, `sessions` `[]`), then `lead` (`dest` `<lead>`, `stale: false`, an `asOf` time, and the rows
+of 5.6.2). A machine that does not answer within 15 seconds is in `problems` with its reason, and its group keeps its
+last good rows with `stale: true`. `machine add` of the name again changes it; `session machine remove lead` takes it
+away (run `host-config` again after either).
+
+#### 5.6.4 VS Code on the lead's machine, once (person's machine)
+
+A window over SSH on the lead's machine runs its extensions there, so the workbench and Claude Code are installed
+there once, with three settings. Open a window on `tester`'s home over SSH, in the profile `kton-test`:
+```sh
+code --profile kton-test --remote ssh-remote+<lead> /home/tester
+```
+On the first one, VS Code installs its server on the lead's machine (that machine needs access to VS Code's download
+server). If it asks whether you trust the authors of the folder: **Yes, I trust the authors**. In that window's
+terminal, which runs on the lead's machine as `tester`:
+```sh
+code --install-extension ~/dl/kton-workbench.vsix --force
+code --install-extension anthropic.claude-code
+```
+Then Command Palette, **Preferences: Open Remote Settings (JSON) (SSH: `<lead>`)**, and these keys in it:
+`kton.cockpit.path` `/usr/local/bin/cockpit`, `kton.sessions.chat.extension` `anthropic.claude-code`
+and `kton.sessions.chat.openCommand` `claude-vscode.editor.open`. They are the settings of every window on the lead's
+machine, not the person's workspace file. Claude Code there uses `tester`'s sign-in from section 1.
+Close the window.
+
+#### 5.6.5 The window over both machines (person's machine)
+
+Open the person's window again (`code --profile kton-test ~/kton-test/kton-test.code-workspace`). The Sessions pane
+has one group per machine, open: first `lead` with `2 sessions` (`· 1 waiting for you` when one waits), then this
+machine, named by its host name, with `0 sessions`. The tooltip of `lead` says `lead over SSH (<lead>)`. The rows
+under `lead` are lane-a and lane-b with their state (`● running`, `idle`, …), read again every 10 seconds; a lane of
+the same name on two machines is two rows.
 
 **Open in terminal** (or a click on the row) on lane-a under `lead` opens a terminal named `lane-a @lead` running
 `cockpit session attach lane-a --machine lead`, that is `ssh -o BatchMode=yes -t <lead> cockpit session attach
-lane-a`: a tmux client on the lead's machine like one there (FAULT 5.6b on Windows). It shows lane-a's session; what
-you type reaches it. The lead's module counts it as attached: the row says `attached`, and `ssh <lead> cockpit
-session list` shows lane-a `attached`. A message for lane-a is typed into it as in 4's item 9. Closing the terminal
-detaches; the lane keeps running.
+lane-a`: a tmux client on the lead's machine like one there. It shows lane-a's session; what you type reaches it. The
+lead's module counts it as attached: the row says `attached`, and `ssh <lead> cockpit session list` shows lane-a
+`attached`. A message for lane-a is typed into it as in 4's item 9. Closing the terminal detaches; the lane keeps
+running. On Windows the terminal runs the cockpit directly. (FAULT 5.6e.)
 
-**Open conversation** on lane-a under `lead` opens a new VS Code window on
-`vscode-remote://ssh-remote+<lead>/home/tester/lane-work/lane-a`. On the first one, VS Code installs its server on
-the lead's machine (that machine needs access to VS Code's download server) and asks whether you trust the authors
-of the folder: **Yes, I trust the authors**. Its extensions run there, so the workbench and Claude Code are
-installed there once. In that window's terminal, which runs on the lead's machine as `tester`, with the
-`kton-workbench.vsix` of section 1:
-```sh
-code --install-extension ~/dl/kton-workbench.vsix
-code --install-extension anthropic.claude-code
-```
-Then Command Palette, **Preferences: Open Remote Settings (JSON) (SSH: `<lead>`)**, and these keys in it (the window
-on the lane's folder reads them, not the person's workspace file): `kton.cockpit.path` `/usr/local/bin/cockpit`,
-`kton.sessions.chat.extension` `anthropic.claude-code`, `kton.sessions.chat.openCommand` `claude-vscode.editor.open`.
-Then **Developer: Reload Window** in it. Claude Code there uses `tester`'s sign-in from section 1. The window over SSH
-should open lane-a's session in the Claude Code conversation view with its history, and closing it should hand the
-lane back to its session on the lead's machine, as 4's items 10 and 11 say; today it does not take the conversation
-(FAULT 5.6a).
+**Open conversation** on lane-a under `lead` first leaves a request on the lead's machine (`cockpit session
+open-request lane-a --machine lead`; it waits 120 seconds), then opens a new VS Code window on
+`vscode-remote://ssh-remote+<lead>/home/tester/lane-work/lane-a`. That window claims the request as it starts
+(`cockpit session open-request --claim --dir /home/tester/lane-work/lane-a --json` there; if VS Code first asks
+whether you trust the authors of the lane's folder, answer **Yes, I trust the authors** within the request's 120
+seconds), stays quiet as a
+conversation window (its status bar says `lane-a conversation · close this tab to hand it back`), and opens lane-a's
+session in the Claude Code conversation view with its history, as 4's item 10 says. The row under `lead` says the
+conversation is open. Closing it, or the window, hands lane-a back to its session on the lead's machine, as 4's item
+11 says. Without Remote - SSH in the profile it says `Can't open lane-a on lead: the Remote - SSH extension
+(ms-vscode-remote.remote-ssh) is needed to open a window on another machine`. (FAULT 5.6e.)
 
 **Stop** on lane-b under `lead` asks first: "Stop lane-b? Its session ends; its messages wait until it is started
-again.", with Cancel first. Stop runs `cockpit session stop lane-b --machine lead`; the row says `Done · lane-b:
-stopped`, then stopped, and `ssh <lead> cockpit session list` shows lane-b `— stopped`. The lead's module refuses as
-it does there: a busy lane, one with typed input or background tasks (the row says `Failed ·` and the module's
-reason). **Start** on the row starts it again while lane-a runs (FAULT 5.6d).
+again.", with Cancel first. Stop runs host.json's stop line with `--machine lead`; the row says `Done · lane-b:
+stopped`, then stopped, and `ssh <lead> cockpit session list` shows lane-b `— stopped`. The lead's module refuses as it
+does there, for example `Failed · cockpit: session.input: lane-b has typed or queued input; left running`.
+
+**Start** on lane-b under `lead` says `Done · lane-b: started (tmux -L kton-session, session lane-b)`, also when no
+lane runs there any more. The lead's module runs `claude` from the session's PATH or `~/.local/bin`; one it cannot
+find is `Failed · cockpit: session.program: claude is not on the PATH the session gets (…) nor in
+/home/tester/.local/bin; …`, and one that ends within 2 seconds is `Failed · cockpit: session.start: lane-b ended as it
+started: <its last line>`.
 
 When the lead's machine cannot be reached, its group says `cannot be reached · as of HH:MM` (the time of its last
 good read), its rows keep that read's state with `as of HH:MM, lead cannot be reached` first in their tooltip, and
 they have no buttons and no click.
 
-#### 5.6.5 The workflow to check
+#### 5.6.6 The workflow to check
 
-With the lanes running on the lead's machine (2.15) and 5.6.1 to 5.6.4 done, numbered on from 5.5:
+With the lanes running on the lead's machine (2.15) and 5.6.1 to 5.6.5 done, numbered on from 5.5:
 
 6. **Both machines:** the Sessions pane shows the group `lead` with lane-a and lane-b and their states, and the
-   group of the person's machine; `../cockpit session list --json --machines` in `~/kton-test/work` gives the same.
+   group of the person's machine; `../cockpit session list --json --machines` in `~/kton-test/work`, with
+   `KTON_SESSION_HOME` as in 5.6.3, gives the same.
 7. **Open in terminal on the lead's machine:** Open in terminal on lane-a under `lead` opens `lane-a @lead` with
    lane-a's session; the row says `attached`. Compose to lane-a as in 5.5's item 1: the listener types `look` into
    that terminal, and `ssh <lead> cockpit session wakes` shows lane-a's wake "typed". Close the terminal: the row no
    longer says `attached`.
 8. **Open conversation on the lead's machine:** Open conversation on lane-a under `lead` opens a VS Code window over
    SSH on `/home/tester/lane-work/lane-a` with lane-a's conversation and its history; the row says the conversation
-   is open (FAULT 5.6a until #964 takes it there).
-9. **Closing hands it back:** closing that window (or its conversation) hands lane-a back to its session on the
-   lead's machine: `ssh <lead> cockpit session list` shows lane-a running, and a message for it is typed as in 7.
-10. **Stop with confirm:** Stop on lane-b under `lead` asks first; Cancel leaves it running; Stop ends it, and the
-    row and `ssh <lead> cockpit session list` say stopped. Start on the row starts it again (lane-a still running).
+   is open.
+9. **Closing hands it back:** closing that window hands lane-a back to its session on the lead's machine: `ssh <lead>
+   cockpit session list` shows lane-a running, and a message for it is typed as in 7.
+10. **Stop and Start:** Stop on lane-b under `lead` asks first; Cancel leaves it running; Stop ends it, and the row and
+    `ssh <lead> cockpit session list` say stopped. Start on the row starts it again, and the row says running.
 
 Each of 6 to 10 has a screenshot. A step that fails is a FAULT, reported with its number and the prefix `5.`.
