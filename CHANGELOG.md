@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Docs
+
+- **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
+  v0.5.45", names the PR that fixed each, and says the recheck passed; the note that 5.6 needs a release candidate
+  is gone.
+
 ### Fixed
 
 - **The workbench log names its build at the start**: `kton workbench <version> from <folder>`, so a window that runs an
