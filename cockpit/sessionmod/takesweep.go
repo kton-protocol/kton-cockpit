@@ -350,12 +350,17 @@ func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 // empty, attached or not. Only a session with kept wakes is looked at (its screen is read only then), and only when
 // one of them waits for a turn (retypable, as the Stop hook's flush): the rest go as context at the next prompt.
 // The wakes go through flush (typed under the typing lock and recorded as delivered); a session not ready keeps them.
+// A session that runs in its tmux pane with no marker gets its terminal marker back first (restoreMarker): with
+// none, no flush and no wake types to it, and its wakes stayed kept for ever (ui-dryrun bb3 on v0.5.45-rc1, item 11).
 func (h *Host) sweepKept(name string) bool {
 	p := h.pending(name)
 	if !slices.ContainsFunc(p, retypable) {
 		return false
 	}
 	m := h.marker(name)
+	if m == nil {
+		m = h.restoreMarker(name)
+	}
 	if m == nil || !alive(m.PID) || m.Owner != "terminal" || m.Pane == "" {
 		return false
 	}
@@ -416,8 +421,8 @@ func (h *Host) sweepGone(ctx context.Context, name string) (GoneView, bool) {
 	if !gone {
 		return GoneView{}, false
 	}
-	os.Remove(h.markerPath(name))
-	if err := h.Handover(name, 0); err != nil {
+	h.removeMarker(name, m)
+	if err := h.handBack(name); err != nil {
 		g.Error = err.Error()
 		return g, true
 	}
@@ -463,7 +468,7 @@ func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
 				return s, fmt.Sprintf("session %s: %v", name, err)
 			}
 			s.Ended = append(s.Ended, Ended{Session: name, PID: m.PID, How: how})
-			os.Remove(h.markerPath(name))
+			h.removeMarker(name, m)
 			continue
 		}
 		how, err := "gone", error(nil)
@@ -478,7 +483,7 @@ func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
 			return s, fmt.Sprintf("session %s: %v", name, err)
 		}
 		s.Ended = append(s.Ended, Ended{Session: name, Container: m.Container, PID: m.PID, How: how})
-		os.Remove(h.markerPath(name)) // stale now: its process is gone
+		h.removeMarker(name, m) // stale now: its process is gone (not a marker written since)
 	}
 	if _, _, err := h.Release(x.Node); err != nil {
 		s.Errors = append(s.Errors, err.Error())
@@ -490,13 +495,34 @@ func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
 	// stays as it is
 	for _, e := range s.Ended {
 		name := e.Session
-		if err := h.Handover(name, 0); err != nil {
+		if err := h.handBack(name); err != nil {
 			s.Errors = append(s.Errors, name+": "+err.Error())
 			continue
 		}
 		s.HandedBack = append(s.HandedBack, name)
 	}
 	return s, ""
+}
+
+// handBack is Handover for the sweep, which ends a view and hands its session back: the view's own SessionEnd hook
+// (or its window) may have handed it back already while the view ended, and Handover then refuses, session.running
+// (no marker yet) or session.held by the terminal (its SessionStart hook wrote one). A session that runs in its tmux
+// pane with no live panel owning it is handed back, by whoever did it: not an error.
+func (h *Host) handBack(name string) error {
+	err := h.Handover(name, 0)
+	if err == nil {
+		return nil
+	}
+	if !strings.HasPrefix(err.Error(), "session.running") && !strings.HasPrefix(err.Error(), "session.held") {
+		return err
+	}
+	if _, _, up := h.pane(name); !up {
+		return err
+	}
+	if m := h.marker(name); m != nil && alive(m.PID) && m.Owner != "terminal" {
+		return err
+	}
+	return nil
 }
 
 func (h *Host) logSweep(s Swept) {
