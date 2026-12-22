@@ -2,6 +2,8 @@
 // window that held it is gone. These tests drive OpenTabs with a fake module and a hand-fired timer, and the CLI with a fake cockpit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, cockpitHasTakeConversation, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
@@ -651,4 +653,12 @@ test("the CLI sends --conversation only where the module lists session.take-conv
   await off.t.sessionTake("lane-a", "window-a", true);
   await off.t.sessionTakeRefresh("lane-a", "window-a", TAKE_TTL_S, true);
   assert.deepEqual(off.calls(), ["session take lane-a --as window-a", "session take lane-a --as window-a --refresh --ttl 300"], "no flag without the feature");
+});
+
+test("kton.sessions.leftOpenMinutes defaults to 3 in package.json: the heartbeat's own threshold, so a closed browser is released when noticed", () => {
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { configuration: { properties: Record<string, { default?: unknown; minimum?: unknown }> } } };
+  const setting = pkg.contributes.configuration.properties["kton.sessions.leftOpenMinutes"];
+  assert.equal(setting?.default, 3);
+  assert.equal(setting?.minimum, 1);
+  assert.equal((setting.default as number) * 60_000, HEARTBEAT_MS, "the default is the heartbeat threshold");
 });
