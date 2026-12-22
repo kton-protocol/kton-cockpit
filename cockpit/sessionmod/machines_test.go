@@ -542,3 +542,17 @@ func TestListOfAHomeNotMadeYetIsEmpty(t *testing.T) {
 		t.Fatal("list made the home")
 	}
 }
+
+// ssh reads options after its host too, so the word after the host must never start with "-": a --cockpit that
+// does is refused as an --ssh that does is.
+func TestAMachinesCockpitIsNeverAnSSHOption(t *testing.T) {
+	m := Machine{Name: "buildhost", SSH: "build", Cockpit: "-oProxyCommand=/usr/bin/false"}
+	if err := m.check(); err == nil {
+		argv := SSHArgv(m, false, "list", "--json")
+		for i, w := range argv {
+			if w == m.SSH && i+1 < len(argv) && strings.HasPrefix(argv[i+1], "-") {
+				t.Fatalf("the word after the host is an ssh option: %q", argv)
+			}
+		}
+	}
+}

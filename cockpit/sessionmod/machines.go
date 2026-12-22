@@ -81,6 +81,8 @@ func (m Machine) check() error {
 		return fmt.Errorf("session.machine: %q is not a machine name (letters, digits, '.', '_', '-')", m.Name)
 	case m.SSH == "" || strings.HasPrefix(m.SSH, "-") || strings.ContainsAny(m.SSH, " \t\r\n'\"\\"):
 		return fmt.Errorf("session.machine: %s: %q is not an ssh host (--ssh names one)", m.Name, m.SSH)
+	case strings.HasPrefix(m.Cockpit, "-"):
+		return fmt.Errorf("session.machine: %s: %q is not a program (--cockpit names one)", m.Name, m.Cockpit)
 	}
 	return nil
 }

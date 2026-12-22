@@ -4914,8 +4914,9 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `session machine add <name> --ssh <host> [--cockpit P] [--home H]`, `session machine remove <name>` and listed by
   `session machine list [--json]` on the instance of `KTON_SESSION_HOME`; `add` of a name it has MUST change it in
   place, keeping the order, and MUST refuse a bad name, `local` or this machine's own name, and an ssh host that is
-  empty, starts with `-` or holds a blank or quote; every other key of the file stays (checked by
-  `TestMachineConfigAddRemoveList`). `session list --json --machines [--timeout S]` MUST answer
+  empty, starts with `-` or holds a blank or quote, and a `--cockpit` that starts with `-` (ssh reads options after
+  its host too); every other key of the file stays (checked by `TestMachineConfigAddRemoveList`,
+  `TestAMachinesCockpitIsNeverAnSSHOption`). `session list --json --machines [--timeout S]` MUST answer
   `{"machines": […], "problems": […]}`: one group per machine, this machine's first (`machine`: `tree.machine`, else
   the host name; `local: true`), then each configured machine's in config order (`dest`: its ssh host; `stale`),
   each with `asOf` (RFC 3339, UTC) and `sessions`, the rows as that machine's `session list --json` gives them,
@@ -4952,8 +4953,9 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   over ssh gets a PATH without it), and the session's PATH gets that folder; a program found nowhere MUST be refused
   with `session.program` before tmux starts anything. A program that ends within 2 s of its start MUST fail the start
   with `session.start: <name> ended as it started: <its last lines>` and its tmux session removed, never
-  `started` (checked by `TestStartFindsTheProgramInLocalBin`, `TestStartRefusesAProgramNotFound`,
-  `TestStartFailsWhenTheProgramEndsAtOnce`).
+  `started`, also when it ends after the first look within those 2 s (checked by
+  `TestStartFindsTheProgramInLocalBin`, `TestStartRefusesAProgramNotFound`, `TestStartFailsWhenTheProgramEndsAtOnce`,
+  `TestStartFailsWhenTheProgramEndsWithinTheWatch`).
 
 What a machine needs to run sessions, and the settings of `config.json` that `session config` sets, are in
 [`cockpit/sessionmod/README.md`](../cockpit/sessionmod/README.md). The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
@@ -5015,7 +5017,8 @@ from a pane and writes to its settings.
 > `TestListMachinesAskedInParallel`, `TestTheVerbsThatTakeMachine`, `TestListOfAHomeNotMadeYetIsEmpty`,
 > `TestHostConfig_WithMachinesTheMarkedLinesRun`, `TestOpenRequestRecordAndClaimOnce`, `TestOpenRequestExpires`,
 > `TestOpenRequestOnlyOneClaimWins`, `TestOpenRequestCommandAndForwarding`, `TestStartFindsTheProgramInLocalBin`,
-> `TestStartRefusesAProgramNotFound`, `TestStartFailsWhenTheProgramEndsAtOnce`.
+> `TestStartRefusesAProgramNotFound`, `TestStartFailsWhenTheProgramEndsAtOnce`,
+> `TestStartFailsWhenTheProgramEndsWithinTheWatch`, `TestAMachinesCockpitIsNeverAnSSHOption`.
 
 ### 12.10 The recorder *(reserved)*
 
