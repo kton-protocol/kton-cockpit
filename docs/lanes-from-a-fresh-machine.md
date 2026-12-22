@@ -599,9 +599,9 @@ then on; nothing restarts. The person's agent key is in no tier of the lead's: i
 
 A workspace file in the folder, outside the checkout, holds the window's settings: workspace settings, never
 user settings (every `kton.*` setting is a window setting). `kton.cockpit.path` is the folder's binary;
-`personKey` and `agentKey` are the keys of 5.2. `personTiers` `["self"]` counts a `decides` by a key of the
-checkout's tier self (the person's and, from the clone of `main`, the lead's) as a person's; the person's own key
-counts by its key id in any case.
+`personKey` and `agentKey` are the keys of 5.2. `personTiers` `[]`: the person's own key counts by its key id;
+a tier would count more keys than the person's (tier self here also holds the lead's keys, from the clone of
+`main`).
 `kton.federation.pullSeconds` 15 has the window pull the lane branches every 15 seconds (the default is 60).
 ```sh
 cd ~/kton-test
@@ -612,7 +612,7 @@ cat > kton-test.code-workspace <<JSON
     "kton.cockpit.path": "$HOME/kton-test/cockpit",
     "kton.identity.personKey": "person-p",
     "kton.identity.agentKey": "person-p-agent",
-    "kton.identity.personTiers": ["self"],
+    "kton.identity.personTiers": [],
     "kton.identity.testKeys": true,
     "kton.federation.pullSeconds": 15
   }
@@ -630,7 +630,7 @@ $ws = @"
     "kton.cockpit.path": "$cockpit",
     "kton.identity.personKey": "person-p",
     "kton.identity.agentKey": "person-p-agent",
-    "kton.identity.personTiers": ["self"],
+    "kton.identity.personTiers": [],
     "kton.identity.testKeys": true,
     "kton.federation.pullSeconds": 15
   }
