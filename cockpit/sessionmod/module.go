@@ -26,7 +26,9 @@ func init() {
 		// session.take-refresh: take --refresh keeps a window's take, and the host's sweep ends takes not refreshed;
 		// session.take-conversation: take --conversation marks a window's conversation view's take (status conversation)
 		// session.machines: list --json --machines, session machine add|remove|list, --machine on start, stop, attach, open
-		Features: []string{"session.open", "session.take-refresh", "session.take-conversation", "session.machines"},
+		// session.open-request: open-request <name> [--machine M] records, open-request --claim --dir D takes, a request to
+		// open a conversation in the window that opens its folder on that machine
+		Features: []string{"session.open", "session.take-refresh", "session.take-conversation", "session.machines", "session.open-request"},
 		Commands: []module.Command{
 			{Name: "list", Usage: "[--json [--machines [--timeout S]]] [--home H]: every session, one line each: running, busy, waiting for you, conversation, held or stopped, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending); --machines: {machines: one group per machine (machine, local or dest, asOf, stale, sessions: its --json rows), this machine first, then config order, asked over ssh in parallel, at most S seconds each (default 15); problems: {machine, why} for each that did not answer, its group then its last good read, stale}", Run: cmdList},
 			{Name: "machine", Usage: "add <name> --ssh <host> [--cockpit P] [--home H] | remove <name> | list [--json]: the other machines whose sessions this instance ($KTON_SESSION_HOME) shows and drives over ssh (config.json \"machines\"): the ssh host one the person's ssh reaches, P the cockpit there (default cockpit), H the session home there (default its own). start, stop, attach and open take --machine <name>: they run `ssh -o BatchMode=yes [-t] <host> [env KTON_SESSION_HOME=H] P session <verb> …` (attach with -t), its exit status passed through; no --machine, local or this machine's name: here", Run: cmdMachine},
@@ -39,6 +41,7 @@ func init() {
 			{Name: "stop", Usage: "<name> [--machine M] [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: forwardable("stop", cmdStop)},
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
 			{Name: "open", Usage: "<name> [--machine M] [--home H]: hand its conversation to a window: end it in tmux at a clean point (never busy, with typed input, background tasks or a person attached) (JSON: dir, id, program, args)", Run: forwardable("open", cmdOpen)},
+			{Name: "open-request", Usage: "<name> [--machine M] [--home H] | --claim --dir D [--json] [--home H]: a request to open the session's conversation in the window that opens its folder (on machine M: there, over ssh); it waits 120 s (JSON: session, dir, at). --claim: take and remove the fresh request for the session whose folder is D, only once (JSON: the request, or {})", Run: forwardable("open-request", cmdOpenRequest)},
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},

@@ -13,6 +13,14 @@
   timeout, and one that does not answer is a problem with its last good rows marked stale. `start`, `stop`,
   `attach` and `open` take `--machine M` and run there over ssh (`attach` with `-t`, a tmux client there), the exit
   status passed through. `session list --json` without the flag is unchanged byte for byte.
+  With machines configured, `session host-config` maps the list with `--machines` and marks its lines
+  `"machines": true`, so the window adds `--machine` on another machine's row. `session open-request <name>
+  --machine M` leaves a request on M that the Remote-SSH window there claims with `session open-request --claim --dir
+  D --json` (feature word `session.open-request`).
+- **`session start` runs the program by its path and says when it did not start**: a program not on the session's
+  PATH is found in `~/.local/bin` (a start over ssh gets a PATH without it) or refused with `session.program`, and a
+  program that ends within 2 s fails the start with its last lines instead of printing `started`. `session list` on a
+  home not made yet lists no sessions.
 
 ### Docs
 

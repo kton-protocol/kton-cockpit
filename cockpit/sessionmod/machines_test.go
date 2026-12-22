@@ -27,6 +27,7 @@ func TestMain(m *testing.M) {
 	if b := filepath.Base(os.Args[0]); b == "ssh" || b == "ssh.exe" {
 		os.Exit(fakeSSH(os.Args[1:]))
 	}
+	startWatch = 300 * time.Millisecond // a start's watch (host.go lives); TestStartFailsWhenTheProgramEndsAtOnce ends at once
 	os.Exit(m.Run())
 }
 
@@ -405,10 +406,12 @@ func TestListJSONWithoutMachinesAsksNoMachine(t *testing.T) {
 	}
 }
 
-// ui-shell guards on the feature word.
+// ui-shell guards on the feature words.
 func TestMachinesIsAFeature(t *testing.T) {
-	if !slices.Contains(module.Features(), "session.machines") {
-		t.Fatal("session.machines is not among the session module's features")
+	for _, w := range []string{"session.machines", "session.open-request"} {
+		if !slices.Contains(module.Features(), w) {
+			t.Fatalf("%s is not among the session module's features", w)
+		}
 	}
 }
 
@@ -433,24 +436,7 @@ func stdoutOf(t *testing.T, f func() error) string {
 // The default runners against an ssh on PATH (this test binary): list over a real process, a refused connection
 // as an error entry, a hanging one killed at the timeout, stop's exit status passed through.
 func TestFakeSSHOnPath(t *testing.T) {
-	dir := t.TempDir()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := "ssh"
-	if runtime.GOOS == "windows" {
-		name = "ssh.exe"
-	}
-	if err := os.Symlink(exe, filepath.Join(dir, name)); err != nil {
-		b, rerr := os.ReadFile(exe)
-		if rerr != nil {
-			t.Fatal(err, rerr)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	dir := fakeSSHDir(t)
 	t.Setenv("PATH", dir)
 	log := filepath.Join(t.TempDir(), "ssh.log")
 	t.Setenv("FAKE_SSH_LOG", log)
@@ -498,7 +484,7 @@ func TestListMachinesAskedInParallel(t *testing.T) {
 	}
 }
 
-// start, stop, attach and open, as the module registers them, take --machine; the other verbs do not.
+// start, stop, attach, open and open-request, as the module registers them, take --machine; the other verbs do not.
 func TestTheVerbsThatTakeMachine(t *testing.T) {
 	m, ok := module.Lookup("session")
 	if !ok {
@@ -511,9 +497,48 @@ func TestTheVerbsThatTakeMachine(t *testing.T) {
 		}
 		err := c.Run(t.Context(), []string{"--machine", "nope", "x", "--home", home})
 		takes := err != nil && strings.Contains(err.Error(), `session.machine: no machine "nope"`)
-		want := c.Name == "start" || c.Name == "stop" || c.Name == "attach" || c.Name == "open"
+		want := c.Name == "start" || c.Name == "stop" || c.Name == "attach" || c.Name == "open" || c.Name == "open-request"
 		if takes != want {
 			t.Errorf("%s --machine: %v", c.Name, err)
 		}
+	}
+}
+
+// fakeSSHDir is a folder holding this test binary as ssh (TestMain answers as one).
+func fakeSSHDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "ssh"
+	if runtime.GOOS == "windows" {
+		name = "ssh.exe"
+	}
+	if err := os.Symlink(exe, filepath.Join(dir, name)); err != nil {
+		b, rerr := os.ReadFile(exe)
+		if rerr != nil {
+			t.Fatal(err, rerr)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// Another machine asked before its session home exists lists no sessions (not session.listing) and makes no home.
+func TestListOfAHomeNotMadeYetIsEmpty(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "not yet")
+	h, err := Open(home, ClaudeAdapter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, err := h.List(); err != nil || l == nil || len(l) != 0 {
+		t.Fatalf("list: %v %v", l, err)
+	}
+	if _, err := os.Stat(home); err == nil {
+		t.Fatal("list made the home")
 	}
 }

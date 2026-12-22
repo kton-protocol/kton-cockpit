@@ -9,7 +9,9 @@ It signs, says and publishes nothing.
 
 - **tmux.** Every session runs in tmux, on the instance's own tmux server (`tmux -L kton-session` unless
   `config.json` says `tmux`). The module's tests run tmux too, and fail where it is not installed.
-- **Claude Code**, installed as `claude` on the `PATH` the sessions run with, and signed in: a session's program
+- **Claude Code**, installed as `claude` on the `PATH` the sessions run with (`env.PATH`, else the caller's) or in
+  `~/.local/bin` of the session's HOME (start runs it by its path, and refuses with `session.program` when it finds it
+  in neither), and signed in: a session's program
   must start at its prompt without asking anything. The program is not configurable; a session's `args` in
   `config.json` (`cockpit session config sessions.<name>.args '[…]'`) are added to its command line.
 
@@ -160,7 +162,19 @@ only in an interactive shell's profile needs `--home`). `add` of a name it has c
 | `session attach --machine M <name>` | `ssh -o BatchMode=yes -t <ssh> <cockpit> session attach <name>`: the terminal is a tmux client on M like any other (it counts as attached there, and wakes are typed into it as there); `--print` prints that command line |
 | `session start\|stop\|open --machine M <name>` | the verb on M over ssh; what it prints and its exit status are M's |
 
-Without `--machine`, or with `--machine local` or this machine's own name, a verb runs here. A Sessions pane opens a
-conversation on another machine as a Remote-SSH window on `vscode-remote://ssh-remote+<dest><dir>`; the extension
-there takes and releases the session on its own machine. Windows: the cockpit runs `ssh` from `PATH` (`ssh.exe`, part
+Without `--machine`, or with `--machine local` or this machine's own name, a verb runs here. With machines
+configured, `session host-config` maps the window's session list to `list --json --machines` and marks it and the
+start, stop and attach lines `"machines": true`; on another machine's row the window adds `--machine <name>` to a
+marked act. Without machines the lines are as before.
+
+A Sessions pane opens a conversation on another machine as a Remote-SSH window on
+`vscode-remote://ssh-remote+<dest><dir>`, after leaving a request there; the window there claims it as it starts and
+opens the conversation as any window there does (take, release and the opening marker stay on that machine):
+
+```sh
+cockpit session open-request lane-a --machine buildhost    # on the PC: {"session","dir","at"} recorded there
+cockpit session open-request --claim --dir /w/lane-a --json # in the window there: the request, or {}; once
+```
+
+A request waits 120 s (`state/open-requests/<name>.json`); an older one is removed unclaimed. Windows: the cockpit runs `ssh` from `PATH` (`ssh.exe`, part
 of Windows 10 and later); the other machine's shell must be a POSIX shell.

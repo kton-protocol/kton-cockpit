@@ -520,6 +520,9 @@ func statusOf(st State) string {
 // List is every session's state. On the host it also writes the list a read-only reader shows; a read-only
 // instance answers from that list.
 func (h *Host) List() ([]State, error) {
+	if _, err := os.Stat(h.Home); os.IsNotExist(err) {
+		return []State{}, nil // a home not made yet has no sessions (another machine's list asked over ssh)
+	}
 	if h.readOnly() {
 		return h.fromListing()
 	}
@@ -655,10 +658,14 @@ func (h *Host) Start(name string, fresh bool) error {
 			}
 		}
 	}
-	return h.run(name, *s, resume)
+	if err := h.run(name, *s, resume, true); err != nil {
+		return err
+	}
+	return h.lives(name)
 }
 
-func (h *Host) run(name string, s Session, resume bool) error {
+// watch: lives looks at the program next, so its pane stays when it ends.
+func (h *Host) run(name string, s Session, resume, watch bool) error {
 	// every start goes through here (Start, Handover): a cockpit in a window starts nothing (ui-dryrun 15.12.:
 	// the guard in Start alone left the panel's handover starting tmux in the container)
 	if h.cannotStart() {
@@ -670,11 +677,19 @@ func (h *Host) run(name string, s Session, resume bool) error {
 		return fmt.Errorf("session.running: %s runs already in tmux", name)
 	}
 	h.tmux("kill-session", "-t", "="+name) // a dead pane left from before
-	args := []string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}
-	for _, k := range slices.Sorted(maps.Keys(h.Config.Env)) {
-		args = append(args, "-e", k+"="+h.Config.Env[k])
+	cmd, env, err := h.program(h.Adapter.Command(s, resume))
+	if err != nil {
+		return err
 	}
-	args = append(args, h.Adapter.Command(s, resume)...)
+	args := []string{"new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", s.Dir}
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		args = append(args, "-e", k+"="+env[k])
+	}
+	args = append(args, cmd...)
+	// the pane stays when its program ends, until lives has looked (a program that ends at once leaves its words)
+	if watch {
+		args = append(args, ";", "set-option", "-w", "-t", "="+name+":", "remain-on-exit", "on")
+	}
 	if out, err := h.tmux(args...); err != nil {
 		return fmt.Errorf("session.tmux: %s", strings.TrimSpace(out))
 	}
@@ -683,6 +698,87 @@ func (h *Host) run(name string, s Session, resume bool) error {
 		h.tmux("set-hook", "-t", "="+name, "client-detached", flush)
 	}
 	return nil
+}
+
+// startWatch is how long a start watches the new program: one that ends within it has not started. The watch
+// sleeps itself, not through h.wait (what a test counts as the start's waiting for a prompt); tests shorten it.
+var startWatch = 2 * time.Second
+
+// lives watches a session just started for startWatch seconds: a program that ends in that time (not found on the
+// PATH tmux gave it, refusing its arguments, …) fails the start with what its pane showed last, and its tmux
+// session goes. Then the pane goes with its program again, as before.
+func (h *Host) lives(name string) error {
+	defer h.tmux("set-option", "-w", "-t", "="+name+":", "remain-on-exit", "off")
+	for waited := time.Duration(0); ; waited += 100 * time.Millisecond {
+		if _, _, up := h.pane(name); !up {
+			out, _ := h.tmux("capture-pane", "-p", "-S", "-", "-t", "="+name+":") // its history too: a program that ended at once printed there
+			h.tmux("kill-session", "-t", "="+name)
+			var last []string
+			for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+				if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "Pane is dead") {
+					last = append(last, l)
+				}
+			}
+			if len(last) > 5 {
+				last = last[len(last)-5:]
+			}
+			return fmt.Errorf("session.start: %s ended as it started: %s", name, orNothing(strings.Join(last, " | ")))
+		}
+		if waited >= startWatch {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func orNothing(s string) string {
+	if s == "" {
+		return "it printed nothing"
+	}
+	return s
+}
+
+// program is the command line tmux runs and the environment it gets: config.json's env, and PATH as the session
+// finds programs (env's PATH, else this process's). A program named without a folder is looked up there, then in
+// ~/.local/bin of the session's HOME (where installers put claude; a command over ssh gets a PATH without it), and
+// named by its path; PATH gets that folder too. Not found: refused, nothing started.
+func (h *Host) program(cmd []string) ([]string, map[string]string, error) {
+	env := maps.Clone(h.Config.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	path, ok := env["PATH"]
+	if !ok {
+		path = os.Getenv("PATH")
+	}
+	if len(cmd) == 0 || strings.ContainsRune(cmd[0], '/') {
+		return cmd, env, nil
+	}
+	home := env["HOME"]
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	local := filepath.Join(home, ".local", "bin")
+	dirs := filepath.SplitList(path)
+	found := ""
+	for _, d := range append(dirs, local) {
+		if d == "" {
+			continue
+		}
+		p := filepath.Join(d, cmd[0])
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+			found = p
+			break
+		}
+	}
+	if found == "" {
+		return nil, nil, fmt.Errorf("session.program: %s is not on the PATH the session gets (%s) nor in %s; set config.json's env.PATH (cockpit session config env.PATH …)", cmd[0], path, local)
+	}
+	if !slices.Contains(dirs, filepath.Dir(found)) {
+		path = strings.Join(append(dirs, filepath.Dir(found)), string(os.PathListSeparator))
+	}
+	env["PATH"] = path
+	return append([]string{found}, cmd[1:]...), env, nil
 }
 
 // Attach is the command line that shows the session in a terminal. Closing that terminal (or C-b d)
@@ -715,7 +811,7 @@ func (h *Host) Handover(name string, waitPID int) error {
 	if s.ID == "" {
 		return fmt.Errorf("session.noid: %s has no program session to continue", name)
 	}
-	if err := h.run(name, *s, true); err != nil {
+	if err := h.run(name, *s, true, false); err != nil {
 		return err
 	}
 	// a caller that opens the session right after its handover must not meet the program still drawing: before

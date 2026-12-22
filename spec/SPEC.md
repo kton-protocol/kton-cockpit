@@ -4935,6 +4935,25 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   exit status of ssh MUST be the command's; an unknown machine is refused with `session.machine` (checked by
   `TestAttachRemoteArgv`, `TestStopRemoteArgvAndExitStatus`, `TestTheVerbsThatTakeMachine`, `TestFakeSSHOnPath`). The person's ssh configuration and
   keys are their own: the module MUST NOT write outside the instance's home.
+  `session list` on a home that does not exist yet MUST answer no sessions and make nothing (checked by
+  `TestListOfAHomeNotMadeYetIsEmpty`). With machines in the home's `config.json`, `session host-config` MUST map
+  `workgroup/sessions` to `list --json --machines` and mark it and the `start`, `stop` and `attach` lines
+  `"machines": true` (on such an act the window adds `--machine <name>` after the argv on another machine's row);
+  without machines the lines stay as they were (checked by `TestHostConfig_WithMachinesTheMarkedLinesRun`,
+  `TestHostConfig_WritesTheWorkgroupLines`). **Opening another machine's conversation** (feature word
+  `session.open-request`, checked by `TestMachinesIsAFeature`): `session open-request <name> [--machine M]` MUST record in that machine's home
+  (`state/open-requests/<name>.json`) `{session, dir, at}` and print it; `session open-request --claim --dir D
+  [--json]` MUST print and remove the request for the session whose folder is D when it is at most 120 s old, else
+  `{}`, exit 0 either way; of claims at once only one gets it; an older request is removed unclaimed (checked by
+  `TestOpenRequestRecordAndClaimOnce`, `TestOpenRequestExpires`, `TestOpenRequestOnlyOneClaimWins`,
+  `TestOpenRequestCommandAndForwarding`, `TestTheVerbsThatTakeMachine`).
+- **A start that does not start.** `start` MUST run the program by its path: a name without a folder is looked up
+  on the session's PATH (`env.PATH`, else the caller's), then in `~/.local/bin` of the session's HOME (a command
+  over ssh gets a PATH without it), and the session's PATH gets that folder; a program found nowhere MUST be refused
+  with `session.program` before tmux starts anything. A program that ends within 2 s of its start MUST fail the start
+  with `session.start: <name> ended as it started: <its last lines>` and its tmux session removed, never
+  `started` (checked by `TestStartFindsTheProgramInLocalBin`, `TestStartRefusesAProgramNotFound`,
+  `TestStartFailsWhenTheProgramEndsAtOnce`).
 
 What a machine needs to run sessions, and the settings of `config.json` that `session config` sets, are in
 [`cockpit/sessionmod/README.md`](../cockpit/sessionmod/README.md). The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
@@ -4993,7 +5012,10 @@ from a pane and writes to its settings.
 > `TestSessionConfigRoundTripsThroughTheLoader`, `TestMachinesIsAFeature`, `TestMachineConfigAddRemoveList`,
 > `TestListMachinesMergesInOrder`, `TestListMachinesUnreachableStaleAndTimeout`, `TestFakeSSHOnPath`,
 > `TestListJSONWithoutMachinesAsksNoMachine`, `TestAttachRemoteArgv`, `TestStopRemoteArgvAndExitStatus`,
-> `TestListMachinesAskedInParallel`, `TestTheVerbsThatTakeMachine`.
+> `TestListMachinesAskedInParallel`, `TestTheVerbsThatTakeMachine`, `TestListOfAHomeNotMadeYetIsEmpty`,
+> `TestHostConfig_WithMachinesTheMarkedLinesRun`, `TestOpenRequestRecordAndClaimOnce`, `TestOpenRequestExpires`,
+> `TestOpenRequestOnlyOneClaimWins`, `TestOpenRequestCommandAndForwarding`, `TestStartFindsTheProgramInLocalBin`,
+> `TestStartRefusesAProgramNotFound`, `TestStartFailsWhenTheProgramEndsAtOnce`.
 
 ### 12.10 The recorder *(reserved)*
 
