@@ -19,6 +19,9 @@
 
 ### Docs
 
+- **Lanes page 5.4: trusting the workspace when VS Code does not ask** (bb5): the window opened in Restricted Mode and
+  the workbench did not run. The page now says what to do then (the status bar's Restricted Mode, or Workspaces:
+  Manage Workspace Trust, then Trust) and how the window shows it is trusted; a workspace setting cannot do it.
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
   cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
   never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with
