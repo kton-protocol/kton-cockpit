@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.5.45 — 2026-12-22
+
+Lane asks lane (MH's bb4 on v0.5.44): an answer on a thread wakes the lane that opened it (`on-about-signer`, listen@1
+revision 3), the lanes page gives every lane its rule for posts addressed to it and its answer rules, and a message
+for a lane open in a terminal at an idle prompt is typed even when Claude Code shows a suggestion there. `session
+list` says one word per state, and a lane opened in a conversation says so before its view runs. It carries kernel
+v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.44 did.
+
 ### Added
 
 - **A listen rule wakes the lane that opened a thread on an answer by another key: `on-about-signer`** (MH's bb4
@@ -31,6 +39,9 @@
 
 ### Fixed
 
+- **The sweep tells a lapsed take by the host's clock** (cockpit-runtime, #958): a take refreshed just past its TTL
+  could be read as not lapsed when the wall clock was stepped between two readings (seen on WSL); the sweep and its
+  tests now take one reading of the host's clock.
 - **A wake into an attached terminal at an idle prompt showing a suggestion is typed** (cockpit-runtime; MH's bb4 on
   v0.5.44): with a lane attached at an idle prompt, the wake was kept ("a wake-up waits for your next turn") and typed
   only once the terminal detached. An attached terminal narrower than the window the session was started in (200
@@ -57,6 +68,11 @@
 
 ### Docs
 
+- **The lanes page is for v0.5.45** and names bb4's FAULT 14a-c fixes (#960, #959); they stay listed until the
+  recheck of item 14 passes.
+- **CI** (ui-shell, #951, #954, #956): the extension's end-to-end run tried a 10 s poll (#951), which made main red,
+  and went back to 30 s (#956); its waits keep their 30 s ceilings and only its sleeps follow the poll (#954). No
+  change to what ships.
 - **The lanes page wakes a lane on posts to it and on answers on its threads** (MH's bb4 run on v0.5.44). 2.11 gave
   lane-b no rule for posts addressed to it, so lane-a's posts with `to=lane-b-claims` did not wake it; it now has
   one, and each lane has `on-about-signer` rules for a post on and the closing of a thread it opened (`listen rules`
