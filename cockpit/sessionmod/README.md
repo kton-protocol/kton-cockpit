@@ -112,6 +112,7 @@ the other commands; `--json` prints the file.
 | `protected` | sessions never stopped or started over |
 | `env` | the environment every session runs with, on top of the caller's (for example `HOME` and `PATH`) |
 | `tree` | the control tree's groups, for `session tree` and `session take` |
+| `machines` | the other machines whose sessions this instance shows and drives over ssh, `[{name, ssh, cockpit, home}]`; `session machine` sets them (below) |
 
 The settings of the example below are those three commands: `cockpit session config look 'look: something new
 may be waiting for you'`, `cockpit session config lanes lanes`, `cockpit session config lanesTier leads`; the session
@@ -132,3 +133,34 @@ Here the lanes repository is the folder `lanes` inside the home, and only claims
 `lanes/.kton/keys/leads/` count. That repository needs lane@1 installed and allowed (`cockpit install
 packages/lane@1 --allow`), and the cockpit asking it the index module (the `lanes` preset has it). `cockpit session
 lanes` shows, for each session, where its lane comes from and what does not agree.
+
+## Other machines
+
+A person's own machine can show and drive the sessions of other machines it reaches over ssh (for example the build
+host's lanes, from VS Code on the person's PC). The machines belong to the instance, that is to the session home the
+folder uses (`KTON_SESSION_HOME`), never to the person's user settings, and the module never edits the ssh
+configuration: each machine names an ssh host the person already reaches, an alias of their own ssh configuration
+with a key they have, without a password prompt (the module runs ssh in BatchMode).
+
+```sh
+cockpit session machine add buildhost --ssh buildhost                  # the ssh alias the person has
+cockpit session machine add lab --ssh lab --cockpit /opt/kton/bin/cockpit --home /srv/kton/session
+cockpit session machine list            # one line each; --json: config.json's list
+cockpit session machine remove lab
+```
+
+`--cockpit` is the cockpit on that machine (default `cockpit`, which must then be on the `PATH` a non-interactive
+ssh command gets there: `ssh buildhost cockpit version` shows whether it is); `--home` is the session home there, given
+as `KTON_SESSION_HOME` on the command line ssh runs (default: what that cockpit finds itself, so a session home set
+only in an interactive shell's profile needs `--home`). `add` of a name it has changes it.
+
+| command | what it does |
+|---|---|
+| `session list --json --machines [--timeout S]` | `{"machines": [...], "problems": [...]}`: this machine's group first (`machine`: `tree.machine` or the host name, `local: true`), then one per configured machine in its order (`dest`: the ssh host, `stale`), each with `asOf` (RFC 3339, UTC) and `sessions`, the rows exactly as `session list --json` gives them on that machine (`dir` is the folder there). The machines are asked in parallel, each for at most S seconds (default 15). A machine that does not answer is in `problems` (`machine`, `why`) and its group shows its last good read, `stale: true` with that read's `asOf` (kept in `state/machines/<name>.json`). Without `--machines` the output is as before |
+| `session attach --machine M <name>` | `ssh -o BatchMode=yes -t <ssh> <cockpit> session attach <name>`: the terminal is a tmux client on M like any other (it counts as attached there, and wakes are typed into it as there); `--print` prints that command line |
+| `session start\|stop\|open --machine M <name>` | the verb on M over ssh; what it prints and its exit status are M's |
+
+Without `--machine`, or with `--machine local` or this machine's own name, a verb runs here. A Sessions pane opens a
+conversation on another machine as a Remote-SSH window on `vscode-remote://ssh-remote+<dest><dir>`; the extension
+there takes and releases the session on its own machine. Windows: the cockpit runs `ssh` from `PATH` (`ssh.exe`, part
+of Windows 10 and later); the other machine's shell must be a POSIX shell.

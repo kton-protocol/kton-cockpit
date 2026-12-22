@@ -4907,6 +4907,34 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestLane_TwoClaimsRefuse`, `TestLane_UnreadableRefuses`, `TestLane_MissingTierRefuses`,
   `TestLane_SignedClaimsInARepository`). `TestLane_SignedClaimsInARepository` runs with `-tags docker`, over the
   shipped lane@1 and real signed claims.
+- **Other machines** (MH 22.12.: a person's own machine shows and opens the lanes of every machine; feature word
+  `session.machines` in `version --json`, checked by `TestMachinesIsAFeature`). The machines are the instance's:
+  `config.json` `machines`, a list of `{name, ssh, cockpit, home}` (the ssh host as the person's own ssh reaches it,
+  the cockpit there, default `cockpit`, and the session home there, default the one that cockpit finds), set by
+  `session machine add <name> --ssh <host> [--cockpit P] [--home H]`, `session machine remove <name>` and listed by
+  `session machine list [--json]` on the instance of `KTON_SESSION_HOME`; `add` of a name it has MUST change it in
+  place, keeping the order, and MUST refuse a bad name, `local` or this machine's own name, and an ssh host that is
+  empty, starts with `-` or holds a blank or quote; every other key of the file stays (checked by
+  `TestMachineConfigAddRemoveList`). `session list --json --machines [--timeout S]` MUST answer
+  `{"machines": […], "problems": […]}`: one group per machine, this machine's first (`machine`: `tree.machine`, else
+  the host name; `local: true`), then each configured machine's in config order (`dest`: its ssh host; `stale`),
+  each with `asOf` (RFC 3339, UTC) and `sessions`, the rows as that machine's `session list --json` gives them,
+  unchanged (`dir` is the folder there); the module MUST ask the machines in parallel, each by
+  `ssh -o BatchMode=yes <host> [env KTON_SESSION_HOME=<home>] <cockpit> session list --json`, each word quoted for a
+  POSIX shell, for at most S seconds (default 15). A machine that fails, answers no list of objects or runs out of
+  time MUST NOT fail the rest: it is one entry of `problems` (`machine`, `why` in one line), and its group is its
+  last good read (kept in the instance's `state/machines/<name>.json`) with that read's `asOf` and `stale: true`,
+  or no sessions and no `asOf` when it was never read; `problems` is `[]` when all answer (checked by
+  `TestListMachinesMergesInOrder`, `TestListMachinesUnreachableStaleAndTimeout`, `TestListMachinesAskedInParallel`,
+  `TestFakeSSHOnPath`). Without
+  `--machines`, `--json` MUST stay byte for byte and ask no machine (checked by `TestListJSONUnchanged`,
+  `TestListJSONWithoutMachinesAsksNoMachine`). `start`, `stop`, `attach` and `open` MUST take `--machine <name>`:
+  without it, with `local` or with this machine's name they run here as before; with another configured machine
+  they MUST run that verb there over ssh as list does (`--home`, this instance's, taken out), `attach` with `-t`
+  so the terminal is a tmux client there like any other (`attach --print` prints that ssh command line), and the
+  exit status of ssh MUST be the command's; an unknown machine is refused with `session.machine` (checked by
+  `TestAttachRemoteArgv`, `TestStopRemoteArgvAndExitStatus`, `TestTheVerbsThatTakeMachine`, `TestFakeSSHOnPath`). The person's ssh configuration and
+  keys are their own: the module MUST NOT write outside the instance's home.
 
 What a machine needs to run sessions, and the settings of `config.json` that `session config` sets, are in
 [`cockpit/sessionmod/README.md`](../cockpit/sessionmod/README.md). The session module's tests run tmux, and fail where it is not installed. They drive the program through a stand-in
@@ -4962,7 +4990,10 @@ from a pane and writes to its settings.
 > `TestSessionConfigSetsAndPrintsEachTextKey`, `TestSessionConfigTakesListsAndObjectsAsJSON`,
 > `TestSessionConfigRefusesAnUnknownKey`, `TestSessionConfigRefusesAWrongType`,
 > `TestSessionConfigKeepsSessionsToTheModule`, `TestSessionConfigKeepsTheOtherKeys`, `TestSessionConfigInAFreshHome`,
-> `TestSessionConfigRoundTripsThroughTheLoader`.
+> `TestSessionConfigRoundTripsThroughTheLoader`, `TestMachinesIsAFeature`, `TestMachineConfigAddRemoveList`,
+> `TestListMachinesMergesInOrder`, `TestListMachinesUnreachableStaleAndTimeout`, `TestFakeSSHOnPath`,
+> `TestListJSONWithoutMachinesAsksNoMachine`, `TestAttachRemoteArgv`, `TestStopRemoteArgvAndExitStatus`,
+> `TestListMachinesAskedInParallel`, `TestTheVerbsThatTakeMachine`.
 
 ### 12.10 The recorder *(reserved)*
 

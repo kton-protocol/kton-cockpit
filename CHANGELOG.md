@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **The session module shows and drives the sessions of other machines over ssh** (MH 22.12., for a person's own
+  machine: VS Code there shows and opens the lanes of every machine; feature word `session.machines`). `cockpit
+  session machine add <name> --ssh <host> [--cockpit P] [--home H]`, `remove`, `list [--json]` keep the machines in
+  the instance's `config.json` (`machines`), never in user settings or the ssh configuration. `session list --json
+  --machines` answers `{"machines": [...], "problems": [...]}`: one group per machine, this one first, each with
+  `asOf` and the rows as that machine's `session list --json` gives them; the machines are asked in parallel with a
+  timeout, and one that does not answer is a problem with its last good rows marked stale. `start`, `stop`,
+  `attach` and `open` take `--machine M` and run there over ssh (`attach` with `-t`, a tmux client there), the exit
+  status passed through. `session list --json` without the flag is unchanged byte for byte.
+
 ### Docs
 
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
