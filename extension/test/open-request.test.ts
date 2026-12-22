@@ -70,3 +70,17 @@ test("a claimed request: the window is quiet as a conversation window and opens 
   assert.deepEqual(workbenchAtWaitEnd({ quietBy: "request", awaiting: false, result: "none" }), { start: false });
   assert.deepEqual(workbenchAtWaitEnd({ quietBy: "opening", awaiting: false, result: "none" }).start, true, "an opening marker alone still starts it (unchanged)");
 });
+
+test("the claim at a window's start runs with the folder's session home (where the request was recorded)", async () => {
+  const seen: Array<Readonly<Record<string, string>> | undefined> = [];
+  const calls: ClaimCalls = {
+    sessionOpenRequestAvailable: async () => true,
+    sessionOpenRequestClaim: async (_dir, env) => {
+      seen.push(env);
+      return { ok: true, value: undefined } as Outcome<OpenClaim | undefined>;
+    },
+  };
+  await claimAtStart(calls, "/srv/lane-a", () => undefined, { KTON_SESSION_HOME: "/srv/lane-a/.kton/local/sessions" });
+  await claimAtStart(calls, "/srv/lane-a", () => undefined);
+  assert.deepEqual(seen, [{ KTON_SESSION_HOME: "/srv/lane-a/.kton/local/sessions" }, undefined]);
+});

@@ -648,9 +648,9 @@ export interface Transport {
   /** Optional: whether the session module takes open requests (feature word OPEN_REQUEST_WORD, asked once); none: false. */
   sessionOpenRequestAvailable?(): Promise<boolean>;
   /** `session open-request <name> --machine <m>`: the module records the request on that machine (over ssh). Without the word: OPEN_REQUEST_UNAVAILABLE, nothing sent. */
-  sessionOpenRequest?(name: string, machine: string): Promise<Outcome<unknown>>;
+  sessionOpenRequest?(name: string, machine: string, env?: Readonly<Record<string, string>>): Promise<Outcome<unknown>>;
   /** `session open-request --claim --dir <dir> --json`: the fresh request for the session in that folder, taken (undefined: none). Without the word: OPEN_REQUEST_UNAVAILABLE. */
-  sessionOpenRequestClaim?(dir: string): Promise<Outcome<OpenClaim | undefined>>;
+  sessionOpenRequestClaim?(dir: string, env?: Readonly<Record<string, string>>): Promise<Outcome<OpenClaim | undefined>>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

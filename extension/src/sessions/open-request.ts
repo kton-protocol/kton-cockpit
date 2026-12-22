@@ -12,17 +12,17 @@ import type { OpenClaim, Outcome } from "../transport/port.js";
 /** The session module calls the claim needs (a Transport's optional open-request calls). */
 export interface ClaimCalls {
   sessionOpenRequestAvailable?(): Promise<boolean>;
-  sessionOpenRequestClaim?(dir: string): Promise<Outcome<OpenClaim | undefined>>;
+  sessionOpenRequestClaim?(dir: string, env?: Readonly<Record<string, string>>): Promise<Outcome<OpenClaim | undefined>>;
 }
 
 export const claimedLog = (c: OpenClaim): string => `opened by Open conversation on another machine for session ${c.session}: this window opens its conversation here and stays quiet`;
 
 /** The request for this window's first folder, claimed (undefined: none, no word, no folder, or the claim failed: one log line). */
-export async function claimAtStart(calls: ClaimCalls, folder: string | undefined, log: (line: string) => void): Promise<OpenClaim | undefined> {
+export async function claimAtStart(calls: ClaimCalls, folder: string | undefined, log: (line: string) => void, env?: Readonly<Record<string, string>>): Promise<OpenClaim | undefined> {
   if (!folder || !calls.sessionOpenRequestAvailable || !calls.sessionOpenRequestClaim) return undefined;
   try {
     if (!(await calls.sessionOpenRequestAvailable())) return undefined;
-    const r = await calls.sessionOpenRequestClaim(folder);
+    const r = await calls.sessionOpenRequestClaim(folder, env);
     if (!r.ok) {
       log(`open request for ${folder}: not claimed (${r.refusal.reason}): the window starts as usual`);
       return undefined;

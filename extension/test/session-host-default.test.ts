@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
-import { commandFor, MACHINE_FLAG, remoteMachine, parseHostConfig, sessionCockpitOf, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
+import { commandFor, MACHINE_FLAG, remoteMachine, parseHostConfig, sessionHomeEnv, sessionCockpitOf, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
 import { HostSources, parseMachineRows } from "../src/host-sources.js";
 import { offeredActs, type PlacedTree } from "../src/side-bar.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
@@ -259,4 +259,13 @@ test("host.json: an act marked machines: true gets --machine on another machine'
   // the built-in mapping beside them keeps the marks
   const both = withSessionCockpit(cfg, { ...COCKPIT, machines: true }).config;
   assert.deepEqual([...(both.machineActs ?? [])].sort(), ["workgroup/attach", "workgroup/start"]);
+});
+
+test("the session home a host.json from session host-config names: from its attach act, else its session list; none: nothing", () => {
+  const cfg = (o: unknown): HostConfig => parseHostConfig(JSON.stringify(o)).config;
+  const line = (home?: string) => ({ argv: ["cockpit", "session", "attach", "${name}"], ...(home ? { env: { KTON_SESSION_HOME: home } } : {}) });
+  assert.deepEqual(sessionHomeEnv(cfg({ actions: { "workgroup/attach": line("/w/.kton/local/sessions") } })), { KTON_SESSION_HOME: "/w/.kton/local/sessions" });
+  assert.deepEqual(sessionHomeEnv(cfg({ sources: { "workgroup/sessions": { argv: ["cockpit", "session", "list", "--json", "--machines"], env: { KTON_SESSION_HOME: "/w/home" } } } })), { KTON_SESSION_HOME: "/w/home" });
+  assert.deepEqual(sessionHomeEnv(cfg({ actions: { "workgroup/attach": line() } })), {});
+  assert.deepEqual(sessionHomeEnv(undefined), {});
 });

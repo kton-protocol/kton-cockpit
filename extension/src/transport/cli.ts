@@ -107,7 +107,7 @@ export class CliTransport implements Transport {
     return this.batchKnown;
   }
 
-  private run(args: readonly string[], binary = false, stdin?: string): Promise<RunResult> {
+  private run(args: readonly string[], binary = false, stdin?: string, env?: Readonly<Record<string, string>>): Promise<RunResult> {
     const argv = [...args];
     this.calls.push(argv);
     return new Promise((resolve, reject) => {
@@ -116,7 +116,7 @@ export class CliTransport implements Transport {
         argv,
         {
           cwd: this.opts.cwd,
-          env: { ...process.env, ...(this.opts.env ?? {}) },
+          env: { ...process.env, ...(this.opts.env ?? {}), ...(env ?? {}) },
           shell: false,
           timeout: this.opts.timeoutMs ?? 120_000,
           maxBuffer: this.opts.maxBufferBytes ?? MAX_BUFFER,
@@ -447,18 +447,18 @@ export class CliTransport implements Transport {
     return this.openRequestKnown;
   }
   /** Run an open-request line: only with the word; a failing exit (ssh's 255 too) is a refusal with the module's reason. */
-  private async openRequestRun(args: readonly string[]): Promise<{ ok: true; stdout: string } | { ok: false; refusal: { code: string; reason: string } }> {
+  private async openRequestRun(args: readonly string[], env?: Readonly<Record<string, string>>): Promise<{ ok: true; stdout: string } | { ok: false; refusal: { code: string; reason: string } }> {
     if (!(await this.sessionOpenRequestAvailable())) return { ok: false, refusal: { code: OPEN_REQUEST_UNAVAILABLE, reason: "this cockpit cannot ask another machine to open a conversation (no feature session.open-request)" } };
-    const r = await this.run(["session", "open-request", ...args]);
+    const r = await this.run(["session", "open-request", ...args], false, undefined, env);
     if (r.code === 0) return { ok: true, stdout: r.stdout };
     return { ok: false, refusal: sessionRefusal(r.stderr) ?? { code: "session.open-request", reason: firstLine(r.stderr) || `exit ${String(r.code)}` } };
   }
-  async sessionOpenRequest(name: string, machine: string): Promise<Outcome<unknown>> {
-    const r = await this.openRequestRun([name, "--machine", machine]);
+  async sessionOpenRequest(name: string, machine: string, env?: Readonly<Record<string, string>>): Promise<Outcome<unknown>> {
+    const r = await this.openRequestRun([name, "--machine", machine], env);
     return r.ok ? { ok: true, value: {} } : r;
   }
-  async sessionOpenRequestClaim(dir: string): Promise<Outcome<OpenClaim | undefined>> {
-    const r = await this.openRequestRun(["--claim", "--dir", dir, "--json"]);
+  async sessionOpenRequestClaim(dir: string, env?: Readonly<Record<string, string>>): Promise<Outcome<OpenClaim | undefined>> {
+    const r = await this.openRequestRun(["--claim", "--dir", dir, "--json"], env);
     if (!r.ok) return r;
     const c = parseOpenClaim(r.stdout);
     return typeof c === "string" ? { ok: false, refusal: { code: "session.open-request", reason: c } } : { ok: true, value: c };

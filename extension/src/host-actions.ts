@@ -268,6 +268,17 @@ export function withSessionCockpit(config: HostConfig, cockpit: SessionCockpit |
   return { config: { ...config, actions, sources, ...(machineActs.size ? { machineActs } : {}) }, added };
 }
 
+/**
+ * The session home a host.json from `cockpit session host-config` names (the KTON_SESSION_HOME of its attach act, else of its
+ * session list): the lines the window builds itself (the attach terminal, an open request, its claim) run with it, since the
+ * machines live in that home's config.json. {} when host.json names none (the cockpit then finds its home itself).
+ */
+export function sessionHomeEnv(config: HostConfig | undefined): Record<string, string> {
+  const of = (e: HostAction | undefined): string | undefined => e?.env["KTON_SESSION_HOME"] || undefined;
+  const home = of(config?.actions.get(`${SESSION_PACKAGE}/attach`)) ?? of(config?.sources?.get(SESSION_SOURCE));
+  return home !== undefined ? { KTON_SESSION_HOME: home } : {};
+}
+
 /** The one log line when the built-in mapping is used. */
 export function sessionCockpitLog(added: readonly string[]): string {
   const what = added.length === 1 + SESSION_ACTS.length ? `${SESSION_SOURCE} and its acts` : added.join(", ");

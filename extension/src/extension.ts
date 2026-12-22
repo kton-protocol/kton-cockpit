@@ -38,6 +38,7 @@ import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
+import { HOST_CONFIG_PATH, parseHostConfig, sessionHomeEnv, type HostConfig } from "./host-actions.js";
 import { fireRedraw, VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
@@ -1337,7 +1338,15 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   if (!chatOnly && first) {
     const kton = vscode.workspace.getConfiguration("kton");
     const t = new CliTransport({ executable: kton.get<string>("cockpit.path") || "cockpit", cwd: first, timeoutMs: Math.max(1, kton.get<number>("cockpit.timeoutSeconds") ?? 120) * 1000 });
-    const claim = await claimAtStart(t, first, (l) => host.log(l));
+    // the folder's session home as its host.json names it (session host-config): the request was recorded there
+    const home = sessionHomeEnv(((): HostConfig | undefined => {
+      try {
+        return parseHostConfig(readFileSync(join(first, HOST_CONFIG_PATH), "utf8")).config;
+      } catch {
+        return undefined;
+      }
+    })());
+    const claim = await claimAtStart(t, first, (l) => host.log(l), home);
     if (claim) {
       chatOnly = true;
       quietBy = "request";
