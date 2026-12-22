@@ -336,3 +336,22 @@ func TestListen_TwoRulesMakeOneCallForAClaim(t *testing.T) {
 		t.Fatalf("read again: no new call: %+v (calls %d)", again, len(fakeAction.calls))
 	}
 }
+
+// A rule added after another made a call for a claim is skipped as the same call when the claim is read again,
+// whatever order the rules come in (rules come in id order; 12 rounds so either order shows). kton-review F1 on #973.
+func TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead(t *testing.T) {
+	for i := 0; i < 12; i++ {
+		f := actionFixture(t)
+		f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "hole": "lane-b", "value": "id"})
+		start := f.now(t)
+		f.describe(t, "wake lane-b")
+		if res := f.pass(t, start); len(res.Ran) != 1 || len(fakeAction.calls) != 1 {
+			t.Fatalf("first: %+v", res)
+		}
+		// the same call from a rule whose id differs (on-signer "" reads as none)
+		f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "hole": "lane-b", "value": "id", "on-signer": ""})
+		if again := f.pass(t, start); len(again.Ran) != 0 || len(fakeAction.calls) != 1 {
+			t.Fatalf("round %d: a later rule made the same call again: %+v (calls %d)", i, again, len(fakeAction.calls))
+		}
+	}
+}
