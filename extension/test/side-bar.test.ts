@@ -1505,3 +1505,25 @@ test("machines: Open conversation on another machine's row opens a new window on
   assert.deepEqual(none.opened, []);
   assert.deepEqual(none.errors, ["Can't open a on buildhost: the Remote - SSH extension (ms-vscode-remote.remote-ssh) is needed to open a window on another machine"]);
 });
+
+test("this PC's take and lane lookups never land on another machine's row of the same name", async () => {
+  const list = {
+    machines: [
+      { machine: "buildhost", dest: "build", stale: false, sessions: [{ name: "a", state: "stopped", dir: "/srv/a" }] },
+      { machine: "pc", local: true, sessions: [{ name: "a", state: "idle", surface: "s1" }] },
+    ],
+    problems: [],
+  };
+  const f = flat(list);
+  const scope: SurfaceScope = { sessions: undefined, held: new Map([["a", { by: "me", state: "held" as const }]]), isMe: (x) => x === "me" };
+  const b = buildTree(0, placed({ acts: SESSION_ACTS, tree: { label: "name", key: "name", description: ["state"], bySurface: "name" } }), { ok: true, rows: f.rows, machines: f.machines }, { me: "me", host: hostOf(mCfg()), tabs: tabsOf(), attach: attachOf().a, here: "pc", scope });
+  const remoteA = b.nodes[0]?.children?.find((c) => c.label === "a");
+  const localA = b.nodes[1]?.children?.find((c) => c.label === "a");
+  assert.match(localA?.description ?? "", /taken by you/, "this PC's take shows on this PC's row");
+  assert.ok(!/taken/.test(remoteA?.description ?? "") && !/taken/.test(remoteA?.tooltip ?? ""), `not on buildhost's: ${remoteA?.description} / ${remoteA?.tooltip}`);
+  const m = machinesBar({ list });
+  await m.sb.sync();
+  await tick();
+  assert.equal(m.sb.stateOfLane("a"), "running", "this PC's a (idle), not buildhost's (stopped), listed first");
+  assert.equal(m.sb.canStartLane("a"), false, "Start is not offered for this PC's running a because buildhost's a is stopped");
+});
