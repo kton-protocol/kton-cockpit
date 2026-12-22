@@ -11,12 +11,22 @@
   or `cannot be reached · as of HH:MM` with the module's reason in the tooltip. The rows of a machine that cannot be
   reached keep their last state, say `as of HH:MM, <machine> cannot be reached` first in the tooltip and have no click
   and no buttons. Start, Stop (still asked first), Open in terminal and the click pass `--machine <name>` on another
-  machine's row (the module does the ssh); this machine's rows pass nothing. Open conversation on another machine's
-  row opens a new VS Code window on its folder there (`vscode-remote://ssh-remote+<dest><dir>`), whose workbench takes
-  the conversation as it does locally; without the Remote - SSH extension, or without a destination or folder in the
-  list, nothing opens and an error says why. A session of the same name on two machines is two rows, and another
-  machine's row never reads this window's tabs, takes or terminals of the local session. With one machine the rows
-  stay flat as before. Checked by the extension's unit tests (side-bar, session-host-default, session-attach).
+  machine's row (the module does the ssh); this machine's rows pass nothing. Open in terminal also works on Windows
+  (the attach line runs as the terminal's own process there). Open conversation on another machine's row, with a
+  cockpit whose version words include `session.open-request`, first asks that machine to open it
+  (`session open-request <name> --machine <m>`), then opens a new VS Code window on the session's folder there
+  (`vscode-remote://ssh-remote+<dest><dir>`); that window claims the request at its start
+  (`session open-request --claim --dir <folder> --json`), stays quiet as a conversation window, opens the lane's
+  conversation there and hands it back when it is closed. A request that fails opens no window and the error gives the
+  module's reason. A cockpit without the word still opens the window, as a full workbench, and the status bar says to
+  open the conversation there by hand. Without the Remote - SSH extension, or without a destination or folder in the
+  list, nothing opens and an error says why. A `.kton/local/host.json` written by `session host-config` gets the
+  machine flags too: a source or act marked `"machines": true` is read as the list of every machine, or takes
+  `--machine <name>` on another machine's row; an unmarked mapped act is not offered there, and a `machines` that is
+  not true or false leaves its entry out with a log line. A session of the same name on two machines is two rows, and
+  another machine's row never reads this window's tabs, takes or terminals of the local session. With one machine the
+  rows stay flat as before. Checked by the extension's unit tests (side-bar, session-host-default, session-attach,
+  open-tabs, open-request).
 
 ### Docs
 
