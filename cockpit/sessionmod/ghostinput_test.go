@@ -197,3 +197,33 @@ func TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion(t *testing.T) {
 		t.Fatalf("the person's input changed: %q", h.screen("a"))
 	}
 }
+
+// a colour's own numbers are not read as attributes, and only a near-grey true colour is ghost
+func TestColourNumbersAreNotReadAsGhost(t *testing.T) {
+	a := ClaudeAdapter{}
+	for name, line := range map[string]string{
+		"256-colour 2":  "\x1b[39m❯ \x1b[38;5;2mls -l\x1b[39m",
+		"256-colour 90": "\x1b[39m❯ \x1b[38;5;90mls -l\x1b[39m",
+		"background 2":  "\x1b[39m❯ \x1b[48;5;2mls -l\x1b[49m",
+		"true colour 2": "\x1b[39m❯ \x1b[38;2;2;200;2mls -l\x1b[39m",
+		"reddish":       "\x1b[39m❯ \x1b[38;2;200;120;120mls -l\x1b[39m",
+	} {
+		if a.InputEmpty(line) {
+			t.Errorf("%s: typed text reads as an empty input line: %q", name, line)
+		}
+	}
+}
+
+// pastedText is a real capture (claude-code 2.1.354, tmux capture-pane -e -p) of the input line after a bracketed
+// paste of five lines, not sent: Claude Code collapses it into a placeholder drawn in normal intensity, and the hint
+// below it in grey. A person's pasted input is typed: a wake is not typed into it (#918).
+const pastedText = "\x1b[38;5;244m" + "────────────────────────────────────────" + "\n" +
+	"\x1b[39m❯\u00a0[Pasted text #1 +5 lines]\n" +
+	"\x1b[38;5;244m" + "────────────────────────────────────────" + "\n" +
+	"\x1b[39m  \x1b[38;5;248mpaste again to expand\x1b[39m\n"
+
+func TestAPastedTextPlaceholderIsTypedInput(t *testing.T) {
+	if (ClaudeAdapter{}).InputEmpty(pastedText) {
+		t.Fatalf("a pasted text placeholder reads as an empty input line: %q", pastedText)
+	}
+}

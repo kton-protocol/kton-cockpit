@@ -4630,8 +4630,9 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   program draws dim or grey in its input line (Claude Code's placeholder, its suggested next prompt, a completion
   after typed text), also cut at the last column of a terminal narrower than it, MUST NOT count as typed, so a prompt
   showing only ghost text is an empty input line and a wake into an attached idle session at it is typed; text in
-  normal intensity there is typed and keeps the wake, also with a ghost completion after it (checked by
-  `TestTheRealCapturesReadAsAnEmptyInputLine`, `TestWakeTypesIntoAnAttachedSessionWhoseSuggestionReachesTheEdge`,
+  normal intensity there is typed and keeps the wake, also with a ghost completion after it, in a colour, or a
+  pasted text's placeholder (checked by `TestColourNumbersAreNotReadAsGhost`,
+  `TestAPastedTextPlaceholderIsTypedInput`, `TestTheRealCapturesReadAsAnEmptyInputLine`, `TestWakeTypesIntoAnAttachedSessionWhoseSuggestionReachesTheEdge`,
   `TestGhostTextIsNotTypedInput`, `TestWakeTypesIntoAnAttachedSessionShowingASuggestion`,
   `TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion`).
   Two wakes MUST NOT type at once; a lock older than two minutes is taken over (checked by `TestOneWakeTypesAtATime`). A retry MUST NOT press Escape
@@ -4908,6 +4909,7 @@ from a pane and writes to its settings.
 > `TestWakeNotArrivedIsKept`, `TestArrivalUsesTheProgramsTranscript`, `TestWakeTypesIntoAnAttachedSessionAtAnEmptyPrompt`,
 > `TestWakeKeptWhileAttachedWithTypedInput`, `TestWakeKeptWhileAttachedInATurn`, `TestGhostTextIsNotTypedInput`,
 > `TestTheRealCapturesReadAsAnEmptyInputLine`, `TestWakeTypesIntoAnAttachedSessionWhoseSuggestionReachesTheEdge`,
+> `TestColourNumbersAreNotReadAsGhost`, `TestAPastedTextPlaceholderIsTypedInput`,
 > `TestWakeTypesIntoAnAttachedSessionShowingASuggestion`, `TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion`,
 > `TestWakeKeptWhenPanelOrNoPane`, `TestBusyKeepsWakeUntilTurnOrFlush`, `TestWorkingScreenIsBusy`,
 > `TestStaleBusyIsNotBusy`, `TestDialogGetsNothingTypedOrPressed`, `TestRetryPressesNothingIntoADialog`,
