@@ -10,6 +10,16 @@
   action, hole and value) now make it once; the later rule is skipped and names the first, also when the first ran in
   an earlier pass, whatever order the rules come in. Workflows are not joined. SPEC §12.7. Checked by
   `TestListen_TwoRulesMakeOneCallForAClaim` and `TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead`.
+- **Closing a window no longer keeps its lane in a conversation for ever** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT
+  5.9): Open conversation over Remote-SSH took lane-a with `session take --conversation` and no TTL; the window
+  closed, the view's `SessionEnd` hook handed lane-a back to tmux, but the window's release never ran. A take without a
+  TTL never lapses, so lane-a said conversation for 15 min and more and every wake was kept. The host's sweep now
+  releases a conversation take that holds nothing any more: made or last refreshed over 60 s ago, no panel marker on
+  its session, and the session running in its own tmux pane with a live terminal marker. It is released as `session
+  release` does (the kept wakes are typed once), logged to `state/sweep.log`, listed as `heldNothing` in `session
+  sweep --json`, and the pass line says `released a conversation take that held nothing: <nodes>`. A plain take, one
+  in the switch from tmux to the view and one whose view may be live stay held. SPEC §12.9. Checked by
+  `TestSweepReleasesAnEmptyConversationTake` and `TestSweepKeepsAConversationTake`.
 
 ### Docs
 
