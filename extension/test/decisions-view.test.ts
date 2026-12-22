@@ -16,7 +16,7 @@ import { Scheduler, type Clock } from "../src/poll.js";
 import type { AskRequest, Outcome, QueryInfo, SayRequest, SayResult, TemplateInfo, Transport } from "../src/transport/port.js";
 import type { TreeNode, UiHost } from "../src/ui/host.js";
 import type { SignView } from "../src/ui/pages.js";
-import { decisionPage, signDialogPage } from "../src/ui/pages.js";
+import { CANCEL_FOCUS_JS, decisionPage, signDialogPage } from "../src/ui/pages.js";
 import type { WindowIdentity } from "../src/identity.js";
 import type { UiListing } from "../src/packages/listing.js";
 import { listed, reader, type Fixture } from "./pkg-helpers.js";
@@ -292,7 +292,7 @@ test("Decisions view: in the dialog with a note field, Cancel keeps the initial 
   const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
   for (const required of [false, true]) {
     const html = signDialogPage("Sign: Build 39 on Which build?", "", "qa-decider", "n", { plan, signer, note: { field: "text", label: "Note (optional)", required } });
-    assert.match(html, /box\.checked=false;signBtn\.disabled=true;cancelBtn\.focus\(\);/, "Cancel has the initial focus");
+    assert.ok(html.includes(`box.checked=false;signBtn.disabled=true;${CANCEL_FOCUS_JS}`), "Cancel has the initial focus (and gets it again until it holds)");
     assert.doesNotMatch(html, /autofocus/, "nothing else takes it");
     assert.doesNotMatch(html, /note\.focus\(\)/, "the note field never takes the focus by itself");
     assert.doesNotMatch(html, /<form/, "no form: Enter submits nothing");
