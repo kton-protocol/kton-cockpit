@@ -267,16 +267,22 @@ cockpit say lane urn:kton:lane:lane-b session=lane-b key=$KB branch=lane/b "area
 ```
 
 ### 2.11 The rules that wake a lane
-One rule per area (`on=opens on-field=area=<area>`) and one per `to` label. A post on an area thread with no
-`to` wakes nobody. The rules are not derived from the lane claims: a change of areas needs new rules.
+Each lane has one rule per area (`on=opens on-field=area=<area>`), one rule for posts addressed to it
+(`on=posts on-field=to=<its claims key>`), and one rule for answers on threads it opened
+(`on=posts on-about-signer=<its claims key>`): a post on a thread the lane's key opened wakes the lane when another
+key signed it, with or without `to`; the lane's own posts do not wake it. A post with no `to` on a thread the lane
+did not open wakes nobody. The rules are not derived from the lane claims: a change of areas needs new rules.
 ```sh
 cockpit say listen-rule urn:kton:lane:lane-a on=opens on-field=area=area-a action=session.wake hole=lane-a value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-a on=posts on-field=to=lane-a-claims action=session.wake hole=lane-a value=id --scope lanes
+cockpit say listen-rule urn:kton:lane:lane-a on=posts on-about-signer=lane-a-claims action=session.wake hole=lane-a value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=opens on-field=area=area-b action=session.wake hole=lane-b value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=opens on-field=area=review action=session.wake hole=lane-b value=id --scope lanes
+cockpit say listen-rule urn:kton:lane:lane-b on=posts on-field=to=lane-b-claims action=session.wake hole=lane-b value=id --scope lanes
+cockpit say listen-rule urn:kton:lane:lane-b on=posts on-about-signer=lane-b-claims action=session.wake hole=lane-b value=id --scope lanes
 cockpit listen rules
 ```
-`listen rules` says "4 rule(s) in force".
+`listen rules` says "7 rule(s) in force".
 
 ### 2.12 The listener's key
 The listener signs as an agent key. `keygen --agent` makes it without a checkout of its own. Run in `~/lanes`,
@@ -436,5 +442,9 @@ A run counts when each of these is shown with the branch and commit it produced:
 13. **Status:** after each step of 8 to 12, the row's state is right (`idle`, `attached`, `conversation` while its
     conversation is open, messages waiting) and equals the `status` that `cockpit session list` gives for that lane
     at that moment.
+14. **Lane asks lane:** lane-a opens a thread to `area-b` (or posts to lane-b with `to=lane-b-claims`); lane-b is
+    woken and answers on the thread; the answer wakes lane-a, and lane-a goes on with it. Checked three times: with
+    lane-a open in a terminal (as in 9), open in the conversation view (as in 10), and in the background, open nowhere
+    (as in 8).
 
-Each of 1 to 13 has a screenshot. A step that fails is a FAULT, reported with its number.
+Each of 1 to 14 has a screenshot. A step that fails is a FAULT, reported with its number.
