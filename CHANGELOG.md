@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v0.5.45 — 2026-12-22
+
+Lane asks lane (MH's bb4 and bb6 on v0.5.44 and v0.5.45-rc1): an answer on a thread wakes the lane that opened it,
+whether it names the thread by id or as the queries print it (`on-about-signer`, listen@1 revision 3), and the woken
+lane finds it (lane@1 revision 4's `new-for`). The lanes page gives every lane its rule for posts addressed to it and
+its answer rules, and a message for a lane open in a terminal at an idle prompt is typed even when Claude Code shows
+a suggestion there. Closing the browser with a lane in a conversation no longer keeps its wakes for ever. For a
+person on their own machine (MH's next test): the lanes page's section 5, and the Sessions pane over every machine
+(`cockpit session machine`, `--machines`, `--machine`, open requests; section 5.6). `session list` says one word per
+state, and a lane opened in a conversation says so before its view runs. It carries kernel v0.5.7 (kton, plankton and
+nekton) and ktonpkg at a217d9a, as v0.5.44 did.
+
 ### Added
 
 - **The workbench's Sessions pane lists the sessions of every machine the session module knows, and acts on them**:
@@ -44,6 +56,30 @@
   PATH is found in `~/.local/bin` (a start over ssh gets a PATH without it) or refused with `session.program`, and a
   program that ends within 2 s fails the start with its last lines instead of printing `started`. `session list` on a
   home not made yet lists no sessions.
+- **A listen rule wakes the lane that opened a thread on an answer by another key: `on-about-signer`** (MH's bb4
+  run on v0.5.44: lane-a asked lane-b on a thread, lane-b answered with a `posts` on it, and lane-a was never woken;
+  an answer usually carries no `to`). A rule with `on-about-signer=<keyid or key name>` (compared as `on-signer`)
+  matches a claim only when a claim it is about, such as the thread's root a `posts` is about, is held here and
+  verified by that trusted key, and that key does not verify the claim itself: the lane's own posts on its own
+  threads do not wake it, and a claim about an untrusted or unknown claim matches nothing. `listen rules` prints it
+  ("about what K signed, by another key"). listen@1's `listen-rule` declares the field from revision 3, built with
+  `scope verticle` onto `packages/listen@1` and sealed with the package key `f0e3240cff7089ab`: revision
+  `sha256:4bf0dff0b696b2fff86f8e63e712a9ecb3976ef2c9879a923c746bd396d53fd3`. SPEC §12.7. Checked by
+  `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`, `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
+  `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`,
+  `TestListen_TheShippedListenPackageServesBothKinds`, `TestRuleLine_NamesTheActionOrTheWorkflow`,
+  `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `examples/13-listen`.
+
+### Changed
+
+- **The table `session list` prints says one word per state** (cockpit-runtime; ui-design 21.12.), the same as the
+  Sessions pane and `status`: a session open in a conversation says `● conversation` (was `● running · conversation`:
+  nothing may run yet) and goes with running in the order (was with held); a session that does not run says
+  `— stopped` (was `— not started`): the module cannot tell a lane never started from one that ran and stopped, so
+  every such row says stopped. `● running · waiting for you`, `● running · busy`, `● running` and `● running · held`
+  stay; `--json` is unchanged. **A caller that parses the table must take the new words.** SPEC §12.9. Checked by
+  `TestListTableShapeAndOrder`, `TestListTableOrderIsByKindFirst`,
+  `TestListTableSaysConversationWhereStatusIsConversation`.
 
 ### Fixed
 
@@ -74,63 +110,10 @@
   `TestTheSweepCountsAViewGoneIntoTmuxAsHandedBack`, `TestSweepRestoresAMissingTerminalMarker`,
   `TestMarkersAreRemovedAndRestoredOnlyAsRead`, `TestHandBackCountsOnlyALaneInTmux`.
 
-### Docs
-
-- **docs/lanes-from-a-fresh-machine.md, section 5.6: the lanes of every machine** (MH 22.12., for bb5): the person's
-  Sessions pane lists the lead's machine beside their own and opens, stops and starts its lanes over ssh, from #965
-  (`session machine add`, `session host-config` marking its lines `"machines": true`, `session list --json
-  --machines`, `--machine` on the session verbs, `session open-request`) and #964 (the pane's groups per machine,
-  Open conversation as a Remote - SSH window that claims the request). v0.5.45-rc2 on both machines, ssh checks with
-  what each answer means, the machine kept in a session home inside the person's folder (`KTON_SESSION_HOME` in one
-  shell, then `host-config`), VS Code on the lead's machine set up once (its extensions and remote settings), what the
-  pane shows at each step with the module's messages, and five more steps to check (6 to 10).
-- **Lanes page 5.4: trusting the workspace when VS Code does not ask** (bb5): the window opened in Restricted Mode and
-  the workbench did not run. The page now says what to do then (the status bar's Restricted Mode, or Workspaces:
-  Manage Workspace Trust, then Trust) and how the status bar shows it is trusted; a workspace setting cannot do it.
-- **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
-  cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
-  never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with
-  repo-local git identity; the lead's federation source and tier `personas` for it; the workbench extension in a
-  VS Code profile of its own with workspace settings only; and five steps to check (send, the answer arrives, lane
-  asks lane, the asker answers, the person signs a decision). Every command block has a Windows PowerShell twin.
-
-## v0.5.45 — 2026-12-22
-
-Lane asks lane (MH's bb4 on v0.5.44): an answer on a thread wakes the lane that opened it (`on-about-signer`, listen@1
-revision 3), the lanes page gives every lane its rule for posts addressed to it and its answer rules, and a message
-for a lane open in a terminal at an idle prompt is typed even when Claude Code shows a suggestion there. `session
-list` says one word per state, and a lane opened in a conversation says so before its view runs. It carries kernel
-v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.44 did.
-
-### Added
-
-- **A listen rule wakes the lane that opened a thread on an answer by another key: `on-about-signer`** (MH's bb4
-  run on v0.5.44: lane-a asked lane-b on a thread, lane-b answered with a `posts` on it, and lane-a was never woken;
-  an answer usually carries no `to`). A rule with `on-about-signer=<keyid or key name>` (compared as `on-signer`)
-  matches a claim only when a claim it is about, such as the thread's root a `posts` is about, is held here and
-  verified by that trusted key, and that key does not verify the claim itself: the lane's own posts on its own
-  threads do not wake it, and a claim about an untrusted or unknown claim matches nothing. `listen rules` prints it
-  ("about what K signed, by another key"). listen@1's `listen-rule` declares the field from revision 3, built with
-  `scope verticle` onto `packages/listen@1` and sealed with the package key `f0e3240cff7089ab`: revision
-  `sha256:4bf0dff0b696b2fff86f8e63e712a9ecb3976ef2c9879a923c746bd396d53fd3`. SPEC §12.7. Checked by
-  `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`, `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
-  `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`,
-  `TestListen_TheShippedListenPackageServesBothKinds`, `TestRuleLine_NamesTheActionOrTheWorkflow`,
-  `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `examples/13-listen`.
-
-### Changed
-
-- **The table `session list` prints says one word per state** (cockpit-runtime; ui-design 21.12.), the same as the
-  Sessions pane and `status`: a session open in a conversation says `● conversation` (was `● running · conversation`:
-  nothing may run yet) and goes with running in the order (was with held); a session that does not run says
-  `— stopped` (was `— not started`): the module cannot tell a lane never started from one that ran and stopped, so
-  every such row says stopped. `● running · waiting for you`, `● running · busy`, `● running` and `● running · held`
-  stay; `--json` is unchanged. **A caller that parses the table must take the new words.** SPEC §12.9. Checked by
-  `TestListTableShapeAndOrder`, `TestListTableOrderIsByKindFirst`,
-  `TestListTableSaysConversationWhereStatusIsConversation`.
-
-### Fixed
-
+- **The sign dialog's Cancel has the focus once the dialog shows** (ui-shell, #969, #962): the dialog focused Cancel
+  once at load, while VS Code still kept the frame hidden, so on a slow machine nothing had the focus. It now gives
+  Cancel the focus until it holds (the page focused, visible and drawn), never taking it from what the person chose.
+  This was the cause of the extension end-to-end run's S2.3 failures.
 - **The sweep tells a lapsed take by the host's clock** (cockpit-runtime, #958): a take refreshed just past its TTL
   could be read as not lapsed when the wall clock was stepped between two readings (seen on WSL); the sweep and its
   tests now take one reading of the host's clock.
@@ -160,6 +143,23 @@ v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.44 did.
 
 ### Docs
 
+- **docs/lanes-from-a-fresh-machine.md, section 5.6: the lanes of every machine** (MH 22.12., for bb5): the person's
+  Sessions pane lists the lead's machine beside their own and opens, stops and starts its lanes over ssh, from #965
+  (`session machine add`, `session host-config` marking its lines `"machines": true`, `session list --json
+  --machines`, `--machine` on the session verbs, `session open-request`) and #964 (the pane's groups per machine,
+  Open conversation as a Remote - SSH window that claims the request). v0.5.45-rc2 on both machines, ssh checks with
+  what each answer means, the machine kept in a session home inside the person's folder (`KTON_SESSION_HOME` in one
+  shell, then `host-config`), VS Code on the lead's machine set up once (its extensions and remote settings), what the
+  pane shows at each step with the module's messages, and five more steps to check (6 to 10).
+- **Lanes page 5.4: trusting the workspace when VS Code does not ask** (bb5): the window opened in Restricted Mode and
+  the workbench did not run. The page now says what to do then (the status bar's Restricted Mode, or Workspaces:
+  Manage Workspace Trust, then Trust) and how the status bar shows it is trusted; a workspace setting cannot do it.
+- **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
+  cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
+  never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with
+  repo-local git identity; the lead's federation source and tier `personas` for it; the workbench extension in a
+  VS Code profile of its own with workspace settings only; and five steps to check (send, the answer arrives, lane
+  asks lane, the asker answers, the person signs a decision). Every command block has a Windows PowerShell twin.
 - **The lanes page is for v0.5.45** and names bb4's FAULT 14a-c fixes (#960, #959); they stay listed until the
   recheck of item 14 passes.
 - **CI** (ui-shell, #951, #954, #956): the extension's end-to-end run tried a 10 s poll (#951), which made main red,
