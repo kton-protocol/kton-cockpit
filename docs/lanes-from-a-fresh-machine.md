@@ -1,7 +1,6 @@
 # Lanes from a fresh machine
 
-**This page is for release v0.5.45.** Every command on it is a released command of v0.5.45, except in 5.6, which needs
-v0.5.45-rc2 or later.
+**This page is for release v0.5.45.** Every command on it is a released command of v0.5.45.
 
 This page sets up the lane system from nothing: a lead, two lanes with their own Claude Code sessions, two
 persona users, the listener that wakes the sessions, and a VS Code window over all of them. The commands run
@@ -14,7 +13,7 @@ the documented installers (Claude Code, code-server; VS Code in section 5). A st
 the cockpit, not a prerequisite. Faults stay on this page, marked **FAULT**, with the change that fixes
 each. The PR that fixes a fault changes this page too.
 
-## Open faults
+## Faults fixed in v0.5.45
 
 v0.5.44 passed every item of section 4 as it stood (bb3). MH's own test on v0.5.44 (bb4, 22.12.) found that one lane asking
 another does not work (item 14):
@@ -30,20 +29,19 @@ another does not work (item 14):
 - **FAULT 14d** (listener, lane@1; v0.5.45-rc1, bb6): lane-b's answer on lane-a's thread still did not wake lane-a.
   lane-b answered about the thread as `new-for` prints it, `https://kton.dev/o/<hex>`, and `on-about-signer` did not
   take that as the thread's id; and once woken, lane-a's `new-for` would not have listed the answer (lane-a's thread
-  is in area-b, the answer names no `to`). Fixed for the next release candidate: the listener takes the node as the
+  is in area-b, the answer names no `to`). Fixed in v0.5.45 (#968): the listener takes the node as the
   id, and lane@1 revision 4's `new-for` lists answers by another key on threads the lane opened (`via` `opened`).
 - **FAULT 14e** (listener; v0.5.45-rc2, bb7): a post to lane-b on a thread lane-b opened woke lane-b twice: it
   matched lane-b's `to` rule and its `on-about-signer` rule, and the listener ran both, the second after the first
-  wake was typed. Fixed for the next release candidate: rules that would make the same call for one claim (the same
+  wake was typed. Fixed in v0.5.45 (#973): rules that would make the same call for one claim (the same
   action, hole and value) make it once.
 - **FAULT 5.9** (pane, session module; v0.5.45-rc2, bb8): after the conversation window over SSH (5.6.6, item 9)
   was closed, lane-a's take stayed: the row and the lead's list said conversation, and messages were kept, also with
-  a terminal attached. Fixed for the next release candidate: the window over SSH refreshes and releases its take
+  a terminal attached. Fixed in v0.5.45: the window over SSH refreshes and releases its take
   (#976), and the sweep releases a conversation take whose view is gone and whose lane is back in its pane (#977).
 
-They stay listed until the recheck of items 11 and 14 and of 5.6.6's item 9 passes on v0.5.45's release candidate.
-
-Section 5.6 (the lanes of every machine in the person's window) needs v0.5.45-rc2 or later.
+The recheck on v0.5.45-rc3 (bb7 and bb8, 22.12.) passed items 11 and 14 (all seven cases) and 5.6.6's items 8 and 9;
+v0.5.45 is that commit. There is no open fault.
 
 ## 1 The machine
 
@@ -711,7 +709,7 @@ after its machine, and opens, stops and starts them there over ssh. The person's
 module: its cockpit asks the lead's cockpit over ssh. Its list of other machines is kept in a session home inside
 the folder, `~/kton-test/session`; no user setting, shell profile or ssh configuration changes.
 
-5.6 needs **v0.5.45-rc2** or a later release, on both machines: its cockpit has the feature words `session.machines`
+5.6 needs **v0.5.45** on both machines: its cockpit has the feature words `session.machines`
 and `session.open-request` (kton-cockpit #965), and its `kton-workbench.vsix` the Sessions pane over machines (#964).
 The lead's cockpit takes the open request of 5.6.5 and starts lanes asked over ssh.
 
@@ -721,12 +719,12 @@ a passphrase needs the ssh agent, and the first connection's host key question i
 The same name is the host of the Remote - SSH windows in 5.6.4 and 5.6.5. Windows: `ssh.exe`, the OpenSSH client of
 Windows 10 and later, on PATH. The lead's machine runs a POSIX shell.
 
-#### 5.6.1 The cockpit and the extension of v0.5.45-rc2
+#### 5.6.1 The cockpit and the extension of v0.5.45
 
 **Lead's machine**, as root, as section 1 installed v0.5.45:
 ```sh
 cd /root/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
@@ -736,7 +734,7 @@ cockpit version
 Then as `tester`, the extension for the windows over SSH:
 ```sh
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/kton-workbench.vsix
 sha256sum --check --ignore-missing SHA256SUMS
@@ -746,7 +744,7 @@ The running lanes and the listener keep running; the next command of each uses t
 **Person's machine.** Close the person's window first. Then:
 ```sh
 cd ~/kton-test
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 curl -fsSLO $B/kton-workbench.vsix
@@ -758,7 +756,7 @@ code --profile kton-test --install-extension ms-vscode-remote.remote-ssh
 ```
 ```powershell
 cd "$HOME\kton-test"
-$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45-rc2"
+$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45"
 curl.exe -fsSLO "$B/SHA256SUMS"
 curl.exe -fsSLO "$B/cockpit-lanes-windows-amd64.exe"
 curl.exe -fsSLO "$B/kton-workbench.vsix"
@@ -771,7 +769,7 @@ Copy-Item -Force cockpit-lanes-windows-amd64.exe cockpit.exe
 code --profile kton-test --install-extension kton-workbench.vsix --force
 code --profile kton-test --install-extension ms-vscode-remote.remote-ssh
 ```
-On both machines `cockpit version` says `v0.5.45-rc2`, the preset `lanes`, and lists `session.machines` and
+On both machines `cockpit version` says `v0.5.45`, the preset `lanes`, and lists `session.machines` and
 `session.open-request` among its features. On the person's machine both extensions go into the profile `kton-test`
 only; Remote - SSH (`ms-vscode-remote.remote-ssh`) opens the windows on the lead's machine.
 
@@ -782,7 +780,7 @@ The same in a POSIX shell and in PowerShell:
 ssh <lead> cockpit version
 ssh <lead> cockpit session list --json
 ```
-The first says `cockpit v0.5.45-rc2`. The second prints a JSON list with `lane-a` and `lane-b`, each with its `dir` on
+The first says `cockpit v0.5.45`. The second prints a JSON list with `lane-a` and `lane-b`, each with its `dir` on
 the lead's machine (`/home/tester/lane-work/lane-a`, …). Answer the first connection's question about the host key
 with `yes`; after that ssh asks nothing. If ssh asks for a password, `<lead>` has no key the person's ssh uses: fix
 that in the person's own ssh setup first.
