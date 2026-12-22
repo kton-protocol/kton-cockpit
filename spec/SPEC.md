@@ -4628,10 +4628,12 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestBusyKeepsWakeUntilTurnOrFlush`, `TestWorkingScreenIsBusy`, `TestStaleBusyIsNotBusy`,
   `TestDialogGetsNothingTypedOrPressed`, `TestRetryPressesNothingIntoADialog`). Ghost text is not input: what the
   program draws dim or grey in its input line (Claude Code's placeholder, its suggested next prompt, a completion
-  after typed text) MUST NOT count as typed, so a prompt showing only ghost text is an empty input line and a wake
-  into an attached idle session at it is typed; text in normal intensity there is typed and keeps the wake, also
-  with a ghost completion after it (checked by `TestGhostTextIsNotTypedInput`,
-  `TestWakeTypesIntoAnAttachedSessionShowingASuggestion`, `TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion`).
+  after typed text), also cut at the last column of a terminal narrower than it, MUST NOT count as typed, so a prompt
+  showing only ghost text is an empty input line and a wake into an attached idle session at it is typed; text in
+  normal intensity there is typed and keeps the wake, also with a ghost completion after it (checked by
+  `TestTheRealCapturesReadAsAnEmptyInputLine`, `TestWakeTypesIntoAnAttachedSessionWhoseSuggestionReachesTheEdge`,
+  `TestGhostTextIsNotTypedInput`, `TestWakeTypesIntoAnAttachedSessionShowingASuggestion`,
+  `TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion`).
   Two wakes MUST NOT type at once; a lock older than two minutes is taken over (checked by `TestOneWakeTypesAtATime`). A retry MUST NOT press Escape
   into a turn that started meanwhile; text left in the input line gets one Enter, is never typed twice, and is kept
   as not sent when it still does not go (checked by `TestRetryNeverInterruptsATurn`, `TestUnsentTextGetsOneEnter`,
@@ -4905,6 +4907,7 @@ from a pane and writes to its settings.
 > `TestTheHomesEnvGoesToTheSession`, `TestReview655_AHomesHOMEIsWhereTheAdapterLooks`, `TestFreshKeepsOldID`,
 > `TestWakeNotArrivedIsKept`, `TestArrivalUsesTheProgramsTranscript`, `TestWakeTypesIntoAnAttachedSessionAtAnEmptyPrompt`,
 > `TestWakeKeptWhileAttachedWithTypedInput`, `TestWakeKeptWhileAttachedInATurn`, `TestGhostTextIsNotTypedInput`,
+> `TestTheRealCapturesReadAsAnEmptyInputLine`, `TestWakeTypesIntoAnAttachedSessionWhoseSuggestionReachesTheEdge`,
 > `TestWakeTypesIntoAnAttachedSessionShowingASuggestion`, `TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion`,
 > `TestWakeKeptWhenPanelOrNoPane`, `TestBusyKeepsWakeUntilTurnOrFlush`, `TestWorkingScreenIsBusy`,
 > `TestStaleBusyIsNotBusy`, `TestDialogGetsNothingTypedOrPressed`, `TestRetryPressesNothingIntoADialog`,

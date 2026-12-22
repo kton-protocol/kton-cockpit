@@ -16,12 +16,15 @@
 ### Fixed
 
 - **A wake into an attached terminal at an idle prompt showing a suggestion is typed** (cockpit-runtime; MH's bb4 on
-  v0.5.44): with a lane attached at an idle prompt, the wake was kept ("a wake-up waits for your next turn") until the
-  terminal detached. The input-line check read ghost text as typed: tmux's `capture-pane -e` merges a cell's
-  attributes into one sequence (`\x1b[2;7m` for a dim character under a drawn cursor, `\x1b[0;2m` after it), and the
-  check removed only a bare `\x1b[2m…\x1b[0m`. It now reads the input line's style code by code: text drawn dim or
-  grey is ghost text and not typed; text in normal intensity is typed and keeps the wake as before (#918), also with a
-  ghost completion after it. SPEC §12.9. Checked by `TestGhostTextIsNotTypedInput`,
+  v0.5.44): with a lane attached at an idle prompt, the wake was kept ("a wake-up waits for your next turn") and typed
+  only once the terminal detached. An attached terminal narrower than the window the session was started in (200
+  columns) makes Claude Code cut a suggestion that does not fit with "…" at the last column; tmux's `capture-pane -e`
+  then writes no reset on that line, and the input-line check, which removed only `\x1b[2m…\x1b[0m` within a line,
+  read the ghost as typed. Detached, the window was wide again and the suggestion fitted. The check now reads the
+  input line's style code by code, to the end of the line: text drawn dim or grey is ghost text and not typed (also
+  dim merged with another attribute, `\x1b[2;7m`); text in normal intensity is typed and keeps the wake as before
+  (#918), also with a ghost completion after it. SPEC §12.9. Checked by `TestTheRealCapturesReadAsAnEmptyInputLine`,
+  `TestWakeTypesIntoAnAttachedSessionWhoseSuggestionReachesTheEdge`, `TestGhostTextIsNotTypedInput`,
   `TestWakeTypesIntoAnAttachedSessionShowingASuggestion`, `TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion`.
 - **A lane opened in a conversation says conversation before its view runs** (cockpit-runtime; ui-shell's bb3 on
   v0.5.44): after Open conversation `session list` said idle, then stopped for about 10 s, then conversation, because a

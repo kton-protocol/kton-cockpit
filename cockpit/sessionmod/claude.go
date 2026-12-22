@@ -151,8 +151,10 @@ func (a ClaudeAdapter) InputEmpty(screen string) bool {
 }
 
 // typed says whether the input line (with its escapes) shows a visible character after its ❯ in a style that is
-// not ghost text. tmux's capture writes one SGR sequence per change and merges attributes into it ("\x1b[2;7m",
-// a dim character under a drawn cursor, "\x1b[0;2m"), so each sequence is read code by code.
+// not ghost text. A style lasts to the end of the line: Claude Code cuts a ghost text that does not fit with "…" at
+// the last column, and tmux's capture then writes no reset on that line (the next line opens with it; bb4 on
+// v0.5.44: a terminal attached narrower than the window cut the suggestion, and the wake was kept). tmux also merges
+// a cell's attributes into one sequence ("\x1b[2;7m"), so each sequence is read code by code.
 func typed(line string) bool {
 	var faint, grey, prompt bool
 	for i := 0; i < len(line); {
