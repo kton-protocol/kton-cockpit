@@ -4326,12 +4326,14 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `on` is its template (as this repository's templates name its predicate) or its predicate, `on-field`'s
   field has that value, and `on-signer` is a keyid or name of a key that verifies it. With `on-about-signer` (a
   keyid or name, compared as `on-signer` is) a claim MUST match only when a claim it is about (a subject id, such
-  as the thread's root a `posts` is about) is held here and verified by that key of the trust tiers, and that key
+  as the thread's root a `posts` is about, or that id's node `https://kton.dev/o/<hex>` as the projection and the
+  threads queries name it) is held here and verified by that key of the trust tiers, and that key
   does not verify the claim itself: an answer by someone else on a thread the key opened matches, the key's own
   posts on its own threads do not, nor does a claim about one the key did not sign, or about one no trusted key
   verifies or that is not held here. It names the key by keyid or by name, and with `on-signer` both must hold
   (checked by `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
-  `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout` and `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`).
+  `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`, `TestListen_OnAboutSignerByKeyIDAndWithOnSigner` and
+  `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`).
 - A match MUST run the workflow as `workflow run` does, the hole bound to the value (the claim's id, its first
   subject, or the field as signed), in `<runs.dir>/<workflow>/<claim12>-<rule12>`. A run that recorded a step
   MUST end with one claim of the template `listen-ran` about its last step, naming the rule, the claim, the
@@ -4499,7 +4501,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
 > `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
 > `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
-> `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`,
+> `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`, `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`,
 > `TestListen_AnUntrustedRuleDoesNothing`,
 > `TestListen_ReplacedOffAndUnreadableRules`, `TestListen_AFailedRunIsReportedAndNotRetried`,
 > `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_ItsOwnLinksRunNothing`,

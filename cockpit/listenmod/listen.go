@@ -700,7 +700,7 @@ func (a *aboutSigners) signers(id string) []cockpit.FeedSigner {
 		a.r, a.of = binaries.OpenReader(a.cfg), of
 	}
 	if !a.failed {
-		if raw, err := a.r.EnvelopeFor(a.ctx, id); err == nil {
+		if raw, err := a.r.EnvelopeFor(a.ctx, recordID(id)); err == nil {
 			var env core.Envelope
 			if json.Unmarshal(raw, &env) == nil {
 				for _, v := range a.of(env) {
@@ -711,6 +711,19 @@ func (a *aboutSigners) signers(id string) []cockpit.FeedSigner {
 	}
 	a.seen[id] = out
 	return out
+}
+
+// contentNode is the IRI the RDF projection gives a record, https://kton.dev/o/<hex>: the thread column of the
+// threads and lane queries prints a thread so, and a claim said about that IRI is about the record (SPEC §9.11).
+const contentNode = "https://kton.dev/o/"
+
+// recordID is the id of the record a subject names: sha256:<hex> for its node in the projection, the subject as it
+// is otherwise.
+func recordID(subject string) string {
+	if h, ok := strings.CutPrefix(subject, contentNode); ok && len(h) == 64 && strings.Trim(strings.ToLower(h), "0123456789abcdef") == "" {
+		return "sha256:" + strings.ToLower(h)
+	}
+	return subject
 }
 
 // matches says whether a rule's on, on-field, on-signer and on-about-signer select a claim; signersOf reads

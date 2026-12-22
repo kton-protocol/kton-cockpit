@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- **An answer on a thread wakes the lane that opened it when the answer names the thread as the queries print it**
+  (v0.5.45-rc1 run bb6, kton-coordination #960): lane-b read lane-a's thread from `new-for`, whose `thread` column
+  is the projection's node `https://kton.dev/o/<hex>`, and said its `posts` about that IRI. The threads queries
+  count it as an answer (it is the same node), but `on-about-signer` looked the IRI up as a record id, found
+  nothing, and lane-a was never woken. A subject `https://kton.dev/o/<hex>` is now looked up as `sha256:<hex>`
+  (SPEC §12.7, `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`).
+
 ### Docs
 
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
