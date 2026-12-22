@@ -3,7 +3,7 @@
 // before Open in a tab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SessionTerminals, attachCli, type AttachCalls, type AttachExit, type AttachedTerminal, type AttachRecords } from "../src/sessions/attach.js";
+import { SessionTerminals, attachCli, attachKey, splitAttachKey, type AttachCalls, type AttachExit, type AttachedTerminal, type AttachRecords } from "../src/sessions/attach.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -554,4 +554,39 @@ test("no /proc: this window's own attach terminal is still ended as the window c
   t.dispose();
   assert.deepEqual(ended, ["4321 a"]);
   assert.deepEqual(killed, ["group 4321"]);
+});
+
+// ---- a session of another machine (the session list with --machines): its own terminal, the module's attach names the machine
+
+test("another machine's session: its terminal runs the attach with --machine, apart from this PC's session of the same name", async () => {
+  const opened: Array<readonly string[]> = [];
+  const t = new SessionTerminals(() => ({ sessionAttachAvailable: async () => true }), (name, machine) => ({ argv: ["/opt/bin/cockpit", "session", "attach", name, ...(machine !== undefined ? ["--machine", machine] : [])], env: {} }), {
+    openTerminal: (o) => (opened.push(o.argv), { show: () => undefined, close: () => undefined, onClosed: () => undefined }),
+    status: () => undefined,
+    log: () => undefined,
+  }, () => undefined, async () => undefined);
+  await t.init();
+  await t.attach("a", "a", "a @buildhost", "buildhost");
+  assert.deepEqual(opened, [["/opt/bin/cockpit", "session", "attach", "a", "--machine", "buildhost"]]);
+  assert.equal(t.isAttached("a", "buildhost"), true, "counts as attached, as locally");
+  assert.equal(t.isAttached("a"), false, "this PC's session of the same name is not");
+  await t.attach("a", "a");
+  assert.deepEqual(opened[1], ["/opt/bin/cockpit", "session", "attach", "a"], "this PC's: no flag");
+  assert.equal(await t.detach("a", "buildhost"), true);
+  assert.equal(t.isAttached("a"), true, "detaching the other machine's leaves this PC's");
+  assert.equal(attachCli("a", "buildhost"), "cockpit session attach a --machine buildhost");
+  assert.equal(attachCli("a"), "cockpit session attach a");
+  assert.equal(attachKey("a", "buildhost"), "a@buildhost");
+  assert.deepEqual(splitAttachKey("a@buildhost"), { session: "a", machine: "buildhost" });
+  assert.deepEqual(splitAttachKey("a"), { session: "a" });
+});
+
+test("attachState reads an other machine's key: its attach must name that machine; this PC's key never matches a remote attach", () => {
+  const proc = (line: string): ProcAccess => ({ cmdline: () => line, readable: () => true, kill: () => undefined, start: () => undefined });
+  const remote = [...WRAPPER("a").split("\0").slice(0, -1), "--machine", "buildhost", ""].join("\0");
+  assert.equal(attachState(1946, "a@buildhost", proc(remote)), "runs");
+  assert.equal(attachState(1946, "a@other", proc(remote)), "other");
+  assert.equal(attachState(1946, "a", proc(remote)), "other");
+  assert.equal(attachState(1946, "a@buildhost", proc(WRAPPER("a"))), "other");
+  assert.equal(attachState(1946, "a", proc(WRAPPER("a"))), "runs");
 });

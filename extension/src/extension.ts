@@ -1097,6 +1097,12 @@ class VsHost implements UiHost {
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }
+  extensionInstalled(id: string): boolean {
+    return vscode.extensions.getExtension(id) !== undefined;
+  }
+  async openRemoteFolder(authority: string, path: string): Promise<void> {
+    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.from({ scheme: "vscode-remote", authority, path }), { forceNewWindow: true });
+  }
   async runExternal(extensionId: string, command: string): Promise<boolean> {
     if (!vscode.extensions.getExtension(extensionId)) return false;
     await vscode.commands.executeCommand(command);

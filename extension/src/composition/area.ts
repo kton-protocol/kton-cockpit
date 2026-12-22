@@ -1943,7 +1943,7 @@ export class PackagesArea {
       const a = await src.answer(p.source);
       if (!a.ok) return { ok: false, why: a.why };
       if (a.format !== "rows") return { ok: false, why: "the source is not a rows source" };
-      return { ok: true, rows: a.rows };
+      return { ok: true, rows: a.rows, ...(a.machines ? { machines: a.machines } : {}) };
     }
     const use = (p as unknown as { queryUse?: { query?: { package: string; name: string }; params?: Readonly<Record<string, { type: string; value: string; datatype?: string }>> } }).queryUse;
     if (!use?.query) return { ok: false, why: "the tree has no query" };

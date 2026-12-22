@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, sessionStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { clockTime, remoteFolderUri, REMOTE_SSH_EXTENSION, type RemoteWindow, stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, sessionStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
-import { HostSources, type Clock } from "../src/host-sources.js";
+import { HostSources, parseMachineRows, type Clock, type MachineInfo } from "../src/host-sources.js";
 import { decisionsBadgeTooltip } from "../src/ui/decisions-view.js";
 import { TreeRedraw, type Redraw } from "../src/ui/redraw-guard.js";
 
@@ -1335,4 +1335,173 @@ test("kton-review 932: a row whose module says held or stopped while this window
     const b = sessionTree({ attach: attachOf().a, tabs: tabsOf(["a"]), rows: [{ name: "a", state: "idle", status, surface: "s1", owner: "me", up: "", n: "" }] });
     assert.equal(b.nodes[0]?.description, `${status === "stopped" ? "—" : "●"} ${status} · open in a tab here`, status);
   }
+});
+
+
+// ---- the sessions of every machine (session list --json --machines): a group per machine, the other machines first, this PC last
+
+const M_LIST = {
+  machines: [
+    { machine: "pc", local: true, asOf: "2026-12-22T09:00:00Z", sessions: [{ name: "a", state: "idle", surface: "s1" }] },
+    { machine: "buildhost", dest: "build", asOf: "2026-12-22T08:59:00Z", stale: false, sessions: [{ name: "a", state: "idle", dir: "/srv/a" }, { name: "b", state: "stopped" }, { name: "p", state: "prompt" }, { name: "n", state: "busy" }] },
+    { machine: "other", dest: "oth", asOf: "2026-12-22T07:30:00Z", stale: true, sessions: [{ name: "c", state: "idle", dir: "/x/c" }] },
+  ],
+  problems: [{ machine: "other", why: "ssh: connect to host oth port 22: timed out" }],
+};
+const M_COLUMNS = ["name", "state", "surface", "owner", "attached"];
+const flat = (list: unknown): { rows: Row[]; machines: MachineInfo[] } => {
+  const p = parseMachineRows(JSON.stringify(list), M_COLUMNS);
+  if (!p || "why" in p) throw new Error("not a machines list");
+  return p;
+};
+const mCfg = (): HostConfig => ({ ...cfgOf(...MAPPED), machineActs: new Set(["p/start", "p/stop", "p/attach"]) });
+const mTree = (list: unknown, o: { attach?: SessionAttach; tabs?: SessionTabs; remote?: boolean } = {}) => {
+  const f = flat(list);
+  return buildTree(0, placed({ acts: SESSION_ACTS, tree: { label: "name", key: "name", description: ["state"], bySurface: "name" } }), { ok: true, rows: f.rows, machines: f.machines }, { me: "me", host: hostOf(mCfg()), tabs: o.tabs ?? tabsOf(), attach: o.attach ?? attachOf().a, here: "pc", ...(o.remote ? { remote: true } : {}) });
+};
+
+test("machines: a group per machine, the other machines first in the module's order, this PC last; open by default; same-named sessions are two nodes", () => {
+  const b = mTree(M_LIST);
+  assert.deepEqual(b.nodes.map((n) => n.label), ["buildhost", "other", "pc"]);
+  assert.deepEqual(b.nodes.map((n) => n.id), ["slot0:machine:buildhost", "slot0:machine:other", "slot0:machine:pc"]);
+  assert.ok(b.nodes.every((n) => n.collapsed === undefined), "groups start open");
+  assert.equal(b.nodes[0]?.description, "4 sessions · 1 waiting for you");
+  assert.equal(b.nodes[2]?.description, "1 session");
+  assert.equal(b.nodes[1]?.description, `cannot be reached · as of ${clockTime("2026-12-22T07:30:00Z")}`);
+  assert.ok((b.nodes[1]?.tooltip ?? "").startsWith("ssh: connect to host oth port 22: timed out"), b.nodes[1]?.tooltip);
+  const remoteA = b.nodes[0]?.children?.[0];
+  const localA = b.nodes[2]?.children?.[0];
+  assert.equal(remoteA?.label, "a");
+  assert.equal(localA?.label, "a");
+  assert.notEqual(remoteA?.id, localA?.id);
+  assert.deepEqual([remoteA?.id, localA?.id], ["slot0:row:a@buildhost", "slot0:row:a"]);
+  assert.equal(b.rows.size, 6);
+  // no @host inside a machine's group
+  assert.equal(remoteA?.description, "● running");
+  // the module's order is kept among the other machines, wherever this PC stands in the list
+  const moved = mTree({ machines: [M_LIST.machines[1], M_LIST.machines[2], M_LIST.machines[0]], problems: [] });
+  assert.deepEqual(moved.nodes.map((n) => n.label), ["buildhost", "other", "pc"]);
+});
+
+test("machines: one machine is flat, exactly as without --machines; an unreachable machine without a last good read says only cannot be reached", () => {
+  const one = mTree({ machines: [M_LIST.machines[0]], problems: [] });
+  const today = buildTree(0, placed({ acts: SESSION_ACTS, tree: { label: "name", key: "name", description: ["state"], bySurface: "name" } }), { ok: true, rows: [{ name: "a", state: "idle", surface: "s1" }] }, { me: "me", host: hostOf(mCfg()), tabs: tabsOf(), attach: attachOf().a, here: "pc" });
+  assert.deepEqual(one.nodes.map((n) => [n.id, n.label, n.description, n.contextValue, n.tooltip]), today.nodes.map((n) => [n.id, n.label, n.description, n.contextValue, n.tooltip]));
+  const never = mTree({ machines: [M_LIST.machines[0], { machine: "far", dest: "far", stale: true, sessions: [] }], problems: [{ machine: "far", why: "no route to host" }] });
+  assert.equal(never.nodes[0]?.label, "far");
+  assert.equal(never.nodes[0]?.description, "cannot be reached");
+  assert.equal(never.nodes[0]?.tooltip, "no route to host");
+  assert.equal(never.nodes[0]?.children, undefined, "nothing below a machine with no rows");
+  // a problem alone (stale not set) is unreachable too
+  const problem = mTree({ machines: [M_LIST.machines[0], { ...M_LIST.machines[1], stale: false }], problems: [{ machine: "buildhost", why: "refused" }] });
+  assert.equal(problem.nodes[0]?.description, `cannot be reached · as of ${clockTime("2026-12-22T08:59:00Z")}`);
+  assert.equal(problem.nodes[0]?.children?.[0]?.command, undefined);
+});
+
+test("machines: a stale row keeps its last state, its tooltip starts with the as-of line, and it has no click, no button and no contextValue", () => {
+  const b = mTree(M_LIST, { remote: true });
+  const c = b.nodes[1]?.children?.[0];
+  assert.equal(c?.label, "c");
+  assert.equal(c?.description, "● running");
+  assert.equal(c?.tooltip?.split("\n")[0], `as of ${clockTime("2026-12-22T07:30:00Z")}, other cannot be reached`);
+  assert.equal(c?.command, undefined);
+  assert.equal(c?.contextValue, undefined);
+  const noTime = mTree({ machines: [M_LIST.machines[0], { machine: "far", stale: true, sessions: [{ name: "z", state: "idle" }] }], problems: [] });
+  assert.equal(noTime.nodes[0]?.children?.[0]?.tooltip?.split("\n")[0], "far cannot be reached");
+});
+
+test("machines: another machine's row has Open in terminal, Open conversation (a window there) and Stop with --machine; this PC's open tab or terminal is not read for it", () => {
+  // this PC's a is open in a tab and has a terminal here (keyed by machine, as SessionTerminals keys them)
+  const here = attachOf({ attached: ["a"] }).a;
+  const b = mTree(M_LIST, { remote: true, tabs: tabsOf(["a"]), attach: { ...here, isAttached: (s: string, m?: string) => m === undefined && here.isAttached(s) } });
+  const remoteA = b.nodes[0]?.children?.[0];
+  const localA = b.nodes[2]?.children?.[0];
+  assert.equal(remoteA?.contextValue, "session open-terminal conversation stop click", "no Background: this PC's terminal of a is not its own");
+  assert.equal(remoteA?.description, "● running", "never open in a tab here");
+  const tip = remoteA?.tooltip ?? "";
+  assert.ok(tip.includes("Open in terminal\nCLI: cockpit session attach a --machine buildhost"), tip);
+  assert.ok(tip.includes("Stop: ends the session (asks first)\nCLI: run stop a --machine buildhost"), tip);
+  assert.ok(tip.includes("Open conversation\nopens a new window on buildhost over SSH"), tip);
+  assert.equal(tip.split("\n").pop(), "Click: open in terminal · CLI: cockpit session attach a --machine buildhost");
+  assert.ok((localA?.description ?? "").includes("open in a tab here"), "this PC's a is");
+  assert.ok((b.nodes[0]?.children?.[1]?.tooltip ?? "").includes("Start\nCLI: run start b --machine buildhost"));
+  // without a way to open a window there: no Open conversation on another machine's row
+  assert.equal(mTree(M_LIST).nodes[0]?.children?.[0]?.contextValue, "session open-terminal stop click");
+  // a remote terminal of this window counts as attached
+  const at = attachOf();
+  const ours = { ...at.a, isAttached: (s: string, m?: string) => s === "a" && m === "buildhost" };
+  const r = mTree(M_LIST, { attach: ours });
+  assert.equal(r.nodes[0]?.children?.[0]?.contextValue, "session open-terminal background stop click");
+  assert.equal(r.nodes[2]?.children?.[0]?.contextValue, "session open-terminal conversation stop click", "this PC's a: its own buttons");
+});
+
+/** A side bar over the machines list, with a window on another machine as a fake. */
+function machinesBar(o: { installed?: boolean; list?: unknown; picks?: Array<number | undefined> } = {}) {
+  const runs: string[][] = [];
+  const opened: Array<[string, string]> = [];
+  const errors: string[] = [];
+  const at = attachOf();
+  const tabCalls: string[] = [];
+  const tabs: SessionTabs = { ...tabsOf(), open: async (s) => void tabCalls.push(`open ${s}`) };
+  const remote: RemoteWindow = { installed: (id) => id === REMOTE_SSH_EXTENSION && (o.installed ?? true), open: async (authority, path) => void opened.push([authority, path]) };
+  const config = mCfg();
+  const host: HostBackend = { ...hostOf(config), exec: async (c) => (runs.push([...c.argv]), { ok: true, line: "ok" }) };
+  const p = placed({ acts: SESSION_ACTS, tree: { label: "name", key: "name", description: ["state"], bySurface: "name" } });
+  const picks = [...(o.picks ?? [])];
+  let shown: ReadonlyArray<SlotView | undefined> = [];
+  const sb = new SideBar({
+    source: { placedTrees: async () => [p], treeRows: async () => ({ ok: true, ...flat(o.list ?? M_LIST) }) },
+    port: { show: (s) => void (shown = s), pick: async () => picks.shift() },
+    host, identityName: () => "me", log: () => undefined, tabs, attach: at.a, remote, error: (t) => void errors.push(t), clock: new Clk(),
+  });
+  const node = (machine: string, name: string) => shown[0]?.nodes.find((n) => n.label === machine)?.children?.find((c) => c.label === name)?.id as string;
+  return { sb, runs, opened, errors, at, tabCalls, node };
+}
+
+test("machines: acts on another machine's row pass --machine (Stop still asks first); this PC's rows pass none; a click attaches with the machine", async () => {
+  const m = machinesBar({ picks: [1, 1] });
+  await m.sb.sync();
+  await m.sb.button(0, m.node("buildhost", "a"), "stop");
+  await m.sb.button(0, m.node("buildhost", "b"), "start");
+  await m.sb.button(0, m.node("pc", "a"), "stop");
+  assert.deepEqual(m.runs, [["run", "stop", "a", "--machine", "buildhost"], ["run", "start", "b", "--machine", "buildhost"], ["run", "stop", "a"]]);
+  await m.sb.click(0, m.node("buildhost", "a"));
+  await m.sb.click(0, m.node("pc", "a"));
+  assert.deepEqual(m.at.calls, ["attach a a a @buildhost", "attach a a s1 · a"]);
+  // a stale row: nothing, whatever comes
+  await m.sb.click(0, m.node("other", "c"));
+  await m.sb.button(0, m.node("other", "c"), "stop");
+  assert.equal(m.at.calls.length, 2);
+  assert.equal(m.runs.length, 3);
+  // Stop dismissed: nothing runs
+  const n = machinesBar({ picks: [0] });
+  await n.sb.sync();
+  await n.sb.button(0, n.node("buildhost", "a"), "stop");
+  assert.deepEqual(n.runs, []);
+});
+
+test("machines: Open conversation on another machine's row opens a new window on vscode-remote://ssh-remote+<dest><dir>, never the local hand-off; refused without Remote - SSH or without dest/dir", async () => {
+  const m = machinesBar();
+  await m.sb.sync();
+  await m.sb.button(0, m.node("buildhost", "a"), "conversation");
+  assert.deepEqual(m.opened, [["ssh-remote+build", "/srv/a"]]);
+  assert.equal(remoteFolderUri("build", "/srv/a"), "vscode-remote://ssh-remote+build/srv/a");
+  assert.deepEqual(m.tabCalls, [], "no take, no local tab");
+  assert.deepEqual(m.errors, []);
+  // no folder on the row
+  await m.sb.button(0, m.node("buildhost", "n"), "conversation");
+  assert.equal(m.opened.length, 1);
+  assert.deepEqual(m.errors, ["Can't open n on buildhost: the session list gives no folder for it"]);
+  // no destination
+  const nd = machinesBar({ list: { machines: [M_LIST.machines[0], { machine: "buildhost", stale: false, sessions: [{ name: "a", state: "idle", dir: "/srv/a" }] }], problems: [] } });
+  await nd.sb.sync();
+  await nd.sb.button(0, nd.node("buildhost", "a"), "conversation");
+  assert.deepEqual(nd.opened, []);
+  assert.deepEqual(nd.errors, ["Can't open a on buildhost: the session list gives no SSH destination for it"]);
+  // no Remote - SSH
+  const none = machinesBar({ installed: false });
+  await none.sb.sync();
+  await none.sb.button(0, none.node("buildhost", "a"), "conversation");
+  assert.deepEqual(none.opened, []);
+  assert.deepEqual(none.errors, ["Can't open a on buildhost: the Remote - SSH extension (ms-vscode-remote.remote-ssh) is needed to open a window on another machine"]);
 });
