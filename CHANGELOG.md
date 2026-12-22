@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **A window opened by Open conversation on another machine refreshes its take**: it called the cockpit's refresh
+  detached from the transport, so every refresh failed, the take never got its 300 s ttl and stayed after the window
+  closed (the lane kept saying conversation and its wakes were kept). The refresh is now called on the transport.
 - **A closed browser hands a conversation view's lane back within a few minutes, not on the take's ttl**: the window
   refreshes the take until `kton.sessions.leftOpenMinutes` without a client have passed, then ends the idle view,
   releases the take and hands it back at once (it looks as soon as a refresh notices the absence). The default is now
