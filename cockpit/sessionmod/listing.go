@@ -62,11 +62,16 @@ func (h *Host) refresh(name string, adjust func(*State)) {
 	}
 }
 
-// fromListing is the host's list, each session with the time it was written.
+// fromListing is the host's list, each session with the time it was written. No list yet is no sessions: a
+// person's machine with no session host has none, and that is not a fault (ui-dryrun bb5); a list there but not
+// readable or not JSON is one.
 func (h *Host) fromListing() ([]State, error) {
 	b, err := os.ReadFile(h.listingPath())
+	if os.IsNotExist(err) {
+		return []State{}, nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("session.listing: this instance is read-only and the host has written no list yet (%s): %w", h.listingPath(), err)
+		return nil, fmt.Errorf("session.listing: this instance is read-only and its list cannot be read (%s): %w", h.listingPath(), err)
 	}
 	var l listing
 	if err := json.Unmarshal(b, &l); err != nil {
