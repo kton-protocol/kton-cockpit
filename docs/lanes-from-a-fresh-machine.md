@@ -14,9 +14,19 @@ each. The PR that fixes a fault changes this page too.
 
 ## Open faults
 
-v0.5.44 has none: every step below uses only released commands and release assets, and the bb3 run passed every
-item of section 4 on it (FAULT 9, 10 and 13 of v0.5.42, fixed in v0.5.43; FAULT 10/11 and 11 of v0.5.43, fixed by
-3.5's `ignore-last-opened` and in v0.5.44).
+v0.5.44 passed every item of section 4 as it stood (bb3). MH's own test (bb4, 22.12.) found that one lane asking
+another does not work (item 14):
+
+- **FAULT 14a** (rules): lane-b's answer on a thread lane-a opened did not wake lane-a: a rule could only match what a
+  post itself carries, and an answer usually names no `to`. Fixed in the next release by `on-about-signer` (listen@1
+  revision 3) and 2.11's answer rules for each lane.
+- **FAULT 14b** (this page): lane-a's posts to lane-b did not wake lane-b: 2.11 gave only lane-a a `to` rule. Fixed
+  in 2.11.
+- **FAULT 14c** (session module): with the lane open in a terminal at an idle prompt, a message was kept until the
+  terminal was put in the background, when Claude Code showed a suggestion in the prompt. Fixed when the session
+  module counts a dimmed suggestion as an empty prompt and types the message.
+
+They stay listed until the recheck of item 14 passes on the release candidate.
 
 ## 1 The machine
 
@@ -269,20 +279,24 @@ cockpit say lane urn:kton:lane:lane-b session=lane-b key=$KB branch=lane/b "area
 ### 2.11 The rules that wake a lane
 Each lane has one rule per area (`on=opens on-field=area=<area>`), one rule for posts addressed to it
 (`on=posts on-field=to=<its claims key>`), and one rule for answers on threads it opened
-(`on=posts on-about-signer=<its claims key>`): a post on a thread the lane's key opened wakes the lane when another
-key signed it, with or without `to`; the lane's own posts do not wake it. A post with no `to` on a thread the lane
+(`on=posts on-about-signer=<its claims key>`), and one for a thread it opened being closed (`on=closes
+on-about-signer=<its claims key>`, threads@1 counts a `closes` as an answer): a post on or the closing of a thread the
+lane's key opened wakes the lane when another key signed it, with or without `to`; the lane's own posts do not wake
+it. A post with no `to` on a thread the lane
 did not open wakes nobody. The rules are not derived from the lane claims: a change of areas needs new rules.
 ```sh
 cockpit say listen-rule urn:kton:lane:lane-a on=opens on-field=area=area-a action=session.wake hole=lane-a value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-a on=posts on-field=to=lane-a-claims action=session.wake hole=lane-a value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-a on=posts on-about-signer=lane-a-claims action=session.wake hole=lane-a value=id --scope lanes
+cockpit say listen-rule urn:kton:lane:lane-a on=closes on-about-signer=lane-a-claims action=session.wake hole=lane-a value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=opens on-field=area=area-b action=session.wake hole=lane-b value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=opens on-field=area=review action=session.wake hole=lane-b value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=posts on-field=to=lane-b-claims action=session.wake hole=lane-b value=id --scope lanes
 cockpit say listen-rule urn:kton:lane:lane-b on=posts on-about-signer=lane-b-claims action=session.wake hole=lane-b value=id --scope lanes
+cockpit say listen-rule urn:kton:lane:lane-b on=closes on-about-signer=lane-b-claims action=session.wake hole=lane-b value=id --scope lanes
 cockpit listen rules
 ```
-`listen rules` says "7 rule(s) in force".
+`listen rules` says "9 rule(s) in force".
 
 ### 2.12 The listener's key
 The listener signs as an agent key. `keygen --agent` makes it without a checkout of its own. Run in `~/lanes`,

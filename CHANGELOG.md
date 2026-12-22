@@ -44,8 +44,8 @@
 
 - **The lanes page wakes a lane on posts to it and on answers on its threads** (MH's bb4 run on v0.5.44). 2.11 gave
   lane-b no rule for posts addressed to it, so lane-a's posts with `to=lane-b-claims` did not wake it; it now has
-  one, and each lane has an `on-about-signer` rule for answers on threads it opened (`listen rules` says
-  "7 rule(s) in force", was 4). Section 4 gains item 14, **Lane asks lane**: lane-a asks lane-b, lane-b is woken and
+  one, and each lane has `on-about-signer` rules for a post on and the closing of a thread it opened (`listen rules`
+  says "9 rule(s) in force", was 4). Open faults lists bb4's FAULT 14a-c until the recheck passes. Section 4 gains item 14, **Lane asks lane**: lane-a asks lane-b, lane-b is woken and
   answers on the thread, the answer wakes lane-a, checked with lane-a in a terminal, in the conversation view and in
   the background.
 - **The lanes page has no open faults on v0.5.44** (ui-dryrun's bb3 recheck on v0.5.44-rc1, the commit v0.5.44
