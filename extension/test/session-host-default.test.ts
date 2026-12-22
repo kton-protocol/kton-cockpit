@@ -5,11 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
-import { commandFor, parseHostConfig, sessionCockpitOf, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
-import { HostSources } from "../src/host-sources.js";
+import { commandFor, MACHINE_FLAG, remoteMachine, parseHostConfig, sessionCockpitOf, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
+import { HostSources, parseMachineRows } from "../src/host-sources.js";
 import { offeredActs, type PlacedTree } from "../src/side-bar.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
-import type { Transport } from "../src/transport/port.js";
+import { cockpitHasSessionMachines, MACHINES_WORD, type Transport } from "../src/transport/port.js";
 import type { UiListing } from "../src/packages/listing.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 
@@ -29,6 +29,7 @@ const WORKGROUP = listed(join(PKGS, "views", "qa.nbs"), "workgroup", "4", (p, b)
 const COCKPIT: SessionCockpit = { executable: "/opt/kton/cockpit", env: { KTON_SESSION_HOME: "/srv/sessions" }, cwd: "/work/window" };
 const NOT_OFFERED = "side bar: workgroup/surface-tree is not offered: its host source workgroup/sessions is not mapped in .kton/local/host.json";
 const BUILTIN_LOG = "host config: workgroup/sessions and its acts mapped to this window's cockpit (no .kton/local/host.json entry)";
+const NO: HostConfig = { actions: new Map(), sources: new Map() };
 const decl = (id: string) => ({ id, label: id, kind: "plain" as const, holes: { name: "row.name" } });
 
 /** The window: the area over the workgroup package, a host backend over the config as read plus the cockpit. */
@@ -133,4 +134,79 @@ test("kton-review 883: the controller's decision: the workgroup package maps to 
   assert.equal(sessionCockpitOf(undefined, true), undefined, "no cockpit: nothing built in");
   assert.deepEqual(sessionCockpitOf(c, true), c, "the session module: the window's own cockpit, its env and folder");
   assert.deepEqual(sessionCockpitOf({ executable: "/c" }, true), { executable: "/c", env: {} }, "no env or folder: none invented");
+});
+
+// ---- the sessions of every machine (session list --json --machines), only where the module lists the word
+
+const MACHINES = {
+  machines: [
+    { machine: "pc", local: true, asOf: "2026-12-22T09:00:00Z", sessions: [{ name: "a", state: "idle", status: "idle", dir: "/home/u/a" }] },
+    { machine: "buildhost", dest: "build", asOf: "2026-12-22T08:59:00Z", stale: false, sessions: [{ name: "a", state: "busy", dir: "/srv/a" }, { name: "b", state: "stopped" }] },
+    { machine: "other", dest: "oth", asOf: "2026-12-22T07:30:00Z", stale: true, sessions: [{ name: "c", state: "idle", dir: "/x/c" }] },
+  ],
+  problems: [{ machine: "other", why: "ssh: connect to host oth port 22: timed out" }],
+};
+
+test("the machines word: the built-in list asks for every machine and its acts take --machine; without the word, exactly as before", () => {
+  assert.equal(MACHINES_WORD, "session.machines");
+  assert.equal(cockpitHasSessionMachines(JSON.stringify({ features: ["session.open", "session.machines"] })), true);
+  assert.equal(cockpitHasSessionMachines(JSON.stringify({ features: ["session.open"] })), false);
+  assert.equal(cockpitHasSessionMachines("cockpit v0.5.31"), false);
+  const many = withSessionCockpit(NO, { ...COCKPIT, machines: true }).config;
+  assert.deepEqual(many.sources?.get("workgroup/sessions")?.argv, [COCKPIT.executable, "session", "list", "--json", "--machines"]);
+  assert.deepEqual([...(many.machineActs ?? [])], ["workgroup/start", "workgroup/stop", "workgroup/attach"]);
+  const one = withSessionCockpit(NO, COCKPIT).config;
+  assert.deepEqual(one.sources?.get("workgroup/sessions")?.argv, [COCKPIT.executable, "session", "list", "--json"]);
+  assert.equal(one.machineActs, undefined);
+  assert.deepEqual(sessionCockpitOf(COCKPIT, true, true), { ...COCKPIT, machines: true });
+  assert.deepEqual(sessionCockpitOf(COCKPIT, true, false), COCKPIT, "no word: nothing added");
+  assert.equal(sessionCockpitOf(COCKPIT, false, true), undefined);
+});
+
+test("the machines list is flattened: each row gets its machine; this PC's local, another machine's stale, dest, asOf and dir; problems stay with their machine", async () => {
+  const columns = ["name", "state"];
+  const p = parseMachineRows(JSON.stringify(MACHINES), columns, ["status", "pending"]);
+  assert.ok(p && !("why" in p));
+  assert.deepEqual(p.rows, [
+    { name: "a", state: "idle", status: "idle", machine: "pc", local: "true" },
+    { name: "a", state: "busy", machine: "buildhost", stale: "", dest: "build", asOf: "2026-12-22T08:59:00Z", dir: "/srv/a" },
+    { name: "b", state: "stopped", machine: "buildhost", stale: "", dest: "build", asOf: "2026-12-22T08:59:00Z" },
+    { name: "c", state: "idle", machine: "other", stale: "true", dest: "oth", asOf: "2026-12-22T07:30:00Z", dir: "/x/c" },
+  ]);
+  assert.deepEqual(p.machines, [
+    { machine: "pc", local: true, asOf: "2026-12-22T09:00:00Z", stale: false },
+    { machine: "buildhost", local: false, dest: "build", asOf: "2026-12-22T08:59:00Z", stale: false },
+    { machine: "other", local: false, dest: "oth", asOf: "2026-12-22T07:30:00Z", stale: true, why: "ssh: connect to host oth port 22: timed out" },
+  ]);
+  assert.deepEqual(p.rows.map(remoteMachine), [undefined, "buildhost", "buildhost", "other"]);
+  // a problem for a machine the list does not name: added, unreachable; today's list is not this shape
+  const lone = parseMachineRows(JSON.stringify({ machines: [], problems: [{ machine: "gone", why: "no route" }] }), columns);
+  assert.deepEqual(lone && !("why" in lone) ? lone.machines : undefined, [{ machine: "gone", local: false, stale: true, why: "no route" }]);
+  assert.equal(parseMachineRows(JSON.stringify([{ name: "a" }]), columns), undefined);
+  assert.deepEqual(parseMachineRows(JSON.stringify({ machines: [{ sessions: [] }] }), columns), { why: "the output has a machine without a name" });
+  // the built-in source reads it so
+  const cfg = withSessionCockpit(NO, { ...COCKPIT, machines: true }).config;
+  const sources = new HostSources({ config: () => cfg, capture: async () => ({ ok: true, stdout: JSON.stringify(MACHINES) }) });
+  const a = await sources.refresh({ package: "workgroup", id: "sessions", format: "rows", columns });
+  assert.ok(a.ok && a.format === "rows");
+  assert.equal(a.rows.length, 4);
+  assert.deepEqual(a.machines?.map((m) => m.machine), ["pc", "buildhost", "other"]);
+  // another source of the same shape is not flattened
+  const plain = new HostSources({ config: () => ({ actions: new Map(), sources: new Map([["p/x", { argv: ["cat"], env: {} }]]) }), capture: async () => ({ ok: true, stdout: JSON.stringify(MACHINES) }) });
+  assert.equal((await plain.refresh({ package: "p", id: "x", format: "rows", columns })).ok, false);
+});
+
+test("--machine on a row of another machine (start, stop, attach), after the name; never on this PC's rows; a line host.json maps is not offered there", () => {
+  const cfg = withSessionCockpit(NO, { ...COCKPIT, machines: true }).config;
+  const remote = { name: "a", state: "idle", machine: "buildhost", stale: "" };
+  const local = { name: "a", state: "idle", machine: "pc", local: "true" };
+  for (const act of ["start", "stop", "attach"]) {
+    assert.deepEqual(commandFor(cfg, "workgroup", decl(act), remote), { command: { argv: [COCKPIT.executable, "session", act, "a", MACHINE_FLAG, "buildhost"], env: COCKPIT.env, cwd: COCKPIT.cwd } }, act);
+    assert.deepEqual(commandFor(cfg, "workgroup", decl(act), local), { command: { argv: [COCKPIT.executable, "session", act, "a"], env: COCKPIT.env, cwd: COCKPIT.cwd } }, act);
+  }
+  // a machine name is never read for holes
+  assert.deepEqual((commandFor(cfg, "workgroup", decl("start"), { ...remote, machine: "${name}" }) as { command: HostCommand }).command.argv.slice(-2), [MACHINE_FLAG, "${name}"]);
+  const mine = withSessionCockpit(parseHostConfig(JSON.stringify({ actions: { "workgroup/stop": { argv: ["mine", "${name}"] } } })).config, { ...COCKPIT, machines: true }).config;
+  assert.deepEqual(commandFor(mine, "workgroup", decl("stop"), remote), { why: "workgroup/stop cannot act on another machine (buildhost)" });
+  assert.deepEqual(commandFor(mine, "workgroup", decl("stop"), local), { command: { argv: ["mine", "a"], env: {} } });
 });

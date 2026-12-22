@@ -49,6 +49,8 @@ export interface HostConfig {
   readonly reviewsWaiting?: ReadonlyMap<string, import("./reviews-waiting.js").ReviewsWaitingSpec>;
   /** "<package>/<id>" → what its line runs, for an entry refused because it runs a shell or interpreter (runsScript): present, not mapped */
   readonly refused?: ReadonlyMap<string, { readonly part: "actions" | "sources"; readonly runs: string }>;
+  /** "<package>/<id>" of the acts whose line takes `--machine <name>` on a row of another machine (the built-in session acts, with the module's machines) */
+  readonly machineActs?: ReadonlySet<string>;
 }
 export const NO_HOST_CONFIG: HostConfig = { actions: new Map(), sources: new Map() };
 
@@ -189,11 +191,35 @@ export interface SessionCockpit {
   readonly executable: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly cwd?: string;
+  /** the session module lists other machines (its feature word MACHINES_WORD): the list asks for them, the acts take `--machine` */
+  readonly machines?: boolean;
 }
 
 /** What the window maps the workgroup package to: its cockpit, only when that cockpit has the session module (else nothing). */
-export function sessionCockpitOf(cockpit: SessionCockpit | undefined, ok: boolean): SessionCockpit | undefined {
-  return ok && cockpit ? { executable: cockpit.executable, env: { ...(cockpit.env ?? {}) }, ...(cockpit.cwd !== undefined ? { cwd: cockpit.cwd } : {}) } : undefined;
+export function sessionCockpitOf(cockpit: SessionCockpit | undefined, ok: boolean, machines = false): SessionCockpit | undefined {
+  return ok && cockpit ? { executable: cockpit.executable, env: { ...(cockpit.env ?? {}) }, ...(cockpit.cwd !== undefined ? { cwd: cockpit.cwd } : {}), ...(machines ? { machines: true } : {}) } : undefined;
+}
+
+/** The flag that names the machine of a session (start, stop, attach, open); none, or this PC's own name: local. */
+export const MACHINE_FLAG = "--machine";
+
+/**
+ * The machine of a row of another machine, as the session list with `--machines` gives it (src/host-sources.ts parseMachineRows: such
+ * a row has `machine` and `stale`, this PC's rows `local: "true"`); undefined for this PC's rows and for any other row.
+ */
+export function remoteMachine(row: Readonly<Record<string, string>>): string | undefined {
+  const m = (row["machine"] ?? "").trim();
+  return m !== "" && row["local"] !== "true" && row["stale"] !== undefined ? m : undefined;
+}
+
+/**
+ * What an act's line gets after its holes are filled: nothing on a row of this PC; `--machine <name>` on a row of another machine
+ * when the line takes it (machineActs), else why not (a line host.json maps would act on this PC's session of the same name).
+ */
+export function machineArgs(config: HostConfig, key: string, row: Readonly<Record<string, string>>): { args: string[] } | { why: string } {
+  const m = remoteMachine(row);
+  if (m === undefined) return { args: [] };
+  return config.machineActs?.has(key) ? { args: [MACHINE_FLAG, m] } : { why: `${key} cannot act on another machine (${m})` };
 }
 
 /**
@@ -202,6 +228,7 @@ export function sessionCockpitOf(cockpit: SessionCockpit | undefined, ok: boolea
  * owns the package's mapping (a read-only window maps the source and no acts), so nothing is added; a refused entry (runsScript)
  * counts as present, so a refused `workgroup/sessions` gets nothing built in and a refused act is not replaced (the workbench
  * problem says why); otherwise every key it does not map gets `<cockpit> session list --json` / `session start|stop|attach ${name}`, with the cockpit's env and folder.
+ * A cockpit that lists other machines (`machines`) gets `session list --json --machines`, and its acts take `--machine` on another machine's row.
  * `added`: the keys mapped here (empty: the built-in mapping is not used).
  */
 export function withSessionCockpit(config: HostConfig, cockpit: SessionCockpit | undefined): { config: HostConfig; added: readonly string[] } {
@@ -211,14 +238,17 @@ export function withSessionCockpit(config: HostConfig, cockpit: SessionCockpit |
   const sources = new Map(config.sources ?? []);
   const actions = new Map(config.actions);
   const added: string[] = [SESSION_SOURCE];
-  sources.set(SESSION_SOURCE, line("list", "--json"));
+  // a module that lists other machines: their sessions too (an older one refuses the flag, so it is never sent there)
+  sources.set(SESSION_SOURCE, cockpit.machines ? line("list", "--json", "--machines") : line("list", "--json"));
+  const machineActs = new Set<string>();
   for (const act of SESSION_ACTS) {
     const key = `${SESSION_PACKAGE}/${act}`;
     if (actions.has(key) || refused(key, "actions")) continue;
     actions.set(key, line(act, "${name}"));
     added.push(key);
+    if (cockpit.machines) machineActs.add(key);
   }
-  return { config: { ...config, actions, sources }, added };
+  return { config: { ...config, actions, sources, ...(machineActs.size ? { machineActs } : {}) }, added };
 }
 
 /** The one log line when the built-in mapping is used. */
@@ -349,9 +379,12 @@ export interface HostCommand {
 export function commandFor(config: HostConfig, pkg: string, act: HostActDecl, row: Readonly<Record<string, string>>): { command: HostCommand } | { why: string } {
   const mapped = config.actions.get(`${pkg}/${act.id}`);
   if (!mapped) return { why: `${pkg}/${act.id} is not mapped in ${HOST_CONFIG_PATH}` };
+  const machine = machineArgs(config, `${pkg}/${act.id}`, row);
+  if ("why" in machine) return machine;
   const filled = fillArgv(mapped.argv, holeValues(act, row));
   if ("why" in filled) return filled;
-  return { command: { argv: filled.argv, env: mapped.env, ...(mapped.cwd !== undefined ? { cwd: mapped.cwd } : {}) } };
+  // the machine's flag after the filling: its name is never read for holes
+  return { command: { argv: [...filled.argv, ...machine.args], env: mapped.env, ...(mapped.cwd !== undefined ? { cwd: mapped.cwd } : {}) } };
 }
 
 /** A terminal's name: the action's label and its hole values. */

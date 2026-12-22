@@ -41,7 +41,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, cockpitHasTakeRefresh, cockpitHasTakeConversation, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, cockpitHasTakeRefresh, cockpitHasTakeConversation, cockpitHasSessionMachines, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
@@ -427,6 +427,15 @@ export class CliTransport implements Transport {
       () => false,
     ).then(async (yes) => yes || sessionHelpHasAttach((await this.run(["session", "help"]).catch(() => ({ stdout: "", stderr: "" }))) as { stdout: string; stderr: string }));
     return this.attachKnown;
+  }
+  private machinesKnown: Promise<boolean> | undefined;
+  /** Whether this cockpit lists the feature word MACHINES_WORD (asked once); a version that cannot be read: no. */
+  sessionMachinesAvailable(): Promise<boolean> {
+    this.machinesKnown ??= this.readVersion().then(
+      (v) => cockpitHasSessionMachines(v.facts),
+      () => false,
+    );
+    return this.machinesKnown;
   }
   private takeRefreshKnown: Promise<boolean> | undefined;
   /** Whether this cockpit lists the feature word session.take-refresh (asked once); a version that cannot be read: no. */

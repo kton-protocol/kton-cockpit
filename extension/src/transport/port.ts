@@ -125,6 +125,13 @@ export function cockpitHasTakeConversation(text: string): boolean {
   return cockpitFeatures(text)?.includes("session.take-conversation") ?? false;
 }
 
+/** The feature word that says `session list --json --machines` lists the sessions of every configured machine, and that start, stop, attach and open take `--machine <name>`. ONE constant. */
+export const MACHINES_WORD = "session.machines";
+/** Whether the session module lists other machines (MACHINES_WORD): an older module refuses `--machines`, so it is never sent there. */
+export function cockpitHasSessionMachines(text: string): boolean {
+  return cockpitFeatures(text)?.includes(MACHINES_WORD) ?? false;
+}
+
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
 export interface SessionOpened {
   readonly dir: string;
@@ -619,6 +626,8 @@ export interface Transport {
   sessionTakeRefresh?(node: string, as: string, ttl: number, conversation?: boolean): Promise<Outcome<unknown>>;
   /** Optional: whether the session module has `session attach` (asked once); none: false. */
   sessionAttachAvailable?(): Promise<boolean>;
+  /** Optional: whether the session module lists other machines (feature word MACHINES_WORD, asked once); none: false. */
+  sessionMachinesAvailable?(): Promise<boolean>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;
