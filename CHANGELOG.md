@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **A listen rule wakes the lane that opened a thread on an answer by another key: `on-about-signer`** (MH's bb4
+  run on v0.5.44: lane-a asked lane-b on a thread, lane-b answered with a `posts` on it, and lane-a was never woken;
+  an answer usually carries no `to`). A rule with `on-about-signer=<keyid or key name>` (compared as `on-signer`)
+  matches a claim only when a claim it is about, such as the thread's root a `posts` is about, is held here and
+  verified by that trusted key, and that key does not verify the claim itself: the lane's own posts on its own
+  threads do not wake it, and a claim about an untrusted or unknown claim matches nothing. `listen rules` prints it
+  ("about what K signed, by another key"). listen@1's `listen-rule` declares the field from revision 3, built with
+  `scope verticle` onto `packages/listen@1` and sealed with the package key `f0e3240cff7089ab`: revision
+  `sha256:4bf0dff0b696b2fff86f8e63e712a9ecb3976ef2c9879a923c746bd396d53fd3`. SPEC §12.7. Checked by
+  `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`, `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
+  `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`,
+  `TestListen_TheShippedListenPackageServesBothKinds`, `TestRuleLine_NamesTheActionOrTheWorkflow`,
+  `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `examples/13-listen`.
+
 ### Changed
 
 - **The table `session list` prints says one word per state** (cockpit-runtime; ui-design 21.12.), the same as the
@@ -41,6 +57,12 @@
 
 ### Docs
 
+- **The lanes page wakes a lane on posts to it and on answers on its threads** (MH's bb4 run on v0.5.44). 2.11 gave
+  lane-b no rule for posts addressed to it, so lane-a's posts with `to=lane-b-claims` did not wake it; it now has
+  one, and each lane has `on-about-signer` rules for a post on and the closing of a thread it opened (`listen rules`
+  says "9 rule(s) in force", was 4). Open faults lists bb4's FAULT 14a-c until the recheck passes. Section 4 gains item 14, **Lane asks lane**: lane-a asks lane-b, lane-b is woken and
+  answers on the thread, the answer wakes lane-a, checked with lane-a in a terminal, in the conversation view and in
+  the background.
 - **The lanes page has no open faults on v0.5.44** (ui-dryrun's bb3 recheck on v0.5.44-rc1, the commit v0.5.44
   is tagged on): every item of section 4 passed.
 

@@ -263,9 +263,16 @@ func TestListen_TheShippedListenPackageServesBothKinds(t *testing.T) {
 
 	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
 	f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "value": "id"})
+	// Its revision 3 lets a rule name on-about-signer; this one matches nothing here.
+	answers := f.rule(t, map[string]string{"on": "describes", "on-about-signer": "someone-claims", "action": "fakeact.poke", "value": "id"})
 	rules, err := Rules(context.Background(), f.c)
-	if err != nil || len(rules.Rules) != 2 || len(rules.Ignored) != 0 || rules.Predicate != pred+RuleTemplate {
-		t.Fatalf("want both rules followed, under listen@1's predicate: %+v %v", rules, err)
+	if err != nil || len(rules.Rules) != 3 || len(rules.Ignored) != 0 || rules.Predicate != pred+RuleTemplate {
+		t.Fatalf("want the three rules followed, under listen@1's predicate: %+v %v", rules, err)
+	}
+	for _, r := range rules.Rules {
+		if r.ID == answers && r.OnAboutSigner != "someone-claims" {
+			t.Errorf("want listen@1's listen-rule to carry on-about-signer: %+v", r)
+		}
 	}
 	// Its revision 2 lets listen-ran name a workflow's result, or say why there is none (ADR-026 A2).
 	if w := wordsOf(f.r.Config(t)); !w.ranResult || !w.ranResultNote {
