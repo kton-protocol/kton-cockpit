@@ -5,8 +5,8 @@
 ### Docs
 
 - **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
-  v0.5.45", names the PR that fixed each, and says the recheck passed; the note that 5.6 needs a release candidate
-  is gone.
+  v0.5.45", names the PR that fixed each, and says the recheck passed. 5.6.1 installs v0.5.45, not v0.5.45-rc2,
+  which lacks the fixes for FAULT 14e and 5.9, and the note that 5.6 needs a release candidate is gone.
 
 ### Fixed
 
