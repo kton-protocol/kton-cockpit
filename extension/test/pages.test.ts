@@ -120,3 +120,50 @@ test("sign dialog: an outcome with close shows the closing line and asks to clos
   assert.equal(p.el("closing").hidden, true);
   assert.deepEqual(p.posted, []);
 });
+
+test("sign dialog: Cancel gets the focus again until it holds (page focus, visible, drawn frames), never taken from what the person chose", () => {
+  const html = signDialogPage("Sign", "detail", "person", N);
+  const script = new RegExp(`<script nonce="${N}">([\\s\\S]*)</script>`).exec(html)?.[1] ?? "";
+  const run = (o: { frames: boolean }) => {
+    type El = { id: string; listeners: Record<string, () => void>; [k: string]: unknown };
+    const els: Record<string, El> = {};
+    let focusable = false;
+    const body = { id: "body" };
+    const document: Record<string, unknown> = { activeElement: body, body };
+    const el = (id: string): El => {
+      const listeners: Record<string, () => void> = {};
+      return (els[id] ??= { id, hidden: id === "closing", textContent: "", dataset: {}, listeners, append: () => undefined, setAttribute: () => undefined, addEventListener: (n: string, f: () => void) => void (listeners[n] = f), focus: () => { if (focusable) document["activeElement"] = els[id]; } });
+    };
+    const docOn: Record<string, () => void> = {};
+    Object.assign(document, { getElementById: el, createElement: () => el("x" + Math.random()), getSelection: () => ({ toString: () => "" }), addEventListener: (n: string, f: () => void) => void (docOn[n] = f) });
+    const winOn: Record<string, () => void> = {};
+    const frames: Array<() => void> = [];
+    const window: Record<string, unknown> = { addEventListener: (n: string, f: () => void) => void (winOn[n] = f), ...(o.frames ? { requestAnimationFrame: (f: () => void) => void frames.push(f) } : {}) };
+    new Function("document", "window", "acquireVsCodeApi", "setTimeout", "clearTimeout", "navigator", script)(document, window, () => ({ postMessage: () => undefined }), () => 0, () => undefined, {});
+    const frame = () => frames.splice(0).forEach((f) => f());
+    return { document, els, winOn, docOn, frames, frame, show: () => (focusable = true) };
+  };
+  // hidden at load: the first call does nothing; the page's focus, or its becoming visible, gives Cancel the focus
+  for (const ev of ["focus", "visibilitychange"] as const) {
+    const p = run({ frames: false });
+    assert.equal((p.document["activeElement"] as { id: string }).id, "body", "a hidden frame: the call at load does nothing");
+    p.show();
+    (ev === "focus" ? p.winOn["focus"] : p.docOn["visibilitychange"])?.();
+    assert.equal((p.document["activeElement"] as { id: string }).id, "cancel", ev);
+  }
+  // drawn frames: tried again on each until it holds, then no more frames are asked
+  const p = run({ frames: true });
+  p.frame();
+  assert.equal((p.document["activeElement"] as { id: string }).id, "body");
+  assert.equal(p.frames.length, 1, "still hidden: one more frame asked");
+  p.show();
+  p.frame();
+  assert.equal((p.document["activeElement"] as { id: string }).id, "cancel");
+  assert.equal(p.frames.length, 0, "it holds: no more frames");
+  // what the person chose keeps the focus: the page's focus does not move it to Cancel
+  const q = run({ frames: false });
+  q.show();
+  q.document["activeElement"] = q.els["iknow"];
+  q.winOn["focus"]?.();
+  assert.equal((q.document["activeElement"] as { id: string }).id, "iknow");
+});

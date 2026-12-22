@@ -494,8 +494,17 @@ ${p.expect.revision ? ln("Package revision", `<span class="mono" title="${esc(p.
  * {type: "sign", confirmed: true} only from a click on the enabled Sign button; then it shows
  * "Signing…" and, when the shell reports it, what became of the signature (ok or failed).
  * With `view` (the plan and the shown signer) the dialog is structured; without it, the text detail.
- * Cancel takes the focus when the page opens (a script, not autofocus); Sign is the primary, Cancel secondary.
+ * Cancel takes the focus when the page opens and until it holds (a script, not autofocus: CANCEL_FOCUS_JS); Sign is the primary, Cancel secondary.
  */
+/**
+ * Cancel takes the focus, and keeps getting it until it holds: a focus call while the webview's frame is still hidden does nothing
+ * (the page loads before VS Code shows it, more so on a slow machine), so it is given again when the page gets the focus, when it
+ * becomes visible, and on each drawn frame until it holds (at most 120 frames). Only while nothing in the page has the focus: what
+ * the person chose (the checkbox, the note) is never taken from them.
+ */
+export const CANCEL_FOCUS_JS = `const focusCancel=()=>{const a=document.activeElement;if(!a||a===document.body)cancelBtn.focus();};focusCancel();
+window.addEventListener('focus',focusCancel);document.addEventListener('visibilitychange',focusCancel);
+if(window.requestAnimationFrame){let frames=0;const again=()=>{focusCancel();if(document.activeElement!==cancelBtn&&++frames<120)window.requestAnimationFrame(again);};window.requestAnimationFrame(again);}`;
 /** How long a clean success stays before the sign dialog closes itself (DESIGN §6.10). */
 export const SIGN_CLOSE_MS = 2000;
 /**
@@ -528,7 +537,7 @@ export function signDialogPage(title: string, detail: string, person: string, no
 <div class="outcome" id="outcome" data-testid="sign-outcome" role="status"></div><div id="outcome-note" data-testid="sign-note" hidden></div>
 <div id="closing" class="muted" data-testid="sign-closing" hidden>Closing… · <button id="keep-open" type="button" class="keep" data-testid="sign-keep-open">Keep open</button></div></div>`;
   const script = `const vscode=acquireVsCodeApi();${COPY_JS}const box=document.getElementById('iknow');const signBtn=document.getElementById('sign');const cancelBtn=document.getElementById('cancel');const out=document.getElementById('outcome');
-box.checked=false;signBtn.disabled=true;cancelBtn.focus();
+box.checked=false;signBtn.disabled=true;${CANCEL_FOCUS_JS}
 box.addEventListener('change',()=>{signBtn.disabled=!box.checked;});
 document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();}if(e.key==='Escape'){e.preventDefault();vscode.postMessage({type:'cancel'});}},true);
 ${note ? `const note=document.getElementById('note-text');const ready=()=>box.checked&&(!${note.required ? "true" : "false"}||note.value.trim()!=='');box.addEventListener('change',()=>{signBtn.disabled=!ready();});note.addEventListener('input',()=>{signBtn.disabled=!ready();});
