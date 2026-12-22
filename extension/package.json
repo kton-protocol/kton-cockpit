@@ -434,9 +434,9 @@
         },
         "kton.sessions.leftOpenMinutes": {
           "type": "number",
-          "default": 10,
+          "default": 3,
           "minimum": 1,
-          "description": "With no client showing this window for this many minutes (no focus, no activity, no window-state change: a browser closed while code-server keeps the window), the window ends its own idle conversation views (Open conversation) and hands each one back to its lane. A busy one is ended once it is idle. The take of a view is refreshed only while a client is present, so it lapses after 5 minutes without one."
+          "description": "With no client showing this window for this many minutes (no focus, no activity, no window-state change: a browser closed while code-server keeps the window), the window ends its own idle conversation views (Open conversation), releases each take and hands it back to its lane. A busy one is ended once it is idle. The take of a view is refreshed until then; after that a busy view's take lapses 5 minutes later. code-server's heartbeat counts a client gone after 3 minutes, so a smaller value does not hand back sooner there."
         },
         "kton.sessions.statusCommand": {
           "type": "array",

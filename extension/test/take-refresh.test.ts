@@ -393,10 +393,10 @@ test("client presence: a readable heartbeat decides alone (stale is absent even 
   assert.equal(mtimeOf("/no/such/file/here"), undefined, "the real stat: a missing file is undefined");
 });
 
-test("presence: a stale heartbeat stops the take refresh and lets the watchdog end an idle view, while the window still says focused", async () => {
+test("presence: a stale heartbeat stops the take refresh and the idle view is ended and released at once, while the window still says focused", async () => {
   const clock = { t: 1_000_000 };
   let beat = clock.t;
-  const f = fake({ clock, leftOpenMs: 10 * MIN, states: { 4242: "runs" } });
+  const f = fake({ clock, leftOpenMs: 3 * MIN, states: { 4242: "runs" } });
   const src = new ClientPresenceSource("/d/heartbeat", () => windowPresence({ focused: true }, clock.t, clock.t), () => undefined, () => clock.t, () => ({ mtimeMs: beat }));
   (f.ct as unknown as { host: { presence: () => unknown } }).host.presence = () => src.presence();
   await f.ct.openTab("s-a", "lane-a");
@@ -407,11 +407,52 @@ test("presence: a stale heartbeat stops the take refresh and lets the watchdog e
   await f.tick();
   assert.equal(f.refreshes().length, 2, "a fresh heartbeat: refreshed");
   clock.t += 4 * MIN;
-  await f.tick();
+  // only the refresh timer fires (the watchdog's next tick is up to a minute away)
+  for (const t of f.running().filter((t) => t.ms === REFRESH_MS)) t.f();
+  await settle();
   assert.equal(f.refreshes().length, 2, "a heartbeat 4 min old: not refreshed, whatever the window says");
-  clock.t += 7 * MIN;
-  await f.ct.presenceLook();
-  assert.deepEqual(f.ended, [4242], "11 min since the last heartbeat: the idle view is ended");
+  assert.deepEqual(f.ended, [4242], "the refresh's look ends the idle view at once, not at the watchdog's next tick");
+  assert.ok(f.calls.includes("release s-a"));
+});
+
+test("presence: with no client the take is still refreshed for leftOpenMinutes, so it never lapses before the view is ended and released", async () => {
+  const clock = { t: 1_000_000 };
+  const seen = clock.t;
+  const f = fake({ clock, lastPresent: () => seen, leftOpenMs: 10 * MIN, states: { 4242: "runs" } });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  clock.t += 6 * MIN;
+  await f.tick();
+  assert.equal(f.refreshes().length, 2, "no client for 6 min, within 10: refreshed");
+  assert.deepEqual(f.ended, []);
+  assert.ok(!f.logs.some((l) => /no window client/.test(l)));
+  clock.t += 3 * MIN;
+  await f.tick();
+  assert.equal(f.refreshes().length, 3, "9 min: refreshed");
+  clock.t += 2 * MIN;
+  await f.tick();
+  assert.equal(f.refreshes().length, 3, "11 min: not refreshed");
+  assert.deepEqual(f.ended, [4242], "and the idle view is ended in the same tick");
+  const after = f.calls.slice(f.calls.indexOf("open s-a") + 1).filter((l) => !l.startsWith("refresh"));
+  assert.deepEqual(after, ["release s-a", "handover s-a --wait-pid 4242"], "released, then handed back");
+});
+
+test("presence: a closed browser under code-server with the default 3 min releases the take within 3.5 min of the last heartbeat (it lapsed after about 8 before)", async () => {
+  const clock = { t: 1_000_000 };
+  const beat = clock.t;
+  const f = fake({ clock, leftOpenMs: 3 * MIN, states: { 4242: "runs" } });
+  const src = new ClientPresenceSource("/d/heartbeat", () => windowPresence({ focused: false }, clock.t, clock.t), () => undefined, () => clock.t, () => ({ mtimeMs: beat }));
+  (f.ct as unknown as { host: { presence: () => unknown } }).host.presence = () => src.presence();
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  let released: number | undefined;
+  for (let i = 1; i <= 16 && released === undefined; i++) {
+    clock.t += REFRESH_MS;
+    await f.tick();
+    if (f.calls.includes("release s-a")) released = i * REFRESH_MS;
+  }
+  assert.ok(released !== undefined && released <= 3.5 * MIN, `released after ${released} ms`);
+  assert.deepEqual(f.ended, [4242]);
 });
 
 test("presence: with a client present the take is refreshed with --ttl 300; with none for 5 min nothing is sent (said once); a client back refreshes again", async () => {

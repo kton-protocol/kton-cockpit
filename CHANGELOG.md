@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A closed browser hands a conversation view's lane back within a few minutes, not on the take's ttl**: the window
+  refreshes the take until `kton.sessions.leftOpenMinutes` without a client have passed, then ends the idle view,
+  releases the take and hands it back at once (it looks as soon as a refresh notices the absence). The default is now
+  3 minutes (it was 10), which is when code-server's heartbeat counts the client gone; before, the take lapsed on its
+  300 s ttl about 8 minutes after the close. A busy view is still ended once it is idle, and its take lapses as before.
+
 ## v0.5.45 — 2026-12-22
 
 Lane asks lane (MH's bb4 and bb6 on v0.5.44 and v0.5.45-rc1): an answer on a thread wakes the lane that opened it,

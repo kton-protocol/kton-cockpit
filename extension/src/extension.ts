@@ -1239,7 +1239,7 @@ async function build(host: VsHost): Promise<void> {
     hostName: hostname(),
     bringForward: (cfg.get<string[]>("sessions.bringForward") ?? []).filter((x) => typeof x === "string" && x !== ""),
     orphanLookSeconds: cfg.get<number>("sessions.orphanLookSeconds") ?? 60,
-    leftOpenMinutes: cfg.get<number>("sessions.leftOpenMinutes") ?? 10,
+    leftOpenMinutes: cfg.get<number>("sessions.leftOpenMinutes") ?? 3,
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
     relayKeys: (cfg.get<string[]>("inbox.relayKeys") ?? []).filter((x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x)),
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
