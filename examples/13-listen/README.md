@@ -21,7 +21,7 @@ cockpit install packages/listen@1 --allow
 
 ## What the example does
 
-1. Checks the shipped package `packages/listen@1`: both revisions sealed, no structural finding, and the two
+1. Checks the shipped package `packages/listen@1`: its three revisions sealed, no structural finding, and the two
    template blobs of its latest revision are byte for byte the sources in `packages/listen/templates/` (a
    template in a package is a blob named by its hash).
 2. Builds a one-step workflow `greet` (a demo key) whose hole `name` is a file, and installs and allows both.
