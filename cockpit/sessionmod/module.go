@@ -25,18 +25,23 @@ func init() {
 		// session.open: session open answers the resuming command (ui-shell checks version --json);
 		// session.take-refresh: take --refresh keeps a window's take, and the host's sweep ends takes not refreshed;
 		// session.take-conversation: take --conversation marks a window's conversation view's take (status conversation)
-		Features: []string{"session.open", "session.take-refresh", "session.take-conversation"},
+		// session.machines: list --json --machines, session machine add|remove|list, --machine on start, stop, attach, open
+		// session.open-request: open-request <name> [--machine M] records, open-request --claim --dir D takes, a request to
+		// open a conversation in the window that opens its folder on that machine
+		Features: []string{"session.open", "session.take-refresh", "session.take-conversation", "session.machines", "session.open-request"},
 		Commands: []module.Command{
-			{Name: "list", Usage: "[--json] [--home H]: every session, one line each: running, busy, waiting for you, conversation, held or stopped, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending)", Run: cmdList},
+			{Name: "list", Usage: "[--json [--machines [--timeout S]]] [--home H]: every session, one line each: running, busy, waiting for you, conversation, held or stopped, attached, open wakes; --json: each one's full state (running, owner, busy, attached, pending); --machines: {machines: one group per machine (machine, local or dest, asOf, stale, sessions: its --json rows), this machine first, then config order, asked over ssh in parallel, at most S seconds each (default 15); problems: {machine, why} for each that did not answer, its group then its last good read, stale}", Run: cmdList},
+			{Name: "machine", Usage: "add <name> --ssh <host> [--cockpit P] [--home H] | remove <name> | list [--json]: the other machines whose sessions this instance ($KTON_SESSION_HOME) shows and drives over ssh (config.json \"machines\"): the ssh host one the person's ssh reaches, P the cockpit there (default cockpit), H the session home there (default its own). start, stop, attach and open take --machine <name>: they run `ssh -o BatchMode=yes [-t] <host> [env KTON_SESSION_HOME=H] P session <verb> …` (attach with -t), its exit status passed through; no --machine, local or this machine's name: here", Run: cmdMachine},
 			{Name: "who", Usage: "<name> [--home H]: one session's state (JSON)", Run: cmdWho},
 			{Name: "adopt", Usage: "<name> <dir> [id] [--hooks] [--home H]: record a session (newest conversation of dir if no id), trust the folder; --hooks writes its hook settings", Run: cmdAdopt},
-			{Name: "start", Usage: "<name> [--fresh] [--home H]: run it in its own tmux session, resuming its conversation", Run: cmdStart},
-			{Name: "attach", Usage: "<name> [--print] [--home H]: show it in this terminal (--print: the command line, JSON)", Run: cmdAttach},
+			{Name: "start", Usage: "<name> [--fresh] [--machine M] [--home H]: run it in its own tmux session, resuming its conversation", Run: forwardable("start", cmdStart)},
+			{Name: "attach", Usage: "<name> [--print] [--machine M] [--home H]: show it in this terminal (--print: the command line, JSON); --machine: over ssh -t, a tmux client there", Run: forwardable("attach", cmdAttach)},
 			{Name: "wake", Usage: "<name> <text> [--home H]: type text if it is idle at an empty prompt (also with a terminal attached), else keep it for its next turn", Run: cmdWake},
 			{Name: "flush", Usage: "<name> [--after S] [--settle] [--home H]: deliver the kept wakes as one, if it can take them now (a stopped one keeps them); --after waits S seconds first; --settle waits up to 10 s for an empty prompt with no turn running and keeps them when none comes", Run: cmdFlush},
-			{Name: "stop", Usage: "<name> [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: cmdStop},
+			{Name: "stop", Usage: "<name> [--machine M] [--home H]: end it (a person's word only; never protected, busy, with typed input or background tasks)", Run: forwardable("stop", cmdStop)},
 			{Name: "fresh", Usage: "<name> [text] [--home H]: start it over with a new conversation (the old id is kept)", Run: cmdFresh},
-			{Name: "open", Usage: "<name> [--home H]: hand its conversation to a window: end it in tmux at a clean point (never busy, with typed input, background tasks or a person attached) (JSON: dir, id, program, args)", Run: cmdOpen},
+			{Name: "open", Usage: "<name> [--machine M] [--home H]: hand its conversation to a window: end it in tmux at a clean point (never busy, with typed input, background tasks or a person attached) (JSON: dir, id, program, args)", Run: forwardable("open", cmdOpen)},
+			{Name: "open-request", Usage: "<name> [--machine M] [--home H] | --claim --dir D [--json] [--home H]: a request to open the session's conversation in the window that opens its folder (on machine M: there, over ssh); it waits 120 s (JSON: session, dir, at). --claim: take and remove the fresh request for the session whose folder is D, only once (JSON: the request, or {})", Run: forwardable("open-request", cmdOpenRequest)},
 			{Name: "handover", Usage: "<name> [--wait-pid P] [--home H]: continue it in tmux unless a live process holds it", Run: cmdHandover},
 			{Name: "wakes", Usage: "[<wake id>] [--home H]: the wakes with an id (a listen-ran's joined): which session, kept or delivered, when and how (JSON)", Run: cmdWakes},
 			{Name: "tree", Usage: "[--home H]: the control tree: groups and sessions, which take holds each, and the nodes or takes ignored (JSON)", Run: cmdTree},
@@ -70,6 +75,9 @@ type opts struct {
 	settle  bool
 	// conversation: take --conversation, a window's conversation view holds the session (Take.Conversation)
 	conversation bool
+	// machines, timeout: list --machines, the other machines' sessions too, each asked for at most timeout seconds
+	machines bool
+	timeout  float64
 }
 
 // parse splits flags from positional arguments wherever they stand.
@@ -89,6 +97,8 @@ func parse(name string, args []string) (*Host, *opts, []string, error) {
 	fs.IntVar(&o.ttl, "ttl", 0, "")
 	fs.BoolVar(&o.settle, "settle", false, "")
 	fs.BoolVar(&o.conversation, "conversation", false, "")
+	fs.BoolVar(&o.machines, "machines", false, "")
+	fs.Float64Var(&o.timeout, "timeout", 0, "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -120,7 +130,7 @@ func encodeJSON(w io.Writer, v any) error {
 	return e.Encode(v)
 }
 
-func cmdList(_ context.Context, args []string) error {
+func cmdList(ctx context.Context, args []string) error {
 	h, o, _, err := parse("list", args)
 	if err != nil {
 		return err
@@ -131,6 +141,20 @@ func cmdList(_ context.Context, args []string) error {
 	}
 	h.markKeys(l)
 	h.markTakes(l)
+	if o.machines {
+		if !o.json {
+			return errors.New("session list: --machines answers JSON only (--json --machines)")
+		}
+		timeout := machineTimeout
+		if o.timeout > 0 {
+			timeout = time.Duration(o.timeout * float64(time.Second))
+		}
+		ml, err := h.MachineList(ctx, l, timeout)
+		if err != nil {
+			return err
+		}
+		return encodeJSON(os.Stdout, ml)
+	}
 	return writeList(os.Stdout, l, o.json, time.Now())
 }
 

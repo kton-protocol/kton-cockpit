@@ -18,6 +18,7 @@
 //	state/<name>.json  the owner marker: which process runs the session, its tmux pane, busy or idle
 //	state/<name>.pending  wakes kept for the session's next turn, one JSON line each; every write of it holds
 //	                   the flock state/<name>.pending.lock (host.go, lockPending)
+//	state/machines/<m>.json  the last good session list of the other machine m (machines.go)
 //
 // One instance per person per machine: each has its own home and its own tmux server (config "tmux").
 package sessionmod
@@ -53,6 +54,9 @@ type Config struct {
 	// (MH 16.12.). ADR-035 fixes no lead tier, so with "lanes" and without it start and wake refuse (session.lane)
 	// rather than guess one.
 	LanesTier string `json:"lanesTier,omitempty"`
+	// Machines are the other machines whose sessions this instance shows and drives over ssh (machines.go), in
+	// the order a list gives them, after this machine's; `session machine add|remove` sets them.
+	Machines []Machine `json:"machines,omitempty"`
 }
 
 // Session is one named session.

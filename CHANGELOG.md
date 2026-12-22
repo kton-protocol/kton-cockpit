@@ -27,6 +27,23 @@
   another machine's row never reads this window's tabs, takes or terminals of the local session. With one machine the
   rows stay flat as before. Checked by the extension's unit tests (side-bar, session-host-default, session-attach,
   open-tabs, open-request).
+- **The session module shows and drives the sessions of other machines over ssh** (MH 22.12., for a person's own
+  machine: VS Code there shows and opens the lanes of every machine; feature word `session.machines`). `cockpit
+  session machine add <name> --ssh <host> [--cockpit P] [--home H]`, `remove`, `list [--json]` keep the machines in
+  the instance's `config.json` (`machines`), never in user settings or the ssh configuration. `session list --json
+  --machines` answers `{"machines": [...], "problems": [...]}`: one group per machine, this one first, each with
+  `asOf` and the rows as that machine's `session list --json` gives them; the machines are asked in parallel with a
+  timeout, and one that does not answer is a problem with its last good rows marked stale. `start`, `stop`,
+  `attach` and `open` take `--machine M` and run there over ssh (`attach` with `-t`, a tmux client there), the exit
+  status passed through. `session list --json` without the flag is unchanged byte for byte.
+  With machines configured, `session host-config` maps the list with `--machines` and marks its lines
+  `"machines": true`, so the window adds `--machine` on another machine's row. `session open-request <name>
+  --machine M` leaves a request on M that the Remote-SSH window there claims with `session open-request --claim --dir
+  D --json` (feature word `session.open-request`).
+- **`session start` runs the program by its path and says when it did not start**: a program not on the session's
+  PATH is found in `~/.local/bin` (a start over ssh gets a PATH without it) or refused with `session.program`, and a
+  program that ends within 2 s fails the start with its last lines instead of printing `started`. `session list` on a
+  home not made yet lists no sessions.
 
 ### Fixed
 
@@ -45,6 +62,9 @@
 
 ### Docs
 
+- **Lanes page 5.4: trusting the workspace when VS Code does not ask** (bb5): the window opened in Restricted Mode and
+  the workbench did not run. The page now says what to do then (the status bar's Restricted Mode, or Workspaces:
+  Manage Workspace Trust, then Trust) and how the status bar shows it is trusted; a workspace setting cannot do it.
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
   cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
   never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with
