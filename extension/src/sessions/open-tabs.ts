@@ -8,11 +8,13 @@
 // With the feature session.take-refresh the window refreshes each take it holds every REFRESH_MS (ttl TAKE_TTL_S), from the take (or
 // its adoption after a reload) to its release: a window that is gone stops refreshing, and the host takes the session back itself.
 // PRESENCE. A window can live on with no client (code-server keeps the extension host after the browser closed). The take is refreshed
-// only while a client is present (`TabHost.presence`): without one it lapses and the module hands the lane back. Presence comes from
+// while a client is present (`TabHost.presence`), and with none for less than `kton.sessions.leftOpenMinutes`; after that it is not, so
+// a view the watchdog keeps (a busy one) lapses and the module hands the lane back. Presence comes from
 // code-server's heartbeat file when it exists (its mtime younger than HEARTBEAT_MS; the window state is not asked then: a closed
 // browser sends no window-state change), else from VS Code's window state (focused or active, or a change within PRESENCE_MS).
-// And with no client for `kton.sessions.leftOpenMinutes`, the window ends its own idle conversation views itself, then hands back and
-// releases, as the sweep does for a closed window's (a busy one is looked at again at the next tick).
+// And with no client for `kton.sessions.leftOpenMinutes`, the window ends its own idle conversation views itself, then releases and
+// hands back, as the sweep does for a closed window's (a busy one is looked at again at the next tick): a closed browser hands back
+// when its absence is noticed, not on the take's ttl.
 
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
@@ -955,9 +957,15 @@ export class OpenTabs {
     });
   }
 
-  /** Whether a client shows this window now (the host's presence: heartbeat file, else window state); no signal: present. */
+  /**
+   * Whether the take is still refreshed: a client shows this window now (the host's presence: heartbeat file, else window state), or
+   * none has for less than leftOpenMs (the watchdog ends and releases the view then, so the take never lapses first). No signal: yes.
+   */
   private present(): boolean {
-    return this.host.presence?.().present ?? true;
+    const seen = this.host.presence?.();
+    if (!seen || seen.present) return true;
+    const limit = this.host.leftOpenMs?.();
+    return limit !== undefined && this.now() - seen.since < limit;
   }
 
   /**
@@ -972,6 +980,8 @@ export class OpenTabs {
       if (!r.lapsed) this.host.log(`session ${session}: no window client: the take is not refreshed and lapses`);
       r.lapsed = true;
       r.unsure = true;
+      // the watchdog looks now rather than at its next tick: an idle view is ended and released at once
+      void this.presenceLook();
       return;
     }
     r.lapsed = false;

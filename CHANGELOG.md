@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **A closed browser hands a conversation view's lane back within a few minutes, not on the take's ttl**: the window
+  refreshes the take until `kton.sessions.leftOpenMinutes` without a client have passed, then ends the idle view,
+  releases the take and hands it back at once (it looks as soon as a refresh notices the absence). The default is now
+  3 minutes (it was 10), which is when code-server's heartbeat counts the client gone; before, the take lapsed on its
+  300 s ttl about 8 minutes after the close. A busy view is still ended once it is idle, and its take lapses as before.
 - **A claim that two rules of one lane match wakes the lane once** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT 14e): a
   post to lane-b on a thread lane-b opened matched both its `to` rule and its `on-about-signer` rule, and lane-b was
   woken twice, the second time after it had answered. Rules whose calls for one claim would be the same (the same

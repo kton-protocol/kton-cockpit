@@ -126,7 +126,7 @@ export interface WorkbenchConfig {
   readonly bringForward?: readonly string[];
   /** kton.sessions.orphanLookSeconds: how often what a closed window left is looked at again (default 60) */
   readonly orphanLookSeconds?: number;
-  /** kton.sessions.leftOpenMinutes: with no window client this long, this window's idle conversation views are ended (default 10) */
+  /** kton.sessions.leftOpenMinutes: with no window client this long, this window's idle conversation views are ended (default 3) */
   readonly leftOpenMinutes?: number;
   /** the cockpit as the transport runs it (kton.cockpit.path, the window's folder): a session's terminal runs `<it> session attach <name>` */
   readonly cockpit?: { readonly executable: string; readonly cwd: string; readonly env?: Readonly<Record<string, string>> };
@@ -1717,10 +1717,10 @@ export class Workbench {
   }
 
   /** How often what a closed window left is looked at again (kton.sessions.orphanLookSeconds, at least 1 s; default 60 s). */
-  /** With no window client this long, this window's idle conversation views are ended (kton.sessions.leftOpenMinutes, at least 1; default 10). */
+  /** With no window client this long, this window's idle conversation views are ended (kton.sessions.leftOpenMinutes, at least 1; default 3). */
   private leftOpenMs(): number {
     const m = this.cfg.leftOpenMinutes;
-    return (typeof m === "number" && Number.isFinite(m) && m >= 1 ? m : 10) * 60_000;
+    return (typeof m === "number" && Number.isFinite(m) && m >= 1 ? m : 3) * 60_000;
   }
 
   private orphanLookMs(): number {
