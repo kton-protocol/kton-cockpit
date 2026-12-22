@@ -32,6 +32,10 @@ another does not work (item 14):
   take that as the thread's id; and once woken, lane-a's `new-for` would not have listed the answer (lane-a's thread
   is in area-b, the answer names no `to`). Fixed for the next release candidate: the listener takes the node as the
   id, and lane@1 revision 4's `new-for` lists answers by another key on threads the lane opened (`via` `opened`).
+- **FAULT 14e** (listener; v0.5.45-rc2, bb7): a post to lane-b on a thread lane-b opened woke lane-b twice: it
+  matched lane-b's `to` rule and its `on-about-signer` rule, and the listener ran both, the second after the first
+  wake was typed. Fixed for the next release candidate: rules that would make the same call for one claim (the same
+  action, hole and value) make it once.
 
 They stay listed until the recheck of item 14 passes on v0.5.45's release candidate.
 

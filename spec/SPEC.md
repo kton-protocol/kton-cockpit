@@ -4444,7 +4444,11 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   rule and claim, with the rule's and the claim's ids, the value, and the claim's template and field values as the
   listener decoded them, under a jobs-journal line of kind
   `action` and the same origin, so once per claim, the oldest of two listeners and no retry hold as for a
-  workflow. An answer `done` or `queued` MUST end the call succeeded (`queued`: the module delivers later);
+  workflow. Two rules whose calls for one claim would be the same (the same action, hole and value) MUST make it
+  once: the later rule MUST be skipped, naming the rule that made the call, also when that call ran in an earlier
+  pass, whatever order the rules come in (checked by `TestListen_TwoRulesMakeOneCallForAClaim` and
+  `TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead`). An answer `done` or `queued` MUST end the call
+  succeeded (`queued`: the module delivers later);
   an error MUST end it failed. Every call MUST end with one `listen-ran` about the triggering claim, naming
   the rule, the claim, the action, the state (`succeeded`, `queued` or `failed`) and, when the action names
   one, what the call joined. An action MUST NOT say or publish (a contract for the module: the port offers
@@ -4512,6 +4516,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`, `TestListen_ACatchUpRunsOnlyTheNewRule`,
 > `TestListen_AClaimDuringACatchUpReachesTheOldRules`,
 > `TestListen_ARuleRunsAModulesAction`, `TestListen_AFailedActionIsNotRetried`,
+> `TestListen_TwoRulesMakeOneCallForAClaim`,
+> `TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead`,
 > `TestListen_AnActionRuleNeedsTheModuleAllowed`, `TestModule_AnActionNeedsAPlainNameAndRun`,
 > `TestListen_AnActionNeedsAListenRanThatCanLinkIt`, `TestListen_TwoListenersCallAnActionOnce`,
 > `TestListen_AnActionsUnknownAnswerFails`, `TestListen_AWorkflowRuleNeedsAHole`,
