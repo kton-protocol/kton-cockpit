@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ClaudeAdapter runs Claude Code. Home is the user's home ("" = os.UserHomeDir).
@@ -132,21 +133,72 @@ var (
 	ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 )
 
-// InputEmpty expects the pane captured with escapes (capture-pane -e): the input line after the last ❯ is
-// empty and no queued message is waiting.
+// InputEmpty expects the pane captured with escapes (capture-pane -e): the input line after the last ❯ holds
+// no typed text and no queued message is waiting. Ghost text is not typed: Claude Code's placeholder and its
+// suggested next prompt, and the completion it shows after typed text, are drawn dim or grey, and only text in
+// normal intensity and colour counts (ghost reads by style, so typed text followed by a ghost completion is typed).
 func (a ClaudeAdapter) InputEmpty(screen string) bool {
-	s := ansi.ReplaceAllString(dim.ReplaceAllString(screen, ""), "")
-	s = strings.ReplaceAll(s, " ", " ")
-	if strings.Contains(strings.ToLower(s), "edit queued messages") {
+	if strings.Contains(strings.ToLower(plain(screen)), "edit queued messages") {
 		return false
 	}
-	last := ""
-	for _, l := range strings.Split(s, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), "❯") {
-			last = strings.TrimSpace(l)
+	last, found := "", false
+	for _, l := range strings.Split(screen, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(strings.ReplaceAll(ansi.ReplaceAllString(l, ""), "\u00a0", " ")), "❯") {
+			last, found = l, true
 		}
 	}
-	return last == "❯"
+	return found && !typed(last)
+}
+
+// typed says whether the input line (with its escapes) shows a visible character after its ❯ in a style that is
+// not ghost text. tmux's capture writes one SGR sequence per change and merges attributes into it ("\x1b[2;7m",
+// a dim character under a drawn cursor, "\x1b[0;2m"), so each sequence is read code by code.
+func typed(line string) bool {
+	var faint, grey, prompt bool
+	for i := 0; i < len(line); {
+		if m := ansi.FindStringIndex(line[i:]); m != nil && m[0] == 0 {
+			codes := strings.Split(line[i+2:i+m[1]-1], ";")
+			for j := 0; j < len(codes); j++ {
+				switch n, _ := strconv.Atoi(codes[j]); {
+				case n == 0:
+					faint, grey = false, false
+				case n == 2:
+					faint = true
+				case n == 22:
+					faint = false
+				case n == 90:
+					grey = true
+				case n == 39 || (n >= 30 && n <= 37) || (n >= 91 && n <= 97):
+					grey = false
+				case (n == 38 || n == 48) && j+2 < len(codes) && codes[j+1] == "5":
+					if c, _ := strconv.Atoi(codes[j+2]); n == 38 {
+						grey = c == 8 || (c >= 238 && c <= 250)
+					}
+					j += 2
+				case (n == 38 || n == 48) && j+4 < len(codes) && codes[j+1] == "2":
+					r, _ := strconv.Atoi(codes[j+2])
+					g, _ := strconv.Atoi(codes[j+3])
+					b, _ := strconv.Atoi(codes[j+4])
+					if n == 38 {
+						grey = max(r, g, b)-min(r, g, b) <= 16 && r >= 80 && r <= 208
+					}
+					j += 4
+				}
+			}
+			i += m[1]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line[i:])
+		i += size
+		switch {
+		case !prompt:
+			prompt = r == '❯'
+		case r == ' ' || r == '\u00a0' || r == '\t':
+		case !faint && !grey:
+			return true
+		}
+	}
+	return false
 }
 
 // plain is the pane's text without escapes and suggestions.

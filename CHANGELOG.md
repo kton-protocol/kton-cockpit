@@ -15,6 +15,14 @@
 
 ### Fixed
 
+- **A wake into an attached terminal at an idle prompt showing a suggestion is typed** (cockpit-runtime; MH's bb4 on
+  v0.5.44): with a lane attached at an idle prompt, the wake was kept ("a wake-up waits for your next turn") until the
+  terminal detached. The input-line check read ghost text as typed: tmux's `capture-pane -e` merges a cell's
+  attributes into one sequence (`\x1b[2;7m` for a dim character under a drawn cursor, `\x1b[0;2m` after it), and the
+  check removed only a bare `\x1b[2m…\x1b[0m`. It now reads the input line's style code by code: text drawn dim or
+  grey is ghost text and not typed; text in normal intensity is typed and keeps the wake as before (#918), also with a
+  ghost completion after it. SPEC §12.9. Checked by `TestGhostTextIsNotTypedInput`,
+  `TestWakeTypesIntoAnAttachedSessionShowingASuggestion`, `TestWakeKeptWhileAttachedWithTypedTextAndAGhostCompletion`.
 - **A lane opened in a conversation says conversation before its view runs** (cockpit-runtime; ui-shell's bb3 on
   v0.5.44): after Open conversation `session list` said idle, then stopped for about 10 s, then conversation, because a
   session that did not run was stopped before anything else. A session a take marked conversation holds now says
