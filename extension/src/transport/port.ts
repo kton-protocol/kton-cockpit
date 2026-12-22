@@ -132,6 +132,23 @@ export function cockpitHasSessionMachines(text: string): boolean {
   return cockpitFeatures(text)?.includes(MACHINES_WORD) ?? false;
 }
 
+/**
+ * The feature word that says `session open-request <name> --machine M` records on M a request to open that session's conversation in
+ * the next window on its folder (about 120 s), and `session open-request --claim --dir D --json` there takes it. ONE constant.
+ */
+export const OPEN_REQUEST_WORD = "session.open-request";
+export function cockpitHasOpenRequest(text: string): boolean {
+  return cockpitFeatures(text)?.includes(OPEN_REQUEST_WORD) ?? false;
+}
+/** The refusal code of the open-request calls when this cockpit has no OPEN_REQUEST_WORD: nothing is sent. */
+export const OPEN_REQUEST_UNAVAILABLE = "session.open-request.unavailable";
+/** A request this window claimed: open the session's conversation here (its folder is this window's). */
+export interface OpenClaim {
+  readonly session: string;
+  readonly dir: string;
+  readonly at: string;
+}
+
 /** The answer of `session open <name>`: the session's folder and conversation id, and the command line that resumes it (for a terminal tab). */
 export interface SessionOpened {
   readonly dir: string;
@@ -628,6 +645,12 @@ export interface Transport {
   sessionAttachAvailable?(): Promise<boolean>;
   /** Optional: whether the session module lists other machines (feature word MACHINES_WORD, asked once); none: false. */
   sessionMachinesAvailable?(): Promise<boolean>;
+  /** Optional: whether the session module takes open requests (feature word OPEN_REQUEST_WORD, asked once); none: false. */
+  sessionOpenRequestAvailable?(): Promise<boolean>;
+  /** `session open-request <name> --machine <m>`: the module records the request on that machine (over ssh). Without the word: OPEN_REQUEST_UNAVAILABLE, nothing sent. */
+  sessionOpenRequest?(name: string, machine: string): Promise<Outcome<unknown>>;
+  /** `session open-request --claim --dir <dir> --json`: the fresh request for the session in that folder, taken (undefined: none). Without the word: OPEN_REQUEST_UNAVAILABLE. */
+  sessionOpenRequestClaim?(dir: string): Promise<Outcome<OpenClaim | undefined>>;
   trustList(): Promise<Outcome<Tier[]>>;
   configGet(): Promise<Outcome<ConfigShown>>;
   indexStatus(): Promise<Outcome<IndexStatus>>;

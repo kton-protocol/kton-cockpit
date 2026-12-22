@@ -285,7 +285,11 @@ export class OpenTabs {
    * click, so that window opens first when the folder is known (`dir`: the row's, else the one remembered from an earlier open),
    * and the hand-off follows the take and open; a refusal is handed off too, so the new window stops waiting and says why.
    */
-  async openTab(session: string, lane: string, dir?: string, surface?: string, heldAs?: string): Promise<void> {
+  /**
+   * `opts.here`: this window was opened for this session's conversation (it claimed an open request for its folder): a window on the
+   * session's folder opens it in the chat here, as a browser window does (never a second window).
+   */
+  async openTab(session: string, lane: string, dir?: string, surface?: string, heldAs?: string, opts: { readonly here?: boolean } = {}): Promise<void> {
     // this window's own tab of it: shown, never a second process
     if (this.open.has(session)) {
       this.focus(session);
@@ -299,7 +303,7 @@ export class OpenTabs {
     }
     this.opening.add(session);
     try {
-      await this.openTabNow(session, lane, dir, surface, heldAs);
+      await this.openTabNow(session, lane, dir, surface, heldAs, opts.here === true);
     } finally {
       this.opening.delete(session);
     }
@@ -307,14 +311,16 @@ export class OpenTabs {
   /** the sessions an open is under way for */
   private readonly opening = new Set<string>();
 
-  private async openTabNow(session: string, lane: string, dir?: string, surface?: string, heldAs?: string): Promise<void> {
+  private async openTabNow(session: string, lane: string, dir?: string, surface?: string, heldAs?: string, requested = false): Promise<void> {
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
     // in a browser (code-server) a second window is a second browser tab on the session's folder, as on the desktop (the agent
     // extension resumes a conversation only in a window on its folder); a window already on that folder opens its chat here instead
     const web = this.host.web?.() ?? false;
+    // a window opened for this conversation (`requested`) opens it here like a browser window on the folder does
+    const hereOk = web || requested;
     const known = dir ?? this.host.dirs?.get(session);
-    const here = web && known !== undefined && this.host.chatHere !== undefined && this.host.folder?.() === known;
+    const here = hereOk && known !== undefined && this.host.chatHere !== undefined && this.host.folder?.() === known;
     let cw = here ? undefined : this.host.chat?.();
     let early = cw ? known : undefined;
     if (cw && early) {
@@ -393,7 +399,7 @@ export class OpenTabs {
     const o = opened.value;
     this.host.dirs?.set(session, o.dir);
     // a browser window on the session's folder: its chat here (not known before the take: no second tab was opened yet)
-    if (web && early === undefined && this.host.chatHere && this.host.folder?.() === o.dir) cw = undefined;
+    if (hereOk && early === undefined && this.host.chatHere && this.host.folder?.() === o.dir) cw = undefined;
     if (cw) {
       try {
         if (early !== undefined && early !== o.dir) {
@@ -412,7 +418,7 @@ export class OpenTabs {
         if (early !== undefined) refused("it opened in a terminal tab in the first window");
       }
     }
-    if (web && this.host.chatHere && this.host.folder?.() === o.dir) {
+    if (hereOk && this.host.chatHere && this.host.folder?.() === o.dir) {
       try {
         const chat = await this.host.chatHere(o.id, session);
         this.host.log(`session ${session}: its conversation opens in the chat here (${o.id} in ${o.dir}, this window's folder)`);

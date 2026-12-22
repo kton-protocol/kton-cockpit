@@ -41,7 +41,7 @@ import type {
   Transport,
   WorkflowRunRequest,
 } from "./port.js";
-import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, cockpitHasTakeRefresh, cockpitHasTakeConversation, cockpitHasSessionMachines, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
+import { cockpitHasFederationPull, cockpitHasSessionOpen, cockpitHasSessionAttach, cockpitHasTakeRefresh, cockpitHasTakeConversation, cockpitHasSessionMachines, cockpitHasOpenRequest, OPEN_REQUEST_UNAVAILABLE, type OpenClaim, SESSION_OPEN_UNAVAILABLE, type SessionOpened, cockpitHasRuns, RUNS_UNAVAILABLE, cockpitHasUnlessSaid, BATCH_UNSUPPORTED, IDENTITY_UNAVAILABLE, SESSION_TREE_UNAVAILABLE, OperatorConfirmation, type IdentityResult, cockpitFeatures, cockpitRelease, cockpitReportsStored, refusalOf, TransportError, TransportNotSent, TransportTimeout } from "./port.js";
 import { parseRunRecord, type RunRecord } from "../events.js";
 import { assertIdentityResult, assertSayBatchResult, assertSayResult, assertAskResult, assertPublishResult, assertDoctorReport, assertObject } from "./schema.js";
 
@@ -437,6 +437,32 @@ export class CliTransport implements Transport {
     );
     return this.machinesKnown;
   }
+  private openRequestKnown: Promise<boolean> | undefined;
+  /** Whether this cockpit lists the feature word OPEN_REQUEST_WORD (asked once); a version that cannot be read: no. */
+  sessionOpenRequestAvailable(): Promise<boolean> {
+    this.openRequestKnown ??= this.readVersion().then(
+      (v) => cockpitHasOpenRequest(v.facts),
+      () => false,
+    );
+    return this.openRequestKnown;
+  }
+  /** Run an open-request line: only with the word; a failing exit (ssh's 255 too) is a refusal with the module's reason. */
+  private async openRequestRun(args: readonly string[]): Promise<{ ok: true; stdout: string } | { ok: false; refusal: { code: string; reason: string } }> {
+    if (!(await this.sessionOpenRequestAvailable())) return { ok: false, refusal: { code: OPEN_REQUEST_UNAVAILABLE, reason: "this cockpit cannot ask another machine to open a conversation (no feature session.open-request)" } };
+    const r = await this.run(["session", "open-request", ...args]);
+    if (r.code === 0) return { ok: true, stdout: r.stdout };
+    return { ok: false, refusal: sessionRefusal(r.stderr) ?? { code: "session.open-request", reason: firstLine(r.stderr) || `exit ${String(r.code)}` } };
+  }
+  async sessionOpenRequest(name: string, machine: string): Promise<Outcome<unknown>> {
+    const r = await this.openRequestRun([name, "--machine", machine]);
+    return r.ok ? { ok: true, value: {} } : r;
+  }
+  async sessionOpenRequestClaim(dir: string): Promise<Outcome<OpenClaim | undefined>> {
+    const r = await this.openRequestRun(["--claim", "--dir", dir, "--json"]);
+    if (!r.ok) return r;
+    const c = parseOpenClaim(r.stdout);
+    return typeof c === "string" ? { ok: false, refusal: { code: "session.open-request", reason: c } } : { ok: true, value: c };
+  }
   private takeRefreshKnown: Promise<boolean> | undefined;
   /** Whether this cockpit lists the feature word session.take-refresh (asked once); a version that cannot be read: no. */
   sessionTakeRefreshAvailable(): Promise<boolean> {
@@ -794,6 +820,30 @@ export function parseSessionOpened(v: unknown): SessionOpened {
 export function sessionRefusal(stderr: string): { code: string; reason: string } | undefined {
   const m = /^(?:cockpit:\s*)?(session\.[a-z][a-z-]*):\s*(.*)$/m.exec(stderr);
   return m ? { code: m[1] ?? "", reason: (m[2] ?? "").trim() } : undefined;
+}
+
+/**
+ * stdout of `session open-request --claim --dir D --json`: {session, dir, at} when a request was claimed; `{}`, `null` or nothing when
+ * none was. Anything else is the reason it cannot be read (a string): never a guessed session.
+ */
+export function parseOpenClaim(stdout: string): OpenClaim | undefined | string {
+  const t = stdout.trim();
+  if (t === "") return undefined;
+  let j: unknown;
+  try {
+    j = JSON.parse(t);
+  } catch {
+    return "the claim's answer is not JSON";
+  }
+  if (j === null) return undefined;
+  if (typeof j !== "object" || Array.isArray(j)) return "the claim's answer is not an object";
+  const o = j as Record<string, unknown>;
+  if (Object.keys(o).length === 0) return undefined;
+  const str = (k: string): string | undefined => (typeof o[k] === "string" && o[k] !== "" ? (o[k] as string) : undefined);
+  const session = str("session");
+  const dir = str("dir");
+  if (!session || !dir) return `the claim's answer has no ${!session ? "session" : "dir"}`;
+  return { session, dir, at: str("at") ?? "" };
 }
 
 /** `cockpit session help` lists the command attach (a line "cockpit session attach ..." or one starting with "attach"). */

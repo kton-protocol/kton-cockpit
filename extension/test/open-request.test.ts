@@ -1,0 +1,72 @@
+// Open conversation on another machine: the claim of an open request at a window's start (its answer, the start decision) and the
+// local Open conversation that follows in the claimed window.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseOpenClaim } from "../src/transport/cli.js";
+import { cockpitHasOpenRequest, OPEN_REQUEST_UNAVAILABLE, OPEN_REQUEST_WORD, type OpenClaim, type Outcome } from "../src/transport/port.js";
+import { claimAtStart, openClaimed, type ClaimCalls } from "../src/sessions/open-request.js";
+import { workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
+
+const CLAIM: OpenClaim = { session: "s-a", dir: "/srv/lane-a", at: "2026-12-22T09:00:00Z" };
+
+test("the claim's answer: {session, dir, at} is claimed; {}, null or nothing is none; anything else is a reason, never a guessed session", () => {
+  assert.deepEqual(parseOpenClaim(JSON.stringify(CLAIM) + "\n"), CLAIM);
+  assert.equal(parseOpenClaim("{}"), undefined);
+  assert.equal(parseOpenClaim("null\n"), undefined);
+  assert.equal(parseOpenClaim(""), undefined);
+  assert.equal(parseOpenClaim("  \n"), undefined);
+  assert.equal(parseOpenClaim("not json"), "the claim's answer is not JSON");
+  assert.equal(parseOpenClaim("[1]"), "the claim's answer is not an object");
+  assert.equal(parseOpenClaim(JSON.stringify({ dir: "/x" })), "the claim's answer has no session");
+  assert.equal(parseOpenClaim(JSON.stringify({ session: "s", dir: "" })), "the claim's answer has no dir");
+  assert.deepEqual(parseOpenClaim(JSON.stringify({ session: "s", dir: "/x" })), { session: "s", dir: "/x", at: "" });
+  assert.equal(OPEN_REQUEST_WORD, "session.open-request");
+  assert.equal(cockpitHasOpenRequest(JSON.stringify({ features: ["session.machines", "session.open-request"] })), true);
+  assert.equal(cockpitHasOpenRequest(JSON.stringify({ features: ["session.machines"] })), false);
+});
+
+function calls(o: { word?: boolean; claim?: Outcome<OpenClaim | undefined> | "throws" } = {}) {
+  const asked: string[] = [];
+  const c: ClaimCalls = {
+    sessionOpenRequestAvailable: async () => o.word ?? true,
+    sessionOpenRequestClaim: async (dir) => {
+      asked.push(dir);
+      if (o.claim === "throws") throw new Error("cannot run cockpit");
+      return o.claim ?? { ok: true, value: CLAIM };
+    },
+  };
+  return { c, asked };
+}
+
+test("at a window's start: the request for its first folder is claimed; none, no word, no folder or a failed claim start the window as before (one log line on a failure)", async () => {
+  const logs: string[] = [];
+  const log = (l: string) => void logs.push(l);
+  const yes = calls();
+  assert.deepEqual(await claimAtStart(yes.c, "/srv/lane-a", log), CLAIM);
+  assert.deepEqual(yes.asked, ["/srv/lane-a"]);
+  assert.equal(await claimAtStart(calls({ claim: { ok: true, value: undefined } }).c, "/srv/lane-a", log), undefined);
+  const noWord = calls({ word: false });
+  assert.equal(await claimAtStart(noWord.c, "/srv/lane-a", log), undefined);
+  assert.deepEqual(noWord.asked, [], "no word: nothing is sent");
+  assert.equal(await claimAtStart(calls().c, undefined, log), undefined);
+  assert.equal(await claimAtStart({}, "/srv/lane-a", log), undefined, "a transport without the calls");
+  assert.equal(logs.length, 0);
+  assert.equal(await claimAtStart(calls({ claim: { ok: false, refusal: { code: "session.open-request", reason: "the answer is not JSON" } } }).c, "/srv/lane-a", log), undefined);
+  assert.equal(await claimAtStart(calls({ claim: "throws" }).c, "/srv/lane-a", log), undefined);
+  assert.equal(await claimAtStart(calls({ claim: { ok: true, value: { ...CLAIM, dir: "/elsewhere" } } }).c, "/srv/lane-a", log), undefined);
+  assert.equal(logs.length, 3, logs.join(" | "));
+  assert.ok(logs.every((l) => l.startsWith("open request for /srv/lane-a: ") && l.endsWith("the window starts as usual")), logs.join(" | "));
+  void OPEN_REQUEST_UNAVAILABLE;
+});
+
+test("a claimed request: the window is quiet as a conversation window and opens that session's conversation here; the end of the hand-off wait never starts its workbench", async () => {
+  const seen: string[] = [];
+  await openClaimed(CLAIM, {
+    quiet: (s) => void seen.push(`quiet ${s}`),
+    log: (l) => void seen.push(`log ${l}`),
+    openTab: async (session, lane, dir, surface, heldAs, opts) => void seen.push(`open ${session} ${lane} ${dir} ${surface ?? "-"} ${heldAs ?? "-"} here=${opts?.here === true}`),
+  });
+  assert.deepEqual(seen, ["quiet s-a", "log opened by Open conversation on another machine for session s-a: this window opens its conversation here and stays quiet", "open s-a s-a /srv/lane-a - - here=true"]);
+  assert.deepEqual(workbenchAtWaitEnd({ quietBy: "request", awaiting: false, result: "none" }), { start: false });
+  assert.deepEqual(workbenchAtWaitEnd({ quietBy: "opening", awaiting: false, result: "none" }).start, true, "an opening marker alone still starts it (unchanged)");
+});

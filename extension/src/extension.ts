@@ -5,7 +5,7 @@
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
-import { heartbeatPath } from "./sessions/open-tabs.js";
+import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, takeOpening } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
@@ -110,6 +110,7 @@ import { startMermaidServer } from "./composition/mermaid-server.js";
 import type { Subject } from "./composition/slots.js";
 import type { LeafViewer, LoadedViewer, MirrorPackage, ViewerTree } from "./packages/model.js";
 import { CliTransport } from "./transport/cli.js";
+import { claimAtStart, openClaimed } from "./sessions/open-request.js";
 import { idlePolicy } from "./poll.js";
 import { StdioTransport } from "./transport/stdio.js";
 import { claimKeyId, readIdentityHint, type WindowIdentity, personNameOf } from "./identity.js";
@@ -1282,6 +1283,34 @@ function gitRoot(dir: string): Promise<string | undefined> {
   return new Promise((r) => execFile("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 10_000 }, (e, out) => r(e ? undefined : String(out).trim() || undefined)));
 }
 
+/** The local Open conversation of a window that claimed an open request: the session's tabs over this window's cockpit, opened here. */
+function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string): OpenTabs {
+  return new OpenTabs(
+    () => t,
+    {
+      openTab: (o) => host.sessionTab(o),
+      warn: (x) => host.warning(x),
+      status: (x) => host.statusMessage(x),
+      info: (x) => host.info(x),
+      log: (l) => {
+        host.trace(l);
+        host.log(l);
+      },
+      endProcess: host.endTabProcess.bind(host),
+      startOf: host.tabProcessStart.bind(host),
+      records: host.tabRecords,
+      window: host.windowMark,
+      processState: host.tabProcessState.bind(host),
+      dirs: host.sessionDirs,
+      web: () => host.isWeb(),
+      folder: () => folder,
+      chatHere: host.sessionChatHere.bind(host),
+    },
+    () => who,
+    () => undefined,
+  );
+}
+
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   vendored = loadVendored(join(ctx.extensionUri.fsPath, "media", "kton-web"));
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
@@ -1302,6 +1331,19 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     quietBy = "opening";
     host.beQuiet(opening.session);
     host.log(`opened by Open conversation for session ${opening.session}: this window stays quiet, its hand-off follows`);
+  }
+  // a window opened by Open conversation on another machine: the request the first window left here for this folder is claimed,
+  // and this window opens that conversation itself (quiet, as one opened by an opening marker); none: it starts as before
+  if (!chatOnly && first) {
+    const kton = vscode.workspace.getConfiguration("kton");
+    const t = new CliTransport({ executable: kton.get<string>("cockpit.path") || "cockpit", cwd: first, timeoutMs: Math.max(1, kton.get<number>("cockpit.timeoutSeconds") ?? 120) * 1000 });
+    const claim = await claimAtStart(t, first, (l) => host.log(l));
+    if (claim) {
+      chatOnly = true;
+      quietBy = "request";
+      const who = (await readIdentityHint(first))?.sessionId ?? "";
+      void openClaimed(claim, { quiet: (session) => host.beQuiet(session), log: (l) => host.log(l), openTab: (...a) => claimedTabs(host, t, first, who).openTab(...a) }).catch((e: unknown) => host.log(`session ${claim.session}: its conversation did not open here: ${e instanceof Error ? e.message : String(e)}`));
+    }
   }
   let activated = false;
   const handed = host.openHandedChat((session) => {

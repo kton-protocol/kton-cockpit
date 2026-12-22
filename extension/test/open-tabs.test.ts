@@ -1280,3 +1280,16 @@ test("a release refused because the take had lapsed is logged as released alread
   await settle();
   assert.ok(g.logs.includes("session s-a: release was refused: held by another identity"), g.logs.join(" | "));
 });
+
+test("a window that claimed an open request (another machine's Open conversation) opens the conversation here on the desktop too, and hands it back on close; without the flag the desktop keeps its second window", async () => {
+  const f = fake({ chat: "window", web: false, folder: "/work/lane-a", chatHere: "ok" });
+  await f.ct.openTab("s-a", "s-a", "/work/lane-a", undefined, undefined, { here: true });
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a"], "no second window, no hand-off");
+  f.tabs[0]?.close();
+  await settled();
+  await settled();
+  assert.deepEqual(f.calls.slice(3), ["handover s-a --wait-pid 6161", "release s-a"]);
+  const g = fake({ chat: "window", web: false, folder: "/work/lane-a", chatHere: "ok" });
+  await g.ct.openTab("s-a", "s-a", "/work/lane-a");
+  assert.equal(g.calls[0], "window /work/lane-a", "the desktop without the flag: as before");
+});

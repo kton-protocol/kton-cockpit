@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
 import { clockTime, remoteFolderUri, REMOTE_SSH_EXTENSION, type RemoteWindow, stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, sessionStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
+import type { Outcome } from "../src/transport/port.js";
 import { HostSources, parseMachineRows, type Clock, type MachineInfo } from "../src/host-sources.js";
 import { decisionsBadgeTooltip } from "../src/ui/decisions-view.js";
 import { TreeRedraw, type Redraw } from "../src/ui/redraw-guard.js";
@@ -1436,14 +1437,16 @@ test("machines: another machine's row has Open in terminal, Open conversation (a
 });
 
 /** A side bar over the machines list, with a window on another machine as a fake. */
-function machinesBar(o: { installed?: boolean; list?: unknown; picks?: Array<number | undefined> } = {}) {
+function machinesBar(o: { installed?: boolean; list?: unknown; picks?: Array<number | undefined>; request?: Outcome<unknown> } = {}) {
   const runs: string[][] = [];
   const opened: Array<[string, string]> = [];
+  const events: string[] = [];
+  const statuses: string[] = [];
   const errors: string[] = [];
   const at = attachOf();
   const tabCalls: string[] = [];
   const tabs: SessionTabs = { ...tabsOf(), open: async (s) => void tabCalls.push(`open ${s}`) };
-  const remote: RemoteWindow = { installed: (id) => id === REMOTE_SSH_EXTENSION && (o.installed ?? true), open: async (authority, path) => void opened.push([authority, path]) };
+  const remote: RemoteWindow = { installed: (id) => id === REMOTE_SSH_EXTENSION && (o.installed ?? true), open: async (authority, path) => void (opened.push([authority, path]), events.push(`window ${authority}${path}`)) };
   const config = mCfg();
   const host: HostBackend = { ...hostOf(config), exec: async (c) => (runs.push([...c.argv]), { ok: true, line: "ok" }) };
   const p = placed({ acts: SESSION_ACTS, tree: { label: "name", key: "name", description: ["state"], bySurface: "name" } });
@@ -1452,10 +1455,11 @@ function machinesBar(o: { installed?: boolean; list?: unknown; picks?: Array<num
   const sb = new SideBar({
     source: { placedTrees: async () => [p], treeRows: async () => ({ ok: true, ...flat(o.list ?? M_LIST) }) },
     port: { show: (s) => void (shown = s), pick: async () => picks.shift() },
-    host, identityName: () => "me", log: () => undefined, tabs, attach: at.a, remote, error: (t) => void errors.push(t), clock: new Clk(),
+    host, identityName: () => "me", log: () => undefined, tabs, attach: at.a, remote, error: (t) => void errors.push(t), status: (t) => void statuses.push(t), clock: new Clk(),
+    ...(o.request ? { openRequest: async (session: string, machine: string) => (events.push(`request ${session} ${machine}`), o.request as Outcome<unknown>) } : {}),
   });
   const node = (machine: string, name: string) => shown[0]?.nodes.find((n) => n.label === machine)?.children?.find((c) => c.label === name)?.id as string;
-  return { sb, runs, opened, errors, at, tabCalls, node };
+  return { sb, runs, opened, errors, at, tabCalls, node, events, statuses };
 }
 
 test("machines: acts on another machine's row pass --machine (Stop still asks first); this PC's rows pass none; a click attaches with the machine", async () => {
@@ -1526,4 +1530,24 @@ test("this PC's take and lane lookups never land on another machine's row of the
   await tick();
   assert.equal(m.sb.stateOfLane("a"), "running", "this PC's a (idle), not buildhost's (stopped), listed first");
   assert.equal(m.sb.canStartLane("a"), false, "Start is not offered for this PC's running a because buildhost's a is stopped");
+});
+
+test("machines: Open conversation on another machine asks that machine to open it (open-request) before the window opens; a failed request opens no window and says the module's reason; without the word the window opens and the person is told to open it there by hand", async () => {
+  const m = machinesBar({ request: { ok: true, value: {} } });
+  await m.sb.sync();
+  await m.sb.button(0, m.node("buildhost", "a"), "conversation");
+  assert.deepEqual(m.events, ["request a buildhost", "window ssh-remote+build/srv/a"]);
+  assert.deepEqual(m.statuses, []);
+  assert.deepEqual(m.errors, []);
+  const failed = machinesBar({ request: { ok: false, refusal: { code: "session.open-request", reason: "ssh: connect to host build port 22: Connection refused" } } });
+  await failed.sb.sync();
+  await failed.sb.button(0, failed.node("buildhost", "a"), "conversation");
+  assert.deepEqual(failed.events, ["request a buildhost"], "no window");
+  assert.deepEqual(failed.errors, ["Can't open a on buildhost: ssh: connect to host build port 22: Connection refused"]);
+  const old = machinesBar({ request: { ok: false, refusal: { code: "session.open-request.unavailable", reason: "no feature" } } });
+  await old.sb.sync();
+  await old.sb.button(0, old.node("buildhost", "a"), "conversation");
+  assert.deepEqual(old.events, ["request a buildhost", "window ssh-remote+build/srv/a"]);
+  assert.deepEqual(old.statuses, ["a on buildhost: this cockpit cannot ask buildhost to open the conversation (no session.open-request): the window opens as a full workbench; open the conversation there by hand"]);
+  assert.deepEqual(old.errors, []);
 });

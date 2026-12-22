@@ -21,6 +21,7 @@ import type { TreeNode } from "./ui/host.js";
 import { programAsTyped, displayLine, holeValues, fillArgv, machineArgs, performHostAct, remoteMachine, whenAllows, type HostActDecl, type HostBackend } from "./host-actions.js";
 import { realClock, type Clock, type MachineInfo, type SourceRef, type Watch } from "./host-sources.js";
 import type { IndexMoved, Learned, ReadSet } from "./events.js";
+import { OPEN_REQUEST_UNAVAILABLE, type Outcome } from "./transport/port.js";
 import { reads } from "./events.js";
 import { HOLD_MEANING, holdText, type SessionHold } from "./ui/surfaces.js";
 import { isCounted, type CountOptions } from "./rows-count.js";
@@ -657,6 +658,8 @@ export interface SideBarDeps {
   error?(text: string): void;
   /** a window on another machine (Open conversation on a session of another machine); absent: not offered there */
   remote?: RemoteWindow;
+  /** `session open-request <name> --machine <m>` (the transport's): that window opens the conversation; absent: as a cockpit without the word */
+  openRequest?(session: string, machine: string): Promise<Outcome<unknown>>;
 }
 
 /** What the side bar needs of the session terminals (src/sessions/attach.ts). */
@@ -1022,7 +1025,7 @@ export class SideBar {
       return;
     }
     // another machine's conversation: a window on that machine, whose workbench takes it there; nothing of this PC's is done
-    if (machine !== undefined) return this.openRemote(row, label, machine);
+    if (machine !== undefined) return this.openRemote(row, session, label, machine);
     const tabs = this.d.tabs?.available() ? this.d.tabs : undefined;
     if (!tabs || tabs.isOpen(session)) return;
     // the module refuses an open while a person is attached: checked here, before anything opens (a second window included).
@@ -1051,7 +1054,7 @@ export class SideBar {
    * Open conversation on a session of another machine: a new window on its folder there over SSH (`vscode-remote://ssh-remote+<dest><dir>`).
    * Nothing opens without the row's destination and folder, or without the Remote - SSH extension: the person is told why.
    */
-  private async openRemote(row: Row, label: string, machine: string): Promise<void> {
+  private async openRemote(row: Row, session: string, label: string, machine: string): Promise<void> {
     const remote = this.d.remote;
     if (!remote) return;
     const say = (text: string): void => {
@@ -1063,6 +1066,16 @@ export class SideBar {
     const dir = sessionDir(row);
     if (!dest || !dir) return say(`Can't open ${label} on ${machine}: the session list gives no ${!dest ? "SSH destination" : "folder"} for it`);
     if (!remote.installed(REMOTE_SSH_EXTENSION)) return say(`Can't open ${label} on ${machine}: the Remote - SSH extension (${REMOTE_SSH_EXTENSION}) is needed to open a window on another machine`);
+    // the request first: the window there claims it at its start and opens the conversation itself (and hands it back on close)
+    const unavailable: Outcome<unknown> = { ok: false, refusal: { code: OPEN_REQUEST_UNAVAILABLE, reason: "no open-request" } };
+    const asked = this.d.openRequest ? await this.d.openRequest(session, machine).catch((e: unknown): Outcome<unknown> => ({ ok: false, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } })) : unavailable;
+    if (!asked.ok && asked.refusal.code !== OPEN_REQUEST_UNAVAILABLE) return say(`Can't open ${label} on ${machine}: ${asked.refusal.reason}`);
+    if (!asked.ok) {
+      // an older cockpit: the window still opens, as a full workbench; its person opens the conversation there
+      const text = `${label} on ${machine}: this cockpit cannot ask ${machine} to open the conversation (no session.open-request): the window opens as a full workbench; open the conversation there by hand`;
+      this.d.log(`session ${text}`);
+      this.d.status?.(text);
+    } else this.d.log(`session ${label} on ${machine}: asked ${machine} to open its conversation in the next window on ${dir}`);
     this.d.log(`session ${label} on ${machine}: opening a new window on ${remoteFolderUri(dest, dir)}`);
     await remote.open(remoteAuthority(dest), dir);
   }
