@@ -1320,6 +1320,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   closeRecordsNow = () => host.closeRecords();
   host.startHeartbeat();
   host.trace(`activate (activation ${host.windowMark})`);
+  // which build runs here, from where: with two versions installed side by side (a remote server keeps the older one), the log says
+  host.log(`kton workbench ${String((ctx.extension.packageJSON as { version?: unknown }).version ?? "?")} from ${ctx.extensionUri.fsPath}`);
   // a window opened for a session's chat (a hand-off from the window that took the session): open that chat once. Such a
   // window runs no workbench and is quiet. The window that opened it left an opening marker right before (the hand-off follows
   // only after the take): found at the start, the workbench never starts here. A hand-off found later (up to 120 s) in a
