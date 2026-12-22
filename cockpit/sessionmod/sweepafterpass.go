@@ -64,7 +64,8 @@ func hostSweep(ctx context.Context) (res string, err error) {
 }
 
 // sweepSummary is a sweep's counts: "released N, left held M", ", views gone G, handed back B" when it found a view
-// gone, and ", delivered kept wakes to <names>" when it typed kept wakes.
+// gone, ", released a conversation take that held nothing: <nodes>" when it released one (sweepHeldNothing), and
+// ", delivered kept wakes to <names>" when it typed kept wakes.
 func sweepSummary(r SweepReport) string {
 	out := fmt.Sprintf("released %d, left held %d", len(r.Released), len(r.Skipped))
 	if len(r.Gone) > 0 { // only when the sweep found a view gone: the pass line stays as it was otherwise
@@ -75,6 +76,13 @@ func sweepSummary(r SweepReport) string {
 			}
 		}
 		out += fmt.Sprintf(", views gone %d, handed back %d", len(r.Gone), back)
+	}
+	if len(r.HeldNothing) > 0 { // only when it released one, as for views gone
+		names := make([]string, 0, len(r.HeldNothing))
+		for _, x := range r.HeldNothing {
+			names = append(names, x.Node)
+		}
+		out += fmt.Sprintf(", released a conversation take that held nothing: %s", strings.Join(names, " "))
 	}
 	if len(r.Delivered) > 0 { // only when it typed kept wakes, as for views gone
 		out += fmt.Sprintf(", delivered kept wakes to %s", strings.Join(r.Delivered, " "))

@@ -49,7 +49,7 @@ func init() {
 			{Name: "config", Usage: "[key [value|--unset]] [--json] [--home H]: the home's config.json without opening it: every setting, one (JSON), or set one (text as written, a list or object as JSON; sessions.<name>.args for a session's); checked against what the module reads, other keys kept", Run: cmdConfig},
 			{Name: "take", Usage: "<node> [--as WHO] [--refresh] [--ttl S] [--conversation] [--home H]: hold a node and everything below it: rule wakes are kept for its sessions until release (JSON: the take); --conversation (a session node only): a window's conversation view holds it, its status is conversation, not held (a refresh keeps the mark); --refresh: say the take of exactly this node, held by WHO, is still wanted (a window every 30 s); the sweep releases it once not refreshed for S seconds (default 90, or the TTL it has); --ttl without --refresh starts that lease with the take", Run: cmdTake},
 			{Name: "release", Usage: "<node> [--home H]: end the take of a node; the sessions free again get their kept wakes as one look (JSON: released, free: those sessions, kept: {session: wakes kept})", Run: cmdRelease},
-			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers and those sessions handed back to tmux (no other session is started); one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
+			{Name: "sweep", Usage: "[--json] [--home H]: the host's pass over the refreshed takes: one not refreshed within its TTL is released, its window's processes ended in their containers and those sessions handed back to tmux (no other session is started); a conversation take whose view handed its session back to tmux over 60 s ago is released too; one line per take in state/sweep.log (--json: the report)", Run: cmdSweep},
 			{Name: "host-config", Usage: "[--home H] [--cockpit P] [--dir D] [--print]: map the workgroup package's Sessions source and Start, Stop and Attach acts (workgroup/sessions, workgroup/start, workgroup/stop, workgroup/attach) in the window config .kton/local/host.json of the kton checkout at D (default: here or above) to `<P> session …` lines against the instance at H (KTON_SESSION_HOME); P is this cockpit unless named (host acts run where the window runs: each path must exist there). Keeps every other entry of the file; writes only when that changes it; --print: the file it would write, on stdout, writing nothing", Run: cmdHostConfig},
 			{Name: "hook", Usage: "[--home H]: the program's hook (event JSON on stdin)", Run: cmdHook},
 		},
@@ -559,6 +559,9 @@ func cmdSweep(ctx context.Context, args []string) error {
 			fmt.Printf("; errors: %s", strings.Join(s.Errors, "; "))
 		}
 		fmt.Println()
+	}
+	for _, s := range r.HeldNothing {
+		fmt.Printf("released %s (take %s, by %s): %s\n", s.Node, s.Take, s.By, s.Why)
 	}
 	for _, s := range r.Skipped {
 		fmt.Printf("left held %s (take %s): %s\n", s.Node, s.Take, s.Reason)

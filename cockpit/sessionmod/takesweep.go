@@ -247,6 +247,9 @@ type Swept struct {
 	Ended       []Ended  `json:"ended"`
 	HandedBack  []string `json:"handedBack"`
 	Errors      []string `json:"errors"`
+	// Why is set on a take released for another reason than its lapse: a conversation take that held nothing
+	// (sweepHeldNothing).
+	Why string `json:"why,omitempty"`
 }
 
 // SweepSkipped is an expired take the sweep left held, and why.
@@ -274,6 +277,9 @@ type SweepReport struct {
 	Released []Swept        `json:"released"`
 	Skipped  []SweepSkipped `json:"skipped"`
 	Gone     []GoneView     `json:"gone"`
+	// HeldNothing is the conversation takes the sweep released because they held nothing any more: the view was
+	// gone and its session back in its tmux pane (sweepHeldNothing).
+	HeldNothing []Swept `json:"heldNothing"`
 	// Delivered names the sessions whose kept wakes the sweep typed (arrived, or typed as a turn started).
 	Delivered []string `json:"delivered"`
 }
@@ -284,10 +290,11 @@ func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sw
 // processes of its sessions are ended in their containers and their markers removed, the take is released (kept
 // wakes are flushed), and each session whose window process it ended is handed back to host tmux (no other: a
 // stopped session stays stopped); one line per released take goes to state/sweep.log. A panel with no container is ended on this machine when it is this session's view there
-// (hostView); a take with a session open in a panel that can't be told (a window from before) is left held. Then it types the kept wakes of each session that is ready for them now (sweepKept). The sweep is the
+// (hostView); a take with a session open in a panel that can't be told (a window from before) is left held. A
+// conversation take that holds nothing any more is released next (sweepHeldNothing). Then it types the kept wakes of each session that is ready for them now (sweepKept). The sweep is the
 // host's: in a window it is refused.
 func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
-	rep := SweepReport{At: h.stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}, Delivered: []string{}}
+	rep := SweepReport{At: h.stamp(), Released: []Swept{}, Skipped: []SweepSkipped{}, Gone: []GoneView{}, HeldNothing: []Swept{}, Delivered: []string{}}
 	if NoStart() {
 		return rep, fmt.Errorf("session.sweep-window: this cockpit runs in a window (%s); the sweep is the host's", noStartEnv)
 	}
@@ -323,6 +330,12 @@ func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 		rep.Released = append(rep.Released, s)
 		h.logSweep(s)
 	}
+	if err := ctx.Err(); err != nil {
+		return rep, err
+	}
+	if err := h.sweepHeldNothing(&rep); err != nil {
+		return rep, err
+	}
 	for _, name := range h.Config.names() {
 		if err := ctx.Err(); err != nil {
 			return rep, err
@@ -340,6 +353,69 @@ func (h *Host) Sweep(ctx context.Context) (SweepReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// conversationGrace is how long a conversation take is left alone after it was taken or last refreshed before the
+// sweep may find that it holds nothing: Open conversation takes the lane, stops its tmux program and starts the view
+// (about 10 s), and meanwhile neither a terminal nor a panel marker may exist.
+const conversationGrace = 60 * time.Second
+
+// sweepHeldNothing releases each conversation take that holds nothing any more (rc2 FAULT 5.9, ui-dryrun bb7 on
+// v0.5.45-rc2): a window took its lane with take --conversation and no TTL, its view closed and the view's
+// SessionEnd hook handed the lane back to tmux, but the window's release never ran. A take without a TTL never
+// lapses, so the lane said conversation and kept every wake for ever (MH: closing the window must never keep a lane
+// held). A take is released here only when all hold: it is marked Conversation (a plain take is a person's and is
+// never released this way); it was taken or last refreshed more than conversationGrace ago (never during the
+// switch from tmux to the view); its session has no panel marker (a session has one marker, so a view that is live,
+// or one that can't be told, keeps it); and its session runs in its own tmux pane with a live terminal marker (the
+// view has handed it back). It is released as Release does (its kept wakes flushed as one; the sweep's
+// sweepKept types them if the flush has not yet), reported in HeldNothing and logged to state/sweep.log.
+func (h *Host) sweepHeldNothing(rep *SweepReport) error {
+	t, err := h.takes()
+	if err != nil {
+		return err
+	}
+	b := h.build()
+	now := h.now()
+	for _, x := range t {
+		if !x.Conversation {
+			continue
+		}
+		n := b.nodes[x.Node]
+		if n == nil || n.Session == "" {
+			continue
+		}
+		name := n.Session
+		last, err := parseStamp(x.Since)
+		if err != nil {
+			continue // a take with no time can't be told past its grace: left as it is
+		}
+		if x.RefreshedAt != "" {
+			if at, err := parseStamp(x.RefreshedAt); err == nil && at.After(last) {
+				last = at
+			}
+		}
+		if !last.Add(conversationGrace).Before(now) {
+			continue
+		}
+		m := h.marker(name)
+		if m == nil || m.Owner != "terminal" || !alive(m.PID) || m.Pane == "" {
+			continue
+		}
+		if _, _, up := h.pane(name); !up {
+			continue
+		}
+		s := Swept{At: h.stamp(), Take: x.ID, Node: x.Node, By: x.By, RefreshedAt: x.RefreshedAt, TTL: x.TTL,
+			Ended: []Ended{}, HandedBack: []string{}, Errors: []string{},
+			Why: fmt.Sprintf("a conversation take that held nothing: %s runs in its tmux pane (terminal pid %d)", name, m.PID)}
+		if _, _, err := h.Release(x.Node); err != nil {
+			rep.Skipped = append(rep.Skipped, SweepSkipped{Take: x.ID, Node: x.Node, Reason: "a conversation take that held nothing: " + err.Error()})
+			continue
+		}
+		rep.HeldNothing = append(rep.HeldNothing, s)
+		h.logSweep(s)
+	}
+	return nil
 }
 
 // sweepKept types the wakes kept for a session that is ready for them now, and says whether it did. A wake kept

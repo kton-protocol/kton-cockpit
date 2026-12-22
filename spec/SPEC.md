@@ -4874,11 +4874,22 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   meanwhile), and its wakes are then typed as above (checked by
   `TestTheSweepKeepsTheTerminalMarkerAHandoverWroteWhileTheViewEnded`,
   `TestTheSweepCountsAViewGoneIntoTmuxAsHandedBack`, `TestSweepRestoresAMissingTerminalMarker`,
-  `TestMarkersAreRemovedAndRestoredOnlyAsRead`, `TestHandBackCountsOnlyALaneInTmux`). In a window the sweep MUST be refused with
+  `TestMarkersAreRemovedAndRestoredOnlyAsRead`, `TestHandBackCountsOnlyALaneInTmux`). The sweep MUST also release a
+  take marked conversation that holds nothing any more, refreshed or not (rc2 FAULT 5.9, ui-dryrun bb7: a window took
+  its lane with `--conversation` and no TTL, its view's `SessionEnd` handed the lane back to tmux, the window's release
+  never ran, and the lane said conversation and kept every wake for ever; closing the window must never keep a lane
+  held): when the take was made or last refreshed more than 60 s ago (never during the switch from tmux to the view),
+  its session has no panel marker, and it runs in its own tmux pane with a live terminal marker. It is released as
+  `session release` does (the kept wakes flushed as one, and typed by the same pass when the session is ready), logged
+  to `state/sweep.log` with its `why`, and listed in `--json` as `heldNothing`. A take not marked conversation, one
+  within the 60 s, one whose session a panel marker names, and one whose session has no live terminal marker, runs
+  outside tmux or has no pane up MUST be left held (checked by `TestSweepReleasesAnEmptyConversationTake`,
+  `TestSweepKeepsAConversationTake`). In a window the sweep MUST be refused with
   `session.sweep-window` (checked by `TestSweepRefusedInAWindow`).
 - **After a listener's pass** (§12.7) the module MUST register the sweep with a result (`listenmod.AfterPassResult`)
   as `session.sweep`, every 30 s, so that the pass line says `released N, left held M` (and `, views gone G, handed
-  back B` when it found a view gone, `, delivered kept wakes to <names>` when it typed kept wakes); the listener runs it at most
+  back B` when it found a view gone, `, released a conversation take that held nothing: <nodes>` when it released
+  one, `, delivered kept wakes to <names>` when it typed kept wakes); the listener runs it at most
   once per that interval (checked by `TestSweepIsRegisteredWithItsResultEvery30s`, `TestSweepIsRegisteredAfterAPass`,
   `TestAfterPassSweepResultText`, `TestListen_AfterPassRunsAfterAPassAtMostOncePerEvery`). It MUST sweep the home
   `$KTON_SESSION_HOME` names, else `~/.local/state/kton-session`, and a home that does not exist MUST be swept as
