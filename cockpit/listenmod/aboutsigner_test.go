@@ -155,3 +155,20 @@ func TestListen_OnAboutSignerByKeyIDAndWithOnSigner(t *testing.T) {
 		t.Fatalf("agent's own post on its own thread matches neither rule (%s with on-signer too): %+v", both, res)
 	}
 }
+
+// A post about the thread's node in the projection, https://kton.dev/o/<hex>, is a post about the thread: the
+// thread column of the threads and lane queries (lane@1's new-for) prints the thread so, and a lane answers with
+// what it read there (kton-coordination #960, run bb6: lane-b's answer on lane-a's thread did not wake lane-a).
+func TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt(t *testing.T) {
+	f := newFixture(t)
+	agentKey(t, f, "")
+	installThreadWords(t, f.c)
+	f.rule(t, map[string]string{"on": "posts", "on-about-signer": "agent-claims", "workflow": "greet", "hole": "name", "value": "id"})
+	theirs := f.say(t, "opens", "urn:example:thread:agent", "agent", map[string]string{"title": "a question"})
+
+	start := f.now(t)
+	answer := f.say(t, "posts", "https://kton.dev/o/"+theirs[len("sha256:"):], "", map[string]string{"text": "an answer"})
+	if res := f.pass(t, start); len(res.Ran) != 1 || res.Ran[0].Claim != answer {
+		t.Fatalf("another key's post on the thread agent opened, named by its node, matches: %+v", res)
+	}
+}

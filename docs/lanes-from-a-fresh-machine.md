@@ -26,6 +26,11 @@ another does not work (item 14):
 - **FAULT 14c** (session module): with the lane open in a terminal at an idle prompt, a message was kept until the
   terminal was put in the background, when Claude Code showed a suggestion in the prompt. Fixed in v0.5.45 (#959): the
   session module counts a suggestion as an empty prompt and types the message.
+- **FAULT 14d** (listener, lane@1; v0.5.45-rc1, bb6): lane-b's answer on lane-a's thread still did not wake lane-a.
+  lane-b answered about the thread as `new-for` prints it, `https://kton.dev/o/<hex>`, and `on-about-signer` did not
+  take that as the thread's id; and once woken, lane-a's `new-for` would not have listed the answer (lane-a's thread
+  is in area-b, the answer names no `to`). Fixed for the next release candidate: the listener takes the node as the
+  id, and lane@1 revision 4's `new-for` lists answers by another key on threads the lane opened (`via` `opened`).
 
 They stay listed until the recheck of item 14 passes on v0.5.45's release candidate.
 
@@ -333,8 +338,10 @@ time; the sessions are adopt's. `look` is typed as written into every woken sess
 it has to say where to run the query and how a session finds its own lane name, or a session looks in its own
 folder and finds nothing, and how to answer and how to propose, or a session reads its message and stops (or
 answers a request for a decision with a post). Only a `posts` with
-`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: v0.5.45's `lane@1` leaves out the listener's own
-`listen-ran` rows. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
+`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: `lane@1` leaves out the listener's own
+`listen-ran` rows. It lists what is in the lane's areas, what names the lane's key in `to`, and, from lane@1
+revision 4, answers by another key on threads the lane opened (`via` `opened`), so a lane woken by its answer rule
+finds the answer there. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
 
 ### 2.15 Start the sessions and the listener
 ```sh

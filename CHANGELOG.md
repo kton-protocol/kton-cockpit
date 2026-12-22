@@ -24,6 +24,20 @@
 
 ### Fixed
 
+- **An answer on a thread wakes the lane that opened it when the answer names the thread as the queries print it**
+  (v0.5.45-rc1 run bb6, kton-coordination #960): lane-b read lane-a's thread from `new-for`, whose `thread` column
+  is the projection's node `https://kton.dev/o/<hex>`, and said its `posts` about that IRI. The threads queries
+  count it as an answer (it is the same node), but `on-about-signer` looked the IRI up as a record id, found
+  nothing, and lane-a was never woken. A subject `https://kton.dev/o/<hex>` is now looked up as `sha256:<hex>`
+  (SPEC §12.7, `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`).
+- **lane@1 revision 4: `new-for` lists answers on threads the lane opened** (SPEC §8.11; v0.5.45-rc1 run bb6, #960).
+  The listener woke lane-a for lane-b's answer on the thread lane-a opened to area-b, but `new-for` listed only
+  messages on threads in the lane's areas or naming its key in `to`, so the woken lane found nothing. A claim by
+  another key on a thread whose root the lane's key signed is now the lane's, in any area and without `to` (`via`
+  `opened`); the lane's own posts stay out, as does `listen-ran`. Built with `scope verticle` onto `packages/lane@1`
+  and sealed with the package key `f0e3240cff7089ab`: revision
+  `sha256:e950db61eb25c84fff6f4419a7715d1ee11ef00fa6a9ae0b60365bbf219c0cae`. The lanes page lists it as FAULT 14d and
+  says what `new-for` lists in 2.14. Checked by `TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened`.
 - **Closing the browser with a lane open in a conversation no longer leaves its wakes kept for ever** (ui-dryrun bb3
   on v0.5.45-rc1, item 11). The sweep ended the lapsed take's view on the host; while it waited for the view to go,
   the view's own `SessionEnd` hook handed the lane back to tmux and its `SessionStart` wrote a terminal marker. The

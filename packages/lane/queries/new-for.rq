@@ -8,8 +8,10 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # the claim's key. A message is a thread's root (a claim with an area), a claim about the root, or a claim naming
 # it in a field thread. It is the lane's when the thread's area is one of the lane's areas as a whole name
 # (?via "area"), or when its field to names the lane's key, by its key id or by the label the reader's trust
-# configuration gives that key (?via "to"). It is new while the lane's key has said nothing on the thread since
-# it was signed; the lane's own messages are never new. ?closed: a claim about the root carries an outcome.
+# configuration gives that key (?via "to"), or when the lane's key signed the thread's root and the message is on
+# it: an answer on a thread the lane opened, in any area, with or without to (?via "opened", revision 4). It is new
+# while the lane's key has said nothing on the thread since it was signed; the lane's own messages are never new.
+# ?closed: a claim about the root carries an outcome.
 # ?when is the signing time: every row listed is unhandled, however old it looks. listen@1's listen-ran about a
 # root is a listener's record that it ran a rule for the message, not a message, and is never listed (revision 2);
 # nor is it the lane answering when the lane's own key signs it (revision 3).
@@ -33,7 +35,8 @@ SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?la
   FILTER (?kind != <https://kton.dev/v/listen/listen-ran>)
   OPTIONAL { ?c lab:to ?to }
   BIND (IF(CONTAINS(?list, CONCAT(",", STR(?area), ",")), "area",
-        IF(COALESCE(LCASE(STR(?to)) = LCASE(STR(?key)) || STR(?to) = COALESCE(STR(?agentLabel), ""), false), "to", "")) AS ?via)
+        IF(COALESCE(LCASE(STR(?to)) = LCASE(STR(?key)) || STR(?to) = COALESCE(STR(?agentLabel), ""), false), "to",
+        IF(EXISTS { ?thread nk:signer ?agent }, "opened", ""))) AS ?via)
   FILTER (?via != "")
   # handled: the lane key's latest claim on the thread other than a listen-ran, one grouped lookup per thread and signer
   OPTIONAL { SELECT ?thread ?agent (MAX(?hw) AS ?lastByLane) WHERE {

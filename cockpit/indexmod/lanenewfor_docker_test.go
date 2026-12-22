@@ -40,3 +40,31 @@ func TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer(t *testing.T)
 	n.say(t, "peer", "posts", root, map[string]string{"text": "alpha answers"})
 	want(t, "new-for alpha once its key answered", colOf(newFor(), "c"), nil)
 }
+
+// lane@1 revision 4 new-for: an answer by another key on a thread the lane's key opened is new for the lane (via
+// "opened"), whatever the thread's area and without to, and whether the answer names the thread by its id or by its
+// node in the projection (the thread column's form). The lane's own post on it is not new, and a post on a thread
+// another key opened in an area not the lane's, without to, is not the lane's. v0.5.45-rc1 run bb6 (#960): lane-a
+// opened a thread to area-b, lane-b answered, the listener woke lane-a, and lane-a's new-for listed nothing.
+func TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepoWith(t, oxigraphImage, []string{builtNeutral(t, "lane"), sealedNeutral(t, "threads"), sealedNeutral(t, "listen")})
+	// the lane alpha signs with the peer key and lists area review; it opens a thread to another lane's area.
+	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
+	root := n.say(t, "peer", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "a question", "area": "area-b"})
+	other := n.say(t, "lead", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "not alpha's", "area": "area-b"})
+	newFor := func() []map[string]string { return n.ask(t, "new-for", map[string]string{"SESSION": "alpha"}, nil) }
+	want(t, "new-for alpha: its own thread, unanswered", colOf(newFor(), "c"), nil)
+
+	waitASecond()
+	byID := n.say(t, "lead", "posts", root, map[string]string{"text": "an answer", "kind": "answer"})
+	byNode := n.say(t, "lead", "closes", iriOf(root), map[string]string{"outcome": "done"})
+	n.say(t, "lead", "posts", other, map[string]string{"text": "on a thread alpha did not open"})
+	rows := newFor()
+	want(t, "new-for alpha: the answers on the thread it opened", colOf(rows, "c"), sortedOf(iriOf(byID), iriOf(byNode)))
+	want(t, "new-for alpha: via opened", colOf(rows, "via"), []string{"opened", "opened"})
+
+	waitASecond()
+	n.say(t, "peer", "posts", root, map[string]string{"text": "alpha's own post"})
+	want(t, "new-for alpha once its key posted on its thread", colOf(newFor(), "c"), nil)
+}

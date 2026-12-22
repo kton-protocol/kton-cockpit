@@ -1878,12 +1878,12 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 3; threads@1's revision 4 is
+allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 4; threads@1's revision 4 is
 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; threads@1's revision 5 is
 `sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
-`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`; lane@1's revision 3 is
-`sha256:73418ffdf3b96ff6e3c8c490fe47e51e544cdcc2c8e7412db442dad8ac6a8ca4`). Each sealed build's latest
+`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`; lane@1's revision 4 is
+`sha256:e950db61eb25c84fff6f4419a7715d1ee11ef00fa6a9ae0b60365bbf219c0cae`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key alone and carrying only its public
 key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
@@ -1943,7 +1943,9 @@ whose `to` names its key, each until the lane's key says something later on that
 From lane@1's revision 2 `new-for` MUST NOT list a listen@1 `listen-ran` (§12.7): it is a listener's record that it
 ran a rule for a message, not a message, and a wake would otherwise bring one such row each. From revision 3 a
 `listen-ran` signed by the lane's own key MUST NOT count as the lane saying something on the thread: a listener
-signing as the lane would otherwise hide the message that woke it.
+signing as the lane would otherwise hide the message that woke it. From revision 4 `new-for` MUST also list a claim
+by another key on a thread whose root the lane's key signed (`via` `opened`), in any area and without `to`: an
+answer on a thread the lane opened, which a listen rule with `on-about-signer` (§12.7) wakes the lane for.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
@@ -1952,7 +1954,7 @@ signing as the lane would otherwise hide the message that woke it.
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
-> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`,
+> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`, `TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened`,
 > `TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
@@ -4326,12 +4328,14 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   `on` is its template (as this repository's templates name its predicate) or its predicate, `on-field`'s
   field has that value, and `on-signer` is a keyid or name of a key that verifies it. With `on-about-signer` (a
   keyid or name, compared as `on-signer` is) a claim MUST match only when a claim it is about (a subject id, such
-  as the thread's root a `posts` is about) is held here and verified by that key of the trust tiers, and that key
+  as the thread's root a `posts` is about, or that id's node `https://kton.dev/o/<hex>` as the projection and the
+  threads queries name it) is held here and verified by that key of the trust tiers, and that key
   does not verify the claim itself: an answer by someone else on a thread the key opened matches, the key's own
   posts on its own threads do not, nor does a claim about one the key did not sign, or about one no trusted key
   verifies or that is not held here. It names the key by keyid or by name, and with `on-signer` both must hold
   (checked by `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
-  `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout` and `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`).
+  `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`, `TestListen_OnAboutSignerByKeyIDAndWithOnSigner` and
+  `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`).
 - A match MUST run the workflow as `workflow run` does, the hole bound to the value (the claim's id, its first
   subject, or the field as signed), in `<runs.dir>/<workflow>/<claim12>-<rule12>`. A run that recorded a step
   MUST end with one claim of the template `listen-ran` about its last step, naming the rule, the claim, the
@@ -4499,7 +4503,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
 > `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
 > `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
-> `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`,
+> `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`, `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`,
 > `TestListen_AnUntrustedRuleDoesNothing`,
 > `TestListen_ReplacedOffAndUnreadableRules`, `TestListen_AFailedRunIsReportedAndNotRetried`,
 > `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_ItsOwnLinksRunNothing`,
