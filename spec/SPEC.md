@@ -4856,7 +4856,18 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   wakes untouched. Nothing flushes when a person clears a half-typed input line or detaches, so a wake kept at their
   typed input waited for ever before. `--json` lists the sessions it typed to as `delivered` (checked by
   `TestTheSweepTypesAWakeKeptAtTypedInputOnceTheInputIsEmpty`, `TestTheSweepTypesAKeptWakeToADetachedIdleSession`,
-  `TestTheSweepKeepsWakesOfASessionNotReady`). In a window the sweep MUST be refused with
+  `TestTheSweepKeepsWakesOfASessionNotReady`). Where the sweep (ending a view, or finding one gone) or a
+  `SessionEnd` hook removes a marker, it MUST remove only the marker it acted on (the same owner, pid and container,
+  read again just before it goes): the view's own `SessionEnd` may hand the session back to tmux while the sweep waits
+  for the view to end, and the terminal marker its `SessionStart` writes MUST stay. A handover the sweep finds refused
+  because the session runs in its tmux pane already, with no live panel owning it, MUST count as handed back, not as
+  an error. A session that runs in its tmux pane with no marker, its pane's process this session's program (its
+  command line names the session's id, not a panel) and its tmux session older than 60 s, MUST get its terminal marker
+  back from the sweep when a kept wake waits for a turn (linked into place, never replacing a marker written
+  meanwhile), and its wakes are then typed as above (checked by
+  `TestTheSweepKeepsTheTerminalMarkerAHandoverWroteWhileTheViewEnded`,
+  `TestTheSweepCountsAViewGoneIntoTmuxAsHandedBack`, `TestSweepRestoresAMissingTerminalMarker`,
+  `TestMarkersAreRemovedAndRestoredOnlyAsRead`, `TestHandBackCountsOnlyALaneInTmux`). In a window the sweep MUST be refused with
   `session.sweep-window` (checked by `TestSweepRefusedInAWindow`).
 - **After a listener's pass** (§12.7) the module MUST register the sweep with a result (`listenmod.AfterPassResult`)
   as `session.sweep`, every 30 s, so that the pass line says `released N, left held M` (and `, views gone G, handed

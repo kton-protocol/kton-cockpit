@@ -18,9 +18,24 @@
   and sealed with the package key `f0e3240cff7089ab`: revision
   `sha256:e950db61eb25c84fff6f4419a7715d1ee11ef00fa6a9ae0b60365bbf219c0cae`. The lanes page lists it as FAULT 14d and
   says what `new-for` lists in 2.14. Checked by `TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened`.
+- **Closing the browser with a lane open in a conversation no longer leaves its wakes kept for ever** (ui-dryrun bb3
+  on v0.5.45-rc1, item 11). The sweep ended the lapsed take's view on the host; while it waited for the view to go,
+  the view's own `SessionEnd` hook handed the lane back to tmux and its `SessionStart` wrote a terminal marker. The
+  sweep then removed the marker without reading it again (the new terminal one) and reported its own handover as an
+  error (`session.running`). The lane ran in tmux with no marker, and no flush or sweep types to a session without
+  one. Now the sweep and the `SessionEnd` hook remove a marker only while it is still the one they acted on (same
+  owner, pid and container); a handover refused because the lane runs in tmux already counts as handed back; and a
+  lane that runs in its tmux pane with no marker for over 60 s, its pane's process this session's program, gets its
+  terminal marker back from the sweep when a kept wake waits for a turn, which is then typed. SPEC §12.9. Checked by
+  `TestTheSweepKeepsTheTerminalMarkerAHandoverWroteWhileTheViewEnded`,
+  `TestTheSweepCountsAViewGoneIntoTmuxAsHandedBack`, `TestSweepRestoresAMissingTerminalMarker`,
+  `TestMarkersAreRemovedAndRestoredOnlyAsRead`, `TestHandBackCountsOnlyALaneInTmux`.
 
 ### Docs
 
+- **Lanes page 5.4: trusting the workspace when VS Code does not ask** (bb5): the window opened in Restricted Mode and
+  the workbench did not run. The page now says what to do then (the status bar's Restricted Mode, or Workspaces:
+  Manage Workspace Trust, then Trust) and how the status bar shows it is trusted; a workspace setting cannot do it.
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
   cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
   never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with

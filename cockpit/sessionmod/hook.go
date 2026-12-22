@@ -107,7 +107,7 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 	case "SessionEnd":
 		if mine {
 			adjust = ended
-			os.Remove(h.markerPath(name))
+			h.removeMarker(name, m) // not one another process wrote since it was read
 		}
 		// the panel closed: the session continues in tmux (not after /clear: that started a new one). A panel
 		// also starts and ends empty sessions on its own, so only one with a turn in it is handed over.

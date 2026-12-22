@@ -209,6 +209,67 @@ func (h *Host) marker(name string) *Marker {
 	return &m
 }
 
+// removeMarker removes the session's marker only while it is still was, the one the caller acted on (the same
+// owner, pid and container), read again just before it goes. Ending a view takes seconds, and meanwhile the view's
+// own SessionEnd hook hands the session back to tmux, whose SessionStart hook writes a terminal marker: removed
+// unread, that new marker went, and the lane ran in tmux with no marker, its wakes kept for ever (ui-dryrun bb3 on
+// v0.5.45-rc1, item 11). It says whether it removed it.
+func (h *Host) removeMarker(name string, was *Marker) bool {
+	m := h.marker(name)
+	if m == nil || was == nil || m.Owner != was.Owner || m.PID != was.PID || m.Container != was.Container {
+		return false
+	}
+	return os.Remove(h.markerPath(name)) == nil
+}
+
+// restoreMarker writes the terminal marker of a session that runs in its tmux pane with none, and answers the
+// marker the session has then. The pane's process must be the program resuming or starting this session's
+// conversation (its command line names the session's id), and not a panel, and its tmux session must be older than
+// markerGrace: a program just started has its marker written by its SessionStart hook, once it is ready. The marker
+// is linked into place, so a marker its SessionStart hook writes meanwhile is never replaced. nil when the session
+// is not such a one.
+func (h *Host) restoreMarker(name string) *Marker {
+	s := h.Config.Sessions[name]
+	if s == nil || s.ID == "" {
+		return nil
+	}
+	pane, pid, up := h.pane(name)
+	if !up || !alive(pid) || h.Adapter.Panel(pid) {
+		return nil
+	}
+	out, err := h.tmux("display-message", "-p", "-t", "="+name+":", "#{session_created}")
+	created, cerr := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil || cerr != nil || h.now().Sub(time.Unix(created, 0)) < markerGrace {
+		return nil
+	}
+	if line, ok := cmdline(pid); !ok || !strings.Contains(line, s.ID) {
+		return nil
+	}
+	m := &Marker{Owner: "terminal", PID: pid, Pane: pane, Since: now()}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(h.markerPath(name)), "."+name+".json.restore-*")
+	if err != nil {
+		return nil
+	}
+	defer os.Remove(f.Name())
+	f.Chmod(0o644) // as writeJSON's: a window reads the instance as another user
+	_, err = f.Write(append(b, '\n'))
+	if cerr := f.Close(); err != nil || cerr != nil {
+		return nil
+	}
+	if err := os.Link(f.Name(), h.markerPath(name)); err != nil {
+		return h.marker(name) // one was written meanwhile: it stays
+	}
+	return m
+}
+
+// markerGrace is how long a session runs in tmux before a missing marker counts as lost: its SessionStart hook
+// writes one within seconds of the start.
+const markerGrace = 60 * time.Second
+
 // Pending is one wake kept for a session's next turn.
 type Pending struct {
 	Text string `json:"text"`
