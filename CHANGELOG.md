@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Docs
+
+- **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
+  cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
+  never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with
+  repo-local git identity; the lead's federation source and tier `personas` for it; the workbench extension in a
+  VS Code profile of its own with workspace settings only; and five steps to check (send, the answer arrives, lane
+  asks lane, the asker answers, the person signs a decision). Every command block has a Windows PowerShell twin.
+
 ## v0.5.45 — 2026-12-22
 
 Lane asks lane (MH's bb4 on v0.5.44): an answer on a thread wakes the lane that opened it (`on-about-signer`, listen@1

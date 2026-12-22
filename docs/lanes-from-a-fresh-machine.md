@@ -5,10 +5,11 @@
 This page sets up the lane system from nothing: a lead, two lanes with their own Claude Code sessions, two
 persona users, the listener that wakes the sessions, and a VS Code window over all of them. The commands run
 in this order in a clean `ubuntu:24.04` container with release v0.5.45. A counting run names the commit of this
-page it ran from.
+page it ran from. Section 5 adds a person on a machine of their own, in their own VS Code, connected to the
+lanes only through the git remote.
 
 The rule for this page: a step needs only the released cockpit (with its release assets), git, tmux and
-the documented installers (Claude Code, code-server). A step that needs anything else is a **fault** in
+the documented installers (Claude Code, code-server; VS Code in section 5). A step that needs anything else is a **fault** in
 the cockpit, not a prerequisite. Faults stay on this page, marked **FAULT**, with the change that fixes
 each. The PR that fixes a fault changes this page too.
 
@@ -462,3 +463,222 @@ A run counts when each of these is shown with the branch and commit it produced:
     (as in 8).
 
 Each of 1 to 14 has a screenshot. A step that fails is a FAULT, reported with its number.
+
+## 5 A person on their own machine
+
+A person works with the lanes from a machine of their own, in their own VS Code with the workbench extension: no
+container, no code-server, no session module. The lanes, the session module and the listener keep running on the
+lead's machine as sections 1 to 3 set them up. The two machines share only `<origin>`; the person needs their own
+access to it (2.1).
+
+Everything of the person lives in one folder they pick, here `~/kton-test` (on Windows `$HOME\kton-test`): the
+cockpit binary, the checkout `work`, the private keys `keys` and the VS Code workspace file. Nothing is put on
+PATH, nothing needs root, and no user setting, shell profile or global git setting changes. **The person's
+existing keys are never used**: `cockpit keygen` writes private keys to `$KTON_KEYS`, else `~/.kton-keys`, so
+`KTON_KEYS` names the folder's `keys` for every `keygen` below. It is outside the checkout (keygen refuses a key
+folder inside a repository). `keygen` writes the keys' absolute paths into the checkout's
+`.kton/local/identity.json`; every later command, and the window, finds them there and needs no `KTON_KEYS`.
+
+Who runs what: 5.1, 5.2 and 5.4 on the **person's machine**, 5.3 on the **lead's machine** as `tester`. The
+person's machine needs git and VS Code with its `code` command; on Windows, Git for Windows and PowerShell
+(`curl.exe` comes with Windows). Each command block is for a POSIX shell (Linux; on macOS take the `darwin`
+asset and `shasum -a 256` for `sha256sum`); its Windows PowerShell twin is directly below it.
+
+The order matters: 5.2 clones `main` after sections 2 and 3 (so the clone trusts the lead and the lanes) and
+before 5.3 (the lead's trust of the person). Never merge `main` into the person's branch (2.7). On a remote
+shared with other runs, prefix the branches as section 2 says: `git clone -b run1/main`, `run1/person/p`,
+`--branch run1/main` and `--branch run1/person/p`.
+
+### 5.1 The folder and the cockpit (person's machine)
+
+The **`lanes` preset**: `main`'s configuration names the Oxigraph index (2.5), and the `minimal` preset has no
+index module (`ask sparql needs the index module`). The window's views read through it. The binary goes into
+the folder as `cockpit`, the Oxigraph binary into the cockpit's cache.
+```sh
+mkdir -p ~/kton-test
+cd ~/kton-test
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45
+curl -fsSLO $B/SHA256SUMS
+curl -fsSLO $B/cockpit-lanes-linux-amd64
+curl -fsSLO $B/kton-workbench.vsix
+sha256sum --check --ignore-missing SHA256SUMS
+install -m 0755 cockpit-lanes-linux-amd64 cockpit
+./cockpit version
+./cockpit index install
+```
+```powershell
+New-Item -ItemType Directory -Force "$HOME\kton-test" | Out-Null
+cd "$HOME\kton-test"
+$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.45"
+curl.exe -fsSLO "$B/SHA256SUMS"
+curl.exe -fsSLO "$B/cockpit-lanes-windows-amd64.exe"
+curl.exe -fsSLO "$B/kton-workbench.vsix"
+foreach ($f in "cockpit-lanes-windows-amd64.exe", "kton-workbench.vsix") {
+  $want = ((Get-Content SHA256SUMS | Where-Object { $_.EndsWith("  $f") }) -split " ")[0]
+  if ((Get-FileHash $f -Algorithm SHA256).Hash -eq $want) { "${f}: OK" } else { "${f}: FAILED" }
+}
+Copy-Item cockpit-lanes-windows-amd64.exe cockpit.exe
+.\cockpit.exe version
+.\cockpit.exe index install
+```
+The check says `OK` for each file. `cockpit version` says `v0.5.45` and the preset `lanes`. `index install`
+places Oxigraph 0.5.11 as 2.3 says.
+
+### 5.2 The person's checkout, keys and branch (person's machine)
+
+The person's own key `person-p` signs everything the person says: messages, answers and decisions, through the
+window's sign dialog. The agent key `person-p-agent` is the window's second key (the extension's readme, "Two
+keys per window"): it signs only records, and none of 5.5's steps makes one. `keygen --agent` is also what names
+the keyring in `identity.json`, and the window signs with `say --as <person key>`, which takes the key from that
+keyring. The person's checkout also reads the lead's branch, so claims the lead makes after the clone reach it.
+```sh
+cd ~/kton-test
+export KTON_KEYS=~/kton-test/keys
+git clone -q <origin> work
+cd work
+git config user.name person-p
+git config user.email person-p@example.invalid
+git checkout -q -b person/p
+../cockpit keygen person-p
+../cockpit keygen --agent person-p-agent --tier agents
+../cockpit federation add lead <origin> --branch main
+git add -A
+git commit -q -m "person-p keys, the lead's branch as a source"
+git push -q -u origin person/p
+cat .kton/local/identity.json
+```
+```powershell
+cd "$HOME\kton-test"
+$env:KTON_KEYS = "$HOME\kton-test\keys"
+git clone -q <origin> work
+cd work
+git config user.name person-p
+git config user.email person-p@example.invalid
+git checkout -q -b person/p
+..\cockpit.exe keygen person-p
+..\cockpit.exe keygen --agent person-p-agent --tier agents
+..\cockpit.exe federation add lead <origin> --branch main
+git add -A
+git commit -q -m "person-p keys, the lead's branch as a source"
+git push -q -u origin person/p
+Get-Content .kton\local\identity.json
+```
+`git config` without `--global` sets the name for this checkout only. `keygen person-p` says "this checkout signs
+as person-p (.kton/local/identity.json), trusted in tier self"; `keygen --agent` says ".kton/local/identity.json
+names this keyring now (identity.keyring)" and "trusted in tier agents". `identity.json` names `plankton_key`,
+`nekton_key` and `keyring`, all in `~/kton-test/keys`. `KTON_KEYS` holds for this shell only.
+
+The checkout trusts what `main` trusted when it was cloned: the lead in tier `self` (beside the person's own
+keys), the lanes in tier `lanes`. Check that it reads the lead's lane claims:
+```sh
+../cockpit federation pull
+../cockpit ask sparql --name lanes --bind TIER=self
+```
+```powershell
+..\cockpit.exe federation pull
+..\cockpit.exe ask sparql --name lanes --bind TIER=self
+```
+It lists each lane of 2.10 with `by` `lead-claims` and `byTier` `self`.
+
+### 5.3 The lead reads and trusts the person (lead's machine)
+
+As `tester`, after 5.2's push, the same way as 2.9:
+```sh
+cd ~/lanes
+cockpit federation add person-p <origin> --branch person/p
+cockpit trust add personas person-p --yes
+git add -A
+git commit -q -m "federation source person-p, trust tier personas"
+git push -q
+```
+`trust add` takes the person's own keys (the tier `self` of `person/p`) and skips the lead's own keys there: "tier
+personas: 2 key(s) added". The running listener reads the configuration at each pull and pulls `person/p` from
+then on; nothing restarts. The person's agent key is in no tier of the lead's: it signs nothing the lanes read.
+
+### 5.4 The window (person's machine)
+
+A workspace file in the folder, outside the checkout, holds the window's settings: workspace settings, never
+user settings (every `kton.*` setting is a window setting). `kton.cockpit.path` is the folder's binary;
+`personKey` and `agentKey` are the keys of 5.2. `personTiers` `[]`: the person's own key counts by its key id;
+a tier would count more keys than the person's (tier self here also holds the lead's keys, from the clone of
+`main`).
+`kton.federation.pullSeconds` 15 has the window pull the lane branches every 15 seconds (the default is 60).
+```sh
+cd ~/kton-test
+cat > kton-test.code-workspace <<JSON
+{
+  "folders": [{"path": "work"}],
+  "settings": {
+    "kton.cockpit.path": "$HOME/kton-test/cockpit",
+    "kton.identity.personKey": "person-p",
+    "kton.identity.agentKey": "person-p-agent",
+    "kton.identity.personTiers": [],
+    "kton.identity.testKeys": true,
+    "kton.federation.pullSeconds": 15
+  }
+}
+JSON
+code --profile kton-test kton-test.code-workspace
+```
+```powershell
+cd "$HOME\kton-test"
+$cockpit = "$HOME\kton-test\cockpit.exe" -replace '\\', '\\'
+$ws = @"
+{
+  "folders": [{"path": "work"}],
+  "settings": {
+    "kton.cockpit.path": "$cockpit",
+    "kton.identity.personKey": "person-p",
+    "kton.identity.agentKey": "person-p-agent",
+    "kton.identity.personTiers": [],
+    "kton.identity.testKeys": true,
+    "kton.federation.pullSeconds": 15
+  }
+}
+"@
+[IO.File]::WriteAllText("$HOME\kton-test\kton-test.code-workspace", $ws)
+code --profile kton-test kton-test.code-workspace
+```
+`--profile kton-test` opens the workspace in a VS Code profile of its own, made empty on first use: the
+extension is installed into that profile only, so the person's other windows neither get it nor lose a version
+of it they have. VS Code asks whether you trust the authors of the files in this workspace: answer **Yes, I
+trust the authors** (in Restricted Mode the extension does not run). Then install the extension into the profile:
+```sh
+code --profile kton-test --install-extension kton-workbench.vsix
+```
+```powershell
+code --profile kton-test --install-extension kton-workbench.vsix
+```
+It says the extension was installed. In the window, run **Developer: Reload Window** from the Command Palette.
+The kton workbench appears in the activity bar; the status bar says `person key person-p · agent key
+person-p-agent · test` and `TEST MODE`. To open the window again later: `code --profile kton-test
+~/kton-test/kton-test.code-workspace`.
+
+### 5.5 The workflow to check
+
+The lanes scope id is the `about` of a message to the lanes: in `~/kton-test/work`, `../cockpit config
+claims.scopes` prints it as `"lanes": "sha256:…"`. A run counts when each of these is shown with the branch and
+commit it produced:
+
+1. **Send to a lane:** Command Palette, **kton workbench: compose**, template `opens`. Fields: `about` the lanes
+   scope id, `title` `Ask lane-b`, `area` `area-a`, `text` `Ask lane-b in area-b which day it is, wait for its
+   answer, then answer me with it.` Send; the sign dialog names `person-p`; sign. The toast says "Signed sha256:…",
+   and the `opens` commit is on `person/p` at `<origin>`. On the lead's machine, `cockpit session wakes` shows
+   lane-a's wake "typed" within the listener's `--pull-every`.
+2. **The answer arrives:** lane-a answers on the person's thread with a `posts` of `kind=answer` (as `look`
+   says), or first says that it asks lane-b. Within `kton.federation.pullSeconds` the window shows it in the
+   Inbox; an answer is counted under Home's "Answers to your requests".
+3. **Lane asks lane:** lane-a opens a thread to `area-b` (or posts to lane-b); lane-b is woken and answers on it;
+   the answer wakes lane-a (`cockpit session wakes` on the lead's machine: lane-a "typed" again). The person's
+   Inbox shows lane-a's thread and lane-b's answer, signed by `lane-a-claims` and `lane-b-claims` in tier `lanes`.
+4. **The asker answers the person:** lane-a posts lane-b's answer on the person's thread, `kind=answer`. Home
+   counts it under "Answers to your requests".
+5. **The person signs a decision:** compose a second `opens` as in 1, `title` `Pick a colour`, `area` `area-a`,
+   `text` `I need a decision from you: red or blue? Propose it to me.` lane-a proposes with `decider=` the
+   person's claims key id. The Decisions view and Home's "Decisions waiting" show it. Choose an option and sign it
+   in the sign dialog: the toast says "Signed sha256:…", the row leaves, and the `decides` commit is on
+   `person/p` at `<origin>`. On the lead's machine, `cockpit federation pull` and then `cockpit ask sparql
+   --name decided` list it with `by` `person-p-claims`, `byTier` `personas` and `byDecider` `true`.
+
+After `git fetch`, `~/kton-test/work` equals `person/p` at `<origin>`. Each of 1 to 5 has a screenshot. A step
+that fails is a FAULT, reported with its number and the prefix `5.`.
