@@ -39,6 +39,11 @@ export interface HostAction {
   readonly argv: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly cwd?: string;
+  /**
+   * host.json's `"machines": true` (written by `cockpit session host-config` once machines are configured): a source whose line
+   * lists every machine (read as the built-in `--machines` list), or an act whose line takes `--machine <name>` on another machine's row
+   */
+  readonly machines?: true;
 }
 export interface HostConfig {
   /** "<package>/<id>" → the line it runs */
@@ -49,7 +54,7 @@ export interface HostConfig {
   readonly reviewsWaiting?: ReadonlyMap<string, import("./reviews-waiting.js").ReviewsWaitingSpec>;
   /** "<package>/<id>" → what its line runs, for an entry refused because it runs a shell or interpreter (runsScript): present, not mapped */
   readonly refused?: ReadonlyMap<string, { readonly part: "actions" | "sources"; readonly runs: string }>;
-  /** "<package>/<id>" of the acts whose line takes `--machine <name>` on a row of another machine (the built-in session acts, with the module's machines) */
+  /** "<package>/<id>" of the acts whose line takes `--machine <name>` on a row of another machine (the built-in session acts with the module's machines, and host.json entries marked machines: true) */
   readonly machineActs?: ReadonlySet<string>;
 }
 export const NO_HOST_CONFIG: HostConfig = { actions: new Map(), sources: new Map() };
@@ -64,8 +69,11 @@ function mappedLine(v: unknown): HostAction | undefined {
     typeof env === "object" && env !== null && !Array.isArray(env) && Object.values(env).every((x) => typeof x === "string") &&
     (a["cwd"] === undefined || typeof a["cwd"] === "string");
   if (!ok || !a) return undefined;
-  return { argv: a["argv"] as string[], env: env as Record<string, string>, ...(typeof a["cwd"] === "string" ? { cwd: a["cwd"] } : {}) };
+  return { argv: a["argv"] as string[], env: env as Record<string, string>, ...(typeof a["cwd"] === "string" ? { cwd: a["cwd"] } : {}), ...(a["machines"] === true ? { machines: true as const } : {}) };
 }
+
+/** An entry's `machines` that is there but not true or false: the entry is left out. */
+const badMachines = (v: unknown): boolean => typeof v === "object" && v !== null && "machines" in v && typeof (v as { machines?: unknown }).machines !== "boolean";
 
 // ---- no scripts: a host line runs a program, never a shell or interpreter
 
@@ -149,7 +157,12 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
     if (typeof group !== "object" || group === null || Array.isArray(group)) return { config: NO_HOST_CONFIG, log: `host actions: ${HOST_CONFIG_PATH}: ${part} must be an object: no host ${part}` };
     const bad: string[] = [];
     const scripts: string[] = [];
+    const notBool: string[] = [];
     for (const [key, v] of Object.entries(group)) {
+      if (badMachines(v)) {
+        notBool.push(key);
+        continue;
+      }
       const m = mappedLine(v);
       const runs = m && runsScript(m.argv);
       if (runs) {
@@ -159,6 +172,7 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
       else bad.push(key);
     }
     if (bad.length) logs.push(`${bad.map((b) => JSON.stringify(b)).join(", ")} not mapped (argv must be a non-empty list of strings): left out`);
+    if (notBool.length) logs.push(`${notBool.map((b) => JSON.stringify(b)).join(", ")} not mapped (machines must be true or false): left out`);
     if (scripts.length) logs.push(`${scripts.join(", ")}: not mapped (no scripts: a host action runs a program, not a shell or interpreter)`);
   }
   // built-in sources (no command line): the commits waiting for a review over several repositories
@@ -171,7 +185,9 @@ export function parseHostConfig(text: string | undefined): { config: HostConfig;
       if (typeof m === "string") logs.push(`reviewsWaiting ${JSON.stringify(key)}: ${m}: left out`);
       else rw.set(key, m);
     }
-  return { config: { actions: out.actions, sources: out.sources, ...(rw.size ? { reviewsWaiting: rw } : {}), ...(refused.size ? { refused } : {}) }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
+  // the acts marked machines: true take --machine on another machine's row (machineArgs)
+  const machineActs = new Set([...out.actions].filter(([, a]) => a.machines).map(([k]) => k));
+  return { config: { actions: out.actions, sources: out.sources, ...(rw.size ? { reviewsWaiting: rw } : {}), ...(refused.size ? { refused } : {}), ...(machineActs.size ? { machineActs } : {}) }, ...(logs.length ? { log: `host actions: ${HOST_CONFIG_PATH}: ${logs.join("; ")}` } : {}) };
 }
 
 // ---- the built-in mapping of the session module's package
@@ -240,7 +256,8 @@ export function withSessionCockpit(config: HostConfig, cockpit: SessionCockpit |
   const added: string[] = [SESSION_SOURCE];
   // a module that lists other machines: their sessions too (an older one refuses the flag, so it is never sent there)
   sources.set(SESSION_SOURCE, cockpit.machines ? line("list", "--json", "--machines") : line("list", "--json"));
-  const machineActs = new Set<string>();
+  // the acts host.json marks keep their mark beside the built-in ones
+  const machineActs = new Set<string>(config.machineActs ?? []);
   for (const act of SESSION_ACTS) {
     const key = `${SESSION_PACKAGE}/${act}`;
     if (actions.has(key) || refused(key, "actions")) continue;

@@ -210,3 +210,53 @@ test("--machine on a row of another machine (start, stop, attach), after the nam
   assert.deepEqual(commandFor(mine, "workgroup", decl("stop"), remote), { why: "workgroup/stop cannot act on another machine (buildhost)" });
   assert.deepEqual(commandFor(mine, "workgroup", decl("stop"), local), { command: { argv: ["mine", "a"], env: {} } });
 });
+
+// ---- host.json written by `cockpit session host-config` with machines: entries marked "machines": true
+
+test("host.json: machines: true is kept on a source and an act (the acts go into machineActs); a machines that is not true or false leaves the entry out with a log line", () => {
+  const r = parseHostConfig(JSON.stringify({
+    sources: { "workgroup/sessions": { argv: ["/c", "session", "list", "--json", "--machines"], machines: true } },
+    actions: { "workgroup/start": { argv: ["/c", "session", "start", "${name}"], machines: true }, "workgroup/stop": { argv: ["/c", "session", "stop", "${name}"], machines: false }, "workgroup/attach": { argv: ["/c", "session", "attach", "${name}"], machines: "yes" } },
+  }));
+  assert.deepEqual(r.config.sources?.get("workgroup/sessions"), { argv: ["/c", "session", "list", "--json", "--machines"], env: {}, machines: true });
+  assert.deepEqual(r.config.actions.get("workgroup/stop"), { argv: ["/c", "session", "stop", "${name}"], env: {} }, "false: as an entry without it");
+  assert.equal(r.config.actions.has("workgroup/attach"), false);
+  assert.deepEqual([...(r.config.machineActs ?? [])], ["workgroup/start"]);
+  assert.ok(r.log?.includes('"workgroup/attach" not mapped (machines must be true or false): left out'), r.log);
+  // without any mark: no machineActs at all (the config as before)
+  assert.equal(parseHostConfig(JSON.stringify({ actions: { "workgroup/start": { argv: ["/c"] } } })).config.machineActs, undefined);
+});
+
+test("host.json: a source marked machines: true is flattened like the built-in --machines list, without the word; a plain array from it is today's rows", async () => {
+  const text = JSON.stringify({ sources: { "workgroup/sessions": { argv: ["/c", "session", "list", "--json", "--machines"], machines: true }, "p/list": { argv: ["/c", "list"], machines: true }, "p/plain": { argv: ["/c", "list"] } } });
+  const cfg = parseHostConfig(text).config;
+  let out = JSON.stringify(MACHINES);
+  const sources = new HostSources({ config: () => cfg, capture: async () => ({ ok: true, stdout: out }) });
+  const columns = ["name", "state"];
+  const a = await sources.refresh({ package: "workgroup", id: "sessions", format: "rows", columns });
+  assert.ok(a.ok && a.format === "rows");
+  assert.deepEqual(a.machines?.map((m) => m.machine), ["pc", "buildhost", "other"]);
+  assert.deepEqual(a.rows.map(remoteMachine), [undefined, "buildhost", "buildhost", "other"]);
+  const other = await sources.refresh({ package: "p", id: "list", format: "rows", columns });
+  assert.ok(other.ok && other.format === "rows" && other.machines?.length === 3, "any source marked so");
+  assert.equal((await sources.refresh({ package: "p", id: "plain", format: "rows", columns })).ok, false, "an unmarked source is not");
+  out = JSON.stringify([{ name: "a", state: "idle" }]);
+  const plain = await sources.refresh({ package: "workgroup", id: "sessions", format: "rows", columns });
+  assert.deepEqual(plain, { ok: true, format: "rows", columns, rows: [{ name: "a", state: "idle" }] });
+});
+
+test("host.json: an act marked machines: true gets --machine on another machine's row and is offered there; on this PC's row none; an unmarked act is still not offered on another machine's row", () => {
+  const cfg = parseHostConfig(JSON.stringify({ actions: { "workgroup/start": { argv: ["/c", "session", "start", "${name}"], machines: true }, "workgroup/stop": { argv: ["/c", "session", "stop", "${name}"] } } })).config;
+  const remote = { name: "a", state: "stopped", machine: "buildhost", stale: "" };
+  const local = { name: "a", state: "stopped", machine: "pc", local: "true" };
+  assert.deepEqual(commandFor(cfg, "workgroup", decl("start"), remote), { command: { argv: ["/c", "session", "start", "a", MACHINE_FLAG, "buildhost"], env: {} } });
+  assert.deepEqual(commandFor(cfg, "workgroup", decl("start"), local), { command: { argv: ["/c", "session", "start", "a"], env: {} } });
+  assert.deepEqual(commandFor(cfg, "workgroup", decl("stop"), remote), { why: "workgroup/stop cannot act on another machine (buildhost)" });
+  const hb: HostBackend = { config: () => cfg, exec: async () => ({ ok: true, line: "" }), terminal: () => "opened", onChange: () => undefined };
+  const p = { key: "workgroup/t", package: "workgroup", composition: "t", title: "T", tree: { label: "name" }, acts: [{ ...decl("start"), package: "workgroup" }, { ...decl("stop"), package: "workgroup" }] } as PlacedTree;
+  assert.deepEqual(offeredActs(p, remote, hb).map((o) => [o.act.id, o.cli]), [["start", "/c session start a --machine buildhost"]]);
+  assert.deepEqual(offeredActs(p, local, hb).map((o) => o.act.id), ["start", "stop"]);
+  // the built-in mapping beside them keeps the marks
+  const both = withSessionCockpit(cfg, { ...COCKPIT, machines: true }).config;
+  assert.deepEqual([...(both.machineActs ?? [])].sort(), ["workgroup/attach", "workgroup/start"]);
+});

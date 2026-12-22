@@ -240,8 +240,9 @@ export class HostSources {
         const columns = ref.columns ?? [];
         // the session list: the shell reads the module's status and kept wakes beside the package's columns (the frame still gets the declared ones)
         const session = keyOf(ref) === SESSION_SOURCE;
-        // with --machines, the list of every machine: flattened, its machines kept beside the rows
-        const m = session ? parseMachineRows(r.stdout, columns, SESSION_ROW_KEYS) : undefined;
+        // with --machines (the built-in line, or a host.json line marked machines: true), the list of every machine: flattened, its
+        // machines kept beside the rows; a plain list (an older module) is read as today's rows
+        const m = session || mapped.machines ? parseMachineRows(r.stdout, columns, session ? SESSION_ROW_KEYS : []) : undefined;
         const p = m ?? parseRows(r.stdout, columns, session ? SESSION_ROW_KEYS : []);
         a = "why" in p ? { ok: false, why: p.why } : { ok: true, format: "rows", columns, rows: p.rows, ...(m && !("why" in m) ? { machines: m.machines } : {}) };
       }
