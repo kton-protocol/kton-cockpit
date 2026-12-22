@@ -4,6 +4,16 @@
 
 ### Docs
 
+- **docs/lanes-from-a-fresh-machine.md, section 5.6: the lanes of every machine** (MH 22.12., for bb5): the person's
+  Sessions pane lists the lead's machine beside their own and opens and stops its lanes over ssh, from #965 (`session
+  machine add`, `session list --json --machines`, `--machine` on the session verbs) and #964 (the pane's groups per
+  machine, Open conversation as a Remote - SSH window). The cockpit and extension of the release after v0.5.45, ssh
+  checks with what each answer means, the machine added to the person's session home, the window over SSH on the
+  lead's machine (its extensions and remote settings), what the pane shows at each step, and five more steps to check
+  (6 to 10). Four open faults are listed with their fixes: the window over SSH does not take the conversation (5.6a),
+  Open in terminal needs `/bin/sh` on Windows (5.6b), the machines live outside the person's folder because
+  `session host-config` does not map `--machines` (5.6c), and a start over ssh with no tmux server there ends at once
+  (5.6d).
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
   cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
   never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with
