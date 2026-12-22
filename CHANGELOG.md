@@ -2,50 +2,18 @@
 
 ## Unreleased
 
-### Fixed
-
-- **A window opened by Open conversation on another machine refreshes its take**: it called the cockpit's refresh
-  detached from the transport, so every refresh failed, the take never got its 300 s ttl and stayed after the window
-  closed (the lane kept saying conversation and its wakes were kept). The refresh is now called on the transport.
-- **A closed browser hands a conversation view's lane back within a few minutes, not on the take's ttl**: the window
-  refreshes the take until `kton.sessions.leftOpenMinutes` without a client have passed, then ends the idle view,
-  releases the take and hands it back at once (it looks as soon as a refresh notices the absence). The default is now
-  3 minutes (it was 10), which is when code-server's heartbeat counts the client gone; before, the take lapsed on its
-  300 s ttl about 8 minutes after the close. A busy view is still ended once it is idle, and its take lapses as before.
-- **A claim that two rules of one lane match wakes the lane once** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT 14e): a
-  post to lane-b on a thread lane-b opened matched both its `to` rule and its `on-about-signer` rule, and lane-b was
-  woken twice, the second time after it had answered. Rules whose calls for one claim would be the same (the same
-  action, hole and value) now make it once; the later rule is skipped and names the first, also when the first ran in
-  an earlier pass, whatever order the rules come in. Workflows are not joined. SPEC §12.7. Checked by
-  `TestListen_TwoRulesMakeOneCallForAClaim` and `TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead`.
-- **Closing a window no longer keeps its lane in a conversation for ever** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT
-  5.9): Open conversation over Remote-SSH took lane-a with `session take --conversation` and no TTL; the window
-  closed, the view's `SessionEnd` hook handed lane-a back to tmux, but the window's release never ran. A take without a
-  TTL never lapses, so lane-a said conversation for 15 min and more and every wake was kept. The host's sweep now
-  releases a conversation take that holds nothing any more: made or last refreshed over 60 s ago, no panel marker on
-  its session, and the session running in its own tmux pane with a live terminal marker. It is released as `session
-  release` does (the kept wakes are typed once), logged to `state/sweep.log`, listed as `heldNothing` in `session
-  sweep --json`, and the pass line says `released a conversation take that held nothing: <nodes>`. A plain take, one
-  in the switch from tmux to the view and one whose view may be live stay held. SPEC §12.9. Checked by
-  `TestSweepReleasesAnEmptyConversationTake` and `TestSweepKeepsAConversationTake`.
-
-### Docs
-
-- **Lanes page 5.4 and 5.6.4: the words the window shows** (ui-dryrun's bb8 on v0.5.45-rc2): the person window's
-  status bar says `person/p as person-p · not checked` and `TEST MODE`, not what 5.4 quoted; the window over SSH asks
-  for trust with **Trust Folder & Continue** (at the latest on its first terminal), which 5.6.4 and 5.6.5 now name.
-
 ## v0.5.45 — 2026-12-22
 
 Lane asks lane (MH's bb4 and bb6 on v0.5.44 and v0.5.45-rc1): an answer on a thread wakes the lane that opened it,
 whether it names the thread by id or as the queries print it (`on-about-signer`, listen@1 revision 3), and the woken
 lane finds it (lane@1 revision 4's `new-for`). The lanes page gives every lane its rule for posts addressed to it and
-its answer rules, and a message for a lane open in a terminal at an idle prompt is typed even when Claude Code shows
-a suggestion there. Closing the browser with a lane in a conversation no longer keeps its wakes for ever. For a
-person on their own machine (MH's next test): the lanes page's section 5, and the Sessions pane over every machine
-(`cockpit session machine`, `--machines`, `--machine`, open requests; section 5.6). `session list` says one word per
-state, and a lane opened in a conversation says so before its view runs. It carries kernel v0.5.7 (kton, plankton and
-nekton) and ktonpkg at a217d9a, as v0.5.44 did.
+its answer rules, and a message for a lane open in a terminal at an idle prompt is typed even when Claude Code shows a
+suggestion there. Closing the browser with a lane in a conversation no longer keeps its wakes for ever. For a person
+on their own machine (MH's next test): the lanes page's section 5, and the Sessions pane over every machine (`cockpit
+session machine`, `--machines`, `--machine`, open requests; section 5.6). `session list` says one word per state, and
+a lane opened in a conversation says so before its view runs. A claim two rules of one lane match wakes it once, and a
+conversation's take is released when its window closes, also over SSH or in a browser, with the sweep as a safety net.
+It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.44 did.
 
 ### Added
 
@@ -116,6 +84,30 @@ nekton) and ktonpkg at a217d9a, as v0.5.44 did.
 
 ### Fixed
 
+- **A window opened by Open conversation on another machine refreshes its take**: it called the cockpit's refresh
+  detached from the transport, so every refresh failed, the take never got its 300 s ttl and stayed after the window
+  closed (the lane kept saying conversation and its wakes were kept). The refresh is now called on the transport.
+- **A closed browser hands a conversation view's lane back within a few minutes, not on the take's ttl**: the window
+  refreshes the take until `kton.sessions.leftOpenMinutes` without a client have passed, then ends the idle view,
+  releases the take and hands it back at once (it looks as soon as a refresh notices the absence). The default is now
+  3 minutes (it was 10), which is when code-server's heartbeat counts the client gone; before, the take lapsed on its
+  300 s ttl about 8 minutes after the close. A busy view is still ended once it is idle, and its take lapses as before.
+- **A claim that two rules of one lane match wakes the lane once** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT 14e): a
+  post to lane-b on a thread lane-b opened matched both its `to` rule and its `on-about-signer` rule, and lane-b was
+  woken twice, the second time after it had answered. Rules whose calls for one claim would be the same (the same
+  action, hole and value) now make it once; the later rule is skipped and names the first, also when the first ran in
+  an earlier pass, whatever order the rules come in. Workflows are not joined. SPEC §12.7. Checked by
+  `TestListen_TwoRulesMakeOneCallForAClaim` and `TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead`.
+- **Closing a window no longer keeps its lane in a conversation for ever** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT
+  5.9): Open conversation over Remote-SSH took lane-a with `session take --conversation` and no TTL; the window
+  closed, the view's `SessionEnd` hook handed lane-a back to tmux, but the window's release never ran. A take without a
+  TTL never lapses, so lane-a said conversation for 15 min and more and every wake was kept. The host's sweep now
+  releases a conversation take that holds nothing any more: made or last refreshed over 60 s ago, no panel marker on
+  its session, and the session running in its own tmux pane with a live terminal marker. It is released as `session
+  release` does (the kept wakes are typed once), logged to `state/sweep.log`, listed as `heldNothing` in `session
+  sweep --json`, and the pass line says `released a conversation take that held nothing: <nodes>`. A plain take, one
+  in the switch from tmux to the view and one whose view may be live stay held. SPEC §12.9. Checked by
+  `TestSweepReleasesAnEmptyConversationTake` and `TestSweepKeepsAConversationTake`.
 - **A read-only instance whose host has written no list yet lists no sessions instead of an error** (ui-dryrun bb5,
   a person's machine with no session host: the Sessions pane showed `session.listing … no list yet` as its one row).
   `session list` answers `[]` with exit 0; `who` says the session is not in the host's list yet; a list there but not
@@ -181,6 +173,9 @@ nekton) and ktonpkg at a217d9a, as v0.5.44 did.
 
 ### Docs
 
+- **Lanes page 5.4 and 5.6.4: the words the window shows** (ui-dryrun's bb8 on v0.5.45-rc2): the person window's
+  status bar says `person/p as person-p · not checked` and `TEST MODE`, not what 5.4 quoted; the window over SSH asks
+  for trust with **Trust Folder & Continue** (at the latest on its first terminal), which 5.6.4 and 5.6.5 now name.
 - **docs/lanes-from-a-fresh-machine.md, section 5.6: the lanes of every machine** (MH 22.12., for bb5): the person's
   Sessions pane lists the lead's machine beside their own and opens, stops and starts its lanes over ssh, from #965
   (`session machine add`, `session host-config` marking its lines `"machines": true`, `session list --json

@@ -36,8 +36,12 @@ another does not work (item 14):
   matched lane-b's `to` rule and its `on-about-signer` rule, and the listener ran both, the second after the first
   wake was typed. Fixed for the next release candidate: rules that would make the same call for one claim (the same
   action, hole and value) make it once.
+- **FAULT 5.9** (pane, session module; v0.5.45-rc2, bb8): after the conversation window over SSH (5.6.6, item 9)
+  was closed, lane-a's take stayed: the row and the lead's list said conversation, and messages were kept, also with
+  a terminal attached. Fixed for the next release candidate: the window over SSH refreshes and releases its take
+  (#976), and the sweep releases a conversation take whose view is gone and whose lane is back in its pane (#977).
 
-They stay listed until the recheck of item 14 passes on v0.5.45's release candidate.
+They stay listed until the recheck of items 11 and 14 and of 5.6.6's item 9 passes on v0.5.45's release candidate.
 
 Section 5.6 (the lanes of every machine in the person's window) needs v0.5.45-rc2 or later.
 
