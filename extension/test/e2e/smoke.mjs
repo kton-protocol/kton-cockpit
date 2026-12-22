@@ -537,7 +537,18 @@ await step("S2", 3, "Reply signs threads@1's reply control (a posts, kind answer
   for (const t of ["Sign: reply to Check the release notes", "Template: posts", `About: ${R1}`, "kind = answer", 'person key "qa-decider"']) await d.getByText(t, { exact: false }).first().waitFor();
   check(((await d.locator('[data-testid="sign-statement"] .statement').textContent()) ?? "") === "I am on it.", "the statement is the reply as written", "I am on it.", await d.locator('[data-testid="sign-statement"] .statement').textContent());
   check(((await d.locator("#sign").textContent()) ?? "").trim() === "Sign and reply", "the button reads Sign and reply", "Sign and reply", await d.locator("#sign").textContent());
-  check(await d.locator("#cancel").evaluate((b) => b === document.activeElement), "Cancel has the focus when the dialog opens");
+  // the page's own script gives Cancel the focus when it runs; on a loaded runner the dialog's text can be read before that,
+  // so the check waits a little (a poll is not involved: the focus is no reason to wait for one)
+  await until(
+    "Cancel to have the focus when the dialog opens",
+    async () => {
+      const on = await d.locator("#cancel").evaluate((b) => (b === document.activeElement ? "" : document.activeElement?.id || document.activeElement?.tagName || "nothing"));
+      if (on) throw new Error(`the focus is on ${on}`);
+      return true;
+    },
+    5000,
+  );
+  check(true, "Cancel has the focus when the dialog opens");
   await signInDialog(d);
   await signedKeepOpen(d);
   await toast(/^Reply signed with your key/).waitFor({ timeout: PT(10000) });
