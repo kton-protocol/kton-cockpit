@@ -28,14 +28,27 @@ const HostConfigPath = ".kton/local/host.json"
 type HostLine struct {
 	Argv []string          `json:"argv"`
 	Env  map[string]string `json:"env"`
+	// Machines: the line knows the other machines (machines.go). On the source: it lists every machine (list
+	// --json --machines). On an act: on a row of another machine the window adds `--machine <name>` after its argv
+	// (nothing on this machine's rows). Only when the home's config.json names machines.
+	Machines bool `json:"machines,omitempty"`
 }
 
 // WorkgroupHost is what workgroup@4 needs mapped: its host source and its three acts, each a line of `<cockpit>
-// session …` against the session module instance at home (its KTON_SESSION_HOME).
+// session …` against the session module instance at home (its KTON_SESSION_HOME). When that home's config.json
+// names other machines, the source lists every machine and each line says machines (HostLine.Machines); without,
+// the lines are as before.
 func WorkgroupHost(cockpit, home string) (sources, actions map[string]HostLine) {
 	env := map[string]string{"KTON_SESSION_HOME": home}
+	machines := false
+	if c, err := readConfig(home); err == nil && len(c.Machines) > 0 {
+		machines = true
+	}
 	s := func(a ...string) HostLine {
-		return HostLine{Argv: append([]string{cockpit, "session"}, a...), Env: env}
+		if machines && a[0] == "list" {
+			a = append(a, "--machines")
+		}
+		return HostLine{Argv: append([]string{cockpit, "session"}, a...), Env: env, Machines: machines}
 	}
 	sources = map[string]HostLine{"workgroup/sessions": s("list", "--json")}
 	actions = map[string]HostLine{
@@ -186,6 +199,9 @@ func DisplayLine(l HostLine) string {
 	}
 	for _, a := range l.Argv {
 		w = append(w, shellWord(a))
+	}
+	if l.Machines && l.Argv[len(l.Argv)-1] == "${name}" {
+		w = append(w, "[--machine M]")
 	}
 	return strings.Join(w, " ")
 }

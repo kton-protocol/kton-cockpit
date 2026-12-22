@@ -310,3 +310,70 @@ func TestHostConfig_TheMappedLinesRun(t *testing.T) {
 		t.Errorf("the mapped stop line for an unknown session: %v %s; want the session command's refusal naming it", err, out)
 	}
 }
+
+// With machines in the home's config.json, the source lists every machine and every line says machines; the lines
+// run as the window runs them, an act with --machine <name> appended reaching that machine over ssh (a fake ssh on
+// PATH). Without machines the lines are as before (TestHostConfig_WritesTheWorkgroupLines).
+func TestHostConfig_WithMachinesTheMarkedLinesRun(t *testing.T) {
+	bin := lanesCockpit(t)
+	root := ktonCheckout(t)
+	iso := t.TempDir()
+	sessionHome := filepath.Join(iso, "session home")
+	if _, err := SetConfig(sessionHome, "machines", `[{"name":"buildhost","ssh":"buildhost"}]`); err != nil {
+		t.Fatal(err)
+	}
+	env := func() []string {
+		e := isolatedEnv(iso, "")
+		for i, kv := range e {
+			if strings.HasPrefix(kv, "PATH=") {
+				e[i] = "PATH=" + fakeSSHDir(t) + string(os.PathListSeparator) + strings.TrimPrefix(kv, "PATH=")
+			}
+		}
+		return append(e, "FAKE_SSH_EXIT=0")
+	}
+	cmd := exec.Command(bin, "session", "host-config", "--home", sessionHome)
+	cmd.Dir, cmd.Env = root, env()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "session start '${name}' [--machine M]\n") {
+		t.Errorf("the printed act line does not say it takes --machine:\n%s", out)
+	}
+	cfg := readHostJSON(t, root)
+	run := func(part, id string, extra ...string) ([]byte, error) {
+		l := cfg[part].(map[string]any)[id].(map[string]any)
+		if l["machines"] != true {
+			t.Errorf("%s does not say machines: %v", id, l)
+		}
+		var argv []string
+		for _, a := range l["argv"].([]any) {
+			argv = append(argv, strings.ReplaceAll(a.(string), "${name}", "lane-a"))
+		}
+		c := exec.Command(argv[0], append(argv[1:], extra...)...)
+		c.Dir, c.Env = root, env()
+		for k, v := range l["env"].(map[string]any) {
+			c.Env = append(c.Env, k+"="+v.(string))
+		}
+		return c.CombinedOutput()
+	}
+	src := cfg["sources"].(map[string]any)["workgroup/sessions"].(map[string]any)
+	if !reflect.DeepEqual(src["argv"], []any{bin, "session", "list", "--json", "--machines"}) {
+		t.Errorf("source argv %v", src["argv"])
+	}
+	out, err = run("sources", "workgroup/sessions")
+	var list MachinesList
+	if err != nil || json.Unmarshal(out, &list) != nil || len(list.Machines) != 2 || list.Machines[1].Machine != "buildhost" ||
+		!strings.Contains(string(list.Machines[1].Sessions), `"lane-a"`) {
+		t.Fatalf("the source line: %v\n%s", err, out)
+	}
+	out, err = run("actions", "workgroup/stop", "--machine", "buildhost")
+	if err != nil || string(out) != "lane-a: stopped\n" {
+		t.Errorf("stop --machine buildhost: %v %q", err, out)
+	}
+	for _, id := range []string{"workgroup/start", "workgroup/attach"} {
+		if out, err := run("actions", id, "--machine", "elsewhere"); err == nil || !strings.Contains(string(out), `session.machine: no machine "elsewhere"`) {
+			t.Errorf("%s --machine elsewhere: %v %s", id, err, out)
+		}
+	}
+}
