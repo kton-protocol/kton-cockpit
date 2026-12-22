@@ -76,6 +76,14 @@
 
 ### Docs
 
+- **docs/lanes-from-a-fresh-machine.md, section 5.6: the lanes of every machine** (MH 22.12., for bb5): the person's
+  Sessions pane lists the lead's machine beside their own and opens, stops and starts its lanes over ssh, from #965
+  (`session machine add`, `session host-config` marking its lines `"machines": true`, `session list --json
+  --machines`, `--machine` on the session verbs, `session open-request`) and #964 (the pane's groups per machine,
+  Open conversation as a Remote - SSH window that claims the request). v0.5.45-rc2 on both machines, ssh checks with
+  what each answer means, the machine kept in a session home inside the person's folder (`KTON_SESSION_HOME` in one
+  shell, then `host-config`), VS Code on the lead's machine set up once (its extensions and remote settings), what the
+  pane shows at each step with the module's messages, and five more steps to check (6 to 10).
 - **Lanes page 5.4: trusting the workspace when VS Code does not ask** (bb5): the window opened in Restricted Mode and
   the workbench did not run. The page now says what to do then (the status bar's Restricted Mode, or Workspaces:
   Manage Workspace Trust, then Trust) and how the status bar shows it is trusted; a workspace setting cannot do it.
