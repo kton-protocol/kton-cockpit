@@ -16,4 +16,8 @@ func TestRuleLine_NamesTheActionOrTheWorkflow(t *testing.T) {
 	if !strings.Contains(workflow, ": run review, hole claim <- id") {
 		t.Errorf("a workflow rule reads %q", workflow)
 	}
+	answers := ruleLine(Rule{ID: "sha256:cccc", On: "posts", OnAboutSigner: "lane-a-claims", Action: "session.wake", Hole: "lane-a", Value: "id"})
+	if !strings.Contains(answers, "on posts about what lane-a-claims signed, by another key: call session.wake") {
+		t.Errorf("an on-about-signer rule reads %q", answers)
+	}
 }

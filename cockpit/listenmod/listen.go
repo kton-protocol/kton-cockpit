@@ -126,10 +126,13 @@ type Rule struct {
 	On       string   `json:"on"`
 	OnField  string   `json:"onField,omitempty"`
 	OnSigner string   `json:"onSigner,omitempty"`
-	Workflow string   `json:"workflow,omitempty"`
-	Action   string   `json:"action,omitempty"` // <module>.<name> (ADR-026 A1)
-	Hole     string   `json:"hole,omitempty"`
-	Value    string   `json:"value"`
+	// OnAboutSigner narrows a rule to answers on what a key said: a claim matches only when a claim it is
+	// about verifies, trusted here, by this key (keyid or name), and the claim itself does not.
+	OnAboutSigner string `json:"onAboutSigner,omitempty"`
+	Workflow      string `json:"workflow,omitempty"`
+	Action        string `json:"action,omitempty"` // <module>.<name> (ADR-026 A1)
+	Hole          string `json:"hole,omitempty"`
+	Value         string `json:"value"`
 }
 
 // Ignored is a trusted rule claim in a listen.rules scope that does not count, and why.
@@ -214,7 +217,7 @@ func readRules(ctx context.Context, c *cockpit.Cockpit, cfg *config.Config, scop
 			return strings.TrimSpace(v)
 		}
 		r := &rd.rule
-		r.On, r.OnField, r.OnSigner = str("on"), str("on-field"), str("on-signer")
+		r.On, r.OnField, r.OnSigner, r.OnAboutSigner = str("on"), str("on-field"), str("on-signer"), str("on-about-signer")
 		r.Workflow, r.Hole, r.Value, r.Action = str("workflow"), str("hole"), str("value"), str("action")
 		rd.state, rd.replaces = str("state"), normID(str("replaces"))
 		switch {
@@ -552,6 +555,7 @@ func (l *Listener) Pass(ctx context.Context, cursor string) (*PassResult, error)
 
 // scan reads the feed from cursor to its end and runs what the rules match; it returns the cursor at the end.
 func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor string, only map[string]bool, out *PassResult) (string, error) {
+	about := &aboutSigners{ctx: ctx, cfg: cfg, seen: map[string][]cockpit.FeedSigner{}}
 	for {
 		res, err := l.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: cursor, Limit: feedLimit})
 		if err != nil {
@@ -596,7 +600,7 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 		}
 		for _, s := range claims {
 			for _, rule := range l.rules.Rules {
-				if (only != nil && !only[rule.ID]) || !matches(rule, s, w.resolve) {
+				if (only != nil && !only[rule.ID]) || !matches(rule, s, w.resolve, about.signers) {
 					continue
 				}
 				// A listener that started at the beginning runs every claim once, whatever registry it came
@@ -672,8 +676,46 @@ func parse(r cockpit.FeedRecord, byPred map[string]string) (said, bool) {
 	return s, true
 }
 
-// matches says whether a rule's on, on-field and on-signer select a claim.
-func matches(r Rule, s said, resolve func(string) string) bool {
+// aboutSigners reads the trusted signers of a record by id, for on-about-signer: from the union of
+// registries the reads see, verified against this repository's trust tiers as the feed's signers are. It
+// opens the reader on its first use and keeps each answer for the scan; a record it cannot read, or that no
+// trusted key verifies, has no signers.
+type aboutSigners struct {
+	ctx    context.Context
+	cfg    *config.Config
+	r      binaries.Reader
+	of     func(core.Envelope) []verify.Signer
+	failed bool
+	seen   map[string][]cockpit.FeedSigner
+}
+
+func (a *aboutSigners) signers(id string) []cockpit.FeedSigner {
+	if got, ok := a.seen[id]; ok {
+		return got
+	}
+	var out []cockpit.FeedSigner
+	if a.r == nil && !a.failed {
+		of, err := verify.SignersOf(a.cfg)
+		a.failed = err != nil
+		a.r, a.of = binaries.OpenReader(a.cfg), of
+	}
+	if !a.failed {
+		if raw, err := a.r.EnvelopeFor(a.ctx, id); err == nil {
+			var env core.Envelope
+			if json.Unmarshal(raw, &env) == nil {
+				for _, v := range a.of(env) {
+					out = append(out, cockpit.FeedSigner{KeyID: v.KeyID, Tier: v.Tier, Name: strings.TrimSuffix(filepath.Base(v.Path), ".pub")})
+				}
+			}
+		}
+	}
+	a.seen[id] = out
+	return out
+}
+
+// matches says whether a rule's on, on-field, on-signer and on-about-signer select a claim; signersOf reads
+// the trusted signers of a claim it is about, only for a rule with on-about-signer.
+func matches(r Rule, s said, resolve func(string) string, signersOf func(string) []cockpit.FeedSigner) bool {
 	if r.On != s.template && r.On != s.predicate && resolve(r.On) != s.predicate {
 		return false
 	}
@@ -683,12 +725,22 @@ func matches(r Rule, s said, resolve func(string) string) bool {
 			return false
 		}
 	}
-	if r.OnSigner != "" {
-		return slices.ContainsFunc(s.signers, func(f cockpit.FeedSigner) bool {
-			return f.KeyID == r.OnSigner || f.Name == r.OnSigner
-		})
+	if r.OnSigner != "" && !slices.ContainsFunc(s.signers, signedBy(r.OnSigner)) {
+		return false
+	}
+	if k := r.OnAboutSigner; k != "" {
+		// An answer on what k said, by someone else: k's own claims on its own threads never match.
+		if slices.ContainsFunc(s.signers, signedBy(k)) {
+			return false
+		}
+		return slices.ContainsFunc(s.about, func(id string) bool { return slices.ContainsFunc(signersOf(id), signedBy(k)) })
 	}
 	return true
+}
+
+// signedBy says whether a signer is the key a rule names, by keyid or by the name its public key file gives it.
+func signedBy(key string) func(cockpit.FeedSigner) bool {
+	return func(f cockpit.FeedSigner) bool { return f.KeyID == key || f.Name == key }
 }
 
 // valueOf is what a rule's value binds its hole to; for claim, the file the run stages the claim's envelope

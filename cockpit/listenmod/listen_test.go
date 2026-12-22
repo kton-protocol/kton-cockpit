@@ -103,6 +103,7 @@ func installWords(t *testing.T, c *cockpit.Cockpit, ran bool) {
 
 const defaultRule = `{"name": "listen-rule", "target": "either", "predicate": "` + rulePred + `", "fields": {
   "on": {"type": "string", "required": true}, "on-field": {"type": "string"}, "on-signer": {"type": "string"},
+  "on-about-signer": {"type": "string"},
   "workflow": {"type": "string"}, "hole": {"type": "string"}, "action": {"type": "string"},
   "value": {"type": "string", "required": true}, "state": {"type": "enum", "values": ["on", "off"]},
   "replaces": {"type": "ref"}}}`

@@ -6,6 +6,7 @@
     "on": {"type": "string", "required": true},
     "on-field": {"type": "string"},
     "on-signer": {"type": "string"},
+    "on-about-signer": {"type": "string"},
     "workflow": {"type": "string"},
     "action": {"type": "string"},
     "hole": {"type": "string"},
