@@ -51,7 +51,7 @@ import { CachedRead, readStartupKey } from "../startup-cache.js";
 import { ALL, surfaceAreas, type SessionHold } from "./surfaces.js";
 import { SideBar, isYes, stateOf } from "../side-bar.js";
 import { DECIDE_OPTION_CMD, DECISION_ACTIONS_CMD, actLabel, decisionsBadgeTooltip, decisionsViewNodes, type DecisionAct } from "./decisions-view.js";
-import { MACHINE_FLAG, sessionCockpitOf, sessionHomeEnv } from "../host-actions.js";
+import { attachLine, sessionCockpitOf, withSessionHome } from "../host-actions.js";
 
 export interface WorkbenchConfig {
   /**
@@ -486,7 +486,7 @@ export class Workbench {
     const cockpit = cfg.cockpit;
     if (host.sessionTerminal && this.t.sessionAttachAvailable && cockpit) {
       const open = host.sessionTerminal.bind(host);
-      this.terminals = new SessionTerminals(() => this.t, (name, machine) => ({ argv: [cockpit.executable, "session", "attach", name, ...(machine !== undefined ? [MACHINE_FLAG, machine] : [])], env: { ...(cockpit.env ?? {}), ...sessionHomeEnv(host.hostActions?.config()) }, cwd: cockpit.cwd }), {
+      this.terminals = new SessionTerminals(() => this.t, (name, machine) => attachLine(cockpit, host.hostActions?.config(), name, machine), {
         openTerminal: (o) => open(o),
         status: (x) => host.statusMessage?.(x),
         error: (x) => host.error(x),
@@ -529,7 +529,7 @@ export class Workbench {
     const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string, machine?: string) => terminals.isAttached(s, machine), attach: (s: string, lane: string, title?: string, machine?: string) => terminals.attach(s, lane, title, machine), detach: (s: string, machine?: string) => terminals.detach(s, machine) } : undefined;
     const tabs = this.tabs;
     const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string, surface?: string, taken?: string) => tabs.openTab(s, lane, dir, surface, taken), sendBack: (s: string) => tabs.sendBack(s), orphan: (s: string) => tabs.orphan(s), heldByLeft: (s: string, taken?: boolean) => tabs.heldByLeft(s, taken), freeLeft: (s: string, lane: string, taken?: string) => tabs.freeLeft(s, lane, taken) } : undefined;
-    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), openFor: (session: string, label: string) => this.openFor(session, label), ...(cfg.hostName ? { here: cfg.hostName } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), notice: (t: string) => host.info(t), error: (t: string) => host.error(t), ...(host.extensionInstalled && host.openRemoteFolder ? { remote: { installed: host.extensionInstalled.bind(host), open: host.openRemoteFolder.bind(host) } } : {}), ...(this.t.sessionOpenRequest ? { openRequest: (session: string, machine: string) => (this.t.sessionOpenRequest as NonNullable<Transport["sessionOpenRequest"]>)(session, machine, sessionHomeEnv(host.hostActions?.config())) } : {}), hidden: () => this.cfg.sideBarHide ?? [] });
+    if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), openFor: (session: string, label: string) => this.openFor(session, label), ...(cfg.hostName ? { here: cfg.hostName } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), notice: (t: string) => host.info(t), error: (t: string) => host.error(t), ...(host.extensionInstalled && host.openRemoteFolder ? { remote: { installed: host.extensionInstalled.bind(host), open: host.openRemoteFolder.bind(host) } } : {}), ...(this.t.sessionOpenRequest ? { openRequest: withSessionHome((session, machine, env) => (this.t.sessionOpenRequest as NonNullable<Transport["sessionOpenRequest"]>)(session, machine, env), () => host.hostActions?.config()) } : {}), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());
     if (cfg.guardRules) this.packages.guardMode = cfg.guardRules;

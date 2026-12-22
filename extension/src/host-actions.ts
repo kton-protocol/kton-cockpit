@@ -279,6 +279,16 @@ export function sessionHomeEnv(config: HostConfig | undefined): Record<string, s
   return home !== undefined ? { KTON_SESSION_HOME: home } : {};
 }
 
+/** The attach terminal's line the window builds itself: its cockpit's `session attach`, `--machine` on another machine's row, with the folder's session home. */
+export function attachLine(cockpit: SessionCockpit, config: HostConfig | undefined, name: string, machine?: string): { argv: string[]; env: Record<string, string>; cwd?: string } {
+  return { argv: [cockpit.executable, "session", "attach", name, ...(machine !== undefined ? [MACHINE_FLAG, machine] : [])], env: { ...(cockpit.env ?? {}), ...sessionHomeEnv(config) }, ...(cockpit.cwd !== undefined ? { cwd: cockpit.cwd } : {}) };
+}
+
+/** An open request as the window sends it: with the folder's session home its host.json names at the time of the call. */
+export function withSessionHome<R>(run: (session: string, machine: string, env: Readonly<Record<string, string>>) => R, config: () => HostConfig | undefined): (session: string, machine: string) => R {
+  return (session, machine) => run(session, machine, sessionHomeEnv(config()));
+}
+
 /** The one log line when the built-in mapping is used. */
 export function sessionCockpitLog(added: readonly string[]): string {
   const what = added.length === 1 + SESSION_ACTS.length ? `${SESSION_SOURCE} and its acts` : added.join(", ");

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { PackagesArea, type ActPath, type CompositionUi } from "../src/composition/area.js";
-import { commandFor, MACHINE_FLAG, remoteMachine, parseHostConfig, sessionHomeEnv, sessionCockpitOf, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
+import { attachLine, commandFor, MACHINE_FLAG, remoteMachine, parseHostConfig, sessionHomeEnv, withSessionHome, sessionCockpitOf, WindowHostConfig, withSessionCockpit, type HostBackend, type HostCommand, type HostConfig, type SessionCockpit } from "../src/host-actions.js";
 import { HostSources, parseMachineRows } from "../src/host-sources.js";
 import { offeredActs, type PlacedTree } from "../src/side-bar.js";
 import { loadBuiltin } from "../src/packages/vendored.js";
@@ -268,4 +268,21 @@ test("the session home a host.json from session host-config names: from its atta
   assert.deepEqual(sessionHomeEnv(cfg({ sources: { "workgroup/sessions": { argv: ["cockpit", "session", "list", "--json", "--machines"], env: { KTON_SESSION_HOME: "/w/home" } } } })), { KTON_SESSION_HOME: "/w/home" });
   assert.deepEqual(sessionHomeEnv(cfg({ actions: { "workgroup/attach": line() } })), {});
   assert.deepEqual(sessionHomeEnv(undefined), {});
+});
+
+test("the attach terminal's line and the open request the window builds run with the folder's session home", async () => {
+  const withHome = parseHostConfig(JSON.stringify({ actions: { "workgroup/attach": { argv: ["cockpit", "session", "attach", "${name}"], env: { KTON_SESSION_HOME: "/w/sessions" } } } })).config;
+  const cockpit: SessionCockpit = { executable: "/opt/cockpit", env: { A: "1" }, cwd: "/w" };
+  assert.deepEqual(attachLine(cockpit, withHome, "a", "buildhost"), { argv: ["/opt/cockpit", "session", "attach", "a", MACHINE_FLAG, "buildhost"], env: { A: "1", KTON_SESSION_HOME: "/w/sessions" }, cwd: "/w" });
+  assert.deepEqual(attachLine(cockpit, undefined, "a"), { argv: ["/opt/cockpit", "session", "attach", "a"], env: { A: "1" }, cwd: "/w" });
+  const sent: unknown[] = [];
+  let cfg: HostConfig | undefined = withHome;
+  const send = withSessionHome((s, m, env) => {
+    sent.push([s, m, env]);
+    return Promise.resolve();
+  }, () => cfg);
+  await send("a", "buildhost");
+  cfg = undefined;
+  await send("b", "other");
+  assert.deepEqual(sent, [["a", "buildhost", { KTON_SESSION_HOME: "/w/sessions" }], ["b", "other", {}]], "the home as host.json names it at each call");
 });
