@@ -9,6 +9,18 @@
   releases the take and hands it back at once (it looks as soon as a refresh notices the absence). The default is now
   3 minutes (it was 10), which is when code-server's heartbeat counts the client gone; before, the take lapsed on its
   300 s ttl about 8 minutes after the close. A busy view is still ended once it is idle, and its take lapses as before.
+- **A claim that two rules of one lane match wakes the lane once** (ui-dryrun's bb7 on v0.5.45-rc2, FAULT 14e): a
+  post to lane-b on a thread lane-b opened matched both its `to` rule and its `on-about-signer` rule, and lane-b was
+  woken twice, the second time after it had answered. Rules whose calls for one claim would be the same (the same
+  action, hole and value) now make it once; the later rule is skipped and names the first, also when the first ran in
+  an earlier pass, whatever order the rules come in. Workflows are not joined. SPEC §12.7. Checked by
+  `TestListen_TwoRulesMakeOneCallForAClaim` and `TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead`.
+
+### Docs
+
+- **Lanes page 5.4 and 5.6.4: the words the window shows** (ui-dryrun's bb8 on v0.5.45-rc2): the person window's
+  status bar says `person/p as person-p · not checked` and `TEST MODE`, not what 5.4 quoted; the window over SSH asks
+  for trust with **Trust Folder & Continue** (at the latest on its first terminal), which 5.6.4 and 5.6.5 now name.
 
 ## v0.5.45 — 2026-12-22
 

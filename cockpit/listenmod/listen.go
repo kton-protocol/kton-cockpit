@@ -599,6 +599,23 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 				"the package that brings %s must bring %s too", RanTemplate, RuleTemplate, RanTemplate)
 		}
 		for _, s := range claims {
+			// fired holds the action calls this claim has had in this pass, ran or ran before: a second rule that
+			// would make the same call (the same action, hole and value) is skipped, so two rules of one lane that
+			// both match one claim wake it once (v0.5.45-rc2, FAULT 14e). Workflows are not joined.
+			fired := map[string]string{}
+			// a call one of the rules made for this claim in an earlier pass counts first, whatever order the
+			// rules come in (they come in id order): a rule added later never makes it again
+			for _, rule := range l.rules.Rules {
+				if rule.Action == "" || (only != nil && !only[rule.ID]) || !matches(rule, s, w.resolve, about.signers) {
+					continue
+				}
+				if value, ok := valueOf(rule.Value, s, runDir(cfg, rule, s)); ok {
+					o, _ := json.Marshal(origin{Kind: "listen", Rule: rule.ID, Claim: s.id})
+					if firstRun(jobs.Dir(cfg.LocalDir), o) != nil {
+						fired[rule.Action+"\x00"+rule.Hole+"\x00"+value] = rule.ID
+					}
+				}
+			}
 			for _, rule := range l.rules.Rules {
 				if (only != nil && !only[rule.ID]) || !matches(rule, s, w.resolve, about.signers) {
 					continue
@@ -616,6 +633,15 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the claim has no " + rule.Value})
 					continue
 				}
+				call := ""
+				if rule.Action != "" {
+					call = rule.Action + "\x00" + rule.Hole + "\x00" + value
+					if by, ok := fired[call]; ok && by != rule.ID {
+						out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, "the rule " + by +
+							" makes the same call (" + rule.Action + ", " + rule.Hole + ") for this claim"})
+						continue
+					}
+				}
 				ran, skip, before := l.fire(ctx, cfg, w, rule, s, value)
 				switch {
 				case before:
@@ -624,6 +650,9 @@ func (l *Listener) scan(ctx context.Context, cfg *config.Config, w words, cursor
 					out.Skipped = append(out.Skipped, Skipped{rule.ID, s.id, skip})
 				default:
 					out.Ran = append(out.Ran, *ran)
+				}
+				if call != "" && (before || skip == "") {
+					fired[call] = rule.ID
 				}
 			}
 		}

@@ -306,3 +306,52 @@ func TestListen_TheShippedListenPackageServesBothKinds(t *testing.T) {
 		t.Errorf("want every link a listen-ran under listen@1's predicate: %v not found", links)
 	}
 }
+
+// Two rules that would make the same action call for one claim (the same action, hole and value) make it once: a
+// lane whose to-rule and answer rule both match a post wakes once (FAULT 14e). The second is skipped and names the
+// first, also when the first ran in an earlier pass.
+func TestListen_TwoRulesMakeOneCallForAClaim(t *testing.T) {
+	f := actionFixture(t)
+	first := f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "hole": "lane-b", "value": "id"})
+	second := f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "hole": "lane-b", "value": "id"})
+	other := f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "hole": "lane-a", "value": "id"})
+	start := f.now(t)
+	f.describe(t, "wake lane-b")
+	res := f.pass(t, start)
+	if len(res.Ran) != 2 || len(fakeAction.calls) != 2 {
+		t.Fatalf("want one call for lane-b and one for lane-a: %+v", res)
+	}
+	byRule := map[string]bool{}
+	for _, r := range res.Ran {
+		byRule[r.Rule] = true
+	}
+	if !byRule[other] || byRule[first] == byRule[second] {
+		t.Fatalf("want lane-a's rule and exactly one of lane-b's two: %+v", res.Ran)
+	}
+	if len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Why, "makes the same call") {
+		t.Fatalf("want the other lane-b rule skipped as the same call: %+v", res.Skipped)
+	}
+	// read again: the call that ran is ran before, and the other rule stays skipped, not called
+	if again := f.pass(t, start); len(again.Ran) != 0 || len(fakeAction.calls) != 2 {
+		t.Fatalf("read again: no new call: %+v (calls %d)", again, len(fakeAction.calls))
+	}
+}
+
+// A rule added after another made a call for a claim is skipped as the same call when the claim is read again,
+// whatever order the rules come in (rules come in id order; 12 rounds so either order shows). kton-review F1 on #973.
+func TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead(t *testing.T) {
+	for i := 0; i < 12; i++ {
+		f := actionFixture(t)
+		f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "hole": "lane-b", "value": "id"})
+		start := f.now(t)
+		f.describe(t, "wake lane-b")
+		if res := f.pass(t, start); len(res.Ran) != 1 || len(fakeAction.calls) != 1 {
+			t.Fatalf("first: %+v", res)
+		}
+		// the same call from a rule whose id differs (on-signer "" reads as none)
+		f.rule(t, map[string]string{"on": "describes", "action": "fakeact.poke", "hole": "lane-b", "value": "id", "on-signer": ""})
+		if again := f.pass(t, start); len(again.Ran) != 0 || len(fakeAction.calls) != 1 {
+			t.Fatalf("round %d: a later rule made the same call again: %+v (calls %d)", i, again, len(fakeAction.calls))
+		}
+	}
+}
