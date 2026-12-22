@@ -30,8 +30,7 @@ another does not work (item 14):
 
 They stay listed until the recheck of item 14 passes on v0.5.45's release candidate.
 
-Section 5.6 (the lanes of every machine in the person's window) needs v0.5.45-rc2 or later and has one open fault of
-its own, **FAULT 5.6e**, listed there.
+Section 5.6 (the lanes of every machine in the person's window) needs v0.5.45-rc2 or later.
 
 ## 1 The machine
 
@@ -704,18 +703,6 @@ a passphrase needs the ssh agent, and the first connection's host key question i
 The same name is the host of the Remote - SSH windows in 5.6.4 and 5.6.5. Windows: `ssh.exe`, the OpenSSH client of
 Windows 10 and later, on PATH. The lead's machine runs a POSIX shell.
 
-#### Open fault of 5.6
-
-- **FAULT 5.6e** (#964): Open in terminal and Open conversation on a row of the lead's machine run the window's
-  cockpit without the session home of `.kton/local/host.json`: the terminal runs `<cockpit> session attach lane-a
-  --machine lead`, and Open conversation `<cockpit> session open-request lane-a --machine lead`, each with the VS Code
-  process's environment, which has no `KTON_SESSION_HOME`. That cockpit finds no machine `lead` and says `session.machine:
-  no machine "lead" (configured: none; session machine add names one)`: the terminal ends with that line, and Open
-  conversation says `Can't open lane-a on lead: no machine "lead" (configured: none; session machine add names one)`
-  and opens no window. The list, Stop and Start use host.json's lines and work. Fix: the window runs the attach
-  terminal and the open request with the environment of host.json's `workgroup/attach` line. Items 7 to 9 of 5.6.6
-  fail until then.
-
 #### 5.6.1 The cockpit and the extension of v0.5.45-rc2
 
 **Lead's machine**, as root, as section 1 installed v0.5.45:
@@ -864,7 +851,7 @@ the same name on two machines is two rows.
 lane-a`: a tmux client on the lead's machine like one there. It shows lane-a's session; what you type reaches it. The
 lead's module counts it as attached: the row says `attached`, and `ssh <lead> cockpit session list` shows lane-a
 `attached`. A message for lane-a is typed into it as in 4's item 9. Closing the terminal detaches; the lane keeps
-running. On Windows the terminal runs the cockpit directly. (FAULT 5.6e.)
+running. On Windows the terminal runs the cockpit directly.
 
 **Open conversation** on lane-a under `lead` first leaves a request on the lead's machine (`cockpit session
 open-request lane-a --machine lead`; it waits 120 seconds), then opens a new VS Code window on
@@ -876,7 +863,7 @@ conversation window (its status bar says `lane-a conversation · close this tab 
 session in the Claude Code conversation view with its history, as 4's item 10 says. The row under `lead` says the
 conversation is open. Closing it, or the window, hands lane-a back to its session on the lead's machine, as 4's item
 11 says. Without Remote - SSH in the profile it says `Can't open lane-a on lead: the Remote - SSH extension
-(ms-vscode-remote.remote-ssh) is needed to open a window on another machine`. (FAULT 5.6e.)
+(ms-vscode-remote.remote-ssh) is needed to open a window on another machine`.
 
 **Stop** on lane-b under `lead` asks first: "Stop lane-b? Its session ends; its messages wait until it is started
 again.", with Cancel first. Stop runs host.json's stop line with `--machine lead`; the row says `Done · lane-b:

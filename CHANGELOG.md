@@ -11,8 +11,7 @@
   Open conversation as a Remote - SSH window that claims the request). v0.5.45-rc2 on both machines, ssh checks with
   what each answer means, the machine kept in a session home inside the person's folder (`KTON_SESSION_HOME` in one
   shell, then `host-config`), VS Code on the lead's machine set up once (its extensions and remote settings), what the
-  pane shows at each step with the module's messages, and five more steps to check (6 to 10). One fault stays open
-  (5.6e): the window's attach terminal and open request run without host.json's session home.
+  pane shows at each step with the module's messages, and five more steps to check (6 to 10).
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
   cockpit (`lanes` preset, checked against `SHA256SUMS`), the checkout, fresh keys (`KTON_KEYS` inside the folder,
   never `~/.kton-keys`) and a VS Code workspace file in one folder the person picks; a branch `person/p` with
