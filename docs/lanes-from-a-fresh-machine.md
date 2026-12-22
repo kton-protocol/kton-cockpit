@@ -667,8 +667,8 @@ code --profile kton-test --install-extension kton-workbench.vsix
 code --profile kton-test --install-extension kton-workbench.vsix
 ```
 It says the extension was installed. In the window, run **Developer: Reload Window** from the Command Palette.
-The kton workbench appears in the activity bar; the status bar says `person key person-p · agent key
-person-p-agent · test` and `TEST MODE`. To open the window again later: `code --profile kton-test
+The kton workbench appears in the activity bar; the status bar says `person/p as person-p · not checked` (on a
+remote shared with other runs, the branch with its prefix, for example `run1/person/p`) and `TEST MODE`. To open the window again later: `code --profile kton-test
 ~/kton-test/kton-test.code-workspace`.
 
 ### 5.5 The workflow to check
@@ -840,8 +840,9 @@ there once, with three settings. Open a window on `tester`'s home over SSH, in t
 code --profile kton-test --remote ssh-remote+<lead> /home/tester
 ```
 On the first one, VS Code installs its server on the lead's machine (that machine needs access to VS Code's download
-server). If it asks whether you trust the authors of the folder: **Yes, I trust the authors**. In that window's
-terminal, which runs on the lead's machine as `tester`:
+server). It may ask whether you trust the authors of the files in this folder, at the latest when you open a
+terminal there: click **Trust Folder & Continue** (shown as **Yes, I trust the authors** in the other form of the
+question). In that window's terminal, which runs on the lead's machine as `tester`:
 ```sh
 code --install-extension ~/dl/kton-workbench.vsix --force
 code --install-extension anthropic.claude-code
@@ -871,8 +872,8 @@ running. On Windows the terminal runs the cockpit directly.
 open-request lane-a --machine lead`; it waits 120 seconds), then opens a new VS Code window on
 `vscode-remote://ssh-remote+<lead>/home/tester/lane-work/lane-a`. That window claims the request as it starts
 (`cockpit session open-request --claim --dir /home/tester/lane-work/lane-a --json` there; if VS Code first asks
-whether you trust the authors of the lane's folder, answer **Yes, I trust the authors** within the request's 120
-seconds), stays quiet as a
+whether you trust the authors of the lane's folder, click **Trust Folder & Continue** or **Yes, I trust the
+authors**, whichever it shows, within the request's 120 seconds), stays quiet as a
 conversation window (its status bar says `lane-a conversation · close this tab to hand it back`), and opens lane-a's
 session in the Claude Code conversation view with its history, as 4's item 10 says. The row under `lead` says the
 conversation is open. Closing it, or the window, hands lane-a back to its session on the lead's machine, as 4's item

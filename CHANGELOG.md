@@ -11,6 +11,12 @@
   an earlier pass, whatever order the rules come in. Workflows are not joined. SPEC §12.7. Checked by
   `TestListen_TwoRulesMakeOneCallForAClaim` and `TestListen_ALaterRuleWithTheSameCallIsSkippedOnReRead`.
 
+### Docs
+
+- **Lanes page 5.4 and 5.6.4: the words the window shows** (ui-dryrun's bb8 on v0.5.45-rc2): the person window's
+  status bar says `person/p as person-p · not checked` and `TEST MODE`, not what 5.4 quoted; the window over SSH asks
+  for trust with **Trust Folder & Continue** (at the latest on its first terminal), which 5.6.4 and 5.6.5 now name.
+
 ## v0.5.45 — 2026-12-22
 
 Lane asks lane (MH's bb4 and bb6 on v0.5.44 and v0.5.45-rc1): an answer on a thread wakes the lane that opened it,
