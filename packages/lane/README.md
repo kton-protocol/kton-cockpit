@@ -50,11 +50,16 @@ tiers signed, and `TIER` narrows each query to one tier's signers.
 `new-for` starts from the lane's current, open claim (narrowed to `TIER`'s signers when bound) and its `key`. A
 message is a thread's root (a claim with an `area`), a claim about the root, or a claim naming the root in a field
 `thread`; the query names no threads predicate. A message is the lane's when its thread's `area` is one of the
-lane's `areas` as a whole name (`via` = `area`), or when its `to` names the lane's key by key id or by the label the
-reader's trust configuration gives that key (`via` = `to`). It is new until the lane's key signs anything on that
+lane's `areas` as a whole name (`via` = `area`), when its `to` names the lane's key by key id or by the label the
+reader's trust configuration gives that key (`via` = `to`), or, from revision 4, when the lane's key signed the
+thread's root and another key the message (`via` = `opened`): an answer on a thread the lane opened, in any area and
+without `to`, as listen@1's `on-about-signer` rule wakes the lane for it. It is new until the lane's key signs anything on that
 thread later (claim times are whole seconds), and the lane's own messages are never new. `closed` is true when a
 claim about the root carries an `outcome` (a threads `closes`). `when` is the signing time: every row is unhandled,
 however old it looks. From revision 2 a listen@1 `listen-ran` about the root is never listed: it is a listener's
 record that it ran a rule for the message (one per wake), not a message. From revision 3 a `listen-ran` signed by the
 lane's own key (a listener signing as the lane) is not the lane answering either: only the lane key's other claims
-on the thread make a message handled.
+on the thread make a message handled. Revision 4 (`sha256:e950db61eb25c84fff6f4419a7715d1ee11ef00fa6a9ae0b60365bbf219c0cae`, sealed by
+`sha256:ca2d88dac78ee610c086b134254c8b73e3ff5d335425451f8ec7687a4ce8225a` at head
+`sha256:f490e89ad75550f2e0121b164a4cc494812147c977bba92dad50a58c65496511`) adds `via` `opened`; installing `packages/lane@1`
+installs revision 4.
