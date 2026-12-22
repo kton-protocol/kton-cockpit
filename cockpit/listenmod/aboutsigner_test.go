@@ -133,3 +133,25 @@ func TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout(t *testing.T) {
 		t.Fatalf("a thread not held here wakes nobody: %+v", res)
 	}
 }
+
+// on-about-signer names the key by keyid as well as by name, and with on-signer both must hold: a rule for agent's
+// posts on agent's threads never matches, since an answer by agent on its own thread is not one.
+func TestListen_OnAboutSignerByKeyIDAndWithOnSigner(t *testing.T) {
+	f := newFixture(t)
+	kid := agentKey(t, f, "")
+	installThreadWords(t, f.c)
+	byID := f.rule(t, map[string]string{"on": "posts", "on-about-signer": kid, "workflow": "greet", "hole": "name", "value": "id"})
+	both := f.rule(t, map[string]string{"on": "posts", "on-signer": "agent-claims", "on-about-signer": kid, "workflow": "greet", "hole": "name", "value": "id"})
+	theirs := f.say(t, "opens", "urn:example:thread:agent", "agent", map[string]string{"title": "a question"})
+
+	start := f.now(t)
+	answer := f.say(t, "posts", theirs, "", map[string]string{"text": "an answer"})
+	if res := f.pass(t, start); len(res.Ran) != 1 || res.Ran[0].Claim != answer || res.Ran[0].Rule != byID {
+		t.Fatalf("another key's post on the thread agent opened matches the rule naming agent by keyid, only it: %+v", res)
+	}
+	start = f.now(t)
+	f.say(t, "posts", theirs, "agent", map[string]string{"text": "agent's own post"})
+	if res := f.pass(t, start); len(res.Ran) != 0 {
+		t.Fatalf("agent's own post on its own thread matches neither rule (%s with on-signer too): %+v", both, res)
+	}
+}

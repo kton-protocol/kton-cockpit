@@ -14,6 +14,7 @@
   `scope verticle` onto `packages/listen@1` and sealed with the package key `f0e3240cff7089ab`: revision
   `sha256:4bf0dff0b696b2fff86f8e63e712a9ecb3976ef2c9879a923c746bd396d53fd3`. SPEC §12.7. Checked by
   `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`, `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
+  `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`,
   `TestListen_TheShippedListenPackageServesBothKinds`, `TestRuleLine_NamesTheActionOrTheWorkflow`,
   `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `examples/13-listen`.
 

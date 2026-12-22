@@ -4329,8 +4329,9 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   as the thread's root a `posts` is about) is held here and verified by that key of the trust tiers, and that key
   does not verify the claim itself: an answer by someone else on a thread the key opened matches, the key's own
   posts on its own threads do not, nor does a claim about one the key did not sign, or about one no trusted key
-  verifies or that is not held here (checked by `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid` and
-  `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`).
+  verifies or that is not held here. It names the key by keyid or by name, and with `on-signer` both must hold
+  (checked by `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
+  `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout` and `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`).
 - A match MUST run the workflow as `workflow run` does, the hole bound to the value (the claim's id, its first
   subject, or the field as signed), in `<runs.dir>/<workflow>/<claim12>-<rule12>`. A run that recorded a step
   MUST end with one claim of the template `listen-ran` about its last step, naming the rule, the claim, the
@@ -4498,6 +4499,7 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_EachMatchRunsOnce`, `TestListen_TheFirstRunOfAnOriginIsOrderedAcrossWriters`,
 > `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
 > `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
+> `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`,
 > `TestListen_AnUntrustedRuleDoesNothing`,
 > `TestListen_ReplacedOffAndUnreadableRules`, `TestListen_AFailedRunIsReportedAndNotRetried`,
 > `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_ItsOwnLinksRunNothing`,
