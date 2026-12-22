@@ -644,9 +644,8 @@ extension is installed into that profile only, so the person's other windows nei
 of it they have. The extension runs only in a trusted workspace (in Restricted Mode it does not run), and a
 workspace setting cannot change that: the person trusts it once. If VS Code asks whether you trust the authors of the
 files in this workspace, answer **Yes, I trust the authors**. If it does not ask, or the question was closed, the
-status bar (and the title bar's left end) says **Restricted Mode**: click it, or run **Workspaces: Manage Workspace
-Trust** from the Command Palette, and click **Trust**. The title bar and the status bar then no longer say
-Restricted Mode. Then install the extension into the profile:
+status bar says **Restricted Mode**: click it, or run **Workspaces: Manage Workspace
+Trust** from the Command Palette, and click **Trust**. The status bar then no longer says Restricted Mode. Then install the extension into the profile:
 ```sh
 code --profile kton-test --install-extension kton-workbench.vsix
 ```
