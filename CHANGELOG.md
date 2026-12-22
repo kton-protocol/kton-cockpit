@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **The workbench's Sessions pane lists the sessions of every machine the session module knows, and acts on them**:
+  with a cockpit whose version words include `session.machines`, the pane reads `session list --json --machines`
+  (an older cockpit is never sent the flag and the pane stays as it was). With more than one machine each has a group,
+  the other machines first in the module's order and this machine last, open by default: `5 sessions · 1 waiting for you`,
+  or `cannot be reached · as of HH:MM` with the module's reason in the tooltip. The rows of a machine that cannot be
+  reached keep their last state, say `as of HH:MM, <machine> cannot be reached` first in the tooltip and have no click
+  and no buttons. Start, Stop (still asked first), Open in terminal and the click pass `--machine <name>` on another
+  machine's row (the module does the ssh); this machine's rows pass nothing. Open conversation on another machine's
+  row opens a new VS Code window on its folder there (`vscode-remote://ssh-remote+<dest><dir>`), whose workbench takes
+  the conversation as it does locally; without the Remote - SSH extension, or without a destination or folder in the
+  list, nothing opens and an error says why. A session of the same name on two machines is two rows, and another
+  machine's row never reads this window's tabs, takes or terminals of the local session. With one machine the rows
+  stay flat as before. Checked by the extension's unit tests (side-bar, session-host-default, session-attach).
+
 ### Docs
 
 - **docs/lanes-from-a-fresh-machine.md, section 5: a person on their own machine** (MH, for bb5): the released
