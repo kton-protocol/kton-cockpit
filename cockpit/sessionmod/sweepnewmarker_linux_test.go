@@ -216,3 +216,23 @@ func TestHandBackCountsOnlyALaneInTmux(t *testing.T) {
 		t.Fatalf("not in tmux: %v (pid %d)", err, pid)
 	}
 }
+
+// a marker that differs from the one the caller acted on in its owner, its pid or its container alone is another
+// one, and stays
+func TestRemoveMarkerComparesOwnerPIDAndContainerEach(t *testing.T) {
+	h := host(t, fake{})
+	started(t, h)
+	mine := *h.marker("a")
+	for name, was := range map[string]Marker{
+		"owner":     func(m Marker) Marker { m.Owner += "-other"; return m }(mine),
+		"pid":       func(m Marker) Marker { m.PID++; return m }(mine),
+		"container": func(m Marker) Marker { m.Container += "c0ffee"; return m }(mine),
+	} {
+		if h.removeMarker("a", &was) || h.marker("a") == nil {
+			t.Fatalf("removed the marker when only its %s differs from the one acted on", name)
+		}
+	}
+	if !h.removeMarker("a", &mine) || h.marker("a") != nil {
+		t.Fatal("did not remove the marker it was given")
+	}
+}
