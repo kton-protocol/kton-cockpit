@@ -27,6 +27,10 @@ func TestMain(m *testing.M) {
 	if b := filepath.Base(os.Args[0]); b == "ssh" || b == "ssh.exe" {
 		os.Exit(fakeSSH(os.Args[1:]))
 	}
+	if filepath.Base(os.Args[0]) == "kton-test-agent" { // TestStartFindsTheProgramInLocalBin's program: it stays up
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
 	startWatch = 300 * time.Millisecond // a start's watch (host.go lives); TestStartFailsWhenTheProgramEndsAtOnce ends at once
 	os.Exit(m.Run())
 }

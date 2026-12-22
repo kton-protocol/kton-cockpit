@@ -2,7 +2,6 @@ package sessionmod
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,17 +29,19 @@ func startHost(t *testing.T, cmd ...string) *Host {
 // A command over ssh gets a PATH without ~/.local/bin, where the program is installed: start finds it there (in
 // the session's HOME), runs it by its path and gives the session a PATH with that folder.
 func TestStartFindsTheProgramInLocalBin(t *testing.T) {
-	sleep, err := exec.LookPath("sleep")
+	// the program is this test binary under the agent's name (TestMain keeps it up): a copied or linked system
+	// tool may refuse a name not its own (a multi-call coreutils does)
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := startHost(t, "kton-test-agent", "30")
+	h := startHost(t, "kton-test-agent")
 	home := t.TempDir()
 	bin := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(sleep, filepath.Join(bin, "kton-test-agent")); err != nil {
+	if err := os.Symlink(self, filepath.Join(bin, "kton-test-agent")); err != nil {
 		t.Fatal(err)
 	}
 	h.Config.Env = map[string]string{"HOME": home, "PATH": "/nonexistent"}
