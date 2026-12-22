@@ -81,8 +81,29 @@ export interface AttachHost {
   startOf?(pid: number): string | undefined;
 }
 
-/** The click's command line, for the row's tooltip (the program as a person types it). */
-export const attachCli = (session: string): string => `cockpit session attach ${session}`;
+/** The click's command line, for the row's tooltip (the program as a person types it); a session of another machine names it. */
+export const attachCli = (session: string, machine?: string): string => `cockpit session attach ${session}${machine !== undefined ? ` --machine ${machine}` : ""}`;
+/**
+ * The key of a session's terminal here: its name, or `<name>@<machine>` for a session of another machine (never this PC's session of
+ * the same name). The records keep it; attachState reads it back (src/sessions/end-process.ts).
+ */
+/**
+ * How a session's attach terminal runs its line. On a POSIX system through /bin/sh: the wrapper ends with 0 and keeps the line's
+ * exit code and first error line in files (a terminal whose process failed would stay open on VS Code's exit notice, and its close
+ * would come only when the person dismisses it). On Windows there is no /bin/sh: the line runs directly, and its end gives only the
+ * terminal's own exit status (no error file).
+ */
+export function attachShell(platform: string, argv: readonly string[], errFile: string): { shellPath: string; shellArgs: string[]; errFile?: string } {
+  if (platform === "win32") return { shellPath: argv[0] ?? "", shellArgs: argv.slice(1) };
+  return { shellPath: "/bin/sh", shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...argv], errFile };
+}
+
+export const attachKey = (session: string, machine?: string): string => (machine !== undefined ? `${session}@${machine}` : session);
+/** A terminal's key read back: the session's name and, for another machine's, the machine. */
+export function splitAttachKey(key: string): { session: string; machine?: string } {
+  const at = key.lastIndexOf("@");
+  return at > 0 ? { session: key.slice(0, at), machine: key.slice(at + 1) } : { session: key };
+}
 /** What the row's tooltip says while a terminal is attached (here or elsewhere). */
 export const ATTACHED_MEANING = "A terminal is attached: posts wait until it is closed";
 /** The closed windows' terminals are looked at again at most this often (on session tree reads). */
@@ -103,8 +124,8 @@ export class SessionTerminals {
   private sweptAt: number | undefined;
   constructor(
     private readonly calls: () => AttachCalls,
-    /** the command line of a session's terminal */
-    private readonly line: (session: string) => AttachLine,
+    /** the command line of a session's terminal (`machine`: a session of another machine) */
+    private readonly line: (session: string, machine?: string) => AttachLine,
     private readonly host: AttachHost,
     /** a terminal opened or closed: the rows say attached, or no longer */
     private readonly changed: () => void,
@@ -129,19 +150,23 @@ export class SessionTerminals {
     return this.known;
   }
 
-  /** Whether this window has a terminal attached to the session. */
-  isAttached(session: string): boolean {
-    return this.open.has(session);
+  /** Whether this window has a terminal attached to the session (`machine`: the session of another machine). */
+  isAttached(session: string, machine?: string): boolean {
+    return this.open.has(attachKey(session, machine));
   }
 
-  /** Show the session in a terminal: the one already attached here, else a new one running the cockpit's attach, opened at once, named `title` (else the session). */
-  async attach(session: string, lane: string, title?: string): Promise<void> {
+  /**
+   * Show the session in a terminal: the one already attached here, else a new one running the cockpit's attach, opened at once, named
+   * `title` (else the session). `machine`: a session of another machine (its own terminal, the module's attach does the ssh).
+   */
+  async attach(name: string, lane: string, title?: string, machine?: string): Promise<void> {
+    const session = attachKey(name, machine);
     const had = this.open.get(session);
     if (had) {
       had.show();
       return;
     }
-    const l = this.line(session);
+    const l = this.line(name, machine);
     const t = this.host.openTerminal({ name: title ?? session, argv: l.argv, env: l.env, ...(l.cwd !== undefined ? { cwd: l.cwd } : {}) });
     this.host.log(`session ${session}: attached in a terminal (${l.argv.join(" ")})`);
     this.keep(session, lane, t, this.host.now?.() ?? Date.now());
@@ -184,7 +209,8 @@ export class SessionTerminals {
   }
 
   /** Close this window's terminal of the session (it detaches) and wait until it is gone, at most DETACH_WAIT_MS. False: none was open. */
-  async detach(session: string): Promise<boolean> {
+  async detach(name: string, machine?: string): Promise<boolean> {
+    const session = attachKey(name, machine);
     const t = this.open.get(session);
     if (!t) return false;
     const gone = new Promise<void>((r) => t.onClosed(() => r()));

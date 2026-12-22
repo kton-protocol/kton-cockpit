@@ -19,8 +19,22 @@ export interface SourceRef {
   readonly read?: readonly ReadWhen[];
 }
 
+/**
+ * One machine of the session list with `--machines`: this PC (`local`) or a machine of the session module's config, its ssh
+ * destination, the time of its last good read, whether its rows are that read's (`stale`), and why it cannot be reached (`problems`).
+ */
+export interface MachineInfo {
+  readonly machine: string;
+  readonly local: boolean;
+  readonly dest?: string;
+  readonly asOf?: string;
+  readonly stale: boolean;
+  readonly why?: string;
+}
+
 export type SourceAnswer =
-  | { readonly ok: true; readonly format: "rows"; readonly columns: readonly string[]; readonly rows: ReadonlyArray<Readonly<Record<string, string>>> }
+  /** `machines`: the session list's machines, in its order, when it listed them (src/host-sources.ts parseMachineRows) */
+  | { readonly ok: true; readonly format: "rows"; readonly columns: readonly string[]; readonly rows: ReadonlyArray<Readonly<Record<string, string>>>; readonly machines?: readonly MachineInfo[] }
   | { readonly ok: true; readonly format: "text"; readonly text: string }
   /** `unmapped`: the window config does not map it: not offered, never a failure row */
   | { readonly ok: false; readonly why: string; readonly unmapped?: true };
@@ -57,6 +71,10 @@ export function parseRows(stdout: string, columns: readonly string[], keep: read
   }
   const list = Array.isArray(j) ? j : j && typeof j === "object" && Array.isArray((j as { rows?: unknown }).rows) ? (j as { rows: unknown[] }).rows : undefined;
   if (!list) return { why: "the output is not a JSON array of objects (or {rows: [...]})" };
+  return rowsOf(list, columns, keep);
+}
+
+function rowsOf(list: readonly unknown[], columns: readonly string[], keep: readonly string[]): { rows: Array<Record<string, string>> } | { why: string } {
   const rows: Array<Record<string, string>> = [];
   for (const o of list) {
     if (typeof o !== "object" || o === null || Array.isArray(o)) return { why: "the output has a row that is not an object" };
@@ -65,6 +83,59 @@ export function parseRows(stdout: string, columns: readonly string[], keep: read
     rows.push(Object.fromEntries([...columns, ...extra].map((c) => [c, cell(r[c])])));
   }
   return { rows };
+}
+
+const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+
+/**
+ * stdout of `session list --json --machines`: {machines: [{machine, local?, dest?, asOf?, stale?, sessions: [...]}], problems: [{machine, why}]},
+ * flattened into rows in the list's order. Each row gets `machine`; this PC's rows `local: "true"`; another machine's rows `stale`
+ * ("true" or ""), and its `dest`, `asOf` and `dir` when given. A problem is kept with its machine (one the list does not name is
+ * added, unreachable). undefined when stdout is not that shape (today's list: parseRows reads it).
+ */
+export function parseMachineRows(stdout: string, columns: readonly string[], keep: readonly string[] = []): { rows: Array<Record<string, string>>; machines: MachineInfo[] } | { why: string } | undefined {
+  let j: unknown;
+  try {
+    j = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  const top = j as { machines?: unknown; problems?: unknown } | null;
+  if (!top || typeof top !== "object" || Array.isArray(top) || !Array.isArray(top.machines)) return undefined;
+  const why = new Map<string, string>();
+  for (const p of Array.isArray(top.problems) ? top.problems : []) {
+    const m = text((p as { machine?: unknown } | null)?.machine);
+    if (m !== undefined) why.set(m, text((p as { why?: unknown }).why) ?? "cannot be reached");
+  }
+  const rows: Array<Record<string, string>> = [];
+  const machines: MachineInfo[] = [];
+  for (const o of top.machines) {
+    const m = o as Record<string, unknown> | null;
+    const name = text(m?.["machine"]);
+    if (!m || typeof m !== "object" || Array.isArray(m) || name === undefined) return { why: "the output has a machine without a name" };
+    const sessions = m["sessions"] ?? [];
+    if (!Array.isArray(sessions)) return { why: `the sessions of ${name} are not a list` };
+    const p = rowsOf(sessions, columns, keep);
+    if ("why" in p) return p;
+    const local = m["local"] === true;
+    const info: MachineInfo = {
+      machine: name,
+      local,
+      ...(text(m["dest"]) !== undefined ? { dest: text(m["dest"]) as string } : {}),
+      ...(text(m["asOf"]) !== undefined ? { asOf: text(m["asOf"]) as string } : {}),
+      stale: m["stale"] === true,
+      ...(why.has(name) ? { why: why.get(name) as string } : {}),
+    };
+    machines.push(info);
+    p.rows.forEach((r, i) => {
+      if (local) return rows.push({ ...r, machine: name, local: "true" });
+      // another machine's folder: what Open conversation opens there (this PC's rows stay as today)
+      const dir = r["dir"] ?? text((sessions[i] as Record<string, unknown>)["dir"]);
+      rows.push({ ...r, machine: name, stale: info.stale ? "true" : "", ...(info.dest !== undefined ? { dest: info.dest } : {}), ...(info.asOf !== undefined ? { asOf: info.asOf } : {}), ...(dir !== undefined ? { dir } : {}) });
+    });
+  }
+  for (const [name, w] of why) if (!machines.some((x) => x.machine === name)) machines.push({ machine: name, local: false, stale: true, why: w });
+  return { rows, machines };
 }
 
 /** The answer as the frame gets a query's rows (SPARQL JSON); text as {text}. A failure is the one row, never counted. */
@@ -168,8 +239,12 @@ export class HostSources {
       else {
         const columns = ref.columns ?? [];
         // the session list: the shell reads the module's status and kept wakes beside the package's columns (the frame still gets the declared ones)
-        const p = parseRows(r.stdout, columns, keyOf(ref) === SESSION_SOURCE ? SESSION_ROW_KEYS : []);
-        a = "why" in p ? { ok: false, why: p.why } : { ok: true, format: "rows", columns, rows: p.rows };
+        const session = keyOf(ref) === SESSION_SOURCE;
+        // with --machines (the built-in line, or a host.json line marked machines: true), the list of every machine: flattened, its
+        // machines kept beside the rows; a plain list (an older module) is read as today's rows
+        const m = session || mapped.machines ? parseMachineRows(r.stdout, columns, session ? SESSION_ROW_KEYS : []) : undefined;
+        const p = m ?? parseRows(r.stdout, columns, session ? SESSION_ROW_KEYS : []);
+        a = "why" in p ? { ok: false, why: p.why } : { ok: true, format: "rows", columns, rows: p.rows, ...(m && !("why" in m) ? { machines: m.machines } : {}) };
       }
     }
     if (!a.ok && !a.unmapped) this.deps.log?.(`host source ${keyOf(ref)} could not be read: ${a.why}`);

@@ -154,6 +154,10 @@ export interface UiHost {
   waitNotice?(text: string): { close(): void };
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;
+  /** Whether an extension is installed here (a window on another machine needs Remote - SSH). */
+  extensionInstalled?(id: string): boolean;
+  /** A new window on a folder of another machine (`vscode-remote://<authority><path>`): its workbench runs there. */
+  openRemoteFolder?(authority: string, path: string): Promise<void>;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */
   sessionTab?(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("../sessions/open-tabs.js").OpenedTab;
   /** A toast with one button: true when the person chose it. */

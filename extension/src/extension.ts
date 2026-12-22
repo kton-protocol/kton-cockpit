@@ -5,7 +5,7 @@
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
-import { heartbeatPath } from "./sessions/open-tabs.js";
+import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, takeOpening } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
@@ -38,11 +38,13 @@ import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
 import { VsHostActions } from "./host-actions-vscode.js";
+import { HOST_CONFIG_PATH, parseHostConfig, sessionHomeEnv, type HostConfig } from "./host-actions.js";
 import { fireRedraw, VsSideBar } from "./side-bar-vscode.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { activationRecords, HEARTBEAT_MS } from "./sessions/record-file.js";
+import { attachShell } from "./sessions/attach.js";
 import { eventsLog } from "./sessions/events-log.js";
 import { linuxProc, sampleTree } from "./sessions/activity.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
@@ -109,6 +111,7 @@ import { startMermaidServer } from "./composition/mermaid-server.js";
 import type { Subject } from "./composition/slots.js";
 import type { LeafViewer, LoadedViewer, MirrorPackage, ViewerTree } from "./packages/model.js";
 import { CliTransport } from "./transport/cli.js";
+import { claimAtStart, openClaimed } from "./sessions/open-request.js";
 import { idlePolicy } from "./poll.js";
 import { StdioTransport } from "./transport/stdio.js";
 import { claimKeyId, readIdentityHint, type WindowIdentity, personNameOf } from "./identity.js";
@@ -923,21 +926,20 @@ class VsHost implements UiHost {
     return processState(pid, mark, undefined, start);
   }
   sessionTerminal(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("./sessions/attach.js").AttachedTerminal {
-    const errFile = join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`);
+    // the line through /bin/sh with its error kept in a file, or directly on Windows (attachShell)
+    const sh = attachShell(process.platform, o.argv, join(tmpdir(), `kton-attach-${randomBytes(6).toString("hex")}.err`));
     // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/attach.ts)
     const term = vscode.window.createTerminal({
       name: o.name,
-      shellPath: "/bin/sh",
-      // the wrapper ends with 0 and keeps the line's exit code in a file: a terminal whose process failed would stay open on VS Code's
-      // exit notice, and its close would come only when the person dismisses it
-      shellArgs: ["-c", '"$0" "$@" 2>"$KTON_ATTACH_ERR"; echo $? >"$KTON_ATTACH_ERR.code"; exit 0', ...o.argv],
-      env: { ...o.env, KTON_ATTACH_ERR: errFile },
+      shellPath: sh.shellPath,
+      shellArgs: sh.shellArgs,
+      env: { ...o.env, ...(sh.errFile !== undefined ? { KTON_ATTACH_ERR: sh.errFile } : {}) },
       ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
       iconPath: new vscode.ThemeIcon("terminal"),
     });
     this.ownTerminals.add(term);
     term.show();
-    return this.attachedOf(term, errFile);
+    return this.attachedOf(term, sh.errFile);
   }
   /** A terminal of this window as a session's attach terminal: its end reads the wrapper's error line and exit code (when it has the files). */
   private attachedOf(term: vscode.Terminal, errFile: string | undefined): import("./sessions/attach.js").AttachedTerminal {
@@ -1096,6 +1098,12 @@ class VsHost implements UiHost {
   readonly tabRecords = activationRecords<import("./sessions/open-tabs.js").TabRecords[string]>(this.recordsDir, this.recordsFolder, "tabs", this.windowMark, (l) => (this.trace(l), this.log(l)), (l) => this.trace(l));
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
+  }
+  extensionInstalled(id: string): boolean {
+    return vscode.extensions.getExtension(id) !== undefined;
+  }
+  async openRemoteFolder(authority: string, path: string): Promise<void> {
+    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.from({ scheme: "vscode-remote", authority, path }), { forceNewWindow: true });
   }
   async runExternal(extensionId: string, command: string): Promise<boolean> {
     if (!vscode.extensions.getExtension(extensionId)) return false;
@@ -1276,6 +1284,34 @@ function gitRoot(dir: string): Promise<string | undefined> {
   return new Promise((r) => execFile("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 10_000 }, (e, out) => r(e ? undefined : String(out).trim() || undefined)));
 }
 
+/** The local Open conversation of a window that claimed an open request: the session's tabs over this window's cockpit, opened here. */
+function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string): OpenTabs {
+  return new OpenTabs(
+    () => t,
+    {
+      openTab: (o) => host.sessionTab(o),
+      warn: (x) => host.warning(x),
+      status: (x) => host.statusMessage(x),
+      info: (x) => host.info(x),
+      log: (l) => {
+        host.trace(l);
+        host.log(l);
+      },
+      endProcess: host.endTabProcess.bind(host),
+      startOf: host.tabProcessStart.bind(host),
+      records: host.tabRecords,
+      window: host.windowMark,
+      processState: host.tabProcessState.bind(host),
+      dirs: host.sessionDirs,
+      web: () => host.isWeb(),
+      folder: () => folder,
+      chatHere: host.sessionChatHere.bind(host),
+    },
+    () => who,
+    () => undefined,
+  );
+}
+
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   vendored = loadVendored(join(ctx.extensionUri.fsPath, "media", "kton-web"));
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
@@ -1296,6 +1332,27 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     quietBy = "opening";
     host.beQuiet(opening.session);
     host.log(`opened by Open conversation for session ${opening.session}: this window stays quiet, its hand-off follows`);
+  }
+  // a window opened by Open conversation on another machine: the request the first window left here for this folder is claimed,
+  // and this window opens that conversation itself (quiet, as one opened by an opening marker); none: it starts as before
+  if (!chatOnly && first) {
+    const kton = vscode.workspace.getConfiguration("kton");
+    const t = new CliTransport({ executable: kton.get<string>("cockpit.path") || "cockpit", cwd: first, timeoutMs: Math.max(1, kton.get<number>("cockpit.timeoutSeconds") ?? 120) * 1000 });
+    // the folder's session home as its host.json names it (session host-config): the request was recorded there
+    const home = sessionHomeEnv(((): HostConfig | undefined => {
+      try {
+        return parseHostConfig(readFileSync(join(first, HOST_CONFIG_PATH), "utf8")).config;
+      } catch {
+        return undefined;
+      }
+    })());
+    const claim = await claimAtStart(t, first, (l) => host.log(l), home);
+    if (claim) {
+      chatOnly = true;
+      quietBy = "request";
+      const who = (await readIdentityHint(first))?.sessionId ?? "";
+      void openClaimed(claim, { quiet: (session) => host.beQuiet(session), log: (l) => host.log(l), openTab: (...a) => claimedTabs(host, t, first, who).openTab(...a) }).catch((e: unknown) => host.log(`session ${claim.session}: its conversation did not open here: ${e instanceof Error ? e.message : String(e)}`));
+    }
   }
   let activated = false;
   const handed = host.openHandedChat((session) => {

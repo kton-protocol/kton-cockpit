@@ -46,7 +46,8 @@ export function workbenchAtStart(o: { handed: boolean; waiting: boolean; cockpit
  * before; chat-handoff.ts openingName) or its hand-off. A window opened by hand on the same folder has neither and stays a
  * full workbench.
  */
-export type QuietBy = "opening" | "hand-off";
+/** "request": an open request it claimed at its start (src/sessions/open-request.ts): it opens the conversation itself, no hand-off comes */
+export type QuietBy = "opening" | "hand-off" | "request";
 
 /**
  * A conversation window is quiet: no workbench status, toasts, polls or badges (the first window owns all of that). The
@@ -76,7 +77,7 @@ export const NO_HANDOFF_LOG = "no chat hand-off came: the workbench starts";
  * the end of the wait (no cockpit configuration). Otherwise nothing changes.
  */
 export function workbenchAtWaitEnd(o: { quietBy: QuietBy | undefined; awaiting: boolean; result: "none" | "opened" | "refused" | "failed" }): { readonly start: false } | { readonly start: true; readonly log: string } {
-  if (o.quietBy === "hand-off" || o.result !== "none") return { start: false };
+  if (o.quietBy === "hand-off" || o.quietBy === "request" || o.result !== "none") return { start: false };
   if (o.quietBy === "opening") return { start: true, log: OPENING_NO_HANDOFF_LOG };
   return o.awaiting ? { start: true, log: NO_HANDOFF_LOG } : { start: false };
 }

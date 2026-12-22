@@ -5,6 +5,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Ended } from "./open-tabs.js";
+import { splitAttachKey } from "./attach.js";
 
 export interface ProcAccess {
   /** the process' command line, NUL-separated; undefined when there is no such process */
@@ -120,13 +121,17 @@ export function ownRecordKept(state: ProcessState): boolean {
  * while it still runs that attach (the start time, when recorded, the same); "gone"; "other" (the pid runs something else); "unknown"
  * when processes cannot be read here (no /proc).
  */
-export function attachState(pid: number, session: string, p: ProcAccess = linux, start?: string): ProcessState {
+export function attachState(pid: number, key: string, p: ProcAccess = linux, start?: string): ProcessState {
+  // the key of another machine's session (`<name>@<machine>`, src/sessions/attach.ts): its attach names that machine; this PC's names none
+  const { session, machine } = splitAttachKey(key);
   if (!Number.isInteger(pid) || pid <= 1 || session === "") return "other";
   if (!p.readable()) return "unknown";
   const line = p.cmdline(pid);
   if (line === undefined) return "gone";
   const words = line.split("\0");
   if (!words.some((w, i) => w === "attach" && words[i - 1] === "session" && words[i + 1] === session)) return "other";
+  const named = words.findIndex((w, i) => w === "--machine" && i > 0);
+  if ((machine === undefined) !== (named < 0) || (machine !== undefined && words[named + 1] !== machine)) return "other";
   return start === undefined || p.start(pid) === start ? "runs" : "other";
 }
 
