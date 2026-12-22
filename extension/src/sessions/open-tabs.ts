@@ -974,8 +974,9 @@ export class OpenTabs {
    * module refuses says the view lost the lane, and refreshing stops (a click opens it again).
    */
   private async refreshOnce(session: string, r: Refresh): Promise<void> {
-    const send = this.calls().sessionTakeRefresh;
-    if (!send || r.busy || this.refreshing.get(session) !== r) return;
+    // called on the transport, never as a detached function: a class transport (the cockpit CLI's) reads `this` inside
+    const c = this.calls();
+    if (!c.sessionTakeRefresh || r.busy || this.refreshing.get(session) !== r) return;
     if (!this.present()) {
       if (!r.lapsed) this.host.log(`session ${session}: no window client: the take is not refreshed and lapses`);
       r.lapsed = true;
@@ -989,7 +990,7 @@ export class OpenTabs {
     let out: Outcome<unknown>;
     try {
       // conversation: a take made before the module knew the mark gets it at its next refresh
-      out = await send(session, r.as, TAKE_TTL_S, true);
+      out = await c.sessionTakeRefresh(session, r.as, TAKE_TTL_S, true);
     } catch (e) {
       if (this.refreshing.get(session) === r) this.host.log(`session ${session}: take refresh failed, tried again in ${REFRESH_MS / 1000} s: ${e instanceof Error ? e.message : String(e)}`);
       return;

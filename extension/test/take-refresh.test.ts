@@ -14,7 +14,7 @@ const settle = async (): Promise<void> => {
 
 type Answer = Outcome<unknown> | "throws";
 
-function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean; endResult: "ended" | "other" }> = {}) {
+function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean; endResult: "ended" | "other"; classCalls: boolean }> = {}) {
   const calls: string[] = [];
   const refreshConversation: string[] = [];
   const answers = over.answers ?? [];
@@ -34,6 +34,20 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
       },
     }),
   };
+  // a class transport, as the cockpit CLI's is: its methods read `this` (sessionTakeRefresh asks this.sessionTakeRefreshAvailable)
+  class ClassCalls implements SessionTabCalls {
+    constructor(private readonly inner: SessionTabCalls) {}
+    sessionTake(node: string, as: string, conv?: boolean) { return this.inner.sessionTake!(node, as, conv); }
+    sessionOpen(name: string) { return this.inner.sessionOpen!(name); }
+    sessionHandover(name: string, pid?: number) { return this.inner.sessionHandover!(name, pid); }
+    sessionRelease(node: string) { return this.inner.sessionRelease!(node); }
+    sessionTakeRefreshAvailable() { return this.inner.sessionTakeRefreshAvailable!(); }
+    async sessionTakeRefresh(node: string, as: string, ttl: number, conv?: boolean): Promise<Outcome<unknown>> {
+      if (!(await this.sessionTakeRefreshAvailable())) return { ok: false, refusal: { code: SESSION_OPEN_UNAVAILABLE, reason: "no feature" } };
+      return this.inner.sessionTakeRefresh!(node, as, ttl, conv);
+    }
+  }
+  const t: SessionTabCalls = over.classCalls ? new ClassCalls(c) : c;
   const timers: Array<{ ms: number; f: () => void; stopped: boolean }> = [];
   const logs: string[] = [];
   const warned: string[] = [];
@@ -72,7 +86,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     },
   };
   let changes = 0;
-  const ct = new OpenTabs(() => c, host, () => "window-a", () => void changes++, over.clock ? () => (over.clock as { t: number }).t : Date.now);
+  const ct = new OpenTabs(() => t, host, () => "window-a", () => void changes++, over.clock ? () => (over.clock as { t: number }).t : Date.now);
   const running = () => timers.filter((t) => !t.stopped);
   /** fire every running timer once, as its interval would */
   const tick = async () => {
@@ -661,4 +675,13 @@ test("kton.sessions.leftOpenMinutes defaults to 3 in package.json: the heartbeat
   assert.equal(setting?.default, 3);
   assert.equal(setting?.minimum, 1);
   assert.equal((setting.default as number) * 60_000, HEARTBEAT_MS, "the default is the heartbeat threshold");
+});
+
+test("a class transport (methods that read this, as the cockpit CLI's) is refreshed: the call is made on it, never detached", async () => {
+  const f = fake({ classCalls: true });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  await f.tick();
+  assert.deepEqual(f.refreshes(), Array(2).fill("refresh s-a --as window-a --ttl 300"));
+  assert.ok(!f.logs.some((l) => /take refresh failed/.test(l)), f.logs.filter((l) => /refresh/.test(l)).join(" | "));
 });
