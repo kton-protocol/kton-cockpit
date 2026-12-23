@@ -9,6 +9,10 @@
   take's refresh, the session tree and wakes) ran without that home, so a session the pane listed was "not a node of
   the tree". Every `session` command now runs with the home host.json names, read at each call; `cockpit serve` gets
   it at its start.
+- **A recorded tool call run outside the repository is drafted as outside on Windows too** (kton-review on #981, the
+  bug class of keygen's): `CallDraft` tested the raw `filepath.Rel` answer for `../`, which on Windows is `..\x`, so
+  such a call was drafted as `cd '..\x' && ...` without the "ran outside the repo" note. The test is now made on the
+  slash form, and the drafted `cd` uses it. Checked by `TestCwdInRepo` and, on Windows, `TestCwdInRepoOnWindows`.
 
 ## v0.5.46 — 2026-12-23
 
