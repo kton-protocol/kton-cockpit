@@ -11,6 +11,10 @@
 
 ### Docs
 
+- **Lanes page 3.5: the lane folder's own settings** (v0.5.46, real use): in a person's own VS Code, whose user
+  settings serve other projects too, the window Open conversation opens on a lane's folder ran the `cockpit` on
+  `PATH` and opened no conversation view. 3.5 now says to put `kton.cockpit.path` and the `kton.sessions.chat.*`
+  keys into each lane folder's `.vscode/settings.json`, kept out of git.
 - **Lanes page 6.8: a lane added later reaches every checkout that reads the lanes** (v0.5.46, real use): the
   person's checkout takes its sources and trust from `main` at the clone, so a lane the lead added later never
   showed its answers in the person's window ("No answer yet"). 6.8 adds the lane in each such checkout, and 5.2
