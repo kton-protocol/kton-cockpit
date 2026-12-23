@@ -10,6 +10,10 @@
 
 ### Fixed
 
+- **A recorded tool call run outside the repository is drafted as outside on Windows too** (kton-review on #981, the
+  bug class of keygen's): `CallDraft` tested the raw `filepath.Rel` answer for `../`, which on Windows is `..\x`, so
+  such a call was drafted as `cd '..\x' && ...` without the "ran outside the repo" note. The test is now made on the
+  slash form, and the drafted `cd` uses it. Checked by `TestCwdInRepo` and, on Windows, `TestCwdInRepoOnWindows`.
 - **The workbench log names its build at the start**: `kton workbench <version> from <folder>`, so a window that runs an
   older copy (two versions installed side by side, as a remote server can keep) shows it in its first line.
 
