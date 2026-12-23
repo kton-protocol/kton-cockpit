@@ -31,6 +31,9 @@ func resolveSubject(cfg *config.Config, subject string) (id, resolvedFrom, why s
 		}
 		return n, "", ""
 	}
+	if id, ok := contentNodeID(subject); ok {
+		return id, "", ""
+	}
 	if iriSubject.MatchString(subject) {
 		return subject, "", ""
 	}
@@ -44,6 +47,21 @@ func resolveSubject(cfg *config.Config, subject string) (id, resolvedFrom, why s
 		return "", "", fmt.Sprintf("subject: %v", err)
 	}
 	return h, rel, ""
+}
+
+// contentNodePrefix is the IRI the RDF projection gives a record or claim, https://kton.dev/o/<hex> (SPEC §9.11): the
+// thread column of the threads and lane queries prints a thread so.
+const contentNodePrefix = "https://kton.dev/o/"
+
+// contentNodeID is the id a content node names: https://kton.dev/o/<64 hex> is the record or claim sha256:<hex>, so
+// say signs it as that id. Signed as the IRI, an answer on a thread named as new-for prints it was about another
+// subject than the thread's id, and the thread view listed it as a thread of its own (v0.5.46, real use).
+func contentNodeID(v string) (string, bool) {
+	h, ok := strings.CutPrefix(v, contentNodePrefix)
+	if !ok || len(h) != 64 || !isBareHex(h) {
+		return "", false
+	}
+	return "sha256:" + strings.ToLower(h), true
 }
 
 // IsIRI reports whether s names something by IRI as a say subject may (SPEC §8): a scheme with an

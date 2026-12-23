@@ -2,11 +2,13 @@ package cockpit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+	"github.com/kton-protocol/kton-cockpit/internal/binaries"
 )
 
 // A ref field takes a whole id or an IRI and nothing else, in every form of say (coordination 20cdcf99,
@@ -157,5 +159,57 @@ func TestSay_ARefFieldTakesACURIETheAliasFileResolves(t *testing.T) {
 	}
 	if n := len(signed()); n != before {
 		t.Errorf("nothing refused is written, nor the rest of its batch: %d claims, %d before", n, before)
+	}
+}
+
+// A content node, https://kton.dev/o/<64 hex> as the threads and lane queries print a thread, is the record or
+// claim sha256:<hex>: as the subject and in a ref field say signs the id, so an answer said about a thread as
+// new-for prints it is about the thread's id and is listed under it (v0.5.46, real use: the thread view said "No
+// answer yet" and listed the answer as a thread of its own).
+func TestSay_AContentNodeIsSignedAsTheIDItNames(t *testing.T) {
+	r := testrepo.New(t)
+	r.Write(t, ".kton/templates/cites.json", `{"name": "cites", "target": "either",
+  "predicate": "https://example.org/cites", "fields": {"cites": {"type": "ref", "required": true}, "note": {"type": "string"}}}`)
+	raw := testrepo.DefaultConfig()
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "cites")
+	r.WriteConfig(t, raw)
+	r.Use(t)
+	ctx := context.Background()
+	c := New(Start{})
+	hex := strings.Repeat("b", 64)
+	other := strings.Repeat("d", 64)
+	node := "https://kton.dev/o/" + strings.ToUpper(hex)
+	fields := map[string]string{"cites": "https://kton.dev/o/" + other, "note": "https://kton.dev/o/" + other}
+	res, err := c.Say(ctx, SayRequest{Subject: node, Template: "cites", Fields: fields})
+	if err != nil {
+		t.Fatalf("say about a content node: %v", err)
+	}
+	if fields["cites"] != "https://kton.dev/o/"+other {
+		t.Errorf("say rewrote the caller's fields: %v", fields)
+	}
+	a, err := c.Ask(ctx, AskRequest{Query: "about", Ref: "sha256:" + hex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *binaries.ClaimAxis
+	for i := range a.Claims {
+		if a.Claims[i].ID == res.ClaimID {
+			got = &a.Claims[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("ask about sha256:%s does not find the claim said about %s: %+v", hex, node, a.Claims)
+	}
+	o, _ := json.Marshal(got.Object)
+	if !strings.Contains(string(o), `"cites":"sha256:`+other+`"`) {
+		t.Errorf("the ref field is signed as the id it names: %s", o)
+	}
+	if !strings.Contains(string(o), `"note":"https://kton.dev/o/`+other+`"`) {
+		t.Errorf("a string field keeps its text: %s", o)
+	}
+	for _, v := range []string{"https://kton.dev/o/" + hex[:63], "https://kton.dev/o/" + hex + "/x"} {
+		if id, ok := contentNodeID(v); ok {
+			t.Errorf("%s is no content node, got %s", v, id)
+		}
 	}
 }

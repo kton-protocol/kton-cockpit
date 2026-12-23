@@ -564,6 +564,8 @@ window's sign dialog. The agent key `person-p-agent` is the window's second key 
 keys per window"): it signs only records, and none of 5.5's steps makes one. `keygen --agent` is also what names
 the keyring in `identity.json`, and the window signs with `say --as <person key>`, which takes the key from that
 keyring. The person's checkout also reads the lead's branch, so claims the lead makes after the clone reach it.
+The sources it reads and the keys it trusts are its own configuration, though, taken from `main` at the clone: a
+lane the lead adds later is added here too, or its answers never show in the person's window (6.8).
 ```sh
 cd ~/kton-test
 export KTON_KEYS=~/kton-test/keys
@@ -881,9 +883,10 @@ there once, with three settings. Open a window on `tester`'s home over SSH, in t
 code --profile kton-test --remote ssh-remote+<lead> /home/tester
 ```
 On the first one, VS Code installs its server on the lead's machine (that machine needs access to VS Code's download
-server). It may ask whether you trust the authors of the files in this folder, at the latest when you open a
-terminal there: click **Trust Folder & Continue** (shown as **Yes, I trust the authors** in the other form of the
-question, and as **Trust Workspace & Continue** for a `.code-workspace` file). In that window's terminal, which runs on the lead's machine as `tester`:
+server). It may ask whether you trust the authors of the files in this folder, at the latest when you open a terminal
+there: click **Trust Folder & Continue** (shown as **Yes, I trust the authors** in the other form of the question, and
+as **Trust Workspace & Continue** for a `.code-workspace` file). In that window's terminal, which runs on the lead's
+machine as `tester`:
 ```sh
 code --install-extension ~/dl/kton-workbench.vsix --force
 code --install-extension anthropic.claude-code
@@ -1086,12 +1089,45 @@ With the lanes of section 2 running on the lead's machine and 6.1 to 6.6 done:
 1. **A persona wakes lane-c:** as `persona-b` on the lead's machine, `cockpit say opens <the lanes scope id> "title=…"
    area=area-c "text=…"`. On the second machine `cockpit session wakes` shows lane-c's wake "delivered", "typed", and
    lane-c answers. On the lead's machine `cockpit session wakes` shows no wake for it.
-2. **lane-a asks lane-c:** in lane-a's session, ask it to post to lane-c (`to=lane-c-claims`, as 4's item 14 does) on a thread it
-   opens. lane-c is woken on the second machine and answers; its answer wakes lane-a on the lead's machine, and
-   lane-c's `new-for` on the second machine no longer lists that thread.
-3. **lane-c asks lane-a:** in lane-c's session, ask it to post to lane-a (`to=lane-a-claims`). lane-a is woken on the lead's machine and
-   answers; its answer wakes lane-c on the second machine.
+2. **lane-a asks lane-c:** in lane-a's session, ask it to post to lane-c (`to=lane-c-claims`, as 4's item 14 does) on
+   a thread it opens. lane-c is woken on the second machine and answers; its answer wakes lane-a on the lead's
+   machine, and lane-c's `new-for` on the second machine no longer lists that thread.
+3. **lane-c asks lane-a:** in lane-c's session, ask it to post to lane-a (`to=lane-a-claims`). lane-a is woken on the
+   lead's machine and answers; its answer wakes lane-c on the second machine.
 4. **Nothing of the past:** `~/listen.log` on the second machine has no `listen-ran` for a claim said before its
    listener started, and the lead's `~/listen.log` none for lane-c's rules.
 
 A step that fails is a FAULT, reported with its number and the prefix `6.`.
+
+### 6.8 A lane added later (every other checkout that reads the lanes)
+The lead's `federation add` and `trust add` (as 6.5's) change the lead's checkout only. Every other checkout that
+reads the lanes took its sources and trust from `main` when it was cloned, and a lane added after that is unknown
+to it: the person's checkout of 5.2 lists no answer from that lane ("No answer yet" under a thread it answered),
+and a second machine's `~/lanes` wakes nobody on what the lane signed (6.6). So for each lane added later, in each
+of those checkouts — the person's `work` of 5.2, and `~/lanes` on every machine other than the one the lane was
+added on:
+```sh
+cockpit federation add <lane> <origin> --branch <the lane's branch>
+cockpit trust add lanes <lane> --yes
+git add -A
+git commit -q -m "federation source and trust: <lane>"
+git push -q
+cockpit federation pull
+cockpit trust list
+```
+In the person's checkout the commands are 5.2's: `../cockpit`, and in PowerShell `..\cockpit.exe`; a person whose
+git reaches the host over HTTPS gives `federation add` the HTTPS address, `<origin-https>`, as 5.2 says (the cockpit
+fetches into a folder of its own, where the checkout's `insteadOf` does not hold):
+```powershell
+..\cockpit.exe federation add <lane> <origin-https or origin> --branch <the lane's branch>
+..\cockpit.exe trust add lanes <lane> --yes
+git add -A
+git commit -q -m "federation source and trust: <lane>"
+git push -q
+..\cockpit.exe federation pull
+..\cockpit.exe trust list
+```
+For lane-c of this section that is the person's checkout (6.6 did the second machine's), with
+`--branch lane/c`. `trust list` there shows
+`lane-c.pub` and `lane-c-claims.pub` in tier `lanes`; an answer lane-c gives to the person then shows under the
+person's thread.
