@@ -13,6 +13,7 @@
   folder may lack `kton.cockpit.path` and `kton.sessions.chat.*` (set for the person's own folder, or another
   profile), and then ran the cockpit on PATH with no chat. The opening marker carries the opening window's values,
   and the new window uses each one where its own is empty (its own always wins); its log names the ones it took.
+  A `kton.sessions.chat.settleMs` of 0 or null (no wait) counts as set, in the new window and when carried.
 - **Compose offers the folder's scopes for about** (first real use of v0.5.46): the compose form's about field was
   required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. The field's list
   now offers the folder's scopes by name, and a line under it names them. Nothing is prefilled (a template that may

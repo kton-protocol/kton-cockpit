@@ -736,7 +736,7 @@ test("the whole flow with the real chat window: take, hand-off file, folder open
   const step = (n = 1): void => { for (let i = 0; i < n; i++) { now += CHAT_POLL_MS; tick?.(); } };
   const opened: string[] = [];
   const logs: string[] = [];
-  const cw = chatWindow({ files: hf, openFolder: async (d) => void opened.push(d), kill: () => undefined, log: (l) => logs.push(l), now: () => now, procs, ticks });
+  const cw = chatWindow({ files: hf, settings: { carry: () => ({}) }, openFolder: async (d) => void opened.push(d), kill: () => undefined, log: (l) => logs.push(l), now: () => now, procs, ticks });
   const f = fake({ chat: cw });
   await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
   assert.deepEqual(opened, ["/work/lane-a"]);

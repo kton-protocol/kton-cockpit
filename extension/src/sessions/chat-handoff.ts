@@ -102,7 +102,7 @@ export function writeOpening(files: HandoffFiles, h: { session: string; dir: str
   return name;
 }
 
-/** The carried settings of a marker, only the well-formed values (strings, a positive number); none: {}. */
+/** The carried settings of a marker, only the well-formed values (strings, a number from 0 on: 0 is "no wait"); none: {}. */
 export function carriedOf(v: unknown): CarriedSettings {
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const o = v as Record<string, unknown>;
@@ -110,17 +110,35 @@ export function carriedOf(v: unknown): CarriedSettings {
     Object.fromEntries(keys.flatMap((k) => (typeof from[k] === "string" && from[k] !== "" ? [[k, from[k] as string]] : [])));
   const c = o["chat"] && typeof o["chat"] === "object" && !Array.isArray(o["chat"]) ? (o["chat"] as Record<string, unknown>) : {};
   const settle = c["settleMs"];
-  const chat: NonNullable<CarriedSettings["chat"]> = { ...texts(c, ["extension", "openCommand", "viewType"]), ...(typeof settle === "number" && settle > 0 ? { settleMs: settle } : {}) };
+  const chat: NonNullable<CarriedSettings["chat"]> = { ...texts(c, ["extension", "openCommand", "viewType"]), ...(typeof settle === "number" && settle >= 0 ? { settleMs: settle } : {}) };
   return { ...texts(o, ["cockpitPath"]), ...(Object.keys(chat).length ? { chat } : {}) };
 }
 
 /**
  * One settings section as a window sees it: `here`, the value set in its folder, workspace or user settings (VS Code's inspect,
- * never the package default); `dflt`, what get() gives (the package default when nothing is set).
+ * never the package default; undefined: not set, null: set to null); `dflt`, what get() gives (the package default when nothing
+ * is set).
  */
 export interface SettingsReader {
   here(key: string): unknown;
   dflt(key: string): unknown;
+}
+
+/** The part of VS Code's WorkspaceConfiguration a settings reader needs. */
+export interface SettingsSection {
+  get(key: string): unknown;
+  inspect(key: string): { readonly globalValue?: unknown; readonly workspaceValue?: unknown; readonly workspaceFolderValue?: unknown } | undefined;
+}
+
+/** A section's reader: the nearest value set (folder, then workspace, then user settings), apart from the package default. */
+export function settingsReader(c: SettingsSection): SettingsReader {
+  return {
+    here: (key) => {
+      const i = c.inspect(key);
+      return [i?.workspaceFolderValue, i?.workspaceValue, i?.globalValue].find((v) => v !== undefined);
+    },
+    dflt: (key) => c.get(key),
+  };
 }
 
 /** The chat settings a window runs with (kton.sessions.chat.*). */
@@ -133,17 +151,15 @@ export interface ChatValues {
 
 /**
  * The settings a window runs with: each one its own where it sets one, else the opening window's carried value, else the
- * package default. Also what it carries on into a window it opens itself (set or carried values only, never a default), and
- * the carried settings it took, named.
+ * package default. An empty text counts as not set; a settleMs of 0 or null is set (no wait). Also what it carries on into a
+ * window it opens itself (set or carried values only, never a default), and the carried settings it took, named.
  */
 export function resolveSettings(kton: SettingsReader, chat: SettingsReader, k: CarriedSettings): { cockpitPath: string; chat: ChatValues; carry: CarriedSettings; used: string[] } {
   const used: string[] = [];
-  const set = (r: SettingsReader, key: string): string | number | undefined => {
-    const v = r.here(key);
-    return (typeof v === "string" && v !== "") || (typeof v === "number" && v > 0) ? v : undefined;
-  };
-  const pick = (r: SettingsReader, key: string, name: string, from: string | number | undefined): { run: unknown; carry: string | number | undefined } => {
-    const own = set(r, key);
+  const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+  const wait = (v: unknown): number | undefined => (v === null ? 0 : typeof v === "number" && v >= 0 ? v : undefined);
+  const pick = (r: SettingsReader, key: string, name: string, from: string | number | undefined, set: (v: unknown) => string | number | undefined = text): { run: unknown; carry: string | number | undefined } => {
+    const own = set(r.here(key));
     if (own !== undefined) return { run: own, carry: own };
     if (from !== undefined) {
       used.push(`${name} ${String(from)}`);
@@ -157,7 +173,7 @@ export function resolveSettings(kton: SettingsReader, chat: SettingsReader, k: C
   const ext = pick(chat, "extension", "kton.sessions.chat.extension", kc.extension);
   const open = pick(chat, "openCommand", "kton.sessions.chat.openCommand", kc.openCommand);
   const view = pick(chat, "viewType", "kton.sessions.chat.viewType", kc.viewType);
-  const settle = pick(chat, "settleMs", "kton.sessions.chat.settleMs", kc.settleMs);
+  const settle = pick(chat, "settleMs", "kton.sessions.chat.settleMs", kc.settleMs, wait);
   const carryChat = Object.fromEntries(
     ([["extension", ext.carry], ["openCommand", open.carry], ["viewType", view.carry], ["settleMs", settle.carry]] as const).filter(([, v]) => v !== undefined),
   ) as NonNullable<CarriedSettings["chat"]>;
@@ -167,6 +183,29 @@ export function resolveSettings(kton: SettingsReader, chat: SettingsReader, k: C
     carry: { ...(typeof path.carry === "string" ? { cockpitPath: path.carry } : {}), ...(Object.keys(carryChat).length ? { chat: carryChat } : {}) },
     used,
   };
+}
+
+/**
+ * A window's settings over its lifetime: they are read anew at each use, and the ones the opening window carried stay once the
+ * window took its opening marker (none in a window opened by hand).
+ */
+export class WindowSettings {
+  private carried: CarriedSettings = {};
+  constructor(private readonly section: (name: string) => SettingsReader) {}
+  /** What this window runs with now. */
+  now(): ReturnType<typeof resolveSettings> {
+    return resolveSettings(this.section("kton"), this.section("kton.sessions.chat"), this.carried);
+  }
+  /** What this window carries into the opening marker of a window it opens for a conversation: its cockpit and its chat. */
+  carry(): CarriedSettings {
+    return this.now().carry;
+  }
+  /** Take this window's opening marker (takeOpening); a fresh one's settings are this window's carried ones from here on. */
+  takeOpening(files: HandoffFiles, folder: string, now: number): TakenOpening {
+    const t = takeOpening(files, folder, now);
+    if (t.kind === "fresh") this.carried = t.settings;
+    return t;
+  }
 }
 
 /** The opening marker for a window's first folder, deleted as it is read (used once): none, stale (or unreadable), or fresh with its session. */
@@ -236,8 +275,8 @@ export interface ChatWindow {
 
 export function chatWindow(o: {
   files: HandoffFiles;
-  /** this window's settings the new window may lack, written into the opening marker */
-  settings?: () => CarriedSettings;
+  /** this window's settings: the ones the new window may lack are written into the opening marker */
+  settings: Pick<WindowSettings, "carry">;
   openFolder: (dir: string) => PromiseLike<unknown>;
   kill: (pid: number, id: string) => void;
   log: (line: string) => void;
@@ -248,8 +287,7 @@ export function chatWindow(o: {
   const procs = o.procs ?? linuxProcs;
   return {
     openWindow: async (dir, session) => {
-      const settings = o.settings?.();
-      const name = writeOpening(o.files, { session, dir, ...(settings ? { settings } : {}) }, o.now());
+      const name = writeOpening(o.files, { session, dir, settings: o.settings.carry() }, o.now());
       try {
         await o.openFolder(dir);
       } catch (e) {

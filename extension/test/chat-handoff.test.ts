@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatWindow, resolveSettings, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatWindow, resolveSettings, settingsReader, WindowSettings, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import type { Ticks } from "../src/sessions/chat-tab.js";
+
+/** a window that carries no settings */
+const noSettings = { carry: () => ({}) };
 
 function mem() {
   const m = new Map<string, string>();
@@ -260,7 +263,7 @@ test("the released marker: written beside the hand-off, counts for the same sess
 test("the opening window's chat window writes the released marker (logged)", () => {
   const { f } = mem();
   const logs: string[] = [];
-  const cw = chatWindow({ files: f, openFolder: async () => undefined, kill: () => undefined, log: (l) => logs.push(l), now: () => 4000 });
+  const cw = chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: (l) => logs.push(l), now: () => 4000 });
   cw.released({ session: "s-a", dir: "/work/lane-a" });
   assert.equal(releasedSince(f, "/work/lane-a", "s-a", 4000), true);
   assert.deepEqual(logs, [`session s-a: released marker for the second window written (chat-handoff/${releasedName("/work/lane-a")})`]);
@@ -284,7 +287,7 @@ test("the reopen race: the restored tab's process appears, ends, the opening win
   for (const when of ["settle", "retry"] as const) {
     const { f } = mem();
     let now = 10_000;
-    const host = chatWindow({ files: f, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now });
+    const host = chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now });
     host.handOff({ session: "s-a", id: "c0ffee", dir: "/work/lane-a" });
     const t = takeHandoff(f, "/work/lane-a", now);
     assert.ok(t.kind === "fresh" && "id" in t.h);
@@ -411,15 +414,60 @@ test("resolveSettings: a value set here wins and is carried on; nothing set or c
   assert.equal(empty.chat.open, "x.open");
 });
 
+test("resolveSettings: a settleMs of 0 or null set here is set (no wait): it wins over a carried one, is not named, and is carried on as 0; a carried 0 wins over the default", () => {
+  for (const none of [0, null]) {
+    const r = resolveSettings(section({}), section({ settleMs: none }), { chat: { settleMs: 900 } });
+    assert.equal(r.chat.settleMs, 0, String(none));
+    assert.deepEqual(r.used, [], String(none));
+    assert.deepEqual(r.carry, { chat: { settleMs: 0 } }, String(none));
+  }
+  const from = resolveSettings(section({}), section({}), { chat: { settleMs: 0 } });
+  assert.equal(from.chat.settleMs, 0, "not the default 3000");
+  assert.deepEqual(from.used, ["kton.sessions.chat.settleMs 0"]);
+  const negative = resolveSettings(section({}), section({ settleMs: -5 }), { chat: { settleMs: 900 } });
+  assert.equal(negative.chat.settleMs, 900, "a negative number is not a wait: not set");
+});
+
+test("settingsReader: the nearest value set, folder before workspace before user, null included; never the package default", () => {
+  const at = (i: object | undefined) => settingsReader({ get: () => 3000, inspect: () => i });
+  assert.equal(at({ defaultValue: 3000, globalValue: 1, workspaceValue: 2, workspaceFolderValue: 3 }).here("settleMs"), 3);
+  assert.equal(at({ defaultValue: 3000, globalValue: 1, workspaceValue: 2 }).here("settleMs"), 2);
+  assert.equal(at({ defaultValue: 3000, globalValue: 1 }).here("settleMs"), 1);
+  assert.equal(at({ defaultValue: 3000, globalValue: 1, workspaceFolderValue: null }).here("settleMs"), null, "null set in the folder hides the user's value");
+  assert.equal(at({ defaultValue: 3000 }).here("settleMs"), undefined);
+  assert.equal(at(undefined).here("settleMs"), undefined);
+  assert.equal(at({ defaultValue: 3000 }).dflt("settleMs"), 3000);
+});
+
+test("WindowSettings: from the opening window through the marker into the new one: its settings are used there, a no-wait too, and a stale marker's are not", async () => {
+  const window = (kton: Record<string, unknown>, chat: Record<string, unknown>) => new WindowSettings((name) => section(name === "kton" ? kton : chat));
+  const { f } = mem();
+  const from = window({ "cockpit.path": "/opt/kton/cockpit" }, { openCommand: "x.chat.open", settleMs: 0 });
+  const open = async () => chatWindow({ files: f, settings: from, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => 5000 }).openWindow("/work/one", "s-q");
+  await open();
+  const to = window({}, { viewType: "own" });
+  assert.equal(to.now().cockpitPath, "cockpit", "before the marker: its own and the defaults");
+  assert.equal(to.takeOpening(f, "/work/one", 5000).kind, "fresh");
+  assert.equal(to.now().cockpitPath, "/opt/kton/cockpit");
+  assert.deepEqual(to.now().chat, { extension: "", open: "x.chat.open", viewType: "own", settleMs: 0 });
+  assert.deepEqual(to.carry(), { cockpitPath: "/opt/kton/cockpit", chat: { openCommand: "x.chat.open", viewType: "own", settleMs: 0 } }, "carried on into a window it opens itself");
+  assert.equal(to.takeOpening(f, "/work/one", 5000).kind, "none", "the marker is used once");
+  assert.equal(to.now().cockpitPath, "/opt/kton/cockpit", "and its settings stay");
+  await open();
+  const late = window({}, {});
+  assert.equal(late.takeOpening(f, "/work/one", 5001 + HANDOFF_FRESH_MS).kind, "stale");
+  assert.equal(late.now().cockpitPath, "cockpit");
+});
+
 test("the opening window writes the opening marker before it opens the second window; a window that did not open leaves none", async () => {
   const { f, m } = mem();
   const logs: string[] = [];
   let atOpen: string | undefined;
-  const cw = chatWindow({ files: f, openFolder: async () => void (atOpen = m.get(openingName("/work/one"))), kill: () => undefined, log: (l) => logs.push(l), now: () => 5000 });
+  const cw = chatWindow({ files: f, settings: noSettings, openFolder: async () => void (atOpen = m.get(openingName("/work/one"))), kill: () => undefined, log: (l) => logs.push(l), now: () => 5000 });
   await cw.openWindow("/work/one", "s-q");
-  assert.deepEqual(JSON.parse(atOpen ?? "null"), { v: 1, session: "s-q", dir: "/work/one", at: 5000 }, "there when the window opens");
+  assert.deepEqual(JSON.parse(atOpen ?? "null"), { v: 1, session: "s-q", dir: "/work/one", at: 5000, settings: {} }, "there when the window opens");
   assert.deepEqual(logs, [`session s-q: opening marker for the second window written (chat-handoff/${openingName("/work/one")})`]);
-  const failing = chatWindow({ files: f, openFolder: () => Promise.reject(new Error("blocked")), kill: () => undefined, log: () => undefined, now: () => 5000 });
+  const failing = chatWindow({ files: f, settings: noSettings, openFolder: () => Promise.reject(new Error("blocked")), kill: () => undefined, log: () => undefined, now: () => 5000 });
   m.clear();
   await assert.rejects(failing.openWindow("/work/one", "s-q"), /blocked/);
   assert.equal(m.size, 0);
@@ -429,7 +477,7 @@ test("the opening window writes its settings into the marker for the new window"
   const { f, m } = mem();
   let atOpen: string | undefined;
   const settings = { cockpitPath: "/opt/kton/cockpit", chat: { openCommand: "x.chat.open" } };
-  const cw = chatWindow({ files: f, settings: () => settings, openFolder: async () => void (atOpen = m.get(openingName("/work/one"))), kill: () => undefined, log: () => undefined, now: () => 5000 });
+  const cw = chatWindow({ files: f, settings: { carry: () => settings }, openFolder: async () => void (atOpen = m.get(openingName("/work/one"))), kill: () => undefined, log: () => undefined, now: () => 5000 });
   await cw.openWindow("/work/one", "s-q");
   assert.deepEqual(JSON.parse(atOpen ?? "null"), { v: 1, session: "s-q", dir: "/work/one", at: 5000, settings });
 });
