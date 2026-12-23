@@ -46,13 +46,9 @@ func (c *Cockpit) DefaultScope(ctx context.Context, as string) (DefaultScope, er
 	if err != nil || ds.Rule == "" {
 		return ds, err
 	}
-	signKey := cfg.NektonKey
-	if as != "" {
-		k, why := keyAs(cfg, as)
-		if why != "" {
-			return DefaultScope{}, Refuse("identity.as", "SPEC §8.7", "%s", why)
-		}
-		signKey = k
+	signKey, err := KeyAs(cfg, as)
+	if err != nil {
+		return DefaultScope{}, err
 	}
 	r := binaries.New(cfg)
 	if err := UnlockKeys(r, signKey); err != nil {
