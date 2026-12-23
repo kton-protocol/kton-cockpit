@@ -8,6 +8,12 @@
   required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. The field's list
   now offers the folder's scopes by name, and a line under it names them. Nothing is prefilled (a template that may
   be about a foton also covers claims about an IRI that is no scope); a claim-target template gets no list.
+- **lane@1 revision 5: `new-for` lists the message's title** (SPEC §8.11; v0.5.46 in real use). A person asked only
+  in an `opens`'s title, `new-for`'s `text` came back empty, and the lane had to read the claim itself. Each row now
+  carries the message's `title` (optional, before `text`). Built with `scope verticle` onto `packages/lane@1` and
+  sealed with the package key `f0e3240cff7089ab`: revision
+  `sha256:3c7ab7d74b5e6a36218df8fba0a9bc5545a7db1bd9810d5c7c5eb49755c294e4`. The lanes page says so in 2.14. Checked by
+  `TestNeutralPackages_LaneNewForListsTheTitle`.
 - **A checkout whose identity names only a keyring refuses to sign without `--as`, before writing** (kton-review,
   v0.5.46): `install` there printed "open .pub: no such file or directory" after it had copied the package and its
   revision claim, leaving the checkout dirty; `say` and `scope seed` failed the same way. All three now refuse

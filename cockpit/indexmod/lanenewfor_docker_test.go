@@ -68,3 +68,26 @@ func TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened(t *testing
 	n.say(t, "peer", "posts", root, map[string]string{"text": "alpha's own post"})
 	want(t, "new-for alpha once its key posted on its thread", colOf(newFor(), "c"), nil)
 }
+
+// lane@1 revision 5 new-for: a message's title is a column, so a question asked only in an opens's title reaches the
+// lane in new-for's rows; a post has no title and its text stays where it was. v0.5.46 in real use: a person asked
+// only in an opens's title, text came back empty, and the lane had to read the claim itself.
+func TestNeutralPackages_LaneNewForListsTheTitle(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepoWith(t, oxigraphImage, []string{builtNeutral(t, "lane"), sealedNeutral(t, "threads"), sealedNeutral(t, "listen")})
+	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
+	root := n.say(t, "lead", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "what is 2 + 2", "area": "review"})
+	post := n.say(t, "lead", "posts", root, map[string]string{"text": "and more"})
+
+	rows := n.ask(t, "new-for", map[string]string{"SESSION": "alpha"}, nil)
+	byC := map[string]map[string]string{}
+	for _, r := range rows {
+		byC[r["c"]] = r
+	}
+	if r := byC[iriOf(root)]; r == nil || r["title"] != "what is 2 + 2" || r["text"] != "" {
+		t.Fatalf("new-for alpha: the opens's row has title %q and text %q, want the title and no text (rows %v)", r["title"], r["text"], rows)
+	}
+	if r := byC[iriOf(post)]; r == nil || r["title"] != "" || r["text"] != "and more" {
+		t.Fatalf("new-for alpha: the post's row has title %q and text %q, want no title and its text (rows %v)", r["title"], r["text"], rows)
+	}
+}
