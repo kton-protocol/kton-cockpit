@@ -323,13 +323,28 @@ func nowNote(f *DraftFile, now string) {
 	}
 }
 
+// cwdInRepo is dir relative to repo in slash form (the draft's command is a POSIX shell line), and whether dir is
+// inside repo. filepath.Rel answers in the platform's separators: on Windows a folder outside is `..\x`, so the test
+// for "outside" is made on the slash form.
+func cwdInRepo(repo, dir string) (string, bool) {
+	r, err := filepath.Rel(repo, dir)
+	if err != nil {
+		return "", false
+	}
+	r = filepath.ToSlash(r)
+	if r == ".." || strings.HasPrefix(r, "../") {
+		return "", false
+	}
+	return r, true
+}
+
 // CallDraft proposes a `cockpit publish` for one tool call (an nmfe run, a PsN vpc): exactly the
 // files the call read and left, and its command line run from its working directory. ADR-010
 // needs such a record for every nmfe call an orchestrator makes; the recorder sees each one.
 // now says whether a file still has the observed bytes (Checker.State); nil skips the check.
 func CallDraft(c Call, repo string, now func(path, sum string) string) Draft {
 	cwd, outside := ".", false
-	if r, err := filepath.Rel(repo, c.Cwd); err == nil && r != ".." && !strings.HasPrefix(r, "../") {
+	if r, ok := cwdInRepo(repo, c.Cwd); ok {
 		cwd = r
 	} else {
 		outside = true
