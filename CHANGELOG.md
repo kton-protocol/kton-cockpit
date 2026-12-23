@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`say` signs a content node as the id it names** (v0.5.46, real use): a lane answered on a thread named as
+  `new-for` prints it, `https://kton.dev/o/<hex>`, and say signed that IRI as the subject, so the thread view said
+  "No answer yet" and listed the answer as a thread of its own. As the subject and in a `ref` field,
+  `https://kton.dev/o/<64 hex>` is now signed as `sha256:<hex>`; a field of another type keeps its text.
+
 ### Docs
 
 - **Lanes page 6.8: a lane added later reaches every checkout that reads the lanes** (v0.5.46, real use): the
