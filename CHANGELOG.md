@@ -10,6 +10,10 @@
   sealed with the package key `f0e3240cff7089ab`: revision
   `sha256:3c7ab7d74b5e6a36218df8fba0a9bc5545a7db1bd9810d5c7c5eb49755c294e4`. The lanes page says so in 2.14. Checked by
   `TestNeutralPackages_LaneNewForListsTheTitle`.
+- **A checkout whose identity names only a keyring refuses to sign without `--as`, before writing** (kton-review,
+  v0.5.46): `install` there printed "open .pub: no such file or directory" after it had copied the package and its
+  revision claim, leaving the checkout dirty; `say` and `scope seed` failed the same way. All three now refuse
+  (`identity.as`) up front and name `--as`; `install --as <agent key>` installs there.
 - **`say` signs a content node as the id it names** (v0.5.46, real use): a lane answered on a thread named as
   `new-for` prints it, `https://kton.dev/o/<hex>`, and say signed that IRI as the subject, so the thread view said
   "No answer yet" and listed the answer as a thread of its own. As the subject and in a `ref` field,
@@ -17,6 +21,10 @@
 
 ### Docs
 
+- **Lanes page 3.5: the lane folder's own settings** (v0.5.46, real use): in a person's own VS Code, whose user
+  settings serve other projects too, the window Open conversation opens on a lane's folder ran the `cockpit` on
+  `PATH` and opened no conversation view. 3.5 now says to put `kton.cockpit.path` and the `kton.sessions.chat.*`
+  keys into each lane folder's `.vscode/settings.json`, kept out of git.
 - **Lanes page 6.8: a lane added later reaches every checkout that reads the lanes** (v0.5.46, real use): the
   person's checkout takes its sources and trust from `main` at the clone, so a lane the lead added later never
   showed its answers in the person's window ("No answer yet"). 6.8 adds the lane in each such checkout, and 5.2

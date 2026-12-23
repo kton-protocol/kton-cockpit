@@ -446,7 +446,11 @@ offered: its host source workgroup/sessions is not mapped in .kton/local/host.js
   without it the window opens `~/lanes` in Restricted Mode and the workbench extension does not run. For item 10's
   conversation view, also `kton.sessions.chat.extension` `anthropic.claude-code` and `kton.sessions.chat.openCommand`
   `claude-vscode.editor.open`. Left empty, Open conversation opens a terminal tab. They go in the user settings, so
-  the window on the lane's folder has them too. In a test setup, add `kton.identity.testKeys` `true`.
+  the window on the lane's folder has them too. Where the user settings serve other projects as well (a person's own
+  VS Code), put `kton.cockpit.path` and the two `kton.sessions.chat.*` keys instead into each lane folder's
+  `.vscode/settings.json` and keep that file out of git (`echo .vscode/ >> .git/info/exclude` in the folder):
+  without them the window on the lane's folder runs the `cockpit` on `PATH`, which may be another version, and
+  opens no conversation view. In a test setup, add `kton.identity.testKeys` `true`.
 - `~/.config/code-server/config.yaml`: `bind-addr`, `auth: password`, `cert: false`, `ignore-last-opened: true`.
   Open conversation opens a second tab on the lane's folder (item 10). code-server remembers the last folder any
   tab opened and sends the bare address there. Without `ignore-last-opened`, the window's address would then open
