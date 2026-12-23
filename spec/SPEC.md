@@ -1188,6 +1188,14 @@ the repository, which stands for the hash of its bytes; the answer then reports 
 (`resolvedFrom`). This holds for every form of say. Anything else MUST be refused, never signed as a
 literal: a claim about the text of a path is about nothing a query can find.
 
+A content node, `https://kton.dev/o/<hex>` with 64 hex digits (the IRI the projection gives a record or claim,
+§9.11, as the threads and lane queries print a thread), MUST be signed as the id it names, `sha256:<hex>` in lower
+case, as the subject and as the value of a `ref` field: said as the IRI, an answer on a thread is about another
+subject than the thread's id, and nothing that reads the thread by its id finds it. A field of another type keeps
+its text.
+
+> **Checked by:** `TestSay_AContentNodeIsSignedAsTheIDItNames`.
+
 A value that begins as an id (`sha256:`) and is not a whole one MUST be refused, as the subject and in a
 field of any type, in every form of say; in a batch, nothing of the batch is written and the refusal names
 the line. A short id MUST NOT be signed in place of the whole one; the refusal SHOULD name the one record

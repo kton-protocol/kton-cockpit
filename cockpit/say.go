@@ -203,8 +203,13 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 		}
 	}
 	fields := slices.Sorted(maps.Keys(in.Fields))
+	in.Fields = maps.Clone(in.Fields) // a content node in a ref field is rewritten to its id below, not in the caller's map
 	for _, k := range fields {
 		v := strings.TrimSpace(in.Fields[k])
+		if id, ok := contentNodeID(v); ok && refs[k] {
+			in.Fields[k] = id
+			continue
+		}
 		if isPartialID(v) {
 			return nil, Refuse("argument", "SPEC §8", "field %s = %q is not a whole id (sha256: and 64 hex digits)%s", k, v, fullIDHint(ctx, cfg, v))
 		}
