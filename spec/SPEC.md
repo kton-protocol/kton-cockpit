@@ -1882,12 +1882,12 @@ not a thread) is in none of them and stays in that team's own package. No module
 workbench ask their queries by name (§9.9).
 
 A changed source is a new revision of the same package, built into the same folder, so the package id an operator
-allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 4; threads@1's revision 4 is
+allowed stays (threads@1 at revision 5, decisions@1 at 5, member@1 at 2, lane@1 at 5; threads@1's revision 4 is
 `sha256:c7b993a8919e7c5825602717490eadd5860dc98ad0bb04fb6d31c6c8adbd20c4`; threads@1's revision 5 is
 `sha256:a353e01f1e94dcc62215f8c158e3c29b2b3721987964042b3ee75caa354df706`; decisions@1's revision 5 is
 `sha256:c6ff32ff46d00fe3545ca087cdd2d57a732cd09c42c3923670891302a120b5c5`; member@1's revision 2 is
-`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`; lane@1's revision 4 is
-`sha256:e950db61eb25c84fff6f4419a7715d1ee11ef00fa6a9ae0b60365bbf219c0cae`). Each sealed build's latest
+`sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f`; lane@1's revision 5 is
+`sha256:3c7ab7d74b5e6a36218df8fba0a9bc5545a7db1bd9810d5c7c5eb49755c294e4`). Each sealed build's latest
 revision MUST be its sources byte for byte, every revision sealed by that key alone and carrying only its public
 key, and MUST pass ktonpkg's check without a
 structural finding; each package MUST install and sign with each of its templates,
@@ -1949,7 +1949,8 @@ ran a rule for a message, not a message, and a wake would otherwise bring one su
 `listen-ran` signed by the lane's own key MUST NOT count as the lane saying something on the thread: a listener
 signing as the lane would otherwise hide the message that woke it. From revision 4 `new-for` MUST also list a claim
 by another key on a thread whose root the lane's key signed (`via` `opened`), in any area and without `to`: an
-answer on a thread the lane opened, which a listen rule with `on-about-signer` (§12.7) wakes the lane for.
+answer on a thread the lane opened, which a listen rule with `on-about-signer` (§12.7) wakes the lane for. From revision 5 each row MUST carry the
+message's `title` when it has one: a question asked only in an `opens`'s title has no `text`.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
@@ -1958,7 +1959,7 @@ answer on a thread the lane opened, which a listen rule with `on-about-signer` (
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
-> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`, `TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened`,
+> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`, `TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened`, `TestNeutralPackages_LaneNewForListsTheTitle`,
 > `TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
