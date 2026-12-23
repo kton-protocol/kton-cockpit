@@ -366,7 +366,8 @@ answers a request for a decision with a post). Only a `posts` with
 `kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: `lane@1` leaves out the listener's own
 `listen-ran` rows. It lists what is in the lane's areas, what names the lane's key in `to`, and, from lane@1
 revision 4, answers by another key on threads the lane opened (`via` `opened`), so a lane woken by its answer rule
-finds the answer there. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
+finds the answer there. From lane@1 revision 5 each row carries the message's `title` before its `text`, so a question
+asked only in an `opens`'s title is in the row. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
 
 ### 2.15 Start the sessions and the listener
 ```sh
@@ -445,7 +446,11 @@ offered: its host source workgroup/sessions is not mapped in .kton/local/host.js
   without it the window opens `~/lanes` in Restricted Mode and the workbench extension does not run. For item 10's
   conversation view, also `kton.sessions.chat.extension` `anthropic.claude-code` and `kton.sessions.chat.openCommand`
   `claude-vscode.editor.open`. Left empty, Open conversation opens a terminal tab. They go in the user settings, so
-  the window on the lane's folder has them too. In a test setup, add `kton.identity.testKeys` `true`.
+  the window on the lane's folder has them too. Where the user settings serve other projects as well (a person's own
+  VS Code), put `kton.cockpit.path` and the two `kton.sessions.chat.*` keys instead into each lane folder's
+  `.vscode/settings.json` and keep that file out of git (`echo .vscode/ >> .git/info/exclude` in the folder):
+  without them the window on the lane's folder runs the `cockpit` on `PATH`, which may be another version, and
+  opens no conversation view. In a test setup, add `kton.identity.testKeys` `true`.
 - `~/.config/code-server/config.yaml`: `bind-addr`, `auth: password`, `cert: false`, `ignore-last-opened: true`.
   Open conversation opens a second tab on the lane's folder (item 10). code-server remembers the last folder any
   tab opened and sends the bare address there. Without `ignore-last-opened`, the window's address would then open

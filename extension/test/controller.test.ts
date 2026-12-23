@@ -154,7 +154,9 @@ class FakeTransport implements Transport {
   uiCat(pkg: string, h: string): Promise<Uint8Array> { return reader(...this.packageFixtures)(pkg, h); }
   federationList(): never { throw new Error("not used"); }
   trustList(): never { throw new Error("not used"); }
-  configGet(): never { throw new Error("not used"); }
+  /** the folder config `config --json` shows (claims.scopes for compose's about) */
+  configValue: Record<string, unknown> = {};
+  async configGet(): Promise<Outcome<import("../src/transport/setup.js").ConfigShown>> { return { ok: true, value: { path: "/r/.kton/cockpit.config.json", sessionId: "s", config: this.configValue } }; }
   indexStatus(): never { throw new Error("not used"); }
   indexRegistries(): never { throw new Error("not used"); }
   graph(): never { throw new Error("not used"); }
@@ -501,6 +503,52 @@ test("S2.5/S2.6: compose blocks Send while a required field is empty and names i
   assert.equal(await wb.onCompose(tpl, { kind: "compose", values: { ...values, title: "Look at this" } }), "signed");
   assert.deepEqual(t.says[0], { template: "requests", subject: sha("5"), fields: { area: "qa", title: "Look at this", text: "Please look" }, as: "qa-decider" });
   assert.deepEqual(h.closed, ["compose:requests"]);
+});
+
+test("compose: about offers the folder config's scopes by name in the field's list and prefills none; a claim-target template gets no list; a draft keeps its about", async () => {
+  const ft = new FakeTransport();
+  ft.configValue = { claims: { scopes: { "team-2": "a".repeat(64), team: `sha256:${"b".repeat(64)}`, bad: "xyz", n: 3 } } };
+  ft.templateList = [...ft.templateList, { name: "replies", target: "claim", fields: { text: { type: "string", required: true } } }];
+  const { t, h, wb } = await setup({}, ft);
+  await wb.composeCommand("requests");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.match(html, /data-testid="field-about" list="about-scopes" value=""/, "offered, not prefilled");
+  assert.match(html, new RegExp(`<option value="sha256:${"b".repeat(64)}" label="team"><option value="sha256:${"a".repeat(64)}" label="team-2"></datalist>`), "by name, a bare id made full, malformed ones left out");
+  assert.match(html, /data-testid="about-scopes">Scopes of this folder: team, team-2\./);
+  h.confirmAnswer = true;
+  const tpl = TEMPLATES.find((x) => x.name === "requests") as TemplateInfo;
+  assert.equal(await wb.onCompose(tpl, { kind: "compose", values: { about: `sha256:${"b".repeat(64)}`, area: "qa", title: "T", text: "x" } }), "signed");
+  assert.equal(t.says.at(-1)?.subject, `sha256:${"b".repeat(64)}`, "a picked scope is signed");
+  await wb.onCompose(tpl, { kind: "compose", values: { about: sha("5"), area: "qa", title: "", text: "x" } });
+  await wb.composeCommand("requests");
+  assert.match(h.panels.at(-1)?.html ?? "", new RegExp(`data-testid="field-about" list="about-scopes" value="${sha("5")}"`), "a draft's about stays");
+  await wb.composeCommand("replies");
+  const ans = h.panels.at(-1)?.html ?? "";
+  assert.match(ans, /data-testid="field-about" value=""/, "a claim about a claim starts empty");
+  assert.doesNotMatch(ans, /about-scopes/);
+});
+
+test("compose: a template with target either whose subject is an IRI (a member- or rule-like claim) gets the list, never a scope in about", async () => {
+  const ft = new FakeTransport();
+  ft.configValue = { claims: { scopes: { team: "e".repeat(64) } } };
+  ft.templateList = [...ft.templateList, { name: "rule", target: "either", fields: { session: { type: "string", required: true } } }];
+  const { h, wb } = await setup({}, ft);
+  await wb.composeCommand("rule");
+  const html = h.panels.at(-1)?.html ?? "";
+  assert.equal(/data-testid="field-about"[^>]*value="([^"]*)"/.exec(html)?.[1], "");
+  assert.match(html, new RegExp(`<option value="sha256:${"e".repeat(64)}" label="team">`));
+});
+
+test("compose: no config scopes or an unreadable config give no list", async () => {
+  const none = await setup({});
+  await none.wb.composeCommand("requests");
+  assert.match(none.h.panels.at(-1)?.html ?? "", /data-testid="field-about" value=""/);
+  const broken = new FakeTransport();
+  broken.configGet = async () => { throw new Error("no config"); };
+  const b = await setup({}, broken);
+  await b.wb.composeCommand("requests");
+  assert.match(b.h.panels.at(-1)?.html ?? "", /data-testid="field-about" value=""/);
+  assert.doesNotMatch(b.h.panels.at(-1)?.html ?? "", /about-scopes/);
 });
 
 test("S3.2/S3.3: options with consequences and the recommendation; rules labelled as not enforced", async () => {

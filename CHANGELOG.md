@@ -13,6 +13,20 @@
   folder may lack `kton.cockpit.path` and `kton.sessions.chat.*` (set for the person's own folder, or another
   profile), and then ran the cockpit on PATH with no chat. The opening marker carries the opening window's values,
   and the new window uses each one where its own is empty (its own always wins); its log names the ones it took.
+- **Compose offers the folder's scopes for about** (first real use of v0.5.46): the compose form's about field was
+  required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. The field's list
+  now offers the folder's scopes by name, and a line under it names them. Nothing is prefilled (a template that may
+  be about a foton also covers claims about an IRI that is no scope); a claim-target template gets no list.
+- **lane@1 revision 5: `new-for` lists the message's title** (SPEC §8.11; v0.5.46 in real use). A person asked only
+  in an `opens`'s title, `new-for`'s `text` came back empty, and the lane had to read the claim itself. Each row now
+  carries the message's `title` (optional, before `text`). Built with `scope verticle` onto `packages/lane@1` and
+  sealed with the package key `f0e3240cff7089ab`: revision
+  `sha256:3c7ab7d74b5e6a36218df8fba0a9bc5545a7db1bd9810d5c7c5eb49755c294e4`. The lanes page says so in 2.14. Checked by
+  `TestNeutralPackages_LaneNewForListsTheTitle`.
+- **A checkout whose identity names only a keyring refuses to sign without `--as`, before writing** (kton-review,
+  v0.5.46): `install` there printed "open .pub: no such file or directory" after it had copied the package and its
+  revision claim, leaving the checkout dirty; `say` and `scope seed` failed the same way. All three now refuse
+  (`identity.as`) up front and name `--as`; `install --as <agent key>` installs there.
 - **`say` signs a content node as the id it names** (v0.5.46, real use): a lane answered on a thread named as
   `new-for` prints it, `https://kton.dev/o/<hex>`, and say signed that IRI as the subject, so the thread view said
   "No answer yet" and listed the answer as a thread of its own. As the subject and in a `ref` field,
@@ -20,6 +34,10 @@
 
 ### Docs
 
+- **Lanes page 3.5: the lane folder's own settings** (v0.5.46, real use): in a person's own VS Code, whose user
+  settings serve other projects too, the window Open conversation opens on a lane's folder ran the `cockpit` on
+  `PATH` and opened no conversation view. 3.5 now says to put `kton.cockpit.path` and the `kton.sessions.chat.*`
+  keys into each lane folder's `.vscode/settings.json`, kept out of git.
 - **Lanes page 6.8: a lane added later reaches every checkout that reads the lanes** (v0.5.46, real use): the
   person's checkout takes its sources and trust from `main` at the clone, so a lane the lead added later never
   showed its answers in the person's window ("No answer yet"). 6.8 adds the lane in each such checkout, and 5.2
