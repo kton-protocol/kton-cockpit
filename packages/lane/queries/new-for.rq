@@ -14,8 +14,9 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # ?closed: a claim about the root carries an outcome.
 # ?when is the signing time: every row listed is unhandled, however old it looks. listen@1's listen-ran about a
 # root is a listener's record that it ran a rule for the message, not a message, and is never listed (revision 2);
-# nor is it the lane answering when the lane's own key signs it (revision 3).
-SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?lane ?key WHERE {
+# nor is it the lane answering when the lane's own key signs it (revision 3). ?title is the message's title when it
+# has one (revision 5): a question asked only in an opens's title has no text.
+SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?title ?text ?lane ?key WHERE {
   ?l nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:areas ?areas ; nk:signer ?ls .
   FILTER (BOUND(?SESSION) || BOUND(?KEY))
   FILTER (!BOUND(?SESSION) || STR(?session) = ?SESSION)
@@ -45,6 +46,7 @@ SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?text ?la
       FILTER NOT EXISTS { ?h nk:predicate <https://kton.dev/v/listen/listen-ran> } } GROUP BY ?thread ?agent }
   FILTER (!COALESCE(?lastByLane > ?when, false))
   OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?c lab:title ?title }
   OPTIONAL { ?c lab:text ?text }
   BIND (EXISTS { ?x nk:about ?thread ; lab:outcome ?o } AS ?closed)
 } ORDER BY DESC(?when) ?c
