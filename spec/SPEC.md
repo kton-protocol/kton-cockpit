@@ -1744,14 +1744,18 @@ key and its claim key, without a checkout. It MUST write them into the keyring `
 `identity.keyring` when it names one, else `KTON_KEYS`, else `~/.kton-keys`. It MUST NOT bind a checkout to the
 key. It MUST refuse a name that is not a plain name (`keygen.name`) or that the keyring holds already
 (`keygen.exists`), saying the name is taken, before anything is written. It prints both key ids. In a checkout
-whose identity names no keyring, it MUST name the key's folder there as `keyring`. With `--tier`, it MUST put both
+whose identity names no keyring, it MUST name the key's folder there as `keyring`; in a checkout with no identity yet,
+it MUST write an identity that names the keyring alone. Such an identity (no `session_id`, `plankton_key` or
+`nekton_key`, only `keyring`) MUST load: the checkout signs as no one of its own, as one with no identity does, and
+`say --as` and `listen run --as` find the agent keys in it. A `keygen <name>` that later binds the checkout MUST keep
+the keyring it names. With `--tier`, it MUST put both
 public halves into `.kton/keys/<tier>/` and name the tier in `trust.tiers`. It MUST refuse tier `self`, a tier name
 the configuration would refuse, and a tier where there is no repository (`keygen.tier`). It MUST refuse a tier that
 holds `<name>.pub` or `<name>-claims.pub` already (`keygen.pubkey`), before a key is written. The key is for knowing
 who signed; it grants nothing (§13).
 
 > **Checked by:** `TestKeygenAgent_NeedsNoCheckout`, `TestKeygenAgent_RefusesATakenName`,
-> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_Refusals`, `TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade`,
+> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_InACheckoutWithNoIdentityNamesTheKeyring`, `TestKeygenAgent_Refusals`, `TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade`,
 > `TestKeygen_AgentNeedsNoCheckoutAndRefusesATakenName`, `TestKeygen_AgentThenSayAs`.
 
 ### 8.8 Where a record lives in improve
@@ -4430,6 +4434,12 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   On stderr a call that succeeded with a result writes `listen: after the pass, NAME: RESULT`, and one that failed
   with a result `listen: after the pass, NAME failed: ERROR (result: RESULT)`, the values terminal-safe (every
   control, format and bidi character escaped). Checked by: `TestListen_AfterPassResultShowsInThePassLine`.
+- `listen run --since now` MUST start at the feed's end as the listener's first pull that works leaves it (until one
+  works, each pass MUST fail and the next MUST pull again), so a listener whose
+  jobs journal is new (a second machine's lanes) runs nothing for what was said before it started. That end is where
+  it started: a rule that appears later MUST read from there again, not from the feed's beginning. When the end
+  cannot be read, the pass MUST fail and the next MUST try again. Checked by:
+  `TestListen_SinceNowRunsNothingOfThePast`, `TestListen_SinceNowWithAFailedFirstPullRunsNothingOfThePast`.
 - A listener that started at a cursor (`--since`) MUST NOT run a match from a registry the feed names
   `reread` (renumbered, or a source that joined after the cursor) in that pass; it MUST be reported skipped.
   A source's claims that arrive after it was read to its end run as any other. A listener that started at the

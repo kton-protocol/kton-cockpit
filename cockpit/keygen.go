@@ -254,6 +254,13 @@ func BindIdentity(root, name, ring string) ([]string, error) {
 	}
 	id := config.Identity{SessionID: name, PlanktonKey: filepath.Join(ring, name+".key"),
 		NektonKey: filepath.Join(ring, name+"-claims.key")}
+	// a keyring keygen --agent named before the checkout had an identity stays named
+	if b, err := os.ReadFile(config.IdentityPath(root)); err == nil {
+		var had config.Identity
+		if json.Unmarshal(b, &had) == nil {
+			id.Keyring = had.Keyring
+		}
+	}
 	return pubs, writeIdentity(root, id)
 }
 

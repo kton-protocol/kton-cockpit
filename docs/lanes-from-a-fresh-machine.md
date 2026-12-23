@@ -949,3 +949,128 @@ With the lanes running on the lead's machine (2.15) and 5.6.1 to 5.6.5 done, num
     `ssh <lead> cockpit session list` say stopped. Start on the row starts it again, and the row says running.
 
 Each of 6 to 10 has a screenshot. A step that fails is a FAULT, reported with its number and the prefix `5.`.
+
+## 6 Lanes on a second machine
+
+A second machine runs lanes of its own: its own lanes checkout and keys, its own listener, its own `look` line and
+its own session home. It reaches the lead's machine only through `<origin>`, as the personas do (2.9). This section
+adds one lane, `lane-c` (area `area-c`), on the second machine. Each listener follows only the rules of its own
+machine's lanes: the lead's follows the rules scope `lanes` (2.6), the second machine's a scope `lanes-2`. A rule in
+the other scope wakes nobody on that machine and signs nothing there.
+
+Steps marked (lead) run as `tester` on the lead's machine in `~/lanes`, steps marked (second machine) as `tester` on
+the second machine. Every path, user and branch name is as in section 2; on a shared remote, prefix the branches as
+section 2 says.
+
+### 6.1 The machine (second machine)
+Section 1 on the second machine, the same way: the packages, `tester`, the `lanes` preset, Claude Code signed in, the
+release's tarballs in `~/dl`. Then, as `tester`, the index binary (2.3) and the remote's key as 2.1 says:
+```sh
+cockpit index install
+git config --global user.name "Second machine"
+git config --global user.email second@example.invalid
+```
+
+### 6.2 The second rules scope (lead)
+```sh
+cd ~/lanes
+RULES=$(cockpit scope seed lanes 2>&1 | grep -o 'sha256:[0-9a-f]\{64\}' | head -1)
+RULES2=$(cockpit scope seed lanes-2 | grep -o 'sha256:[0-9a-f]\{64\}' | head -1)
+cockpit config claims.scopes "{\"lanes\":\"$RULES\",\"lanes-2\":\"$RULES2\"}"
+git add -A
+git commit -q -m "rules scope lanes-2 for the second machine"
+git push -q
+echo $RULES2
+```
+The first line sets `$RULES` again (a second seed of `lanes` refuses, naming the same id). `listen.rules` stays
+`["lanes"]` here: the lead's listener does not follow `lanes-2`.
+
+### 6.3 The second machine's lanes checkout, its listener key (second machine)
+The checkout is a clone of `main` on a branch of its own, so it never pushes to the lead's branch, and it reads the
+lead's branch as a source, so the lane claims and rules the lead says later reach it. It has no identity of its own:
+`keygen --agent` in a checkout with no identity names the keyring alone in `.kton/local/identity.json`, which is what
+`listen run --as` signs with.
+```sh
+git clone -q <origin> ~/lanes
+cd ~/lanes
+git checkout -q -b machine/2
+cockpit keygen --agent lanes-listener-2 --tier agents
+cockpit federation add lead <origin> --branch main
+cockpit config listen.rules '["lanes-2"]'
+git add -A
+git commit -q -m "second machine: listener key, the lead's branch, rules scope lanes-2"
+git push -q -u origin machine/2
+cat .kton/local/identity.json
+```
+`identity.json` names only `keyring` (`~/.kton-keys`, absolute). The checkout trusts what `main` trusted: the lead
+in tier `self`, the lanes in tier `lanes`, the listener keys in tier `agents`.
+
+### 6.4 The lane folder (second machine)
+As 2.8, for `lane-c`:
+```sh
+mkdir -p ~/lane-work
+git clone -q <origin> ~/lane-work/lane-c
+cd ~/lane-work/lane-c
+git checkout -q -b lane/c
+cockpit keygen lane-c
+cockpit install ~/dl/decisions@1 --allow
+echo /.claude/settings.local.json >> .gitignore
+git add -A
+git commit -q -m "lane-c key and .gitignore"
+git push -q -u origin lane/c
+```
+
+### 6.5 The lead reads, trusts and claims lane-c (lead)
+As 2.9 to 2.11, for `lane-c`, with its rules in scope `lanes-2` and its lane claim naming that scope:
+```sh
+cd ~/lanes
+RULES2=$(cockpit scope seed lanes-2 2>&1 | grep -o 'sha256:[0-9a-f]\{64\}' | head -1)
+cockpit federation add lane-c <origin> --branch lane/c
+cockpit trust add lanes lane-c --yes
+git add -A
+git commit -q -m "federation source and trust: lane-c"
+git push -q
+KC=$(cockpit trust list | awk '/lane-c-claims.pub/{print $3}')
+cockpit say lane urn:kton:lane:lane-c session=lane-c key=$KC branch=lane/c areas=area-c rules=$RULES2 state=open --scope lanes
+cockpit say listen-rule urn:kton:lane:lane-c on=opens on-field=area=area-c action=session.wake hole=lane-c value=id --scope lanes-2
+cockpit say listen-rule urn:kton:lane:lane-c on=posts on-field=to=lane-c-claims action=session.wake hole=lane-c value=id --scope lanes-2
+cockpit say listen-rule urn:kton:lane:lane-c on=posts on-about-signer=lane-c-claims action=session.wake hole=lane-c value=id --scope lanes-2
+cockpit say listen-rule urn:kton:lane:lane-c on=closes on-about-signer=lane-c-claims action=session.wake hole=lane-c value=id --scope lanes-2
+cockpit listen rules
+```
+`listen rules` here still says "9 rule(s) in force": the lead's listener follows `lanes` only.
+
+### 6.6 The session home and the listener (second machine)
+As 2.14 and 2.15, with this machine's lane and its own `look` line, which names lane-c and this machine's `~/lanes`:
+```sh
+cd ~/lanes
+cockpit federation pull
+cockpit listen rules
+cockpit session adopt lane-c ~/lane-work/lane-c 33333333-3333-4333-8333-333333333333 --hooks
+cockpit session config tmux kton-session
+cockpit session config lanes ~/lanes
+cockpit session config lanesTier self
+cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=lane-c --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked: the 16 hex digits after the last / of the s column>, then git push'
+cockpit session lanes
+cockpit session start lane-c
+tmux -L services new-session -d -s services -n listener -c ~/lanes "cockpit listen run --since now --interval 5s --pull-every 5s --as lanes-listener-2 >> ~/listen.log 2>> ~/listen.err"
+```
+`listen rules` says "4 rule(s) in force" (lane-c's, from `lanes-2`); `session lanes` shows lane-c with `"from":
+"claim"` and `problems` `[]`. `--since now` starts the listener at the feed's end as its first pull leaves it: its
+jobs journal is new on this machine, and from the beginning it would wake lane-c, and sign a `listen-ran`, for every
+matching claim said before. The first line of `~/listen.log` names a cursor and `"ran":[]`.
+
+### 6.7 The workflow to check
+With the lanes of section 2 running on the lead's machine and 6.1 to 6.6 done:
+
+1. **A persona wakes lane-c:** as `persona-b` on the lead's machine, `cockpit say opens <the lanes scope id> "title=…"
+   area=area-c "text=…"`. On the second machine `cockpit session wakes` shows lane-c's wake "delivered", "typed", and
+   lane-c answers. On the lead's machine `cockpit session wakes` shows no wake for it.
+2. **lane-a asks lane-c:** in lane-a's session, ask it to post to lane-c (`to=<lane-c's claims key>`) on a thread it
+   opens. lane-c is woken on the second machine and answers; its answer wakes lane-a on the lead's machine.
+3. **lane-c asks lane-a:** in lane-c's session, ask it to post to lane-a. lane-a is woken on the lead's machine and
+   answers; its answer wakes lane-c on the second machine.
+4. **Nothing of the past:** `~/listen.log` on the second machine has no `listen-ran` for a claim said before its
+   listener started, and the lead's `~/listen.log` none for lane-c's rules.
+
+A step that fails is a FAULT, reported with its number and the prefix `6.`.

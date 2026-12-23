@@ -1086,7 +1086,9 @@ var pullSources = func(ctx context.Context, c *cockpit.Cockpit) ([]cockpit.Synce
 // ListenRequest is where a listener starts and how often it looks.
 type ListenRequest struct {
 	// Since is a cursor an earlier pass printed; "" starts at the feed's beginning (MH 03.12.): every claim
-	// there is matched, and the jobs journal makes a claim that ran before run nothing.
+	// there is matched, and the jobs journal makes a claim that ran before run nothing. SinceNow starts at the
+	// feed's end as the first pull leaves it: a listener on a machine whose journal is new (a second machine's
+	// lanes, MH 23.12.) matches only what comes after, also for a rule that appears later.
 	Since    string
 	Interval time.Duration // 0: 2 s
 	// PullEvery is how often the listener pulls the federation sources that can be pulled (git, ADR-027)
@@ -1098,6 +1100,24 @@ type ListenRequest struct {
 	// As signs the listener's own claims (listen-ran, a workflow's result) with this key of
 	// identity.keyring, as say --as does; refused before the first pass when it cannot sign as it.
 	As string
+}
+
+// SinceNow is the Since that starts a listener at the feed's end, after its first pull (`listen run --since now`).
+const SinceNow = "now"
+
+// feedEnd is the cursor at the feed's end: the feed read from its beginning, page by page, matching nothing.
+func feedEnd(ctx context.Context, c *cockpit.Cockpit) (string, error) {
+	cursor := ""
+	for {
+		res, err := c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: cursor, Limit: feedLimit})
+		if err != nil {
+			return "", err
+		}
+		cursor = res.Feed.Cursor
+		if !res.Feed.More {
+			return cursor, nil
+		}
+	}
 }
 
 // pullClock is the time the listener's pull schedule reads; a test gives it a clock that moves per pass, so the
@@ -1132,6 +1152,10 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 		}
 	}
 	cursor := in.Since
+	now := cursor == SinceNow // resolved after the first pull, so what that pull brings is history too
+	if now {
+		cursor = ""
+	}
 	if cursor != "" {
 		if err := c.CheckEventsCursor(ctx, cursor); err != nil {
 			return err
@@ -1145,7 +1169,7 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 	if pullEvery == 0 {
 		pullEvery = DefaultPullEvery
 	}
-	l := New(c, in.Since)
+	l := New(c, cursor)
 	l.As = in.As
 	var lastPull time.Time
 	for {
@@ -1162,9 +1186,24 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 			lastPull = pullClock()
 		}
 		var res *PassResult
-		if afterOnly {
+		err = nil
+		if now && !afterOnly && pullErr != nil {
+			// the feed's end before a pull that worked would put what that pull brings after the start: wait for one
+			// (kton-review F1 on #985)
+			err, lastPull = errors.New("--since now starts after a pull that works: the next pass pulls again"), time.Time{}
+		} else if now && !afterOnly {
+			// the start is the feed's end: a rule read later reads from here again, not from the beginning
+			if end, ferr := feedEnd(ctx, c); ferr != nil {
+				err = fmt.Errorf("could not read the feed's end, where --since now starts: %w", ferr)
+			} else {
+				cursor, l.from, now = end, end, false
+			}
+		}
+		switch {
+		case err != nil: // the feed's end could not be read: this pass fails, the next tries again
+		case afterOnly:
 			res, err = &PassResult{Cursor: cursor, Ran: []Ran{}, Skipped: []Skipped{}, Note: afterOnlyNote}, nil
-		} else {
+		default:
 			res, err = l.Pass(ctx, cursor)
 		}
 		if err == nil {

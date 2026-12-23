@@ -177,3 +177,39 @@ func TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade(t *testing.T) {
 		}
 	}
 }
+
+// In a checkout with no identity yet (a second machine's lanes, MH 23.12.), keygen --agent --tier writes an
+// identity.json that names the keyring alone: the checkout loads, signs as no one of its own, and say --as finds
+// the agent's key, with no hand edit. A person's keygen there later binds the person and keeps the keyring.
+func TestKeygenAgent_InACheckoutWithNoIdentityNamesTheKeyring(t *testing.T) {
+	r := testrepo.New(t)
+	if err := os.Remove(config.IdentityPath(r.Root)); err != nil {
+		t.Fatal(err)
+	}
+	ring := t.TempDir()
+	res, err := Keygen(context.Background(), KeygenRequest{Name: "lane-x", Agent: true, Tier: "agents", Ring: ring, Dir: r.Root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Agent.KeyringSet || res.Agent.IdentityFile == "" {
+		t.Fatalf("want the keyring named in identity.json: %+v", res.Agent)
+	}
+	cfg := r.Config(t)
+	if cfg.Identity.SessionID != "" || cfg.NektonKey != "" || cfg.Identity.Keyring != ring {
+		t.Fatalf("identity %+v: want no identity of its own and the keyring %s", cfg.Identity, ring)
+	}
+	if err := CheckIdentity(cfg, "lane-x"); err != nil {
+		t.Fatalf("say --as lane-x: %v", err)
+	}
+
+	if _, err := Keygen(context.Background(), KeygenRequest{Name: "person-p", Ring: ring, Dir: r.Root}); err != nil {
+		t.Fatal(err)
+	}
+	cfg = r.Config(t)
+	if cfg.Identity.SessionID != "person-p" || cfg.Identity.Keyring != ring {
+		t.Fatalf("after the person's keygen: identity %+v, want person-p with the keyring %s", cfg.Identity, ring)
+	}
+	if err := CheckIdentity(cfg, "lane-x"); err != nil {
+		t.Fatalf("say --as lane-x after the person's keygen: %v", err)
+	}
+}
