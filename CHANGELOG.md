@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **Open conversation on a local session finds it when the session home is the folder's** (the guide's 5.6.3
+  layout, `KTON_SESSION_HOME` in `.kton/local/host.json`): the window's own session calls (take, open, release, the
+  take's refresh, the session tree and wakes) ran without that home, so a session the pane listed was "not a node of
+  the tree". Every `session` command now runs with the home host.json names, read at each call; `cockpit serve` gets
+  it at its start.
 - **A recorded tool call run outside the repository is drafted as outside on Windows too** (kton-review on #981, the
   bug class of keygen's): `CallDraft` tested the raw `filepath.Rel` answer for `../`, which on Windows is `..\x`, so
   such a call was drafted as `cd '..\x' && ...` without the "ran outside the repo" note. The test is now made on the

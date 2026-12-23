@@ -226,7 +226,8 @@ export class StdioConnection {
     this.ready = new Promise<void>((resolve, reject) => {
       let child: ChildProcessWithoutNullStreams;
       // serve refuses a COCKPIT_REPO_DIR that redirects the folder (§12.5): the window's folder is the one it names
-      const env: NodeJS.ProcessEnv = { ...process.env, ...(this.opts.env ?? {}) };
+      // serve answers session/tree and session/wakes itself: with the folder's session home as it is at serve's start
+      const env: NodeJS.ProcessEnv = { ...process.env, ...(this.opts.env ?? {}), ...(this.opts.sessionEnv?.() ?? {}) };
       delete env["COCKPIT_REPO_DIR"];
       try {
         child = spawn(this.opts.executable, ["serve", "--stdio"], { cwd: this.opts.cwd, env, shell: false, windowsHide: true, detached: GROUPS });
