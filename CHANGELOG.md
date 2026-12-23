@@ -5,13 +5,21 @@
 ### Added
 
 - **`cockpit listen run --since now`** (MH 23.12., lanes on a second machine): the listener starts at the feed's end
-  as its first pull leaves it, so a listener whose jobs journal is new on its machine wakes nobody, and signs no
-  `listen-ran`, for what was said before it started; a rule said later reads from that start, not from the beginning.
-  SPEC §12.7. Checked by `TestListen_SinceNowRunsNothingOfThePast`.
+  as its first pull that works leaves it (until one works, each pass fails), so a listener whose jobs journal is new
+  on its machine wakes nobody, and signs no `listen-ran`, for what was said before it started; a rule said later reads
+  from that start, not from the beginning. SPEC §12.7. Checked by `TestListen_SinceNowRunsNothingOfThePast` and
+  `TestListen_SinceNowWithAFailedFirstPullRunsNothingOfThePast`.
 - **`keygen --agent` in a checkout with no identity yet** (MH 23.12.): it writes an `identity.json` that names the
   keyring alone, which now loads (the checkout signs as no one of its own), so `say --as` and `listen run --as` find
   the agent key with no hand edit. A later `keygen <name>` there keeps the keyring. SPEC §8.7. Checked by
   `TestKeygenAgent_InACheckoutWithNoIdentityNamesTheKeyring`.
+
+### Fixed
+
+- **A recorded tool call run outside the repository is drafted as outside on Windows too** (kton-review on #981, the
+  bug class of keygen's): `CallDraft` tested the raw `filepath.Rel` answer for `../`, which on Windows is `..\x`, so
+  such a call was drafted as `cd '..\x' && ...` without the "ran outside the repo" note. The test is now made on the
+  slash form, and the drafted `cd` uses it. Checked by `TestCwdInRepo` and, on Windows, `TestCwdInRepoOnWindows`.
 
 ### Docs
 
