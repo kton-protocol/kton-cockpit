@@ -1114,6 +1114,19 @@ git push -q
 cockpit federation pull
 cockpit trust list
 ```
-For lane-c of this section that is the person's checkout (6.6 did the second machine's). `trust list` there shows
+In the person's checkout the commands are 5.2's: `../cockpit`, and in PowerShell `..\cockpit.exe`; a person whose
+git reaches the host over HTTPS gives `federation add` the HTTPS address, `<origin-https>`, as 5.2 says (the cockpit
+fetches into a folder of its own, where the checkout's `insteadOf` does not hold):
+```powershell
+..\cockpit.exe federation add <lane> <origin-https or origin> --branch <the lane's branch>
+..\cockpit.exe trust add lanes <lane> --yes
+git add -A
+git commit -q -m "federation source and trust: <lane>"
+git push -q
+..\cockpit.exe federation pull
+..\cockpit.exe trust list
+```
+For lane-c of this section that is the person's checkout (6.6 did the second machine's), with
+`--branch lane/c`. `trust list` there shows
 `lane-c.pub` and `lane-c-claims.pub` in tier `lanes`; an answer lane-c gives to the person then shows under the
 person's thread.
