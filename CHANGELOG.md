@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **`cockpit listen run --since now`** (MH 23.12., lanes on a second machine): the listener starts at the feed's end
+  as its first pull leaves it, so a listener whose jobs journal is new on its machine wakes nobody, and signs no
+  `listen-ran`, for what was said before it started; a rule said later reads from that start, not from the beginning.
+  SPEC §12.7. Checked by `TestListen_SinceNowRunsNothingOfThePast`.
+- **`keygen --agent` in a checkout with no identity yet** (MH 23.12.): it writes an `identity.json` that names the
+  keyring alone, which now loads (the checkout signs as no one of its own), so `say --as` and `listen run --as` find
+  the agent key with no hand edit. A later `keygen <name>` there keeps the keyring. SPEC §8.7. Checked by
+  `TestKeygenAgent_InACheckoutWithNoIdentityNamesTheKeyring`.
+
+### Docs
+
+- **Lanes page section 6: lanes on a second machine** (MH 23.12.): its own lanes checkout on a branch of its own with
+  the listener's agent key, its own rules scope `lanes-2` so each machine's listener follows only its own lanes'
+  rules, the lane folder, the lead's lane claim and rules for it, the session home with its own `look` line, the
+  listener from `--since now`, and the workflow to check across both machines.
+
 ## v0.5.46 — 2026-12-23
 
 For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and

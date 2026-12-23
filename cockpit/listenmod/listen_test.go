@@ -855,3 +855,46 @@ func TestListen_TheListenersClaimsTakeTheBranchScope(t *testing.T) {
 		t.Error("the listen-ran went into the rules' scope")
 	}
 }
+
+// --since now starts at the feed's end as the first pull leaves it: a claim from before runs for no rule, not even
+// one said while the listener runs, and a claim after runs (a second machine's listener, whose journal is new, MH
+// 23.12.).
+func TestListen_SinceNowRunsNothingOfThePast(t *testing.T) {
+	f := newFixture(t)
+	f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	f.describe(t, "said before the listener started")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var passes []*PassResult
+	var newer string
+	report := func(res *PassResult, err error) {
+		if err != nil {
+			t.Error(err)
+			cancel()
+			return
+		}
+		passes = append(passes, res)
+		switch len(passes) {
+		case 1: // while it runs: a rule said later, and a claim after the start
+			f.rule(t, map[string]string{"on": "describes", "workflow": "other", "hole": "name", "value": "id"})
+			newer = f.describe(t, "said after the listener started")
+		case 2:
+			cancel()
+		}
+	}
+	if err := Listen(ctx, f.c, ListenRequest{Since: SinceNow, Interval: time.Millisecond, PullEvery: -1}, report); err != nil {
+		t.Fatal(err)
+	}
+	if len(passes) != 2 {
+		t.Fatalf("want two passes: %+v", passes)
+	}
+	if len(passes[0].Ran) != 0 || passes[0].RanBefore != 0 || passes[0].Cursor == "" {
+		t.Fatalf("first pass from now: want nothing run and a cursor at the end: %+v", passes[0])
+	}
+	if len(passes[1].Ran) != 2 || passes[1].Ran[0].Claim != newer || passes[1].Ran[1].Claim != newer {
+		t.Fatalf("second pass: want both rules run on the claim after the start, and only on it: %+v", passes[1])
+	}
+	if len(f.runs) != 2 {
+		t.Fatalf("want two runs in all: %d", len(f.runs))
+	}
+}

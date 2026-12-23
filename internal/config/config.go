@@ -142,9 +142,9 @@ func IdentityPath(root string) string { return filepath.Join(root, Dir, "local",
 // signs is not part of what a repository's participants agree on (ADR-016). The keys live outside
 // every repository, by default in ~/.kton-keys.
 type Identity struct {
-	SessionID   string `json:"session_id"`
-	PlanktonKey string `json:"plankton_key"`
-	NektonKey   string `json:"nekton_key"`
+	SessionID   string `json:"session_id,omitempty"`
+	PlanktonKey string `json:"plankton_key,omitempty"`
+	NektonKey   string `json:"nekton_key,omitempty"`
 	// Keyring is a directory outside the repository holding further claim keys, as
 	// <name>-claims.key beside <name>-claims.pub. With it, say may sign as one of them (say --as
 	// <name>), but only a key whose public half is in a trust tier. Empty, the default, means say
@@ -904,11 +904,16 @@ func loadIdentity(root string) (Identity, error) {
 	if err := json.Unmarshal(b, &id); err != nil {
 		return id, fmt.Errorf("cockpit: %s is not valid JSON: %w", p, err)
 	}
+	// A checkout whose keys are all agents' (a second machine's lanes, MH 23.12.) names only the keyring: it signs
+	// with say --as and as no one of its own, as a checkout with no identity.json does.
 	var missing []string
 	for name, v := range map[string]string{"session_id": id.SessionID, "plankton_key": id.PlanktonKey, "nekton_key": id.NektonKey} {
 		if v == "" {
 			missing = append(missing, name)
 		}
+	}
+	if len(missing) == 3 && id.Keyring != "" {
+		missing = nil
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)

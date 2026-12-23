@@ -96,14 +96,21 @@ func keygenAgent(ctx context.Context, req KeygenRequest) (*KeygenResult, error) 
 	if !inRepo {
 		return res, nil
 	}
-	if cfg.Identity.SessionID != "" {
-		res.Agent.IdentityFile = config.Rel("local/" + config.IdentityFile)
-		if cfg.Identity.Keyring == "" {
-			if err := config.EditFile(config.IdentityPath(cfg.RepoRoot), config.Set([]string{"keyring"}, ring)); err != nil {
-				return res, err
-			}
-			res.Agent.KeyringSet = true
+	res.Agent.IdentityFile = config.Rel("local/" + config.IdentityFile)
+	switch {
+	case cfg.Identity.Keyring != "":
+	case cfg.Identity.SessionID != "":
+		if err := config.EditFile(config.IdentityPath(cfg.RepoRoot), config.Set([]string{"keyring"}, ring)); err != nil {
+			return res, err
 		}
+		res.Agent.KeyringSet = true
+	default:
+		// no identity yet: identity.json names the keyring alone, so say --as and listen run --as find the key
+		// without a person's key or a hand edit (a second machine's lanes, MH 23.12.)
+		if err := writeIdentity(cfg.RepoRoot, config.Identity{Keyring: ring}); err != nil {
+			return res, err
+		}
+		res.Agent.KeyringSet = true
 	}
 	if req.Tier == "" {
 		return res, nil

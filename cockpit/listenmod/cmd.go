@@ -13,7 +13,7 @@ import (
 	"github.com/kton-protocol/kton-cockpit/internal/termsafe"
 )
 
-// cockpit listen run [--since CURSOR] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]
+// cockpit listen run [--since CURSOR|now] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]
 func runListen(ctx context.Context, args []string) error {
 	in, err := parseListenRun(args)
 	if err != nil {
@@ -56,7 +56,7 @@ func parseListenRun(args []string) (ListenRequest, error) {
 	return in, nil
 }
 
-const listenRunUsage = "cockpit listen run [--since CURSOR] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]"
+const listenRunUsage = "cockpit listen run [--since CURSOR|now] [--interval DURATION] [--pull-every DURATION|off] [--once] [--as NAME]"
 
 // pullLines are the lines listen run writes beside a pass's JSON (to stderr, so stdout stays one JSON line per
 // pass) when its pull moved a source or failed, one for each source its feed could not read (SPEC §9.8), and one

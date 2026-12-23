@@ -125,7 +125,7 @@ func identityOf(cfg *config.Config, in IdentityRequest) (*IdentityResult, error)
 		res.Name, res.Own = cfg.Identity.SessionID, true
 		if cfg.Identity.SessionID == "" {
 			res.Facts = append(res.Facts, IdentityFact{Fact: FactConfigured,
-				Why: "this checkout has no .kton/local/identity.json: it signs as no one (`cockpit keygen` makes and binds an identity)"})
+				Why: "this checkout has no identity of its own in .kton/local/identity.json: it signs as no one but the keys say --as names (`cockpit keygen` makes and binds an identity)"})
 			return res, nil
 		}
 		res.Facts = append(res.Facts, IdentityFact{Fact: FactConfigured, OK: true})
