@@ -154,8 +154,11 @@ export interface UiHost {
   waitNotice?(text: string): { close(): void };
   /** A warning message (a refused act the person should read). */
   warning?(text: string): void;
-  /** Whether an extension is installed here (a window on another machine needs Remote - SSH). */
-  extensionInstalled?(id: string): boolean;
+  /**
+   * Whether an extension is installed (a window on another machine needs Remote - SSH). undefined: this window cannot tell, as one
+   * that runs on another machine itself (WSL, SSH, a container) does not see the local VS Code's UI extensions.
+   */
+  extensionInstalled?(id: string): boolean | undefined;
   /** A new window on a folder of another machine (`vscode-remote://<authority><path>`): its workbench runs there. */
   openRemoteFolder?(authority: string, path: string): Promise<void>;
   /** A tab in the editor area running a program in a folder (a session opened here, src/sessions/open-tabs.ts). */

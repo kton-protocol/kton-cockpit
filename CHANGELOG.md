@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Open conversation on another machine works from a window that is remote itself** (over WSL, SSH or in a container):
+  such a window does not see the local VS Code's Remote - SSH, and the pane refused with "the Remote - SSH extension is
+  needed" although it was installed. Now only a window that can tell refuses; one that cannot opens the window, and VS
+  Code says if Remote - SSH is missing.
+
 ### Docs
 
 - **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in

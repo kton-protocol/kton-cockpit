@@ -1099,8 +1099,10 @@ class VsHost implements UiHost {
   log(line: string): void {
     this.out.appendLine(`${new Date().toISOString()} ${line}`);
   }
-  extensionInstalled(id: string): boolean {
-    return vscode.extensions.getExtension(id) !== undefined;
+  extensionInstalled(id: string): boolean | undefined {
+    if (vscode.extensions.getExtension(id) !== undefined) return true;
+    // a remote window (WSL, SSH, a container) runs its workbench there and does not see the local UI extensions: it cannot tell
+    return vscode.env.remoteName ? undefined : false;
   }
   async openRemoteFolder(authority: string, path: string): Promise<void> {
     await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.from({ scheme: "vscode-remote", authority, path }), { forceNewWindow: true });

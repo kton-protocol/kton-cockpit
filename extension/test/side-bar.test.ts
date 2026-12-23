@@ -1437,7 +1437,7 @@ test("machines: another machine's row has Open in terminal, Open conversation (a
 });
 
 /** A side bar over the machines list, with a window on another machine as a fake. */
-function machinesBar(o: { installed?: boolean; list?: unknown; picks?: Array<number | undefined>; request?: Outcome<unknown> } = {}) {
+function machinesBar(o: { installed?: boolean; unknown?: boolean; list?: unknown; picks?: Array<number | undefined>; request?: Outcome<unknown> } = {}) {
   const runs: string[][] = [];
   const opened: Array<[string, string]> = [];
   const events: string[] = [];
@@ -1446,7 +1446,7 @@ function machinesBar(o: { installed?: boolean; list?: unknown; picks?: Array<num
   const at = attachOf();
   const tabCalls: string[] = [];
   const tabs: SessionTabs = { ...tabsOf(), open: async (s) => void tabCalls.push(`open ${s}`) };
-  const remote: RemoteWindow = { installed: (id) => id === REMOTE_SSH_EXTENSION && (o.installed ?? true), open: async (authority, path) => void (opened.push([authority, path]), events.push(`window ${authority}${path}`)) };
+  const remote: RemoteWindow = { installed: (id) => (o.unknown ? undefined : id === REMOTE_SSH_EXTENSION && (o.installed ?? true)), open: async (authority, path) => void (opened.push([authority, path]), events.push(`window ${authority}${path}`)) };
   const config = mCfg();
   const host: HostBackend = { ...hostOf(config), exec: async (c) => (runs.push([...c.argv]), { ok: true, line: "ok" }) };
   const p = placed({ acts: SESSION_ACTS, tree: { label: "name", key: "name", description: ["state"], bySurface: "name" } });
@@ -1508,6 +1508,14 @@ test("machines: Open conversation on another machine's row opens a new window on
   await none.sb.button(0, none.node("buildhost", "a"), "conversation");
   assert.deepEqual(none.opened, []);
   assert.deepEqual(none.errors, ["Can't open a on buildhost: the Remote - SSH extension (ms-vscode-remote.remote-ssh) is needed to open a window on another machine"]);
+});
+
+test("a window that cannot tell whether Remote - SSH is installed (it runs remotely itself, as over WSL) opens the window; VS Code says if it is missing", async () => {
+  const w = machinesBar({ unknown: true });
+  await w.sb.sync();
+  await w.sb.button(0, w.node("buildhost", "a"), "conversation");
+  assert.deepEqual(w.opened, [["ssh-remote+build", "/srv/a"]], "the window opens");
+  assert.deepEqual(w.errors, []);
 });
 
 test("this PC's take and lane lookups never land on another machine's row of the same name", async () => {
