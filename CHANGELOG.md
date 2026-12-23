@@ -11,9 +11,10 @@
 
 - **Lanes page 6.6: the second machine reads and trusts lane-c itself** (ui-dryrun's run of section 6 on
   v0.5.46-rc2, FAULT 6.3/6.5): sources and trust are a checkout's own configuration, and the second machine's
-  `~/lanes` was cloned before the lead added lane-c, so a post `to` lane-c woke nobody there and `new-for` kept
-  listing what lane-c had answered. 6.6 now adds lane-c's source and trust on the second machine; 6.7 names
-  `to=lane-c-claims` as 4's item 14 does.
+  `~/lanes` was cloned before the lead added lane-c, so the rules on what lane-c signed woke nobody there and
+  `new-for` kept listing what lane-c had answered. 6.6 now adds lane-c's source and trust on the second machine;
+  6.7 names `to=lane-c-claims` as 4's item 14 does (a rule on `to` compares the field's text, so a post that
+  named the key id woke nobody).
 
 ## v0.5.46 — 2026-12-23
 
