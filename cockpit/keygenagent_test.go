@@ -3,7 +3,9 @@ package cockpit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -212,4 +214,52 @@ func TestKeygenAgent_InACheckoutWithNoIdentityNamesTheKeyring(t *testing.T) {
 	if err := CheckIdentity(cfg, "lane-x"); err != nil {
 		t.Fatalf("say --as lane-x after the person's keygen: %v", err)
 	}
+}
+
+// A checkout whose identity names only a keyring has no key of its own: say, scope seed and install without --as
+// are refused before anything is written, naming --as, and --as signs (kton-review, v0.5.46: install failed as
+// "open .pub" after it had copied the package, leaving the checkout dirty).
+func TestKeyringOnly_WithoutAsIsRefusedBeforeAnythingIsWritten(t *testing.T) {
+	r := testrepo.New(t)
+	if err := os.Remove(config.IdentityPath(r.Root)); err != nil {
+		t.Fatal(err)
+	}
+	ring := t.TempDir()
+	if _, err := Keygen(context.Background(), KeygenRequest{Name: "lane-x", Agent: true, Tier: "agents", Ring: ring, Dir: r.Root}); err != nil {
+		t.Fatal(err)
+	}
+	r.Use(t)
+	cfg := r.Config(t)
+	ctx := context.Background()
+	refusedAs := func(what string, err error) {
+		t.Helper()
+		var ref *Refusal
+		if !errors.As(err, &ref) || ref.Code != "identity.as" || !strings.Contains(ref.Reason, "--as") {
+			t.Fatalf("%s without --as: want an identity.as refusal naming --as, got %v", what, err)
+		}
+	}
+	_, err := KeyAs(cfg, "")
+	refusedAs("install", err)
+	before := gitStatus(t, r.Root)
+	c := New(Start{})
+	_, err = c.Say(ctx, SayRequest{Subject: "sha256:" + strings.Repeat("a", 64), Template: "working-on", Fields: map[string]string{"step": "x"}})
+	refusedAs("say", err)
+	_, err = c.ScopeSeed(ctx, ScopeSeedRequest{Name: "s"})
+	refusedAs("scope seed", err)
+	if after := gitStatus(t, r.Root); after != before {
+		t.Fatalf("a refused request wrote: before %q, after %q", before, after)
+	}
+	if _, err := c.Say(ctx, SayRequest{Subject: "sha256:" + strings.Repeat("a", 64), Template: "working-on",
+		Fields: map[string]string{"step": "x"}, As: "lane-x"}); err != nil {
+		t.Fatalf("say --as lane-x: %v", err)
+	}
+}
+
+func gitStatus(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "status", "--porcelain").CombinedOutput()
+	if err != nil {
+		t.Fatalf("git status: %v %s", err, out)
+	}
+	return string(out)
 }

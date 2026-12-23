@@ -51,6 +51,9 @@ func keyAs(cfg *config.Config, name string) (string, string) {
 // same checks and the same refusal (identity.as). Naming a key never unlocks it.
 func KeyAs(cfg *config.Config, name string) (string, error) {
 	if name == "" {
+		if cfg.NektonKey == "" {
+			return "", Refuse("identity.as", "SPEC §8.7", "%s", noOwnKey)
+		}
 		return cfg.NektonKey, nil
 	}
 	key, why := keyAs(cfg, name)
@@ -59,6 +62,11 @@ func KeyAs(cfg *config.Config, name string) (string, error) {
 	}
 	return key, nil
 }
+
+// noOwnKey is why a checkout whose identity names only a keyring (keygen --agent in a checkout with no identity,
+// SPEC §8.7) signs nothing without --as: it has no key of its own. Refused before anything is written; signed with
+// the empty path it failed as "open .pub" after an install had copied the package (kton-review, v0.5.46).
+const noOwnKey = "this checkout has no key of its own (its identity names only a keyring): name the key to sign as with --as <name>"
 
 // UnlockIdentity opens the key a long-running signer will sign as, before any work it would record: a
 // refusal (identity.as) when this checkout cannot sign as name, identity.locked when the key is encrypted

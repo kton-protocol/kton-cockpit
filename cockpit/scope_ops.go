@@ -90,13 +90,9 @@ func (c *Cockpit) ScopeSeed(ctx context.Context, req ScopeSeedRequest) (*ScopeSe
 	// One scope per name and key: a second seed would make the name mean two scopes, which say and
 	// install then refuse to write under. Checked and seeded under the claims lock, so two seeds at once
 	// cannot both pass the check (qm-dev-provenance, 20.11.).
-	signKey := cfg.NektonKey
-	if req.As != "" {
-		k, why := keyAs(cfg, req.As)
-		if why != "" {
-			return nil, Refuse("identity.as", "SPEC §8.7", "%s", why)
-		}
-		signKey = k
+	signKey, err := KeyAs(cfg, req.As)
+	if err != nil {
+		return nil, err
 	}
 	r := binaries.New(cfg)
 	keyID, err := r.KeyID(ctx, strings.TrimSuffix(signKey, ".key")+".pub")

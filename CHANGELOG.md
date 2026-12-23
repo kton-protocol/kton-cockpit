@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **A checkout whose identity names only a keyring refuses to sign without `--as`, before writing** (kton-review,
+  v0.5.46): `install` there printed "open .pub: no such file or directory" after it had copied the package and its
+  revision claim, leaving the checkout dirty; `say` and `scope seed` failed the same way. All three now refuse
+  (`identity.as`) up front and name `--as`; `install --as <agent key>` installs there.
 - **`say` signs a content node as the id it names** (v0.5.46, real use): a lane answered on a thread named as
   `new-for` prints it, `https://kton.dev/o/<hex>`, and say signed that IRI as the subject, so the thread view said
   "No answer yet" and listed the answer as a thread of its own. As the subject and in a `ref` field,
