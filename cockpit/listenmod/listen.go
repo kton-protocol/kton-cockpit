@@ -1187,7 +1187,11 @@ func Listen(ctx context.Context, c *cockpit.Cockpit, in ListenRequest, report fu
 		}
 		var res *PassResult
 		err = nil
-		if now && !afterOnly {
+		if now && !afterOnly && pullErr != nil {
+			// the feed's end before a pull that worked would put what that pull brings after the start: wait for one
+			// (kton-review F1 on #985)
+			err, lastPull = errors.New("--since now starts after a pull that works: the next pass pulls again"), time.Time{}
+		} else if now && !afterOnly {
 			// the start is the feed's end: a rule read later reads from here again, not from the beginning
 			if end, ferr := feedEnd(ctx, c); ferr != nil {
 				err = fmt.Errorf("could not read the feed's end, where --since now starts: %w", ferr)

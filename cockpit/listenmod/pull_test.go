@@ -3,6 +3,7 @@ package listenmod
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -326,5 +327,42 @@ func TestListen_AStalledRemoteFailsThePullNotThePasses(t *testing.T) {
 	}
 	if !strings.Contains(pullErr, "timed out") {
 		t.Errorf("want the stalled pull reported as timed out, got %q", pullErr)
+	}
+}
+
+// --since now after a first pull that failed waits for one that works: the feed's cursor keeps each source's place,
+// so an end taken before would let the claims a later pull brings in, said before the listener started, run
+// (kton-review F1 on #985).
+func TestListen_SinceNowWithAFailedFirstPullRunsNothingOfThePast(t *testing.T) {
+	p := newPersonas(t)
+	p.f.rule(t, map[string]string{"on": "describes", "workflow": "greet", "hole": "name", "value": "id"})
+	if _, err := p.f.c.PullSources(context.Background(), ""); err != nil { // the source's copy, as federation add leaves it
+		t.Fatal(err)
+	}
+	before := p.bSays(t, "said before the listener started, not pulled yet")
+	was := pullSources
+	calls := 0
+	pullSources = func(ctx context.Context, c *cockpit.Cockpit) ([]cockpit.Synced, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("source b: the network is down")
+		}
+		return was(ctx, c)
+	}
+	t.Cleanup(func() { pullSources = was })
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var passes []*PassResult
+	_ = Listen(ctx, p.f.c, ListenRequest{Since: SinceNow, Interval: 20 * time.Millisecond, PullEvery: 20 * time.Millisecond},
+		func(res *PassResult, err error) {
+			if res != nil {
+				passes = append(passes, res)
+			}
+			if calls >= 4 {
+				cancel()
+			}
+		})
+	if ranClaim(passes, before) {
+		t.Errorf("a claim said before the listener started ran after the failed first pull: %s", before)
 	}
 }
