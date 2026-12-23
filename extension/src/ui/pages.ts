@@ -233,16 +233,24 @@ export interface ComposeView {
   readonly refs?: Readonly<Record<string, readonly RefLine[]>>;
   /** the name of the item picked into a ref field, shown before it (the sign dialog's picked label) */
   readonly picked?: Readonly<Record<string, string>>;
+  /** the scopes of this folder's config, offered for about (the first is prefilled by the host) */
+  readonly aboutChoices?: readonly { readonly name: string; readonly id: string }[];
 }
 
 /** Compose a claim with a listed template: its fields from the cockpit's listing, plus what it is about. */
 export function composePage(tpl: TemplateInfo, nonce: string, view: ComposeView): string {
   const names = ["about", ...Object.keys(tpl.fields)];
+  const choices = view.aboutChoices ?? [];
+  // the config's scopes for about: a list on the field (any other id can still be typed), named below it
+  const aboutScopes = choices.length
+    ? `<datalist id="about-scopes">${choices.map((c) => `<option value="${esc(c.id)}" label="${esc(c.name)}">`).join("")}</datalist>
+<div class="muted" data-testid="about-scopes">Scopes of this folder: ${choices.map((c) => esc(c.name)).join(", ")}. Pick one from the field's list or type another id.</div>`
+    : "";
   const field = (k: string) => {
     const f = k === "about" ? { type: "ref", required: true } : tpl.fields[k];
     const miss = view.missing?.includes(k);
     return `<label class="field"><span>${esc(k)}${f?.required ? " (required)" : ""}${f?.values ? ` — one of ${esc(f.values.join(" | "))}` : ""}${miss ? ' <b class="error" data-testid="missing-' + esc(k) + '">is required</b>' : ""}</span>
-${isRef(k) ? `<span class="ref-pick"><span class="evlabel" data-picked-for="${esc(k)}" data-testid="picked-${esc(k)}">${esc(view.picked?.[k] ?? "")}</span>` : ""}<input type="text" data-field="${esc(k)}"${prose(k) ? " data-prose" : ""}${isRef(k) ? " data-reffield" : ""} data-testid="field-${esc(k)}" value="${esc(view.values[k] ?? "")}">${isRef(k) ? `<button type="button" class="ghost small" data-pick="${esc(k)}" data-testid="pick-${esc(k)}">Pick…</button></span>` : ""}</label>${isRef(k) ? `
+${isRef(k) ? `<span class="ref-pick"><span class="evlabel" data-picked-for="${esc(k)}" data-testid="picked-${esc(k)}">${esc(view.picked?.[k] ?? "")}</span>` : ""}<input type="text" data-field="${esc(k)}"${prose(k) ? " data-prose" : ""}${isRef(k) ? " data-reffield" : ""} data-testid="field-${esc(k)}"${k === "about" && choices.length ? ' list="about-scopes"' : ""} value="${esc(view.values[k] ?? "")}">${isRef(k) ? `<button type="button" class="ghost small" data-pick="${esc(k)}" data-testid="pick-${esc(k)}">Pick…</button></span>` : ""}</label>${isRef(k) ? `
 <div class="refs" data-refs-for="${esc(k)}" data-testid="refs-${esc(k)}" aria-live="polite">${refLinesHtml(view.refs?.[k] ?? [])}</div>` : ""}${prose(k) ? `
 <div class="ref-tools"><button type="button" class="ghost small" data-insert="${esc(k)}" data-testid="insert-${esc(k)}">Insert reference…</button></div>
 <div class="refs" data-refs-for="${esc(k)}" data-testid="refs-${esc(k)}" aria-live="polite">${refLinesHtml(view.refs?.[k] ?? [])}</div>` : ""}`;
@@ -253,7 +261,7 @@ ${isRef(k) ? `<span class="ref-pick"><span class="evlabel" data-picked-for="${es
   const isRef = (k: string) => isRefField(k, tpl.fields[k]) || isCommitField(tpl.name, k);
   const body = `<h1>Compose ${esc(tpl.name)}</h1>
 <div class="muted">The fields come from the cockpit's template listing. "about" is the sha256 id of what the claim is about.</div>
-${names.map(field).join("")}
+${names.map((k) => (k === "about" && aboutScopes ? `${field(k)}\n${aboutScopes}` : field(k))).join("")}
 ${view.error ? `<div class="error" data-testid="compose-error">${esc(view.error)}</div>` : ""}
 <div class="actions"><button id="send" data-testid="compose-send"${view.cannotSign ? " disabled" : ""}>Send…</button></div>
 ${view.cannotSign ? `<div class="error" data-testid="cannot-sign">${esc(view.cannotSign)}</div>` : '<div class="muted">Send opens the sign dialog; cancelling it keeps this draft.</div>'}`;

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Compose starts about on the folder's scope** (first real use of v0.5.46): the compose form's about field was
+  required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. A template whose
+  claims are about a foton now starts about on the first scope of the folder's config by name and offers the others
+  in the field's list; a claim-target template, a kept draft and a folder with no scopes start as before.
+
 ### Docs
 
 - **Lanes page 5.6.4 names the third trust prompt** (ui-dryrun's v0.5.46-rc2 run): a `.code-workspace` file opened
