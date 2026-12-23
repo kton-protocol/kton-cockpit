@@ -882,7 +882,7 @@ code --profile kton-test --remote ssh-remote+<lead> /home/tester
 On the first one, VS Code installs its server on the lead's machine (that machine needs access to VS Code's download
 server). It may ask whether you trust the authors of the files in this folder, at the latest when you open a
 terminal there: click **Trust Folder & Continue** (shown as **Yes, I trust the authors** in the other form of the
-question). In that window's terminal, which runs on the lead's machine as `tester`:
+question, and as **Trust Workspace & Continue** for a `.code-workspace` file). In that window's terminal, which runs on the lead's machine as `tester`:
 ```sh
 code --install-extension ~/dl/kton-workbench.vsix --force
 code --install-extension anthropic.claude-code
