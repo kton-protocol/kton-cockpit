@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.5.46 — 2026-12-23
+
+For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and
+the lanes page's 5.2 says what a person whose git reaches the host over HTTPS does. Lanes run on a second machine from
+the lanes page's section 6 (`listen run --since now`, an agent key in a checkout with no identity), and Open
+conversation works from a window that is remote itself and with the folder's session home (MH's 23.12. list before the
+lane switch). The workbench log names its build first. It carries kernel v0.5.7 (kton, plankton and nekton) and
+ktonpkg at a217d9a, as v0.5.45 did.
+
 ### Added
 
 - **`cockpit listen run --since now`** (MH 23.12., lanes on a second machine): the listener starts at the feed's end
@@ -29,22 +38,6 @@
   bug class of keygen's): `CallDraft` tested the raw `filepath.Rel` answer for `../`, which on Windows is `..\x`, so
   such a call was drafted as `cd '..\x' && ...` without the "ran outside the repo" note. The test is now made on the
   slash form, and the drafted `cd` uses it. Checked by `TestCwdInRepo` and, on Windows, `TestCwdInRepoOnWindows`.
-
-### Docs
-
-- **Lanes page section 6: lanes on a second machine** (MH 23.12.): its own lanes checkout on a branch of its own with
-  the listener's agent key, its own rules scope `lanes-2` so each machine's listener follows only its own lanes'
-  rules, the lane folder, the lead's lane claim and rules for it, the session home with its own `look` line, the
-  listener from `--since now`, and the workflow to check across both machines.
-
-## v0.5.46 — 2026-12-23
-
-For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and
-the lanes page's 5.2 says what a person whose git reaches the host over HTTPS does. The workbench log names its build
-first. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.45 did.
-
-### Fixed
-
 - **keygen on Windows takes a key folder outside the checkout** (MH's test of v0.5.45 on Windows, the lanes page's
   5.2): every key folder was refused as "inside the repository", because the check that a path stays in a folder
   tested for `../` while Windows gives `..\`. It now splits on the platform's separator. The same test named a file
@@ -55,6 +48,10 @@ first. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d
 
 ### Docs
 
+- **Lanes page section 6: lanes on a second machine** (MH 23.12.): its own lanes checkout on a branch of its own with
+  the listener's agent key, its own rules scope `lanes-2` so each machine's listener follows only its own lanes'
+  rules, the lane folder, the lead's lane claim and rules for it, the session home with its own `look` line, the
+  listener from `--since now`, and the workflow to check across both machines.
 - **Lanes page 5.2: a person whose git reaches the host over HTTPS** (MH's Windows PC): the checkout keeps the ssh
   address as written, so the cockpit's remote check holds, and git rewrites it to HTTPS in that checkout only
   (`url.<https>.insteadOf`); `federation add` takes the HTTPS address.
