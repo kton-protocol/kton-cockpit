@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Docs
+
+- **Lanes page 5.6.4 names the third trust prompt** (ui-dryrun's v0.5.46-rc2 run): a `.code-workspace` file opened
+  over SSH asks **Trust Workspace & Continue**, besides the two forms the page named.
+
 ## v0.5.46 — 2026-12-23
 
 For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and
