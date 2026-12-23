@@ -48,9 +48,11 @@ MH's test of v0.5.45 on his Windows PC (23.12.) stopped at 5.2, the first time s
 - **FAULT 5.2a** (keygen, Windows): `keygen` refused every key folder as "inside the repository" (ADR-016), also
   one beside the checkout, because the check took Windows' `..\` for a path inside. Fixed in v0.5.46.
 - **FAULT 6.3/6.5** (this page; v0.5.46-rc2, bb9 and bb10): the second machine's `~/lanes`, cloned in 6.3 before
-  the lead added lane-c in 6.5, neither read lane-c's branch nor trusted its key, so a post `to` lane-c woke nobody
-  there and `new-for` kept listing what lane-c had answered. Fixed in 6.6: the second machine adds lane-c's source
-  and trust itself.
+  the lead added lane-c in 6.5, neither read lane-c's branch nor trusted its key, so the rules on what lane-c signed
+  woke nobody there and `new-for` kept listing what lane-c had answered. Fixed in 6.6: the second machine adds
+  lane-c's source and trust itself. A post to lane-c that named its claims key id woke nobody either: 6.7 said
+  `to=<lane-c's claims key>`, and the rule compares the field's text with the key's name; 6.7 now says
+  `to=lane-c-claims`.
 - **FAULT 5.2b** (this page): a person whose git reaches the host over HTTPS cloned the HTTPS address, and every
   cockpit command refused the checkout ("repo/remote mismatch"). Fixed in 5.2, which now says what such a person
   does.
@@ -1048,8 +1050,9 @@ cockpit listen rules
 The lane claims and rules the lead says reach the second machine through the lead's branch, but the sources a checkout
 reads and the keys it trusts are its own configuration: `~/lanes` here was cloned in 6.3, before the lead added lane-c
 in 6.5, so it adds lane-c's branch and trusts its key itself. Without it the second machine cannot read lane-c's own
-answers (`new-for` keeps listing what lane-c answered) and does not know the key `lane-c-claims`, so the rules that
-name it wake nobody. Then, as 2.14 and 2.15, its session home with this machine's lane and its own `look` line, which
+answers (`new-for` keeps listing what lane-c answered) and does not know the key `lane-c-claims`, so the rules on
+what lane-c signed (`on-about-signer=lane-c-claims`) wake nobody. A rule `on-field=to=lane-c-claims` compares the
+field's text, so a post names the key (`to=lane-c-claims`), not its key id. Then, as 2.14 and 2.15, its session home with this machine's lane and its own `look` line, which
 names lane-c and this machine's `~/lanes`:
 ```sh
 cd ~/lanes
