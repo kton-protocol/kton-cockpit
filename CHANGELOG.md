@@ -2,20 +2,6 @@
 
 ## Unreleased
 
-### Fixed
-
-- **`cockpit listen` lists `run [--since CURSOR|now]`**: the module's command list still named `--since CURSOR` only
-  and "from the beginning unless --since"; it now names `now` and where it starts, as `listen run`'s usage does.
-
-### Docs
-
-- **Lanes page 6.6: the second machine reads and trusts lane-c itself** (ui-dryrun's run of section 6 on
-  v0.5.46-rc2, FAULT 6.3/6.5): sources and trust are a checkout's own configuration, and the second machine's
-  `~/lanes` was cloned before the lead added lane-c, so the rules on what lane-c signed woke nobody there and
-  `new-for` kept listing what lane-c had answered. 6.6 now adds lane-c's source and trust on the second machine;
-  6.7 names `to=lane-c-claims` as 4's item 14 does (a rule on `to` compares the field's text, so a post that
-  named the key id woke nobody).
-
 ## v0.5.46 — 2026-12-23
 
 For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and
@@ -59,6 +45,8 @@ ktonpkg at a217d9a, as v0.5.45 did.
   Checked by `TestRelInside_EitherSeparator`.
 - **The workbench log names its build at the start**: `kton workbench <version> from <folder>`, so a window that runs an
   older copy (two versions installed side by side, as a remote server can keep) shows it in its first line.
+- **`cockpit listen` lists `run [--since CURSOR|now]`**: the module's command list still named `--since CURSOR` only
+  and "from the beginning unless --since"; it now names `now` and where it starts, as `listen run`'s usage does.
 
 ### Docs
 
@@ -72,6 +60,12 @@ ktonpkg at a217d9a, as v0.5.45 did.
 - **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
   v0.5.45", names the PR that fixed each, and says the recheck passed. 5.6.1 installs v0.5.45, not v0.5.45-rc2,
   which lacks the fixes for FAULT 14e and 5.9, and the note that 5.6 needs a release candidate is gone.
+- **Lanes page 6.6: the second machine reads and trusts lane-c itself** (ui-dryrun's run of section 6 on
+  v0.5.46-rc2, FAULT 6.3/6.5): sources and trust are a checkout's own configuration, and the second machine's
+  `~/lanes` was cloned before the lead added lane-c, so the rules on what lane-c signed woke nobody there and
+  `new-for` kept listing what lane-c had answered. 6.6 now adds lane-c's source and trust on the second machine;
+  6.7 names `to=lane-c-claims` as 4's item 14 does (a rule on `to` compares the field's text, so a post that
+  named the key id woke nobody).
 
 ## v0.5.45 — 2026-12-22
 

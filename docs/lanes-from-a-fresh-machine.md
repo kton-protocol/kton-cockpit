@@ -1050,10 +1050,10 @@ cockpit listen rules
 The lane claims and rules the lead says reach the second machine through the lead's branch, but the sources a checkout
 reads and the keys it trusts are its own configuration: `~/lanes` here was cloned in 6.3, before the lead added lane-c
 in 6.5, so it adds lane-c's branch and trusts its key itself. Without it the second machine cannot read lane-c's own
-answers (`new-for` keeps listing what lane-c answered) and does not know the key `lane-c-claims`, so the rules on
-what lane-c signed (`on-about-signer=lane-c-claims`) wake nobody. A rule `on-field=to=lane-c-claims` compares the
-field's text, so a post names the key (`to=lane-c-claims`), not its key id. Then, as 2.14 and 2.15, its session home with this machine's lane and its own `look` line, which
-names lane-c and this machine's `~/lanes`:
+answers (`new-for` keeps listing what lane-c answered) and does not know the key `lane-c-claims`, so the rules on what
+lane-c signed (`on-about-signer=lane-c-claims`) wake nobody. A rule `on-field=to=lane-c-claims` compares the field's
+text, so a post names the key (`to=lane-c-claims`), not its key id. Then, as 2.14 and 2.15, its session home with this
+machine's lane and its own `look` line, which names lane-c and this machine's `~/lanes`:
 ```sh
 cd ~/lanes
 cockpit federation add lane-c <origin> --branch lane/c
