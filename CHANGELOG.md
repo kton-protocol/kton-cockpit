@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`cockpit listen` lists `run [--since CURSOR|now]`**: the module's command list still named `--since CURSOR` only
+  and "from the beginning unless --since"; it now names `now` and where it starts, as `listen run`'s usage does.
+
 ## v0.5.46 — 2026-12-23
 
 For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and
