@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatWindow, ownOrCarried, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatWindow, resolveSettings, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import type { Ticks } from "../src/sessions/chat-tab.js";
 
 function mem() {
@@ -382,14 +382,33 @@ test("the opening marker carries the opening window's cockpit and chat settings;
   assert.deepEqual(carriedOf(undefined), {});
 });
 
-test("a window's own setting wins; the carried one only where its own is unset, empty or 0", () => {
-  assert.equal(ownOrCarried("/usr/bin/cockpit", "/opt/cockpit"), "/usr/bin/cockpit");
-  assert.equal(ownOrCarried("", "/opt/cockpit"), "/opt/cockpit");
-  assert.equal(ownOrCarried(undefined, "/opt/cockpit"), "/opt/cockpit");
-  assert.equal(ownOrCarried(null, 500), 500);
-  assert.equal(ownOrCarried(0, 500), 500);
-  assert.equal(ownOrCarried(300, 500), 300);
-  assert.equal(ownOrCarried("", undefined), undefined);
+// a settings section with the package defaults (kton.cockpit.path "cockpit", settleMs 3000, the chat texts ""): get() gives them when nothing is set
+const DEFAULTS: Record<string, unknown> = { "cockpit.path": "cockpit", extension: "", openCommand: "", viewType: "", settleMs: 3000 };
+const section = (set: Record<string, unknown>) => ({ here: (k: string) => set[k], dflt: (k: string) => (k in set ? set[k] : DEFAULTS[k]) });
+
+test("resolveSettings: nothing set here, the carried values win over the package defaults (the cockpit too) and are named", () => {
+  const carried = { cockpitPath: "/opt/kton/cockpit", chat: { openCommand: "x.chat.open", settleMs: 900 } };
+  const r = resolveSettings(section({}), section({}), carried);
+  assert.equal(r.cockpitPath, "/opt/kton/cockpit", "not the default cockpit on PATH");
+  assert.deepEqual(r.chat, { extension: "", open: "x.chat.open", viewType: "", settleMs: 900 });
+  assert.deepEqual(r.used, ["kton.cockpit.path /opt/kton/cockpit", "kton.sessions.chat.openCommand x.chat.open", "kton.sessions.chat.settleMs 900"]);
+  assert.deepEqual(r.carry, carried, "carried on as they came");
+});
+
+test("resolveSettings: a value set here wins and is carried on; nothing set or carried: the package defaults run, and nothing is carried", () => {
+  const own = resolveSettings(section({ "cockpit.path": "/usr/bin/cockpit" }), section({ openCommand: "own.open", settleMs: 500 }), { cockpitPath: "/opt/cockpit", chat: { openCommand: "x.open", settleMs: 900, viewType: "xv" } });
+  assert.equal(own.cockpitPath, "/usr/bin/cockpit");
+  assert.deepEqual(own.chat, { extension: "", open: "own.open", viewType: "xv", settleMs: 500 });
+  assert.deepEqual(own.used, ["kton.sessions.chat.viewType xv"]);
+  assert.deepEqual(own.carry, { cockpitPath: "/usr/bin/cockpit", chat: { openCommand: "own.open", viewType: "xv", settleMs: 500 } });
+  const none = resolveSettings(section({}), section({}), {});
+  assert.equal(none.cockpitPath, "cockpit");
+  assert.deepEqual(none.chat, { extension: "", open: "", viewType: "", settleMs: 3000 });
+  assert.deepEqual(none.used, []);
+  assert.deepEqual(none.carry, {}, "a default is never carried");
+  const empty = resolveSettings(section({ "cockpit.path": "" }), section({ openCommand: "", settleMs: 0 }), { cockpitPath: "/opt/cockpit", chat: { openCommand: "x.open" } });
+  assert.equal(empty.cockpitPath, "/opt/cockpit", "an empty value set here counts as none");
+  assert.equal(empty.chat.open, "x.open");
 });
 
 test("the opening window writes the opening marker before it opens the second window; a window that did not open leaves none", async () => {

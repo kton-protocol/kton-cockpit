@@ -114,9 +114,59 @@ export function carriedOf(v: unknown): CarriedSettings {
   return { ...texts(o, ["cockpitPath"]), ...(Object.keys(chat).length ? { chat } : {}) };
 }
 
-/** A window's own setting, or the carried one where its own is empty (unset, "" or 0): the window's own always wins. */
-export function ownOrCarried<T extends string | number>(own: T | undefined | null, carried: T | undefined): T | undefined {
-  return own !== undefined && own !== null && own !== "" && own !== 0 ? own : carried;
+/**
+ * One settings section as a window sees it: `here`, the value set in its folder, workspace or user settings (VS Code's inspect,
+ * never the package default); `dflt`, what get() gives (the package default when nothing is set).
+ */
+export interface SettingsReader {
+  here(key: string): unknown;
+  dflt(key: string): unknown;
+}
+
+/** The chat settings a window runs with (kton.sessions.chat.*). */
+export interface ChatValues {
+  readonly extension: string;
+  readonly open: string;
+  readonly viewType: string;
+  readonly settleMs: number;
+}
+
+/**
+ * The settings a window runs with: each one its own where it sets one, else the opening window's carried value, else the
+ * package default. Also what it carries on into a window it opens itself (set or carried values only, never a default), and
+ * the carried settings it took, named.
+ */
+export function resolveSettings(kton: SettingsReader, chat: SettingsReader, k: CarriedSettings): { cockpitPath: string; chat: ChatValues; carry: CarriedSettings; used: string[] } {
+  const used: string[] = [];
+  const set = (r: SettingsReader, key: string): string | number | undefined => {
+    const v = r.here(key);
+    return (typeof v === "string" && v !== "") || (typeof v === "number" && v > 0) ? v : undefined;
+  };
+  const pick = (r: SettingsReader, key: string, name: string, from: string | number | undefined): { run: unknown; carry: string | number | undefined } => {
+    const own = set(r, key);
+    if (own !== undefined) return { run: own, carry: own };
+    if (from !== undefined) {
+      used.push(`${name} ${String(from)}`);
+      return { run: from, carry: from };
+    }
+    return { run: r.dflt(key), carry: undefined };
+  };
+  const str = (v: unknown): string => (typeof v === "string" ? v : "");
+  const kc = k.chat ?? {};
+  const path = pick(kton, "cockpit.path", "kton.cockpit.path", k.cockpitPath);
+  const ext = pick(chat, "extension", "kton.sessions.chat.extension", kc.extension);
+  const open = pick(chat, "openCommand", "kton.sessions.chat.openCommand", kc.openCommand);
+  const view = pick(chat, "viewType", "kton.sessions.chat.viewType", kc.viewType);
+  const settle = pick(chat, "settleMs", "kton.sessions.chat.settleMs", kc.settleMs);
+  const carryChat = Object.fromEntries(
+    ([["extension", ext.carry], ["openCommand", open.carry], ["viewType", view.carry], ["settleMs", settle.carry]] as const).filter(([, v]) => v !== undefined),
+  ) as NonNullable<CarriedSettings["chat"]>;
+  return {
+    cockpitPath: str(path.run) || "cockpit",
+    chat: { extension: str(ext.run), open: str(open.run), viewType: str(view.run), settleMs: typeof settle.run === "number" && settle.run > 0 ? settle.run : 0 },
+    carry: { ...(typeof path.carry === "string" ? { cockpitPath: path.carry } : {}), ...(Object.keys(carryChat).length ? { chat: carryChat } : {}) },
+    used,
+  };
 }
 
 /** The opening marker for a window's first folder, deleted as it is read (used once): none, stale (or unreadable), or fresh with its session. */
