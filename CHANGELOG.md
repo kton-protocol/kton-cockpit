@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **Compose offers the folder's scopes for about** (first real use of v0.5.46): the compose form's about field was
+  required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. The field's list
+  now offers the folder's scopes by name, and a line under it names them. Nothing is prefilled (a template that may
+  be about a foton also covers claims about an IRI that is no scope); a claim-target template gets no list.
 - **lane@1 revision 5: `new-for` lists the message's title** (SPEC §8.11; v0.5.46 in real use). A person asked only
   in an `opens`'s title, `new-for`'s `text` came back empty, and the lane had to read the claim itself. Each row now
   carries the message's `title` (optional, before `text`). Built with `scope verticle` onto `packages/lane@1` and

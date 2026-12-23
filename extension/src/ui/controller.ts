@@ -3503,7 +3503,26 @@ export class Workbench {
     const choice = name ?? (await this.host.pick("Compose which template?", choices));
     const tpl = templates.find((t) => t.name === choice);
     if (!tpl) return;
+    // about: a claim about a claim (target "claim") is about that claim; for any other the scopes of this folder's config
+    // (claims.scopes) are offered in the field's list, by name. Nothing is prefilled: a template's target "either" also covers
+    // claims about an IRI that is no scope, and a prefilled scope would be signed unnoticed.
+    const scopes = tpl.target === "claim" ? [] : await this.configScopes();
+    this.aboutChoices.set(tpl.name, scopes);
     this.showCompose(tpl, {});
+  }
+
+  /** the compose form's about choices per template: the scopes of this folder's config */
+  private readonly aboutChoices = new Map<string, readonly ScopeChoice[]>();
+
+  /** The scopes this folder's cockpit config names (claims.scopes, name to id), by name; none when it cannot be read. */
+  private async configScopes(): Promise<ScopeChoice[]> {
+    try {
+      const r = await this.t.configGet();
+      if (!r.ok) return [];
+      return scopeChoices(r.value.config);
+    } catch {
+      return [];
+    }
   }
 
   // ---- references in prose (D25) ----
@@ -3644,7 +3663,7 @@ export class Workbench {
     this.host.showPanel(
       `compose:${tpl.name}`,
       `Compose ${tpl.name}`,
-      composePage(tpl, nonce(), { values: this.drafts.get(tpl.name) ?? {}, ...view, ...(cannot ? { cannotSign: cannot } : {}) }),
+      composePage(tpl, nonce(), { values: this.drafts.get(tpl.name) ?? {}, aboutChoices: this.aboutChoices.get(tpl.name) ?? [], ...view, ...(cannot ? { cannotSign: cannot } : {}) }),
       (m) => void this.onComposeMessage(tpl, m),
       !this.quiet,
     );
@@ -3825,3 +3844,22 @@ export function chooseDecideControl(
   return { control: control(only, why), fields: keep(only), why };
 }
 
+/** A scope a claim can be about: its name in the config and its id. */
+export interface ScopeChoice {
+  readonly name: string;
+  readonly id: string;
+}
+
+/** The config's claims.scopes as choices: ids made full (sha256:), only well-formed ones, sorted by name (a name and its -2 sibling: the name first). */
+export function scopeChoices(config: Readonly<Record<string, unknown>>): ScopeChoice[] {
+  const claims = config["claims"];
+  const scopes = claims && typeof claims === "object" ? (claims as Record<string, unknown>)["scopes"] : undefined;
+  if (!scopes || typeof scopes !== "object" || Array.isArray(scopes)) return [];
+  const out: ScopeChoice[] = [];
+  for (const [name, v] of Object.entries(scopes as Record<string, unknown>)) {
+    if (typeof v !== "string") continue;
+    const id = v.startsWith("sha256:") ? v : `sha256:${v}`;
+    if (SHA.test(id)) out.push({ name, id });
+  }
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
