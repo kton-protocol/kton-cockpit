@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- **Open conversation on another machine works from a window that is remote itself** (over WSL, SSH or in a container):
+  such a window does not see the local VS Code's Remote - SSH, and the pane refused with "the Remote - SSH extension is
+  needed" although it was installed. Now only a window that can tell refuses; a desktop window that cannot opens the
+  window, and VS Code says if Remote - SSH is missing. A browser window (code-server) still refuses: it cannot open one.
 - **Open conversation on a local session finds it when the session home is the folder's** (the guide's 5.6.3
   layout, `KTON_SESSION_HOME` in `.kton/local/host.json`): the window's own session calls (take, open, release, the
   take's refresh, the session tree and wakes) ran without that home, so a session the pane listed was "not a node of

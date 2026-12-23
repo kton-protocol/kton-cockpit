@@ -232,8 +232,8 @@ export const remoteAuthority = (dest: string): string => `ssh-remote+${dest}`;
 export const remoteFolderUri = (dest: string, dir: string): string => `vscode-remote://${remoteAuthority(dest)}${dir}`;
 /** What the side bar needs to open a window on another machine (the host's: src/ui/host.ts). */
 export interface RemoteWindow {
-  /** whether an extension is installed here */
-  installed(id: string): boolean;
+  /** whether an extension is installed; undefined: this window cannot tell (it runs on another machine itself) */
+  installed(id: string): boolean | undefined;
   /** a new window on `path` at `authority` (vscode-remote) */
   open(authority: string, path: string): Promise<void>;
 }
@@ -1052,7 +1052,8 @@ export class SideBar {
 
   /**
    * Open conversation on a session of another machine: a new window on its folder there over SSH (`vscode-remote://ssh-remote+<dest><dir>`).
-   * Nothing opens without the row's destination and folder, or without the Remote - SSH extension: the person is told why.
+   * Nothing opens without the row's destination and folder, or without the Remote - SSH extension: the person is told why. A window
+   * that cannot tell (it runs remotely itself) opens, and VS Code says if Remote - SSH is missing.
    */
   private async openRemote(row: Row, session: string, label: string, machine: string): Promise<void> {
     const remote = this.d.remote;
@@ -1065,7 +1066,10 @@ export class SideBar {
     const dest = (row["dest"] ?? "").trim();
     const dir = sessionDir(row);
     if (!dest || !dir) return say(`Can't open ${label} on ${machine}: the session list gives no ${!dest ? "SSH destination" : "folder"} for it`);
-    if (!remote.installed(REMOTE_SSH_EXTENSION)) return say(`Can't open ${label} on ${machine}: the Remote - SSH extension (${REMOTE_SSH_EXTENSION}) is needed to open a window on another machine`);
+    const ssh = remote.installed(REMOTE_SSH_EXTENSION);
+    if (ssh === false) return say(`Can't open ${label} on ${machine}: the Remote - SSH extension (${REMOTE_SSH_EXTENSION}) is needed to open a window on another machine`);
+    // a window that runs on another machine itself (WSL, SSH, a container) does not see the local Remote - SSH: it opens, and VS Code says if it is missing
+    if (ssh === undefined) this.d.log(`session ${label} on ${machine}: this window cannot see whether ${REMOTE_SSH_EXTENSION} is installed (it runs remotely itself); opening, VS Code says if it is missing`);
     // the request first: the window there claims it at its start and opens the conversation itself (and hands it back on close)
     const unavailable: Outcome<unknown> = { ok: false, refusal: { code: OPEN_REQUEST_UNAVAILABLE, reason: "no open-request" } };
     const asked = this.d.openRequest ? await this.d.openRequest(session, machine).catch((e: unknown): Outcome<unknown> => ({ ok: false, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } })) : unavailable;
