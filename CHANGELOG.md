@@ -8,17 +8,36 @@
   such a window does not see the local VS Code's Remote - SSH, and the pane refused with "the Remote - SSH extension is
   needed" although it was installed. Now only a window that can tell refuses; a desktop window that cannot opens the
   window, and VS Code says if Remote - SSH is missing. A browser window (code-server) still refuses: it cannot open one.
+- **Open conversation on a local session finds it when the session home is the folder's** (the guide's 5.6.3
+  layout, `KTON_SESSION_HOME` in `.kton/local/host.json`): the window's own session calls (take, open, release, the
+  take's refresh, the session tree and wakes) ran without that home, so a session the pane listed was "not a node of
+  the tree". Every `session` command now runs with the home host.json names, read at each call; `cockpit serve` gets
+  it at its start.
 
-### Docs
+## v0.5.46 — 2026-12-23
 
-- **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
-  v0.5.45", names the PR that fixed each, and says the recheck passed. 5.6.1 installs v0.5.45, not v0.5.45-rc2,
-  which lacks the fixes for FAULT 14e and 5.9, and the note that 5.6 needs a release candidate is gone.
+For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and
+the lanes page's 5.2 says what a person whose git reaches the host over HTTPS does. The workbench log names its build
+first. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.45 did.
 
 ### Fixed
 
+- **keygen on Windows takes a key folder outside the checkout** (MH's test of v0.5.45 on Windows, the lanes page's
+  5.2): every key folder was refused as "inside the repository", because the check that a path stays in a folder
+  tested for `../` while Windows gives `..\`. It now splits on the platform's separator. The same test named a file
+  outside the repository by a `..\` path in a tool call's argv on Windows; it now counts as the environment there.
+  Checked by `TestRelInside_EitherSeparator`.
 - **The workbench log names its build at the start**: `kton workbench <version> from <folder>`, so a window that runs an
   older copy (two versions installed side by side, as a remote server can keep) shows it in its first line.
+
+### Docs
+
+- **Lanes page 5.2: a person whose git reaches the host over HTTPS** (MH's Windows PC): the checkout keeps the ssh
+  address as written, so the cockpit's remote check holds, and git rewrites it to HTTPS in that checkout only
+  (`url.<https>.insteadOf`); `federation add` takes the HTTPS address.
+- **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
+  v0.5.45", names the PR that fixed each, and says the recheck passed. 5.6.1 installs v0.5.45, not v0.5.45-rc2,
+  which lacks the fixes for FAULT 14e and 5.9, and the note that 5.6 needs a release candidate is gone.
 
 ## v0.5.45 — 2026-12-22
 

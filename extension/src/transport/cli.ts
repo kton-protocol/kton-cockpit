@@ -52,6 +52,11 @@ export interface CliTransportOptions {
   readonly cwd: string;
   /** Extra environment (tests: registry, identity file). Merged over process.env. */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * The folder's session home (KTON_SESSION_HOME from its host.json), read at each call: every `session` command runs with it, so
+   * the window's own take, open, release and refresh find the sessions the pane lists. {} or absent: the cockpit finds its home.
+   */
+  readonly sessionEnv?: () => Readonly<Record<string, string>>;
   /** How long one call may take; a call that takes longer is killed and reported as timed out. */
   readonly timeoutMs?: number;
   /** How much one call may write to stdout (default MAX_BUFFER); more is reported as too large, not as "cannot run". */
@@ -116,7 +121,7 @@ export class CliTransport implements Transport {
         argv,
         {
           cwd: this.opts.cwd,
-          env: { ...process.env, ...(this.opts.env ?? {}), ...(env ?? {}) },
+          env: { ...process.env, ...(this.opts.env ?? {}), ...(argv[0] === "session" ? (this.opts.sessionEnv?.() ?? {}) : {}), ...(env ?? {}) },
           shell: false,
           timeout: this.opts.timeoutMs ?? 120_000,
           maxBuffer: this.opts.maxBufferBytes ?? MAX_BUFFER,

@@ -939,7 +939,14 @@ func InsideDir(dir, p string) bool {
 	}
 	d, q := resolve(dir), resolve(p)
 	rel, err := filepath.Rel(d, q)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	return err == nil && relInside(rel, filepath.Separator)
+}
+
+// relInside reports whether rel, a path relative to a folder as filepath.Rel gives it, stays in that folder. It
+// splits on the platform's separator: on Windows filepath.Rel gives "..\keys" for a sibling, which a test for
+// "../" took as inside, so keygen refused every key folder there (v0.5.45, the lanes page's 5.2 on Windows).
+func relInside(rel string, sep byte) bool {
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(sep))
 }
 
 // findConfigDir locates the cockpit.config.json that governs startDir, in exactly two places and no

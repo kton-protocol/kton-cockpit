@@ -103,7 +103,7 @@ func NormCmdline(cmdline, cwd string) []string {
 		if cwd == "" {
 			return filepath.Base(p)
 		}
-		if r, err := filepath.Rel(root, p); err != nil || r == ".." || strings.HasPrefix(r, "../") {
+		if r, err := filepath.Rel(root, p); err != nil || r == ".." || strings.HasPrefix(filepath.ToSlash(r), "../") {
 			return filepath.Base(p) // outside the repository: the environment
 		}
 		if r, err := filepath.Rel(cwd, p); err == nil {

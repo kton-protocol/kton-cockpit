@@ -1155,7 +1155,8 @@ async function build(host: VsHost): Promise<void> {
   const executable = cfg.get<string>("cockpit.path") || "cockpit";
   const timeout = Math.max(1, cfg.get<number>("cockpit.timeoutSeconds") ?? 120);
   // the command line (default), or the frontend protocol: cockpit serve --stdio (SPEC §12.5, cockpit v0.5.6)
-  const opts = { executable, cwd: folder, timeoutMs: timeout * 1000 };
+  // every session command with the folder's session home its host.json names (read at each call: host-config may write it later)
+  const opts = { executable, cwd: folder, timeoutMs: timeout * 1000, sessionEnv: () => folderSessionHome(folder) };
   // the Status button's bare `cockpit` is this one
   statusCockpit = { executable, cwd: folder };
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
@@ -1287,6 +1288,17 @@ function gitRoot(dir: string): Promise<string | undefined> {
   return new Promise((r) => execFile("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 10_000 }, (e, out) => r(e ? undefined : String(out).trim() || undefined)));
 }
 
+/** The session home a folder's host.json names (KTON_SESSION_HOME), {} when it names none or cannot be read. */
+function folderSessionHome(folder: string): Record<string, string> {
+  let config: HostConfig | undefined;
+  try {
+    config = parseHostConfig(readFileSync(join(folder, HOST_CONFIG_PATH), "utf8")).config;
+  } catch {
+    config = undefined;
+  }
+  return sessionHomeEnv(config);
+}
+
 /** The local Open conversation of a window that claimed an open request: the session's tabs over this window's cockpit, opened here. */
 function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string): OpenTabs {
   return new OpenTabs(
@@ -1342,15 +1354,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   // and this window opens that conversation itself (quiet, as one opened by an opening marker); none: it starts as before
   if (!chatOnly && first) {
     const kton = vscode.workspace.getConfiguration("kton");
-    const t = new CliTransport({ executable: kton.get<string>("cockpit.path") || "cockpit", cwd: first, timeoutMs: Math.max(1, kton.get<number>("cockpit.timeoutSeconds") ?? 120) * 1000 });
+    const t = new CliTransport({ executable: kton.get<string>("cockpit.path") || "cockpit", cwd: first, timeoutMs: Math.max(1, kton.get<number>("cockpit.timeoutSeconds") ?? 120) * 1000, sessionEnv: () => folderSessionHome(first) });
     // the folder's session home as its host.json names it (session host-config): the request was recorded there
-    const home = sessionHomeEnv(((): HostConfig | undefined => {
-      try {
-        return parseHostConfig(readFileSync(join(first, HOST_CONFIG_PATH), "utf8")).config;
-      } catch {
-        return undefined;
-      }
-    })());
+    const home = folderSessionHome(first);
     const claim = await claimAtStart(t, first, (l) => host.log(l), home);
     if (claim) {
       chatOnly = true;
