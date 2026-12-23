@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A checkout whose identity names only a keyring refuses to sign without `--as`, before writing** (kton-review,
+  v0.5.46): `install` there printed "open .pub: no such file or directory" after it had copied the package and its
+  revision claim, leaving the checkout dirty; `say` and `scope seed` failed the same way. All three now refuse
+  (`identity.as`) up front and name `--as`; `install --as <agent key>` installs there.
+
 ### Docs
 
 - **Lanes page 5.6.4 names the third trust prompt** (ui-dryrun's v0.5.46-rc2 run): a `.code-workspace` file opened

@@ -215,13 +215,9 @@ func prepareSay(ctx context.Context, cfg *config.Config, r *binaries.Runner, in 
 	in.Subject = subject
 	p := &preparedSay{in: in, resolvedFrom: resolvedFrom}
 
-	signKey := cfg.NektonKey
-	if in.As != "" {
-		k, why := keyAs(cfg, in.As)
-		if why != "" {
-			return nil, Refuse("identity.as", "SPEC §8.7", "%s", why)
-		}
-		signKey = k
+	signKey, err := KeyAs(cfg, in.As)
+	if err != nil {
+		return nil, err
 	}
 	p.signKey = signKey
 

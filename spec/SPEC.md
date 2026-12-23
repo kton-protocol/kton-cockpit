@@ -1747,7 +1747,8 @@ key. It MUST refuse a name that is not a plain name (`keygen.name`) or that the 
 whose identity names no keyring, it MUST name the key's folder there as `keyring`; in a checkout with no identity yet,
 it MUST write an identity that names the keyring alone. Such an identity (no `session_id`, `plankton_key` or
 `nekton_key`, only `keyring`) MUST load: the checkout signs as no one of its own, as one with no identity does, and
-`say --as` and `listen run --as` find the agent keys in it. A `keygen <name>` that later binds the checkout MUST keep
+`say --as` and `listen run --as` find the agent keys in it. In such a checkout `say`, `say --batch`, `scope seed` and
+`install` without `as` MUST be refused (`identity.as`), naming `--as`, before anything is written. A `keygen <name>` that later binds the checkout MUST keep
 the keyring it names. With `--tier`, it MUST put both
 public halves into `.kton/keys/<tier>/` and name the tier in `trust.tiers`. It MUST refuse tier `self`, a tier name
 the configuration would refuse, and a tier where there is no repository (`keygen.tier`). It MUST refuse a tier that
@@ -1755,7 +1756,7 @@ holds `<name>.pub` or `<name>-claims.pub` already (`keygen.pubkey`), before a ke
 who signed; it grants nothing (§13).
 
 > **Checked by:** `TestKeygenAgent_NeedsNoCheckout`, `TestKeygenAgent_RefusesATakenName`,
-> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_InACheckoutWithNoIdentityNamesTheKeyring`, `TestKeygenAgent_Refusals`, `TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade`,
+> `TestKeygenAgent_ThenSaySignsAsIt`, `TestKeygenAgent_InACheckoutWithNoIdentityNamesTheKeyring`, `TestKeyringOnly_WithoutAsIsRefusedBeforeAnythingIsWritten`, `TestKeygenAgent_Refusals`, `TestKeygenAgent_ATakenTierFileIsRefusedBeforeAKeyIsMade`,
 > `TestKeygen_AgentNeedsNoCheckoutAndRefusesATakenName`, `TestKeygen_AgentThenSayAs`.
 
 ### 8.8 Where a record lives in improve
