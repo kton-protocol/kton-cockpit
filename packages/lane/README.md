@@ -61,5 +61,9 @@ record that it ran a rule for the message (one per wake), not a message. From re
 lane's own key (a listener signing as the lane) is not the lane answering either: only the lane key's other claims
 on the thread make a message handled. Revision 4 (`sha256:e950db61eb25c84fff6f4419a7715d1ee11ef00fa6a9ae0b60365bbf219c0cae`, sealed by
 `sha256:ca2d88dac78ee610c086b134254c8b73e3ff5d335425451f8ec7687a4ce8225a` at head
-`sha256:f490e89ad75550f2e0121b164a4cc494812147c977bba92dad50a58c65496511`) adds `via` `opened`; installing `packages/lane@1`
-installs revision 4.
+`sha256:f490e89ad75550f2e0121b164a4cc494812147c977bba92dad50a58c65496511`) adds `via` `opened`. From revision 5 `new-for` also lists a
+message's `title` (before `text`), so a question asked only in an `opens`'s title reaches the lane in the rows.
+Revision 5 (`sha256:3c7ab7d74b5e6a36218df8fba0a9bc5545a7db1bd9810d5c7c5eb49755c294e4`, sealed by
+`sha256:297f8a6b4aebc010baa6c17bba3b2ee6ffae057e488a11059b1d58133b0c3478` at head
+`sha256:4afc4a03f9d2674153443e27239a062ec80f07dd1b4584f34d6b30d4f86fa9ee`) adds `title`; installing `packages/lane@1`
+installs revision 5.
