@@ -4,6 +4,10 @@
 
 ### Docs
 
+- **Lanes page 6.8: a lane added later reaches every checkout that reads the lanes** (v0.5.46, real use): the
+  person's checkout takes its sources and trust from `main` at the clone, so a lane the lead added later never
+  showed its answers in the person's window ("No answer yet"). 6.8 adds the lane in each such checkout, and 5.2
+  says so; 6.7's and 5.6.4's long lines are rewrapped.
 - **Lanes page 5.6.4 names the third trust prompt** (ui-dryrun's v0.5.46-rc2 run): a `.code-workspace` file opened
   over SSH asks **Trust Workspace & Continue**, besides the two forms the page named.
 
