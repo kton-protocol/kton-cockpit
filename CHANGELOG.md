@@ -4,10 +4,10 @@
 
 ### Fixed
 
-- **Compose starts about on the folder's scope** (first real use of v0.5.46): the compose form's about field was
-  required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. A template whose
-  claims are about a foton now starts about on the first scope of the folder's config by name and offers the others
-  in the field's list; a claim-target template, a kept draft and a folder with no scopes start as before.
+- **Compose offers the folder's scopes for about** (first real use of v0.5.46): the compose form's about field was
+  required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. The field's list
+  now offers the folder's scopes by name, and a line under it names them. Nothing is prefilled (a template that may
+  be about a foton also covers claims about an IRI that is no scope); a claim-target template gets no list.
 
 ### Docs
 

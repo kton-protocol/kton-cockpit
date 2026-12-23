@@ -233,7 +233,7 @@ export interface ComposeView {
   readonly refs?: Readonly<Record<string, readonly RefLine[]>>;
   /** the name of the item picked into a ref field, shown before it (the sign dialog's picked label) */
   readonly picked?: Readonly<Record<string, string>>;
-  /** the scopes of this folder's config, offered for about (the first is prefilled by the host) */
+  /** the scopes of this folder's config, offered for about in the field's list (never prefilled) */
   readonly aboutChoices?: readonly { readonly name: string; readonly id: string }[];
 }
 

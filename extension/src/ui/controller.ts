@@ -3503,12 +3503,11 @@ export class Workbench {
     const choice = name ?? (await this.host.pick("Compose which template?", choices));
     const tpl = templates.find((t) => t.name === choice);
     if (!tpl) return;
-    // about: a claim about a claim (target "claim") is about that claim; any other starts on a scope of this folder's config
-    // (claims.scopes): the first by name, the others offered beside it. Typed or kept text stays.
+    // about: a claim about a claim (target "claim") is about that claim; for any other the scopes of this folder's config
+    // (claims.scopes) are offered in the field's list, by name. Nothing is prefilled: a template's target "either" also covers
+    // claims about an IRI that is no scope, and a prefilled scope would be signed unnoticed.
     const scopes = tpl.target === "claim" ? [] : await this.configScopes();
     this.aboutChoices.set(tpl.name, scopes);
-    const draft = this.drafts.get(tpl.name) ?? {};
-    if (scopes[0] && !(draft["about"] ?? "").trim()) this.drafts.set(tpl.name, { ...draft, about: scopes[0].id });
     this.showCompose(tpl, {});
   }
 
