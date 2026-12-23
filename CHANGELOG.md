@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Open conversation on a local session finds it when the session home is the folder's** (the guide's 5.6.3
+  layout, `KTON_SESSION_HOME` in `.kton/local/host.json`): the window's own session calls (take, open, release, the
+  take's refresh, the session tree and wakes) ran without that home, so a session the pane listed was "not a node of
+  the tree". Every `session` command now runs with the home host.json names, read at each call; `cockpit serve` gets
+  it at its start.
+
 ### Docs
 
 - **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
