@@ -47,11 +47,15 @@ MH's test of v0.5.45 on his Windows PC (23.12.) stopped at 5.2, the first time s
 
 - **FAULT 5.2a** (keygen, Windows): `keygen` refused every key folder as "inside the repository" (ADR-016), also
   one beside the checkout, because the check took Windows' `..\` for a path inside. Fixed in v0.5.46.
+- **FAULT 6.3/6.5** (this page; v0.5.46-rc2, bb9 and bb10): the second machine's `~/lanes`, cloned in 6.3 before
+  the lead added lane-c in 6.5, neither read lane-c's branch nor trusted its key, so a post `to` lane-c woke nobody
+  there and `new-for` kept listing what lane-c had answered. Fixed in 6.6: the second machine adds lane-c's source
+  and trust itself.
 - **FAULT 5.2b** (this page): a person whose git reaches the host over HTTPS cloned the HTTPS address, and every
   cockpit command refused the checkout ("repo/remote mismatch"). Fixed in 5.2, which now says what such a person
   does.
 
-They stay listed until MH's test passes 5.2 on Windows with v0.5.46.
+They stay listed until MH's test passes 5.2 on Windows with v0.5.46 and 6.7 passes on two machines.
 
 ## 1 The machine
 
@@ -1040,11 +1044,22 @@ cockpit listen rules
 ```
 `listen rules` here still says "9 rule(s) in force": the lead's listener follows `lanes` only.
 
-### 6.6 The session home and the listener (second machine)
-As 2.14 and 2.15, with this machine's lane and its own `look` line, which names lane-c and this machine's `~/lanes`:
+### 6.6 The second machine reads and trusts lane-c, its session home and the listener (second machine)
+The lane claims and rules the lead says reach the second machine through the lead's branch, but the sources a checkout
+reads and the keys it trusts are its own configuration: `~/lanes` here was cloned in 6.3, before the lead added lane-c
+in 6.5, so it adds lane-c's branch and trusts its key itself. Without it the second machine cannot read lane-c's own
+answers (`new-for` keeps listing what lane-c answered) and does not know the key `lane-c-claims`, so the rules that
+name it wake nobody. Then, as 2.14 and 2.15, its session home with this machine's lane and its own `look` line, which
+names lane-c and this machine's `~/lanes`:
 ```sh
 cd ~/lanes
+cockpit federation add lane-c <origin> --branch lane/c
+cockpit trust add lanes lane-c --yes
+git add -A
+git commit -q -m "second machine: federation source and trust: lane-c"
+git push -q
 cockpit federation pull
+cockpit trust list
 cockpit listen rules
 cockpit session adopt lane-c ~/lane-work/lane-c 33333333-3333-4333-8333-333333333333 --hooks
 cockpit session config tmux kton-session
@@ -1055,7 +1070,8 @@ cockpit session lanes
 cockpit session start lane-c
 tmux -L services new-session -d -s services -n listener -c ~/lanes "cockpit listen run --since now --interval 5s --pull-every 5s --as lanes-listener-2 >> ~/listen.log 2>> ~/listen.err"
 ```
-`listen rules` says "4 rule(s) in force" (lane-c's, from `lanes-2`); `session lanes` shows lane-c with `"from":
+`trust list` shows `lane-c.pub` and `lane-c-claims.pub` in tier `lanes`; `listen rules` says "4 rule(s) in force"
+(lane-c's, from `lanes-2`); `session lanes` shows lane-c with `"from":
 "claim"` and `problems` `[]`. `--since now` starts the listener at the feed's end as its first pull leaves it: its
 jobs journal is new on this machine, and from the beginning it would wake lane-c, and sign a `listen-ran`, for every
 matching claim said before. The first line of `~/listen.log` names a cursor and `"ran":[]`.
@@ -1066,9 +1082,10 @@ With the lanes of section 2 running on the lead's machine and 6.1 to 6.6 done:
 1. **A persona wakes lane-c:** as `persona-b` on the lead's machine, `cockpit say opens <the lanes scope id> "title=…"
    area=area-c "text=…"`. On the second machine `cockpit session wakes` shows lane-c's wake "delivered", "typed", and
    lane-c answers. On the lead's machine `cockpit session wakes` shows no wake for it.
-2. **lane-a asks lane-c:** in lane-a's session, ask it to post to lane-c (`to=<lane-c's claims key>`) on a thread it
-   opens. lane-c is woken on the second machine and answers; its answer wakes lane-a on the lead's machine.
-3. **lane-c asks lane-a:** in lane-c's session, ask it to post to lane-a. lane-a is woken on the lead's machine and
+2. **lane-a asks lane-c:** in lane-a's session, ask it to post to lane-c (`to=lane-c-claims`, as 4's item 14 does) on a thread it
+   opens. lane-c is woken on the second machine and answers; its answer wakes lane-a on the lead's machine, and
+   lane-c's `new-for` on the second machine no longer lists that thread.
+3. **lane-c asks lane-a:** in lane-c's session, ask it to post to lane-a (`to=lane-a-claims`). lane-a is woken on the lead's machine and
    answers; its answer wakes lane-c on the second machine.
 4. **Nothing of the past:** `~/listen.log` on the second machine has no `listen-ran` for a claim said before its
    listener started, and the lead's `~/listen.log` none for lane-c's rules.
