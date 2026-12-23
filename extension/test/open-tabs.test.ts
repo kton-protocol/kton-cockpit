@@ -620,8 +620,8 @@ test("the start time is field 22 of /proc/<pid>/stat, counted after the name's l
 
 // the chat (an agent extension's chat on the conversation id) in a second window on the lane's folder, in place of the terminal tab
 
-test("chat set, folder on the row: the second window opens first (at the click), then take, open, watch, hand-off; the folder is remembered", async () => {
-  const f = fake({ chat: "window" });
+test("chat set in a browser, folder on the row: the second tab opens first (at the click), then take, open, watch, hand-off; the folder is remembered", async () => {
+  const f = fake({ chat: "window", web: true });
   await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
   await settle();
   assert.deepEqual(f.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
@@ -642,28 +642,28 @@ test("chat set, folder on the row: the second window opens first (at the click),
   assert.deepEqual(f.records(), {});
 });
 
-test("chat set, no folder on the row: the one remembered from an earlier open; none known: take and open first, then the window (logged)", async () => {
-  const f = fake({ chat: "window", dirs: { "s-a": "/work/lane-a" } });
+test("chat set in a browser, no folder on the row: the one remembered from an earlier open; none known: take and open first, then the tab (logged)", async () => {
+  const f = fake({ chat: "window", web: true, dirs: { "s-a": "/work/lane-a" } });
   await f.ct.openTab("s-a", "lane-a");
   assert.equal(f.calls[0], "window /work/lane-a");
-  const g = fake({ chat: "window" });
+  const g = fake({ chat: "window", web: true });
   await g.ct.openTab("s-a", "lane-a");
   assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "window /work/lane-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
   assert.ok(g.logs.includes("session s-a: its folder is not known before the take: the second window opens after it, and the browser may block it"));
 });
 
-test("chat set, the take or the open refused: the second window gets a refused hand-off (it stops waiting and says why); nothing stays taken", async () => {
-  const f = fake({ chat: "window", take: { ok: false, refusal: { code: "session.held", reason: "held by window-b" } } });
+test("chat set in a browser, the take or the open refused: the second tab gets a refused hand-off (it stops waiting and says why); nothing stays taken", async () => {
+  const f = fake({ chat: "window", web: true, take: { ok: false, refusal: { code: "session.held", reason: "held by window-b" } } });
   await f.ct.openTab("s-a", "lane-a", "/work/lane-a");
   assert.deepEqual(f.calls, ["window /work/lane-a", "take s-a --as window-a", "handoff /work/lane-a refused: held by window-b"]);
-  const g = fake({ chat: "window", open: { ok: false, refusal: { code: "session.busy", reason: "working" } } });
+  const g = fake({ chat: "window", web: true, open: { ok: false, refusal: { code: "session.busy", reason: "working" } } });
   await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
   assert.deepEqual(g.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a", "handoff /work/lane-a refused: it is working, try again when it's idle", "release s-a"]);
   assert.ok(!g.ct.isOpen("s-a"));
 });
 
-test("chat set, the folder moved since: the early window is told why, the right folder opens after the open", async () => {
-  const f = fake({ chat: "window", dirs: { "s-a": "/old/lane-a" } });
+test("chat set in a browser, the folder moved since: the early tab is told why, the right folder opens after the open", async () => {
+  const f = fake({ chat: "window", web: true, dirs: { "s-a": "/old/lane-a" } });
   await f.ct.openTab("s-a", "lane-a");
   assert.deepEqual(f.calls, ["window /old/lane-a", "take s-a --as window-a", "open s-a", "handoff /old/lane-a refused: its folder is /work/lane-a", "window /work/lane-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
 });
@@ -689,7 +689,7 @@ test("no chat set (or its window did not open): the terminal tab, as before", as
   assert.ok(f.logs.includes("session s-a: open in a tab here (agent in /work/lane-a)"));
   const g = fake({ chat: "throws" });
   await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
-  assert.deepEqual(g.calls, ["window /work/lane-a", "take s-a --as window-a", "open s-a"]);
+  assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "window /work/lane-a"], "the desktop: the window after the open");
   assert.equal(g.tabs[0]?.o.program, "agent");
 });
 
@@ -841,11 +841,26 @@ test("in a browser with no chat set, or a second tab that does not open, a sessi
   assert.ok(g.logs.some((l) => /the chat did not open here, a terminal tab instead/.test(l)));
 });
 
-test("on the desktop the second window path stays (a window on the session's folder before the take)", async () => {
+test("on the desktop the second window path stays: a window on the session's folder, opened once the module opened the session", async () => {
   const f = fake({ chat: "window", web: false, folder: "/work/other", chatHere: "ok" });
   await f.ct.openTab("s-a", "lane-a", "/work/lane-a", "Core");
-  assert.equal(f.calls[0], "window /work/lane-a");
+  assert.deepEqual(f.calls.slice(0, 5), ["take s-a --as window-a", "open s-a", "window /work/lane-a", "watch c0ffee", "handoff /work/lane-a c0ffee"]);
   assert.ok(!f.calls.some((c) => c.startsWith("chat here")));
+  assert.ok(!f.logs.some((l) => l.includes("before the take") || l.includes("browser may block")), f.logs.join(" | "));
+});
+
+test("on the desktop a refused open (the lane is working, held, a refused take) opens no window and gives no hand-off: the person's window says why", async () => {
+  const busy = fake({ chat: "window", web: false, open: { ok: false, refusal: { code: "session.busy", reason: "working" } } });
+  await busy.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(busy.calls, ["take s-a --as window-a", "open s-a", "release s-a"]);
+  assert.deepEqual(busy.warned, ["Can't open lane-a now: it is working, try again when it's idle"]);
+  const held = fake({ chat: "window", web: false, take: { ok: false, refusal: { code: "session.held", reason: "held by window-b" } } });
+  await held.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  assert.deepEqual(held.calls, ["take s-a --as window-a"]);
+  assert.deepEqual(held.warned, ["Can't open lane-a now: held by window-b"]);
+  const remembered = fake({ chat: "window", web: false, dirs: { "s-a": "/work/lane-a" }, open: { ok: false, refusal: { code: "session.input", reason: "unsent" } } });
+  await remembered.ct.openTab("s-a", "lane-a");
+  assert.ok(!remembered.calls.some((c) => c.startsWith("window") || c.startsWith("handoff")), remembered.calls.join(" | "));
 });
 
 test("a recorded conversation process: runs while its command line names the conversation (and the start time matches); never ended by the check", () => {
@@ -1291,5 +1306,5 @@ test("a window that claimed an open request (another machine's Open conversation
   assert.deepEqual(f.calls.slice(3), ["handover s-a --wait-pid 6161", "release s-a"]);
   const g = fake({ chat: "window", web: false, folder: "/work/lane-a", chatHere: "ok" });
   await g.ct.openTab("s-a", "s-a", "/work/lane-a");
-  assert.equal(g.calls[0], "window /work/lane-a", "the desktop without the flag: as before");
+  assert.equal(g.calls[2], "window /work/lane-a", "the desktop without the flag: its second window, after the open");
 });

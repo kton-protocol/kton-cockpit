@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
+  on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
+  reason showed only in the window that was now behind it. On the desktop the window now opens once the module
+  opened the session; a refused open (working, unsent input, held) opens none and says why in the person's window.
+  In a browser the second tab still opens at the click, as a browser allows a new tab only then.
+- **The conversation window gets the opening window's cockpit and chat settings**: a window opened on a session's
+  folder may lack `kton.cockpit.path` and `kton.sessions.chat.*` (set for the person's own folder, or another
+  profile), and then ran the cockpit on PATH with no chat. The opening marker carries the opening window's values,
+  and the new window uses each one where its own is empty (its own always wins); its log names the ones it took.
 - **Compose offers the folder's scopes for about** (first real use of v0.5.46): the compose form's about field was
   required and empty, so a person had to look up the scope id in `cockpit config claims.scopes`. The field's list
   now offers the folder's scopes by name, and a line under it names them. Nothing is prefilled (a template that may
