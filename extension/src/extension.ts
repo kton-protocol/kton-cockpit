@@ -7,7 +7,7 @@ import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, st
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, takeOpening } from "./sessions/chat-handoff.js";
+import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, ownOrCarried, releasedSince, takeOpening, type CarriedSettings } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
@@ -15,11 +15,36 @@ import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow,
  * (when set, it must be installed) and a text in its chat tabs' view type. Undefined when no command is set: the terminal tab.
  */
 function chatSettings(): { extension: string; open: string; viewType: string; settleMs: number } | undefined {
-  const c = vscode.workspace.getConfiguration("kton.sessions.chat");
-  const settle = c.get<number | null>("settleMs");
-  const s = { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "", settleMs: typeof settle === "number" && settle > 0 ? settle : 0 };
+  const s = chatValues();
   return s.open && (!s.extension || vscode.extensions.getExtension(s.extension)) ? s : undefined;
 }
+/** The settings kton.sessions.chat.*, each one the opening window carried where this window's own is empty. */
+function chatValues(): { extension: string; open: string; viewType: string; settleMs: number } {
+  const c = vscode.workspace.getConfiguration("kton.sessions.chat");
+  const k = carried.chat ?? {};
+  const settle = ownOrCarried(c.get<number | null>("settleMs"), k.settleMs);
+  return {
+    extension: ownOrCarried(c.get<string>("extension"), k.extension) ?? "",
+    open: ownOrCarried(c.get<string>("openCommand"), k.openCommand) ?? "",
+    viewType: ownOrCarried(c.get<string>("viewType"), k.viewType) ?? "",
+    settleMs: typeof settle === "number" && settle > 0 ? settle : 0,
+  };
+}
+/** The cockpit this window runs (kton.cockpit.path), the opening window's where this window sets none, else the one on PATH. */
+function cockpitPath(cfg: vscode.WorkspaceConfiguration = vscode.workspace.getConfiguration("kton")): string {
+  return ownOrCarried(cfg.get<string>("cockpit.path"), carried.cockpitPath) ?? "cockpit";
+}
+/** What this window carries into the opening marker of a window it opens for a conversation: its cockpit and its chat. */
+function settingsToCarry(): CarriedSettings {
+  const chat = chatValues();
+  const path = vscode.workspace.getConfiguration("kton").get<string>("cockpit.path") || carried.cockpitPath;
+  return {
+    ...(path ? { cockpitPath: path } : {}),
+    chat: { ...(chat.extension ? { extension: chat.extension } : {}), ...(chat.open ? { openCommand: chat.open } : {}), ...(chat.viewType ? { viewType: chat.viewType } : {}), ...(chat.settleMs ? { settleMs: chat.settleMs } : {}) },
+  };
+}
+/** The settings the opening window carried in this window's opening marker (none in a window opened by hand). */
+let carried: CarriedSettings = {};
 /** The hand-off files for a second window, in the global storage every window of the user shares. */
 function chatHandoffs(ctx: vscode.ExtensionContext): import("./sessions/chat-handoff.js").HandoffFiles {
   return handoffFiles(join(ctx.globalStorageUri.fsPath, "chat-handoff"));
@@ -980,6 +1005,7 @@ class VsHost implements UiHost {
     if (!chatSettings()) return undefined;
     return chatWindow({
       files: chatHandoffs(this.ctx),
+      settings: settingsToCarry,
       openFolder: (dir) => vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(dir), { forceNewWindow: true }),
       kill: (pid, id) => void endIfMarked(pid, id),
       log: (l) => this.log(l),
@@ -1000,9 +1026,9 @@ class VsHost implements UiHost {
   /** At the window's start: a hand-off for its first folder (waited for while a chat is set) opens the agent extension's chat on that conversation. */
   openHandedChat(onHanded: (session: string) => void): ReturnType<typeof awaitHandedChat> {
     // the extension named in the settings, whether installed or not (chatSettings() leaves out a chat whose extension is missing)
-    const c = vscode.workspace.getConfiguration("kton.sessions.chat");
-    const cs = chatSettings() ?? (c.get<string>("openCommand") ? { extension: c.get<string>("extension") ?? "", open: c.get<string>("openCommand") ?? "", viewType: c.get<string>("viewType") ?? "", settleMs: 0 } : undefined);
-    const settle = c.get<number | null>("settleMs");
+    const v = chatValues();
+    const cs = chatSettings() ?? (v.open ? { ...v, settleMs: 0 } : undefined);
+    const settle = v.settleMs;
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const files = chatHandoffs(this.ctx);
     const w = awaitHandedChat({
@@ -1152,7 +1178,7 @@ async function build(host: VsHost): Promise<void> {
   // the identity file's name).
   const personKey = cfg.get<string>("identity.personKey") || "";
   const agentKey = cfg.get<string>("identity.agentKey") || "";
-  const executable = cfg.get<string>("cockpit.path") || "cockpit";
+  const executable = cockpitPath(cfg);
   const timeout = Math.max(1, cfg.get<number>("cockpit.timeoutSeconds") ?? 120);
   // the command line (default), or the frontend protocol: cockpit serve --stdio (SPEC §12.5, cockpit v0.5.6)
   // every session command with the folder's session home its host.json names (read at each call: host-config may write it later)
@@ -1349,12 +1375,15 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     quietBy = "opening";
     host.beQuiet(opening.session);
     host.log(`opened by Open conversation for session ${opening.session}: this window stays quiet, its hand-off follows`);
+    carried = opening.settings;
+    const used = carriedUsed(opening.settings);
+    if (used.length) host.log(`settings from the window that opened this one, where this window sets none: ${used.join(", ")}`);
   }
   // a window opened by Open conversation on another machine: the request the first window left here for this folder is claimed,
   // and this window opens that conversation itself (quiet, as one opened by an opening marker); none: it starts as before
   if (!chatOnly && first) {
     const kton = vscode.workspace.getConfiguration("kton");
-    const t = new CliTransport({ executable: kton.get<string>("cockpit.path") || "cockpit", cwd: first, timeoutMs: Math.max(1, kton.get<number>("cockpit.timeoutSeconds") ?? 120) * 1000, sessionEnv: () => folderSessionHome(first) });
+    const t = new CliTransport({ executable: cockpitPath(kton), cwd: first, timeoutMs: Math.max(1, kton.get<number>("cockpit.timeoutSeconds") ?? 120) * 1000, sessionEnv: () => folderSessionHome(first) });
     // the folder's session home as its host.json names it (session host-config): the request was recorded there
     const home = folderSessionHome(first);
     const claim = await claimAtStart(t, first, (l) => host.log(l), home);
@@ -1530,4 +1559,18 @@ export function deactivate(): void {
     // a transport that is going away
   }
   traceNow?.("deactivate done");
+}
+
+/** The carried settings this window takes (its own is empty), by setting name. */
+function carriedUsed(k: CarriedSettings): string[] {
+  const kton = vscode.workspace.getConfiguration("kton");
+  const c = vscode.workspace.getConfiguration("kton.sessions.chat");
+  const names: Array<[string, unknown, unknown]> = [
+    ["kton.cockpit.path", kton.get("cockpit.path"), k.cockpitPath],
+    ["kton.sessions.chat.extension", c.get("extension"), k.chat?.extension],
+    ["kton.sessions.chat.openCommand", c.get("openCommand"), k.chat?.openCommand],
+    ["kton.sessions.chat.viewType", c.get("viewType"), k.chat?.viewType],
+    ["kton.sessions.chat.settleMs", c.get("settleMs"), k.chat?.settleMs],
+  ];
+  return names.filter(([, own, from]) => from !== undefined && ownOrCarried(own as string | number | undefined, undefined) === undefined).map(([n, , from]) => `${n} ${String(from)}`);
 }

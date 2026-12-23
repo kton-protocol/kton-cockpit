@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
+  on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
+  reason showed only in the window that was now behind it. On the desktop the window now opens once the module
+  opened the session; a refused open (working, unsent input, held) opens none and says why in the person's window.
+  In a browser the second tab still opens at the click, as a browser allows a new tab only then.
+- **The conversation window gets the opening window's cockpit and chat settings**: a window opened on a session's
+  folder may lack `kton.cockpit.path` and `kton.sessions.chat.*` (set for the person's own folder, or another
+  profile), and then ran the cockpit on PATH with no chat. The opening marker carries the opening window's values,
+  and the new window uses each one where its own is empty (its own always wins); its log names the ones it took.
 - **`say` signs a content node as the id it names** (v0.5.46, real use): a lane answered on a thread named as
   `new-for` prints it, `https://kton.dev/o/<hex>`, and say signed that IRI as the subject, so the thread view said
   "No answer yet" and listed the answer as a thread of its own. As the subject and in a `ref` field,

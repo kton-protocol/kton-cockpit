@@ -4779,7 +4779,7 @@ test("before the first answer, Home, Inbox and Decisions say 'Reading the cockpi
 });
 
 // kton-review on #682 (6a5e65e2): the controller hands OpenTabs the session tree's folder first, then the remembered one.
-test("review682: Open in a tab opens the chat window on the session tree's folder at the click, before the remembered one", async () => {
+test("review682: Open in a tab opens the chat window on the session tree's folder at the click, before the remembered one (in a browser)", async () => {
   const t = new FakeTransport() as unknown as Transport & Record<string, unknown>;
   t.sessionOpenAvailable = async () => true;
   t.sessionTake = async () => ({ ok: false, refusal: { code: "held", reason: "held for the test" } });
@@ -4789,6 +4789,8 @@ test("review682: Open in a tab opens the chat window on the session tree's folde
   const opened: string[] = [];
   h.sessionTab = () => ({}) as never;
   h.sessionChat = () => ({ openWindow: async (d: string) => { opened.push(d); }, watch: () => ({}) as never, handOff: () => undefined, released: () => undefined });
+  // a browser opens the tab at the click; the desktop opens its window only after the module opened the session
+  h.isWeb = () => true;
   const remembered = new Map([["s-a", "/old/lane-a"], ["s-b", "/old/lane-b"]]);
   (h as Record<string, unknown>)["sessionDirs"] = { get: (s: string) => remembered.get(s), set: (s: string, d: string) => void remembered.set(s, d) };
   const src = { surfaces: async () => SURFACES, dirs: () => new Map([["s-a", "/work/lane-a"]]) };

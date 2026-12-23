@@ -324,7 +324,10 @@ export class OpenTabs {
     const known = dir ?? this.host.dirs?.get(session);
     const here = hereOk && known !== undefined && this.host.chatHere !== undefined && this.host.folder?.() === known;
     let cw = here ? undefined : this.host.chat?.();
-    let early = cw ? known : undefined;
+    // a browser lets a page open a tab only right after the click: there the second tab opens before the take. On the desktop the
+    // window opens only once the module opened the session: a refused open (the lane is working) opens no window that would
+    // close again, and says why here
+    let early = cw && web ? known : undefined;
     if (cw && early) {
       try {
         await cw.openWindow(early, session);
@@ -334,7 +337,7 @@ export class OpenTabs {
         cw = undefined;
         early = undefined;
       }
-    } else if (cw) this.host.log(`session ${session}: its folder is not known before the take: the second window opens after it, and the browser may block it`);
+    } else if (cw && web) this.host.log(`session ${session}: its folder is not known before the take: the second window opens after it, and the browser may block it`);
     const refused = (why: string): void => {
       if (cw && early) cw.handOff({ session, dir: early, refused: why });
     };

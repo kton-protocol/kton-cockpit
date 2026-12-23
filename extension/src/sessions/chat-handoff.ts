@@ -87,14 +87,40 @@ export function openingName(dir: string): string {
   return handoffName(dir).replace(/\.json$/, ".opening.json");
 }
 
-export function writeOpening(files: HandoffFiles, h: { session: string; dir: string }, now: number): string {
+/**
+ * The opening window's settings the new window needs and may not have (user settings a person's VS Code keeps for its own folder
+ * only, or a window on another profile): the cockpit it runs and the chat it opens. The new window uses each where its own is empty.
+ */
+export interface CarriedSettings {
+  readonly cockpitPath?: string;
+  readonly chat?: { readonly extension?: string; readonly openCommand?: string; readonly viewType?: string; readonly settleMs?: number };
+}
+
+export function writeOpening(files: HandoffFiles, h: { session: string; dir: string; settings?: CarriedSettings }, now: number): string {
   const name = openingName(h.dir);
-  files.write(name, JSON.stringify({ v: 1, session: h.session, dir: h.dir, at: now }));
+  files.write(name, JSON.stringify({ v: 1, session: h.session, dir: h.dir, at: now, ...(h.settings ? { settings: h.settings } : {}) }));
   return name;
 }
 
+/** The carried settings of a marker, only the well-formed values (strings, a positive number); none: {}. */
+export function carriedOf(v: unknown): CarriedSettings {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const o = v as Record<string, unknown>;
+  const texts = (from: Record<string, unknown>, keys: readonly string[]): Record<string, string> =>
+    Object.fromEntries(keys.flatMap((k) => (typeof from[k] === "string" && from[k] !== "" ? [[k, from[k] as string]] : [])));
+  const c = o["chat"] && typeof o["chat"] === "object" && !Array.isArray(o["chat"]) ? (o["chat"] as Record<string, unknown>) : {};
+  const settle = c["settleMs"];
+  const chat: NonNullable<CarriedSettings["chat"]> = { ...texts(c, ["extension", "openCommand", "viewType"]), ...(typeof settle === "number" && settle > 0 ? { settleMs: settle } : {}) };
+  return { ...texts(o, ["cockpitPath"]), ...(Object.keys(chat).length ? { chat } : {}) };
+}
+
+/** A window's own setting, or the carried one where its own is empty (unset, "" or 0): the window's own always wins. */
+export function ownOrCarried<T extends string | number>(own: T | undefined | null, carried: T | undefined): T | undefined {
+  return own !== undefined && own !== null && own !== "" && own !== 0 ? own : carried;
+}
+
 /** The opening marker for a window's first folder, deleted as it is read (used once): none, stale (or unreadable), or fresh with its session. */
-export type TakenOpening = { kind: "none" } | { kind: "stale"; why: string } | { kind: "fresh"; session: string };
+export type TakenOpening = { kind: "none" } | { kind: "stale"; why: string } | { kind: "fresh"; session: string; settings: CarriedSettings };
 
 export function takeOpening(files: HandoffFiles, folder: string, now: number): TakenOpening {
   const name = openingName(folder);
@@ -111,7 +137,7 @@ export function takeOpening(files: HandoffFiles, folder: string, now: number): T
   if (resolve(m["dir"]) !== resolve(folder)) return { kind: "stale", why: `for another folder (${m["dir"]})` };
   const age = now - m["at"];
   if (age > HANDOFF_FRESH_MS || age < -HANDOFF_FRESH_MS) return { kind: "stale", why: `${Math.round(age / 1000)} s old` };
-  return { kind: "fresh", session: m["session"] };
+  return { kind: "fresh", session: m["session"], settings: carriedOf(m["settings"]) };
 }
 
 /** Leave the hand-off for the window on `h.dir`; its file name. A released marker of an earlier hand-off is removed first. */
@@ -160,6 +186,8 @@ export interface ChatWindow {
 
 export function chatWindow(o: {
   files: HandoffFiles;
+  /** this window's settings the new window may lack, written into the opening marker */
+  settings?: () => CarriedSettings;
   openFolder: (dir: string) => PromiseLike<unknown>;
   kill: (pid: number, id: string) => void;
   log: (line: string) => void;
@@ -170,7 +198,8 @@ export function chatWindow(o: {
   const procs = o.procs ?? linuxProcs;
   return {
     openWindow: async (dir, session) => {
-      const name = writeOpening(o.files, { session, dir }, o.now());
+      const settings = o.settings?.();
+      const name = writeOpening(o.files, { session, dir, ...(settings ? { settings } : {}) }, o.now());
       try {
         await o.openFolder(dir);
       } catch (e) {
