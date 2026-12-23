@@ -2,20 +2,37 @@
 
 ## Unreleased
 
-### Docs
-
-- **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
-  v0.5.45", names the PR that fixed each, and says the recheck passed. 5.6.1 installs v0.5.45, not v0.5.45-rc2,
-  which lacks the fixes for FAULT 14e and 5.9, and the note that 5.6 needs a release candidate is gone.
-
 ### Fixed
 
 - **A recorded tool call run outside the repository is drafted as outside on Windows too** (kton-review on #981, the
   bug class of keygen's): `CallDraft` tested the raw `filepath.Rel` answer for `../`, which on Windows is `..\x`, so
   such a call was drafted as `cd '..\x' && ...` without the "ran outside the repo" note. The test is now made on the
   slash form, and the drafted `cd` uses it. Checked by `TestCwdInRepo` and, on Windows, `TestCwdInRepoOnWindows`.
+
+## v0.5.46 — 2026-12-23
+
+For MH's test of v0.5.45 on his Windows PC: `cockpit keygen` takes a key folder outside the checkout on Windows, and
+the lanes page's 5.2 says what a person whose git reaches the host over HTTPS does. The workbench log names its build
+first. It carries kernel v0.5.7 (kton, plankton and nekton) and ktonpkg at a217d9a, as v0.5.45 did.
+
+### Fixed
+
+- **keygen on Windows takes a key folder outside the checkout** (MH's test of v0.5.45 on Windows, the lanes page's
+  5.2): every key folder was refused as "inside the repository", because the check that a path stays in a folder
+  tested for `../` while Windows gives `..\`. It now splits on the platform's separator. The same test named a file
+  outside the repository by a `..\` path in a tool call's argv on Windows; it now counts as the environment there.
+  Checked by `TestRelInside_EitherSeparator`.
 - **The workbench log names its build at the start**: `kton workbench <version> from <folder>`, so a window that runs an
   older copy (two versions installed side by side, as a remote server can keep) shows it in its first line.
+
+### Docs
+
+- **Lanes page 5.2: a person whose git reaches the host over HTTPS** (MH's Windows PC): the checkout keeps the ssh
+  address as written, so the cockpit's remote check holds, and git rewrites it to HTTPS in that checkout only
+  (`url.<https>.insteadOf`); `federation add` takes the HTTPS address.
+- **Lanes page: no open fault** (ui-dryrun's recheck on v0.5.45-rc3): the faults section becomes "Faults fixed in
+  v0.5.45", names the PR that fixed each, and says the recheck passed. 5.6.1 installs v0.5.45, not v0.5.45-rc2,
+  which lacks the fixes for FAULT 14e and 5.9, and the note that 5.6 needs a release candidate is gone.
 
 ## v0.5.45 — 2026-12-22
 
