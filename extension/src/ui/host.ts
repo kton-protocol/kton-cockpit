@@ -67,6 +67,8 @@ export interface UiHost {
   commitFact?(repo: string, sha: string): Promise<import("./sources.js").CommitFact | undefined>;
   /** The keys of the panels shown with showPanel that are still open. */
   openPanels(): string[];
+  /** This window's own state, kept over a reload (never a registry). Absent: nothing is kept. */
+  readonly memo?: { get(key: string): unknown; set(key: string, value: unknown): void };
   /** The keys of view tabs a window reload brought back that nobody has filled yet; each is given once. Absent: none come back. */
   takeRestored?(): string[];
   /** Open a file as it was at a commit, read-only (kton-src), at its line; says what was opened or why not. */
