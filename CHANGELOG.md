@@ -33,8 +33,26 @@
   file `sed -i` and other tools rename onto the real one: the change was in no story. Folders recorded before keep
   their gap; the shim of a new install records it. The version `sed -i` read is not in the signed step yet, as for any
   script that rewrites its input.
-- **Check-in refuses a step during which a file changed under it.** A step can meet a file in two versions: an R console
-  that reads a file, and reads it again after it was edited by hand. When the step wrote the file again afterwards, or
+- **Check-in reads an R or Python console command by command, as the editor shows it.** The whole session was one step:
+  its files were those of everything run that day, dead ends included, its command was the console's own, in Positron
+  with this machine's paths in it, and a script edited between two runs made it refuse. Now each command is a step, with
+  the files it read, those it used through objects of earlier commands, and the command line the editor shows. R running
+  a script (`Rscript`, `R -f`, `R -e`) stays one step. A console checked in before as one step can be checked in anew.
+  A line typed in Positron is published with its text; the command was empty. Checked by
+  `TestAConsoleIsCheckedInCommandByCommand` and `TestTheStepsOfAConsole`.
+- **Check-in refuses a result that rests on a data file edited by hand after a recorded step wrote it.** The file was
+  listed as one from outside, like delivered data, and nothing told that a step here had written it otherwise. The
+  refusal names that step and how to keep the change. An edited script or control stream is not refused, since the
+  record has it as it ran; check-in says so. It also says when a step rewrote a file in place (`sed -i`) and the version
+  before, with the step that made it, is not in the record, or when a program that the recorder cannot see into (pandoc)
+  may have changed the file. Checked by `TestAResultFromAnEditedFileIsRefused` and
+  `TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord`. Which version came first is told by
+  the file's own times too, since the clock can step back while a step runs (WSL). Checked by
+  `TestWhatChangedAFileWhenTheClockSteppedBack`.
+- **Check-in orders steps by their files, not only by the clock.** A step comes after the ones that made what it read,
+  also when the clock stepped back between them. Checked by `TestCheckInOrdersByFilesWhenTheClockSteppedBack`.
+- **Check-in refuses a step during which a file changed under it.** A step can meet a file in two versions: a script that
+  reads a file, and reads it again after it was edited by hand. When the step wrote the file again afterwards, or
   the edit was undone, check-in signed it with one version and nothing told of the change; it is refused now. Where the
   edit is still there check-in refused already; it now says what happened. Checked by
   `TestAStepThatMetTwoVersionsOfAFileIsRefused`.

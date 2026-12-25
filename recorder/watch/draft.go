@@ -30,6 +30,8 @@ type DraftFile struct {
 	Path string `json:"path"` // repo-relative
 	Use  bool   `json:"use"`
 	Note string `json:"note,omitempty"`
+	// SHA256 is the version the step met, "" when the recorder did not see it; not in the JSON.
+	SHA256 string `json:"-"`
 }
 
 var toolCmd = regexp.MustCompile(`nmfe|execute|bbi|quarto|Rscript`)
@@ -85,6 +87,7 @@ func MakeDraft(s *Session, t *Task) Draft {
 			f.Note = "a work file of the tool"
 		}
 		nowNote(&f, in.Now)
+		f.SHA256 = in.SHA256
 		d.Inputs = append(d.Inputs, f)
 	}
 	// files reached through R objects: a step that only uses `d` from an earlier command still
@@ -108,6 +111,7 @@ func MakeDraft(s *Session, t *Task) Draft {
 			continue
 		}
 		seen[f.Path] = true
+		f.SHA256 = v.in.SHA256
 		d.Inputs = append(d.Inputs, f)
 	}
 	for _, o := range t.Outputs {
@@ -119,6 +123,7 @@ func MakeDraft(s *Session, t *Task) Draft {
 			f.Use, f.Note = false, "a work file of the tool"
 		}
 		nowNote(&f, o.Now)
+		f.SHA256 = o.SHA256
 		d.Outputs = append(d.Outputs, f)
 	}
 	for _, n := range t.Network {
@@ -269,6 +274,9 @@ func draftCmd(t *Task, repo string) string {
 		if s.Class == ClassProject {
 			return rscript(rel(s.Path))
 		}
+	}
+	if o := t.Origin(); o != nil && o.Language != "python" && strings.TrimSpace(o.Code) != "" {
+		return strings.TrimSpace(o.Code) // typed in Positron's console: its R kernel marks a command without its text
 	}
 	if t.Expr != "" && t.ID != "tail" && !strings.HasPrefix(t.Expr, "base::") {
 		return t.Expr // what the person typed, e.g. system("nmfe75 …")

@@ -241,7 +241,7 @@ func storyOf(tasks []*Task, project, path, sum string) *Story {
 			if in.SHA256 != "" {
 				s.InHashes = append(s.InHashes, in.SHA256)
 			}
-			if isCodeFile(in.Path) && (contains(srcs, p) || t.Script == in.Path) {
+			if IsCodeFile(in.Path) && (contains(srcs, p) || t.Script == in.Path) {
 				continue // the script itself is the "where", not something it read
 			}
 			s.Reads = append(s.Reads, p)
