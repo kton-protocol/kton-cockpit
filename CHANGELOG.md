@@ -31,6 +31,9 @@
 
 ### Fixed
 
+- **An idle index is flushed also when its daemon is a process** (v0.5.46, real use): the wait for an idle index looked for
+  a container, so with the pinned Oxigraph binary it ended with "no daemon of this index". The write-ahead log grew until a
+  build or a start flushed it, and every query then waited (20 to 39 s for about 0.5 GB). `cockpit index flush` works there too.
 - **After a decision is signed the window shows it.** The decision's page still offered its options, and closing the sign dialog
   led back to it. Now, in every window, the page shows the decision (option, signer, time) as soon as it is signed; when the
   dialog closes, the view the decision was opened from is in front; and in a window that polls, the open views ask again.

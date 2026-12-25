@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/internal/index/oxibin"
 )
@@ -146,6 +147,36 @@ func TestProcessDaemon_AFlushRestartsItOnItsStore(t *testing.T) {
 		t.Fatalf("before %+v, after %+v", before, after)
 	}
 	if got := inG(t, d); got != "2000" {
+		t.Fatalf("after the flush the store holds %s quads", got)
+	}
+}
+
+// A process daemon whose index sits idle with its log above the threshold is flushed without an ask, on its store.
+func TestProcessDaemon_AnIdleOneIsFlushedWithoutAnAsk(t *testing.T) {
+	dir := withBinary(t)
+	ctx := context.Background()
+	d, err := Ensure(ctx, processConfig(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := readLock(dir)
+	if err := d.load(context.WithValue(ctx, underDaemonLock{}, true), "application/n-quads", "<urn:s> <urn:p> \"v\" <urn:g> .\n"); err != nil {
+		t.Fatal(err)
+	}
+	defer func(n int64, a, e, g time.Duration) {
+		flushThreshold, idleAfter, idleEvery, idleGiveUp = n, a, e, g
+	}(flushThreshold, idleAfter, idleEvery, idleGiveUp)
+	flushThreshold, idleAfter, idleEvery, idleGiveUp = 1, 200*time.Millisecond, 50*time.Millisecond, 30*time.Second
+	f, err := FlushWhenIdle(ctx, dir)
+	said, _ := os.ReadFile(filepath.Join(dir, FlushLog))
+	if err != nil || f == nil || f.WAL <= 0 {
+		t.Fatalf("want the idle daemon flushed: %+v, %v; flush.log: %s", f, err, said)
+	}
+	after, _ := readLock(dir)
+	if after.PID == before.PID || !after.process() || servesStore(before, dir) {
+		t.Fatalf("before %+v, after %+v", before, after)
+	}
+	if got := inG(t, d); got != "1" {
 		t.Fatalf("after the flush the store holds %s quads", got)
 	}
 }
