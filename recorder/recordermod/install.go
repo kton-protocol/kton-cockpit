@@ -22,8 +22,9 @@ import (
 // source checkout (from one, build the cockpit first: recorder/README.md, Install and use):
 //
 //	<prefix>/lib/kton/libktontrace.so    the shim (L1): --shim FILE, else libktontrace-linux-<arch>.so beside
-//	                                     this program or in the current folder (the release assets), else
-//	                                     built from the C source this program carries, with cc or gcc
+//	                                     this program or in the current folder (the release assets) when it is
+//	                                     this program's own, else built from the C source this program carries,
+//	                                     with cc or gcc; an older one stays only without a compiler, and is said
 //	<prefix>/bin/ktonwatch               a link to this program: started under that name it runs its
 //	                                     ktonwatch verb (no script); never over a file that is not ours
 //	<prefix>/share/kton/r/               ktonrec, kton-trace.R, Rprofile-kton.R (L2, R; `cockpit recorder r`
@@ -210,6 +211,16 @@ func (in installer) install(ctx context.Context, shimFile string, profile bool) 
 	} else {
 		r.Shim = from
 		place(shimPath, b, 0o755)
+		if recorder.ShimID(b) != recorder.OwnShimID() {
+			s := &r.Steps[len(r.Steps)-1]
+			if from == shimBefore {
+				s.Did = "kept"
+			}
+			s.Why = strings.TrimPrefix(s.Why+"; "+shimNotOwn, "; ")
+			if shimFile == "" { // nobody asked for this one: the shim of this program is not in place
+				fail(errors.New(shimNotOwn + "; " + shimGet(in.goarch)))
+			}
+		}
 	}
 
 	// the hooks, from the sources this program carries
@@ -434,42 +445,63 @@ func linkIfOurs(p, target string) (string, error) {
 	return "placed", nil
 }
 
-// shimBytes finds the shim: the file given, a release asset beside this program or in the current folder, the
-// shim already installed when it is for this machine, else one built from the carried source.
+// shimBefore is where shimBytes found the shim when it is the one in place already.
+const shimBefore = "the shim installed before"
+
+// shimBytes finds the shim: the file given; else this program's own (its id says so) as a release asset beside this
+// program or in the current folder, or installed already; else built here from the carried source. Without a compiler
+// it is the first of those three for this machine, though it belongs to another version: install says so.
 func (in installer) shimBytes(ctx context.Context, given, installed string) ([]byte, string, error) {
 	asset := "libktontrace-linux-" + in.goarch + ".so"
-	var cands []string
 	if given != "" {
-		cands = []string{given}
-	} else {
-		if in.self != "" {
-			cands = append(cands, filepath.Join(filepath.Dir(in.self), asset))
+		b, err := os.ReadFile(given)
+		if err != nil {
+			return nil, "", err
 		}
-		if in.cwd != "" {
-			cands = append(cands, filepath.Join(in.cwd, asset))
+		if why := shimArch(given, in.goarch); why != "" {
+			return nil, "", fmt.Errorf("%s: %s", given, why)
 		}
+		return b, given, nil
 	}
-	for _, c := range cands {
+	var cands []string
+	if in.self != "" {
+		cands = append(cands, filepath.Join(filepath.Dir(in.self), asset))
+	}
+	if in.cwd != "" {
+		cands = append(cands, filepath.Join(in.cwd, asset))
+	}
+	var other []byte
+	otherFrom := ""
+	for _, c := range append(cands, installed) {
 		b, err := os.ReadFile(c)
 		if err != nil {
-			if given != "" {
-				return nil, "", err
-			}
 			continue
 		}
+		from := c
+		if c == installed {
+			from = shimBefore
+		}
 		if why := shimArch(c, in.goarch); why != "" {
+			if c == installed {
+				continue
+			}
 			return nil, "", fmt.Errorf("%s: %s", c, why)
 		}
-		return b, c, nil
-	}
-	if b, err := os.ReadFile(installed); err == nil && shimArch(installed, in.goarch) == "" {
-		return b, "the shim installed before", nil
+		if recorder.ShimID(b) == recorder.OwnShimID() {
+			return b, from, nil
+		}
+		if other == nil {
+			other, otherFrom = b, from
+		}
 	}
 	b, cc, err := in.buildShim(ctx)
-	if err != nil {
-		return nil, "", fmt.Errorf("no shim: give --shim %s (a release asset), put it beside this program, or install a C compiler to build it here (%v)", asset, err)
+	switch {
+	case err == nil:
+		return b, "built here with " + cc + " from the source this program carries", nil
+	case other != nil:
+		return other, otherFrom, nil
 	}
-	return b, "built here with " + cc + " from the source this program carries", nil
+	return nil, "", fmt.Errorf("no shim: give --shim %s (a release asset), put it beside this program, or install a C compiler to build it here (%v)", asset, err)
 }
 
 // buildShim compiles the carried ktontrace.c (the one compiler line; the demos under recorder/demo use it too).

@@ -247,6 +247,9 @@ func doctor(e doctorEnv) doctorReport {
 	add(cockpitCheck(e, prefix))
 
 	add(l1)
+	if says, fix := notOwnSays(e.readFile, prefix, p.Arch); says != "" && p.OS == "linux" {
+		add(doctorCheck{Area: "install", Item: "shim and hooks", Verdict: "falls back", Reason: says, Fix: fix + "; then open new terminals and restart the consoles"})
+	}
 
 	// L2: the hooks write their command boundaries into the shim's log, so they need L1
 	share := filepath.Join(prefix, "share", "kton")

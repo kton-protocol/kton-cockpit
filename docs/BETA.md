@@ -47,7 +47,9 @@ links `~/.local/bin/ktonwatch` to the cockpit (started under that name it runs `
 and then runs a small program under the shim. It prints one line per file (`placed`, `unchanged`, `kept`) and
 ends with `L1 works: …` only when that program's read was recorded. Running it again changes nothing.
 Without `--shim` it takes `libktontrace-linux-<arch>.so` from beside the binary, else builds the shim with
-the C compiler if there is one. To record:
+the C compiler if there is one. **After every update of the cockpit, run it again with the shim of the new release**, then open
+new terminals and restart the consoles: replacing the cockpit alone leaves the old shim and hooks in place
+(`cockpit recorder doctor` says so). To record:
 
 - **Positron's R console and terminals:** paste `~/.local/share/kton/positron-settings.json` into Positron's
   settings (with R in WSL: the "Remote [WSL: …]" settings), then run "Developer: Reload Window".

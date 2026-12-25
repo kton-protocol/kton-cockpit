@@ -161,8 +161,7 @@ func TestInstallRefusesAWrongShim(t *testing.T) {
 // With no --shim, the release asset beside the program is taken; not Linux: refused with what works there.
 func TestInstallFindsTheAssetBesideTheProgram(t *testing.T) {
 	in := testInstaller(t)
-	exe, _ := os.Executable()
-	b, _ := os.ReadFile(exe)
+	b, _ := os.ReadFile(realShim(t))
 	dl := t.TempDir()
 	in.self = filepath.Join(dl, "cockpit-improve-linux-"+in.goarch)
 	put(t, filepath.Join(dl, "libktontrace-linux-"+in.goarch+".so"), string(b))
