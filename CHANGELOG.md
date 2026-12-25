@@ -9,7 +9,9 @@
   lane was working was lost to it. Now a message is handled when the lane cites it (`say posts … cites=<c>`), says something
   about it, or marks it read (`cockpit say read <c>`, a new template); a root also by any word on its thread. A lane takes
   this up with its first `read`; until then, and for older messages, the old rule holds. The wake line on the lanes page
-  says so (`session config look`): change yours after installing revision 6 (`sha256:71099db8ed57d8c9faa9d08da8e84dcda8c040dc0e78b6cef2103591ae4ea7e7`).
+  says so (`session config look`). After installing revision 6, first let every lane sign one `read` in its own folder,
+  about its own lane claim (`cockpit say read <the c of the query lane>`, lanes page 2.14), then change your wake line: a
+  lane that only cites and never signed a `read` still loses messages (`sha256:71099db8ed57d8c9faa9d08da8e84dcda8c040dc0e78b6cef2103591ae4ea7e7`).
   Checked by `TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage`.
 - **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
   on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the

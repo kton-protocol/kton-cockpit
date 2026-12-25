@@ -83,8 +83,9 @@ being new when the lane handled that message:
 - the lane marked it read, because it needs no answer or was answered in another way: `cockpit say read <c>`;
 - it is a thread's root, and the lane said anything on that thread.
 
-A lane takes this up with its first `read`. Messages signed before that keep the old rule, so no old message comes back,
-and a lane that never signs a `read` keeps the old rule altogether, with its gap. An answer without `cites` leaves its
-message new: it is listed again, not lost.
+A lane takes this up with its first `read`. Sign one per lane, right after revision 6 is installed or the lane is set up,
+in the lane's own folder: `cockpit say read <c>`, with the `c` of its own lane claim (the query `lane`). It needs no message
+yet. A lane that only cites and never signs a `read` still loses messages. Messages signed before the first `read` keep the
+old rule, so no old message comes back. An answer without `cites` leaves its message new: it is listed again, not lost.
 
 Installing `packages/lane@1` installs revision 6 (its ids are in [the packages' README](../README.md)).

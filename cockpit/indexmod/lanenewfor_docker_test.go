@@ -103,7 +103,7 @@ func TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage(t *testing.T) {
 	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
 	n := newNeutralRepoWith(t, oxigraphImage, []string{builtNeutral(t, "lane"), sealedNeutral(t, "threads"), sealedNeutral(t, "listen"), sealedNeutral(t, "decisions")})
 	// the lanes alpha (the peer key) and lead's both list the area
-	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
+	alpha := n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
 	n.say(t, "lead", "lane", "urn:kton:lane:beta", map[string]string{"session": "beta", "key": n.lead, "branch": "lane/beta", "areas": "review"})
 	newFor := func(lane string) []string {
 		return colOf(n.ask(t, "new-for", map[string]string{"SESSION": lane}, nil), "c")
@@ -116,11 +116,12 @@ func TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage(t *testing.T) {
 		return n.say(t, who, "posts", about, f)
 	}
 	root := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "a question", "area": "review"})
-	old := post("", root, "an old message")
+	post("", root, "an old message")
 	waitASecond()
 	post("peer", root, "an answer by the old rule")
 	want(t, "before the first read any later post hides them all", newFor("alpha"), nil)
-	n.say(t, "peer", "read", old, nil) // alpha takes read up
+	n.say(t, "peer", "read", alpha, nil) // alpha takes read up, about its own lane claim
+	want(t, "taking read up brings no old message back", newFor("alpha"), nil)
 	waitASecond()
 
 	first, second, third, fourth := post("", root, "one"), post("", root, "two"), post("", root, "three"), post("", root, "four")
@@ -144,5 +145,21 @@ func TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage(t *testing.T) {
 	beta := newFor("beta")
 	if !slices.Contains(beta, iriOf(mine)) || !slices.Contains(beta, iriOf(root3)) || slices.Contains(beta, iriOf(read)) {
 		t.Errorf("new-for beta: want alpha's post %s and the root %s, not alpha's read %s: %v", iriOf(mine), iriOf(root3), iriOf(read), beta)
+	}
+
+	// a claim that names a root as its thread handles the root, though it is about something else
+	root4 := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "a fourth", "area": "review"})
+	prop2 := n.say(t, "", "proposes", root2, map[string]string{"title": "t", "text": "x", "why": "y", "options": "[]"})
+	want(t, "a new root and a proposal elsewhere", newFor("alpha"), sortedOf(iriOf(fourth), iriOf(root4), iriOf(prop2)))
+	n.say(t, "peer", "decides", prop2, map[string]string{"outcome": "https://schema.org/AcceptAction", "thread": root4})
+	want(t, "a root named as the thread", newFor("alpha"), sortedOf(iriOf(fourth)))
+
+	// beta's first read is about a root: it hides that root, and none of the unseen messages on its thread
+	waitASecond()
+	beta = newFor("beta")
+	n.say(t, "lead", "read", root, nil)
+	want(t, "a first read about a root hides the root alone", newFor("beta"), slices.DeleteFunc(slices.Clone(beta), func(c string) bool { return c == iriOf(root) }))
+	if !slices.Contains(beta, iriOf(root)) {
+		t.Errorf("new-for beta before its read: want the root %s: %v", iriOf(root), beta)
 	}
 }
