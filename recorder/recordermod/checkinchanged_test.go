@@ -86,7 +86,7 @@ func TestCheckInSaysWhatChangedAResultAndThatARerunOverwritesIt(t *testing.T) {
 			if !strings.Contains(clean, c.want) || !strings.Contains(clean, "a rerun overwrites that change to pk.txt") || strings.Contains(clean, "; rerun it, then check in") {
 				t.Errorf("clean.sh: %q\nwant %q and the warning", clean, c.want)
 			}
-			if !strings.Contains(nca, "pk.txt changed since this run; rerun it, then check in") {
+			if !strings.Contains(nca, c.want+"; rerun it, then check in") {
 				t.Errorf("nca.sh only read it, a rerun is right: %q", nca)
 			}
 			if r.HeadSHA(t) != head {

@@ -16,9 +16,10 @@ import (
 // names one version. The change is made beside the step, as in an editor during a console session.
 func TestAStepThatMetTwoVersionsOfAFileIsRefused(t *testing.T) {
 	for name, c := range map[string]struct{ before, file, after string }{
-		"written, changed, read":          {"echo 1 > pk.txt", "pk.txt", "cat pk.txt > out.txt"},
-		"written, changed, read, written": {"echo 1 > pk.txt", "pk.txt", "cat pk.txt > out.txt; echo 3 > pk.txt"},
-		"read, changed, read":             {"cat s.txt > a.txt", "s.txt", "cat s.txt a.txt > out.txt"},
+		"written, changed, read":           {"echo 1 > pk.txt", "pk.txt", "cat pk.txt > out.txt"},
+		"written, changed, read, written":  {"echo 1 > pk.txt", "pk.txt", "cat pk.txt > out.txt; echo 3 > pk.txt"},
+		"written, changed, read, added to": {"echo 1 > pk.txt", "pk.txt", "cat pk.txt > out.txt; echo 3 >> pk.txt"},
+		"read, changed, read":              {"cat s.txt > a.txt", "s.txt", "cat s.txt a.txt > out.txt"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, rec := shimWorld(t, map[string]string{"s.txt": "1\n"})
@@ -63,6 +64,7 @@ func TestAStepsOwnRewritesAreNoChangeFromOutside(t *testing.T) {
 		"read while it is written":        "{ echo 1; cat out.txt > b.txt; echo 2; } > out.txt",
 		"a child closed it, read":         "{ sh -c 'echo 1'; echo 2; cat out.txt > b.txt; } > out.txt",
 		"read, appended to, read":         "{ echo 1; cat out.txt > b.txt; echo 2 >> out.txt; echo 3; } > out.txt",
+		"read twice while written, added": "{ echo 1; cat out.txt > b.txt; echo 2; cat out.txt > b.txt; echo 3 >> out.txt; } > out.txt",
 		"appended to, read":               "echo 1 > a.txt; cat a.txt > b.txt; echo 2 >> a.txt; cat a.txt > out.txt",
 		"sed -i, read":                    "echo 1 > a.txt; cat a.txt > b.txt; sed -i s/1/2/ a.txt; cat a.txt > out.txt",
 		"renamed over, read":              "echo 1 > a.txt; cat a.txt > b.txt; echo 2 > t.txt; mv t.txt a.txt; cat a.txt > out.txt",
@@ -82,6 +84,16 @@ func TestAStepsOwnRewritesAreNoChangeFromOutside(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A step that deletes a file and writes it again has one result, not two: it checks in.
+func TestAFileDeletedAndWrittenAgainChecksIn(t *testing.T) {
+	_, rec := shimWorld(t, map[string]string{"s.txt": "1\n"})
+	rec("echo 1 > a.txt; rm a.txt; echo 3 > a.txt; echo 1 > t.txt; mv t.txt b.txt; rm b.txt; echo 2 > t.txt; mv t.txt b.txt; cat a.txt b.txt > out.txt")
+	capture(t, func() error { return cmdCheckIn(context.Background(), []string{"out.txt"}) })
+	if a := checkInJSON(t, "out.txt"); len(a.New) != 0 || len(a.CheckedIn) != 1 {
+		t.Errorf("new %+v, checked in %+v, want the one step", a.New, a.CheckedIn)
 	}
 }
 
@@ -114,6 +126,11 @@ func TestWhatExplainsAChangedFile(t *testing.T) {
 			ev("11", "closew", "w", "/p/a.txt", "sha256=1111"), second, ev("10", "closew", "w", "/p/a.txt", "sha256=3333")}, 0},
 		"the step wrote it anew after reading the change": {[]string{start, first, second, ev("10", "open", "w", "/p/a.txt", "trunc=1"),
 			ev("10", "closew", "w", "/p/a.txt", "sha256=3333")}, 1},
+		"a work file of the tool": {[]string{start, strings.Replace(first, "a.txt", "FSUBS", 1), strings.Replace(second, "a.txt", "FSUBS", 1),
+			ev("10", "open", "r", "/p/b.txt", "sha256=1111")}, 0},
+		"what a compiler under nmfe wrote": {[]string{ev("10", "exec", "q", "/p", "nmfe75 a.ctl"), ev("11", "exec", "q", "/p", "gfortran x.f90"),
+			ev("11", "open", "w", "/p/a.txt", "trunc=1"), ev("11", "closew", "w", "/p/a.txt", "sha256=1111"), second,
+			ev("10", "open", "r", "/p/b.txt", "sha256=1111")}, 0},
 	} {
 		log := "#ktontrace v3\thash=/p\n"
 		for i, l := range c.log {

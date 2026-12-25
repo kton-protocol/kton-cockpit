@@ -17,9 +17,13 @@
   file `sed -i` and other tools rename onto the real one: the change was in no story. Folders recorded before keep
   their gap; the shim of a new install records it. The version `sed -i` read is not in the signed step yet, as for any
   script that rewrites its input.
-- **Check-in refuses a step during which a file changed under it.** An R console that wrote a file, and read it again
-  after it was edited by hand, was signed with the first version only, and nothing told of the change. The same for a
-  script read twice, edited in between. Checked by `TestAStepThatMetTwoVersionsOfAFileIsRefused`.
+- **Check-in refuses a step during which a file changed under it.** A step can meet a file in two versions: an R console
+  that reads a file, and reads it again after it was edited by hand. When the step wrote the file again afterwards, or
+  the edit was undone, check-in signed it with one version and nothing told of the change; it is refused now. Where the
+  edit is still there check-in refused already; it now says what happened. Checked by
+  `TestAStepThatMetTwoVersionsOfAFileIsRefused`.
+- **A step that deletes a file and writes it again can be checked in.** It was refused after it was signed, with the file
+  named twice. Checked by `TestAFileDeletedAndWrittenAgainChecksIn`.
 - **Check-in no longer advises a rerun that would overwrite a correction without saying so.** When a step's result was
   changed after it ran, the refusal names the recorded command that changed it, or says that none here did, and how to
   keep the change. Checked by `TestCheckInSaysWhatChangedAResultAndThatARerunOverwritesIt`.

@@ -288,7 +288,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
 				n.Changed = append(n.Changed, f.Path+" is gone since this run")
 			} else if f.Hash == "" || !sameHash(now, f.Hash) {
-				n.Changed = append(n.Changed, f.Path+" changed since this run")
+				n.Changed = append(n.Changed, f.Path+" changed since this run"+changedBy(steps, s, root, f.Path, now))
 			}
 		}
 		for _, f := range s.Writes {
@@ -330,7 +330,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	return a, nil
 }
 
-// changedBy says what left path as it is here now (hash), after step s wrote it otherwise: the recorded command, or
+// changedBy says what left path as it is here now (hash), after step s read or wrote it otherwise: the recorded command, or
 // that none here did. One that ran before s did not: its bytes were put back.
 func changedBy(steps []*traceStep, s *traceStep, root, path, hash string) string {
 	var after []*traceStep

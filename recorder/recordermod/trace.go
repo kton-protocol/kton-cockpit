@@ -248,10 +248,27 @@ type stepState struct {
 	readN, writeN []string
 	writtenHere   map[string]bool
 	mixed         map[string]bool // see Mixed; false while a close can still show that the step itself wrote it
+	writers       map[writer]bool // who has a file open for writing
 	mixN          []string
 	now           map[string]known // each file's version as the step last met it
 	unseen        map[int]started  // the processes started that have logged no exec
 	toolWork      map[string]bool  // written by a compiler or linker under the step: the tool's own work files
+}
+
+// writer is a process that opened a file for writing.
+type writer struct {
+	path string
+	pid  int
+}
+
+// openForWriting says whether a process of the step has p open for writing.
+func (st *stepState) openForWriting(p string) bool {
+	for w := range st.writers {
+		if w.path == p {
+			return true
+		}
+	}
+	return false
 }
 
 // known is a version of a file the step met, and when: the number of the log's line.
@@ -362,7 +379,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		}
 		if st == nil {
 			st = &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID}, reads: map[string]string{},
-				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}, mixed: map[string]bool{}, now: map[string]known{}, unseen: map[int]started{}}
+				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}, mixed: map[string]bool{}, writers: map[writer]bool{}, now: map[string]known{}, unseen: map[int]started{}}
 			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
 			steps = append(steps, st)
 			if owned && own == nil {
@@ -415,7 +432,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 				if st.readChanged(p, hash()) {
 					if _, noted := st.mixed[p]; !noted {
 						st.mixN = append(st.mixN, p)
-						st.mixed[p] = false
+						st.mixed[p] = !st.openForWriting(p) // no writer of the step's own that a later close could show
 					}
 				}
 				st.met(p, hash(), n)
@@ -428,13 +445,15 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 					st.mixed[p] = true // written anew: the close that follows says nothing about what was read before
 				}
 				st.writtenHere[p] = true
+				st.writers[writer{p, e.PID}] = true
 			}
 		case "closew":
 			p, ok := rel(e.Path)
 			if !ok {
 				continue
 			}
-			if _, seen := st.writes[p]; !seen {
+			delete(st.writers, writer{p, e.PID})
+			if !contains(st.writeN, p) { // written again after it was deleted: still one file
 				st.writeN = append(st.writeN, p)
 			}
 			if sure, waits := st.mixed[p]; waits && !sure {
@@ -456,7 +475,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 			if h, had := st.writes[from]; ok2 && had {
 				delete(st.writes, from)
 				if ok1 {
-					if _, seen := st.writes[to]; !seen {
+					if !contains(st.writeN, to) {
 						st.writeN = append(st.writeN, to)
 					}
 					st.writes[to] = h
