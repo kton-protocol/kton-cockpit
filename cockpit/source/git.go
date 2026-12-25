@@ -31,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -93,20 +94,29 @@ type Shared struct {
 	Dir     string
 	mu      sync.Mutex
 	fetched map[string]bool
+	failed  map[string]error // a fetch that failed: every source on that repository says so, none asks again
 }
+
+// The bounds of the calls to a remote. They run under the sources' lock, which every read waits for, so a
+// remote that does not answer must not hold it without end, whoever pulls (a listener and serve bound their
+// whole pull more tightly: PullTimeout). A first fetch has none: it can be large, and there is nothing to read yet.
+var (
+	FetchTimeout   = 60 * time.Second // one fetch into a repository that is there
+	SetHeadTimeout = 20 * time.Second // asking for the default branch, a few bytes
+)
 
 type sharedKey struct{}
 
 // WithShared returns ctx carrying a fresh round over the bare repositories in dir.
 func WithShared(ctx context.Context, dir string) context.Context {
-	return context.WithValue(ctx, sharedKey{}, &Shared{Dir: dir, fetched: map[string]bool{}})
+	return context.WithValue(ctx, sharedKey{}, &Shared{Dir: dir, fetched: map[string]bool{}, failed: map[string]error{}})
 }
 
 func sharedOf(ctx context.Context, cache string) *Shared {
 	if s, ok := ctx.Value(sharedKey{}).(*Shared); ok {
 		return s
 	}
-	return &Shared{Dir: filepath.Join(cache, "remotes"), fetched: map[string]bool{}}
+	return &Shared{Dir: filepath.Join(cache, "remotes"), fetched: map[string]bool{}, failed: map[string]error{}}
 }
 
 // gitRun runs git; a variable so a test can count what goes to the network.
@@ -187,14 +197,62 @@ func (s *Shared) bare(ctx context.Context, remote, base, branch string, fetch bo
 		if readOnly(ctx) {
 			return "", ErrNeedsWrite
 		}
-		if _, err := g("fetch", "--quiet", "--prune", "origin"); err != nil {
+		if err := s.failed[dir]; err != nil {
 			return "", err
 		}
-		// The remote's default branch, for a source naming none.
-		_, _ = g("remote", "set-head", "origin", "--auto")
+		if err := fetchBounded(ctx, dir); err != nil {
+			s.failed[dir] = err
+			return "", err
+		}
+		// The remote's default branch, for a source naming none. When it is not told, the last one known stays.
+		hctx, cancel := context.WithTimeout(NonInteractive(ctx), SetHeadTimeout)
+		_, _ = gitRun(hctx, "--git-dir", dir, "remote", "set-head", "origin", "--auto")
+		cancel()
 		s.fetched[dir] = true
 	}
 	return dir, nil
+}
+
+// fetchBounded fetches the bare repository dir, within FetchTimeout when it was fetched before. A git with a
+// limit never prompts: ended at a prompt, it leaves its helper reading the terminal, and the next line typed
+// in the shell goes to the remote as the password (kton-review on #1030). So a fetch that failed for another
+// reason than the limit runs once more when a person is at a terminal, who may only be missing the prompt;
+// then git asks, for as long as they take.
+func fetchBounded(ctx context.Context, dir string) error {
+	fetch := func(ctx context.Context) error {
+		_, err := gitRun(ctx, "--git-dir", dir, "fetch", "--quiet", "--prune", "origin")
+		return err
+	}
+	if have, _ := gitRun(ctx, "--git-dir", dir, "for-each-ref", "--count=1", "refs/remotes/origin"); have == "" {
+		return fetch(ctx)
+	}
+	fctx, cancel := context.WithTimeout(NonInteractive(ctx), FetchTimeout)
+	defer cancel()
+	err := fetch(fctx)
+	switch {
+	case err == nil || ctx.Err() != nil:
+		return err
+	case fctx.Err() != nil:
+		return fmt.Errorf("%w after %s; run by hand it has no limit: git --git-dir %s fetch origin", err, FetchTimeout, dir)
+	case nonInteractive(ctx) || !atTerminal():
+		return err
+	}
+	return fetch(ctx)
+}
+
+// atTerminal: this process has a terminal git could ask a person at. A window's cockpit has none. A variable
+// so a test can say so.
+var atTerminal = func() bool {
+	name := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		name = "CONIN$"
+	}
+	f, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 func ref(branch string) string {
