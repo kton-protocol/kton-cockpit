@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
@@ -206,4 +207,68 @@ func TestOfTwoBaseOnsTheNewerIsTheBase(t *testing.T) {
 	do(t, cmdBaseOn, v1, "--take", "R/eda.R")
 	do(t, cmdBaseOn, v3, "--take", "R/eda.R")
 	wantBase(t, r.Repo, rerunEDA(t, r.Repo, []string{"A/extra.csv", "R/eda.R"}), v3)
+}
+
+// A restore or a check-out --inputs-only after the version of the run checked out here brings another version's
+// inputs and leaves the outputs' lines: it was brought last, so it is the base, with no base-on at all.
+func TestInputsBroughtAfterACheckOutAreTheBase(t *testing.T) {
+	for _, first := range []string{"select", "checkout"} {
+		for _, then := range []string{"restore", "inputs-only"} {
+			for _, last := range []string{"", "qc"} {
+				t.Run(first+", "+then+" "+last, func(t *testing.T) {
+					r := newOrderRepo(t)
+					r.pub(t, "Rscript R/derive.R", []string{"R/derive.R", "derive\n"}, []string{"data/raw.csv", "raw\n"})
+					v1 := r.pub(t, edaCmd, []string{"data/raw.csv", "raw\n", "R/eda.R", "eda v1\n"}, []string{"data/obs.csv", "obs v1\n", "fig/ids.txt", "ids v1\n"})
+					v2 := r.pub(t, edaCmd, []string{"data/raw.csv", "raw\n", "R/eda.R", "eda v2\n"}, []string{"data/obs.csv", "obs v2\n", "fig/ids.txt", "ids v2\n"})
+					qc := r.pub(t, "Rscript R/qc.R", []string{"data/raw.csv", "raw\n", "R/qc.R", "qc\n"}, []string{"fig/qc.txt", "qc out\n"})
+					do(t, map[string]func(context.Context, []string) error{"select": cmdSelect, "checkout": cmdCheckout}[first], v2)
+					if then == "restore" {
+						do(t, cmdRestore, v1, "--take", "R/eda.R")
+					} else {
+						do(t, cmdCheckout, v1, "--inputs-only", "--take", "R/eda.R")
+					}
+					if last == "qc" {
+						do(t, cmdCheckout, qc)
+					}
+					wantBase(t, r.Repo, rerunEDA(t, r.Repo, edaIns), v1)
+				})
+			}
+		}
+	}
+}
+
+// The versions differ only in an input another step made; the restore's line names v1 by its act alone.
+func TestARestoreOfOnlyAnotherStepsFileCountsWithoutABaseOn(t *testing.T) {
+	r := newOrderRepo(t)
+	r.pub(t, "Rscript R/derive.R 1", []string{"R/derive.R", "derive\n"}, []string{"data/raw.csv", "raw 1\n"})
+	r.pub(t, "Rscript R/derive.R 2", []string{"R/derive.R", "derive\n"}, []string{"data/raw.csv", "raw 2\n"})
+	v1 := r.pub(t, edaCmd, []string{"data/raw.csv", "raw 1\n", "R/eda.R", "eda\n"}, []string{"data/obs.csv", "obs v1\n", "fig/ids.txt", "ids v1\n"})
+	v2 := r.pub(t, edaCmd, []string{"data/raw.csv", "raw 2\n", "R/eda.R", "eda\n"}, []string{"data/obs.csv", "obs v2\n", "fig/ids.txt", "ids v2\n"})
+	do(t, cmdSelect, v2)
+	do(t, cmdRestore, v1, "--take", "data/raw.csv")
+	wantBase(t, r.Repo, rerunEDA(t, r.Repo, edaIns), v1)
+}
+
+// A later step's check-out brings the version of the run it read from. That version was brought last, also when it
+// wrote another output than the version selected before, whose own output's line stays.
+func TestAVersionBroughtForALaterStepIsTheBase(t *testing.T) {
+	r := newOrderRepo(t)
+	v1 := r.pub(t, edaCmd, []string{"R/eda.R", "eda v1\n"}, []string{"fig/ids.txt", "ids v1\n"})
+	v2 := r.pub(t, edaCmd, []string{"R/eda.R", "eda v2\n"}, []string{"data/obs.csv", "obs v2\n"})
+	report := r.pub(t, "Rscript R/report.R", []string{"fig/ids.txt", "ids v1\n", "R/report.R", "report\n"}, []string{"report.txt", "done\n"})
+	do(t, cmdSelect, v2)
+	do(t, cmdCheckout, report, "--take", "R/eda.R")
+	wantBase(t, r.Repo, rerunEDA(t, r.Repo, []string{"R/eda.R"}), v1)
+}
+
+// The line shown before signing names the act that gave the base: a base-on is not called a check-out.
+func TestABaseOnAfterASelectIsNamedAsOneBeforeSigning(t *testing.T) {
+	r, eda1, eda2, _ := selectRepo(t)
+	do(t, cmdSelect, eda2)
+	do(t, cmdBaseOn, eda1, "--take", "R/eda.R")
+	got := rerunEDA(t, r, edaIns)
+	wantBase(t, r, got, eda1)
+	if len(got) == 1 && !strings.Contains(got[0].Says, "the step base-on named") {
+		t.Errorf("says %q", got[0].Says)
+	}
 }

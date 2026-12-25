@@ -96,6 +96,9 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 		}
 		checked = lastCheckedOut(man, in, cmd)
 	}
+	if checked != nil {
+		checked = newerCheckOut(ctx, c, man, checked, cmd, append(slices.Clone(inputs), outputs...))
+	}
 	// else the step a base-on brought these inputs of, the run's command and outputs its own (a change of
 	// arguments, another output file): a new step based on that step
 	// Also when a check-out or a select brought another version of the run before the base-on: the base the person
@@ -223,6 +226,29 @@ func broughtAt(man []entry, version string) int {
 		}
 	}
 	return act
+}
+
+// newerCheckOut is the version of cmd a check-out or a restore brought after checked, else checked: one that brings
+// only inputs leaves the output's line, and with it checked, as it was. A base-on's lines are lastBase's.
+func newerCheckOut(ctx context.Context, c *cockpit.Cockpit, man []entry, checked *entry, cmd string, paths []string) *entry {
+	since := broughtAt(man, checked.Version)
+	for _, e := range man {
+		if e.Act <= since || e.BaseAct == e.Act || !slices.Contains(paths, e.Path) {
+			continue
+		}
+		v := ""
+		if e.Call == cmd {
+			v = e.Version
+		} else if e.ActOf != "" {
+			if f, err := fotonOf(ctx, c, e.ActOf); err == nil && f.Cmd == cmd {
+				v = e.ActOf
+			}
+		}
+		if v != "" {
+			checked, since = &entry{Version: v, FeedAt: e.FeedAt, Act: e.Act}, e.Act
+		}
+	}
+	return checked
 }
 
 // sameRun: a run of cmd writing outputs is the step foton run again, changed: foton ran the same command or wrote
