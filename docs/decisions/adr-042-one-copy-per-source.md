@@ -12,7 +12,8 @@ tags: [architecture, federation, cache, index, performance, listener]
 ## Status
 
 **Proposed 2026-12-25.** MH agreed on 25.12. to have this document written; whether it is built is decided after
-reading it. The open points are in section 9. kton-review's design check of 8c76ef27 is worked in (sections 2 and 4 to 8).
+reading it. The open points are in section 9. kton-review's design checks of 8c76ef27 and 13d66128 are
+worked in (sections 2 and 4 to 8).
 
 Amends ADR-027 item 9 (where a source's copy lives) and ADR-016 (the cache's folders). ADR-025 stays as it is
 (section 2).
@@ -53,7 +54,7 @@ copies. The times are single runs on a busy computer. The size of the difference
 ```
 <cache>/sources/<R>.git            the bare repository of one remote; R = hash of its address (below)
 <cache>/sources/<R>/<B>/clone      the detached worktree of one branch; B = hash of the branch name
-<cache>/numberings/<epoch>         the numbering of a copy that is gone (section 6)
+<cache>/numberings/<hash>          the numbering of a copy that is gone (section 6)
 <cache>/<hash of the folder>/      stays: pulls.json, which sources the folder joined (section 6), its other state
 ```
 
@@ -124,11 +125,20 @@ The rules:
    queue behind the pull; it got in after 0.2 to 0.3 s in the same measurement.
 3. Because of the gate no reader may take one copy's lock twice, one inside the other: it would wait for a pull that
    waits for it. The locks a call holds travel with its context, and a second request finds them there.
-4. **The index holds a copy's lock while it reads that copy.** Today it holds none: it opens the registries after the
+4. **A pull does not close the gate for long.** While one long reading holds the copy, for example a first reading into the
+   index, a pull waiting behind the gate would shut out every new reader until its own limit (20 s). So it keeps the gate
+   for at most 2 s, lets go for 1 s, and tries again until its limit. Ordinary readers hold a copy far shorter than 2 s,
+   so it still gets in; behind a longer reading it fails, says that the source is being read, and the next pull tries
+   again. The two times are chosen, not measured; PR 2 measures them.
+5. **The index holds a copy's lock while it reads that copy.** Today it holds none: it opens the registries after the
    sources' lock was let go, and repairs a half-moved reading at the next question. With many folders pulling one copy
    that is no longer rare enough. It takes the copy's lock, shared, before its own lock for that registry, one registry
-   at a time, so a long first reading holds up a pull of that one source only.
-5. Waiting for any of these locks ends with the caller's time limit, as a pull's own limit promises today.
+   at a time, so a long first reading holds up a pull of that one source only. The hold begins before the registry's stat and
+   position are read, not only at the records. A reader that skips a registry because another reads it lets go of the copy
+   too.
+6. **Who starts a build of the index holds no copy's lock.** Holding a later copy while the index asks for an earlier one
+   could close a circle with two waiting pulls.
+7. Waiting for any of these locks ends with the caller's time limit, as a pull's own limit promises today.
 
 ## 6. Listeners: no message may be lost, none may run twice
 
@@ -139,34 +149,66 @@ it was itself started at a position (the usual way for a lane), **runs nothing**
 rules, messages that arrived since its last pass would be lost at the change, and nobody would be woken for them.
 
 **A place belongs to a source the folder joined, not to a path.** When a folder starts to read a source, it notes a
-random id for it, the *join*, beside its name and address. The cursor's entry is kept under the join, and says, as
-today, in which numbering it counts: every numbering has its own mark (`epoch`).
+random id for it, the *join*, beside its name and address. The cursor's entry is kept under the join, the registry's
+place in the copy (`path` and layout, since one source can bring several) and the layer (records or claims). It says, as
+today, in which numbering it counts: every numbering has its own mark (`epoch`). A `dir` source has no copy and no
+join; its entry stays under its path, as today.
 
-**Another numbering is translated by record ids.** When the entry's mark is not that of the present copy, the feed
-takes the old numbering and skips exactly the records that stand in it at or before the old position. Every other record is
-new and runs. No single position in the new copy can say this, because old and new records are mixed there, so:
+**What ends a join** is `federation remove`, or another repository under the same name. Nothing else does:
 
-- the entry keeps the old mark and position until the present copy was read to its end. A page may stop in the middle;
-  the next one goes on with both;
+- a configuration that lacks the source for a while (another branch checked out, an edit by hand) keeps it;
+- the way to the same repository does not count. From `http` to `https` is another copy (section 2) but the same join,
+  so the place is translated and no message is lost.
+
+**Another numbering is translated by what the kernel numbers.** That is not the id of a claim or a record, but the hash
+of the whole signed envelope (the kernel's `EnvelopeKey`), so that a second signature on one claim has a position of its
+own. When the entry's mark is not that of the present copy, the feed computes this key for each record of the present
+copy and skips those that stand in the old numbering at or before the old position. Every other record is new and runs.
+Comparing the feed's own ids instead would match nothing, and every old message would run again.
+
+No single position in the new copy can say this, because old and new records are mixed there, so:
+
+- the entry keeps a **list of old marks and positions** until one reading has reached the present copy's end. All of
+  them are skipped. A page may stop in the middle, and the copy may be made again in the middle; then what was read of it
+  so far joins the list;
+- `reread` is carried over with the position. A cursor that was in the middle of its first reading still has old records
+  ahead of it, and they must not count as new;
 - it holds for **each cursor by itself**, whenever it is used. A listener has two: where it stands, and where it
   started, which it reads again from when a rule is added, perhaps weeks later;
-- the source is not reported as read from its start.
+- the source is not reported as read from its start, unless it was before.
 
-**A numbering outlives its copy.** It is a list of ids and positions, about 80 bytes for each record. Whoever removes
+**Two names for one copy** are two joins, read once under the first. The feed moves the entries of all joins of that copy
+forward together, so removing the first name leaves the second at the same place.
+
+**A numbering outlives its copy.** It is a list of keys and positions, about 80 bytes for each record. Whoever removes
 or remakes a copy first puts its numbering into `numberings/`. While a copy is there its own `.seq` is the numbering, and
-the join notes which copies it has had, the old per-folder one included, so the feed knows where to look. So a cursor finds its place again however old it is, and
-deleting old copies loses nobody's place. When a numbering is nowhere to be found (the cache was wiped), today's rule
-holds: read from the start, run nothing, and say so.
+the join notes which copies it has had, the old per-folder one included, so the feed knows where to look. So a cursor
+finds its place again however old it is, and deleting old copies loses nobody's place. When a numbering is nowhere to
+be found (the cache was wiped), today's rule holds: read from the start, run nothing, and say so.
+
+**A remote has no say in a numbering.** A repository can have a `.seq` committed, and today it is taken over, mark and
+all. With kept numberings that would let a remote choose a file name in the cache or replace another source's numbering.
+So:
+
+- the cockpit numbers every copy itself. A `.seq` that git brings is put aside, and the copy's own is put back after each
+  move;
+- a kept numbering's file is named by a hash of the copy's path, the registry's place in it and the mark. A mark, from a
+  file or from a cursor somebody hands in, is only ever compared, never used as a path.
+
+**Cursors from before the update** hold a hash of the old copy's path. It is computed again from the folder and the
+source's name, and the entry's mark finds the numbering, also after a cleanup. Only the join that the update itself makes
+for a source may claim this old entry, never one made by a later remove and add.
 
 What follows from this:
 
 | case | what a listener runs |
 |---|---|
-| the update to shared copies | exactly what came since its place. A cursor from before names the old copy's path; it is recognised by it |
+| the update to shared copies | exactly what came since its place |
 | the source's branch is changed | the records the old branch did not have, as today |
+| the address changes from `http` to `https` | exactly what came since its place |
 | a damaged copy is made again | exactly what came since its place |
 | the source is removed and added again | nothing said before it was added again, as today: adding makes a new join |
-| the source's name now points to another remote | nothing of its past, as today: another address is a new join |
+| the source's name now points to another repository | nothing of its past, as today: that is a new join |
 
 ## 7. Old copies, and other versions
 
@@ -177,7 +219,8 @@ What follows from this:
   cursor knows whether it is still needed.
 - An older cockpit on the same computer keeps using its own copies. Both work side by side. Going back to the older
   version works at the old cost, but a cursor written by the new version is not known to the old one: its listener reads
-  every source from the start and runs nothing of it, once. The release notes have to say so.
+  every source from the start and runs nothing of it, once. The release notes have to say so. Coming forward again finds
+  the place it had.
 
 ## 8. Building it
 
@@ -201,13 +244,19 @@ Tests PR 2 must bring, each failing without its rule:
 6. A rule added after the change gets its messages since the listener's start, also after another cursor of the folder
    has read the shared copy to its end.
 7. The same after `clean --delete`, for a listener that stood still meanwhile.
-8. A changed branch runs only what the old branch did not have. A source removed and added again runs nothing old.
-9. Two names for one source give each record once, and the feed ends.
+8. A changed branch runs only what the old branch did not have; `http` changed to `https` runs what came since. A source
+   removed and added again runs nothing old; one missing from the configuration for a while keeps its place.
+9. Two names for one source give each record once, and the feed ends. With the first name removed, the second goes on.
 10. `alice@host:repo` and `bob@host:repo` are two copies, `http` and `https` too; `https` and `ssh` are one.
 11. A fetch that hangs does not stop another folder's question.
 12. A pull gets in under steady readers, and a wait for a lock ends with the time limit.
 13. Many folders pull and ask at once, asking **through the index**: no deadlock, and no answer from a half-moved copy.
 14. Removing a source in one folder leaves it readable in the other.
+15. A copy made again while a cursor is being translated: nothing is lost and nothing runs twice.
+16. A cursor in the middle of its first reading at the change runs nothing old.
+17. A remote with a committed `.seq`, also one whose mark is `../../outside`: the cockpit's own numbering stands, and
+    nothing is read or written outside the cache.
+18. A claim signed a second time counts as today, before and after the change.
 
 Then the measurement of section 1 is repeated with the real program, and a dry run is made on a copy of a lane's
 folder with its listener before a release.
