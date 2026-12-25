@@ -2,7 +2,7 @@
 // itself, the decisions and the messages. A window that names the key of the one who briefs its person has no Inbox and no Decisions
 // pane, and Home has no count of messages. Everything stays readable here: closed threads and taken decisions too. Pure (no VS Code).
 import type { TreeNode } from "./host.js";
-import { CHANGES_HEADING, RISK_HEADING, detailsBlock, esc, pageShell, parseOptions, proposalText, saysUnder, signerLabel } from "./pages.js";
+import { CHANGES_HEADING, adviceOf, detailsBlock, esc, pageShell, parseOptions, proposalText, saysUnder, signerLabel } from "./pages.js";
 import { messageLabel, type Row } from "./queries.js";
 import { ageText } from "./waiting.js";
 
@@ -116,8 +116,7 @@ ${taken}
 ${proposalText(proposal)}
 ${saysUnder(CHANGES_HEADING, "changes", proposal["changes"])}
 ${opts ? `<div class="box"><b>Options</b>${opts}</div>` : ""}
-${proposal["why"] ? `<div class="muted para" data-testid="why">Why: ${esc(proposal["why"])}</div>` : ""}
-${saysUnder(RISK_HEADING, "risk", proposal["risk"])}
+${adviceOf(proposal)}
 ${detailsBlock(proposal)}`,
     nonce,
   );

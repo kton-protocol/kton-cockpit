@@ -1070,16 +1070,17 @@ test("a decision's page helps to decide: what it is, what changes, the options, 
   const buttons = decisionPage(row, "n", w);
   inOrder(buttons, "First part.", ">What changes<", 'data-testid="consequence-a"', ">Recommended: a · Now<", "It is quick.", ">If the recommendation is wrong<", "<details ", "the technical part", "</details>");
   const taken = takenPage(row, [{ choice: "a", by: "me", byTier: "self", when: "2026-12-25T10:00:00Z" }], "n");
-  inOrder(taken, "First part.", ">What changes<", ">Options<", "Why: It is quick.", ">If the recommendation is wrong<", "<details ", "the technical part", "</details>");
+  inOrder(taken, "First part.", ">What changes<", ">Options<", ">Recommended: a · Now<", "It is quick.", ">If the recommendation is wrong<", "<details ", "the technical part", "</details>");
   for (const h of [answered, buttons, taken]) {
     assert.match(h, /class="box para" data-testid="proposal-text">First part\.\n\nSecond &lt;part&gt;\.</);
     assert.ok(h.includes(".para{white-space:pre-line}") && !/<details[^>]*open/.test(h));
   }
-  // a proposal without the new fields: no empty heading; the reason stands before the options when no option is recommended
+  // a proposal without the new fields: no empty heading; the reason has a heading of its own when no option is recommended
   const old: Record<string, string> = { msg: row.msg, title: "T", text: "x", why: "It is quick.", options: row.options };
   for (const r of [old, { ...old, changes: " ", risk: "", fullText: "" }]) {
     const h = decisionPage(r, "n", w);
-    inOrder(h, "Why: It is quick.", 'data-testid="consequence-a"', "<details ");
+    inOrder(h, 'data-testid="consequence-a"', ">Why<", "It is quick.", "<details ");
+    inOrder(takenPage(r, [], "n"), ">Options<", ">Why<", "It is quick.");
     assert.ok(!/What changes|If the recommendation is wrong|Recommended:|full-text/.test(h));
     assert.ok(!/<details |What changes|If the recommendation is wrong/.test(takenPage(r, [], "n")));
   }
@@ -1090,8 +1091,17 @@ test("a decision's page helps to decide: what it is, what changes, the options, 
     assert.ok(!h.includes("<i>"));
     for (const i of [1, 2, 3, 4, 5, 6, 7]) assert.ok(h.includes(`&lt;i&gt;${i}`), `field ${i} is shown`);
   }
-  // why it cannot be signed is never in the details
-  inOrder(decisionPage(row, "n", { cannotSign: "no key" }), "no key", "<details ");
+  assert.ok(!/>Why</.test(decisionPage({ ...old, why: "" }, "n", w)));
+  // what stops the person or changes what is signed stands above the choice; what a button does, where the buttons are
+  for (const answer of [undefined, { comment: true, differently: true }]) {
+    const a = answer ? { answer } : {};
+    inOrder(decisionPage(row, "n", { cannotSign: "no key", ...a }), "no key", 'data-testid="consequence-a"', "<details ");
+    inOrder(decisionPage(row, "n", { decidesWith: { cannot: "no template" }, ...a }), "no template", 'data-testid="consequence-a"');
+    inOrder(decisionPage(row, "n", { ...w, conditions: { when: ["w"] }, ...a }), 'data-testid="conditions"', 'data-testid="consequence-a"');
+    assert.ok(!decisionPage(row, "n", { cannotSign: "no key", ...a }).includes("opens the sign dialog"));
+  }
+  inOrder(buttons, 'data-testid="consequence-b"', "Choosing opens the sign dialog", ">Recommended");
+  inOrder(answered, 'data-testid="answer-sign"', "Sign… opens the sign dialog", "<details ");
 });
 
 test("the answer on the page: the window keeps the 20 newest unsigned comments", async () => {

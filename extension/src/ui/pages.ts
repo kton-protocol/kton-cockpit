@@ -38,7 +38,7 @@ button:disabled{opacity:.5;cursor:default}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
 label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{font:inherit;width:100%;max-width:640px;box-sizing:border-box}
 .error{color:var(--vscode-errorForeground)} .confirm{display:flex;gap:8px;align-items:center;margin:12px 0} .actions{display:flex;gap:8px}
-img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} .para{white-space:pre-line} h2.said{margin:14px 0 2px} details{margin:12px 0} summary{cursor:pointer} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}
+img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} .para{white-space:pre-line} h2.said{margin:14px 0 2px} .para + label.field{margin-top:14px} @media(max-width:520px){.opt{flex-direction:column-reverse;gap:4px;margin:12px 0}} details{margin:12px 0} summary{cursor:pointer} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}
 .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} .nw{white-space:nowrap}`;
 
 
@@ -155,6 +155,14 @@ export const saysUnder = (heading: string, id: string, said: string | undefined)
 export const CHANGES_HEADING = "What changes";
 export const RISK_HEADING = "If the recommendation is wrong";
 
+/** After the options: the recommended one with its reason (the reason alone, under Why, when none is recommended), and the risk. */
+export const adviceOf = (row: Row): string => {
+  const best = parseOptions(row["options"]).find((o) => o.id === row["recommended"]);
+  const why = (row["why"] ?? "").trim();
+  const head = best ? `Recommended: ${esc(best.id)} · ${esc(best.label)}` : "Why";
+  return `${best || why ? `<h2 class="said">${head}</h2>${why ? `<div class="para" data-testid="why">${esc(why)}</div>` : ""}` : ""}${saysUnder(RISK_HEADING, "risk", row["risk"])}`;
+};
+
 /** What a decision does not need read first, closed: the proposal's full text and what the window adds. */
 export const detailsBlock = (row: Row, more = ""): string => {
   const full = (row["fullText"] ?? "").trim();
@@ -174,10 +182,7 @@ export function decisionPage(row: Row, nonce: string, view: DecisionView = {}): 
 <div><b>${esc(o.id)} · ${esc(o.label)}</b>${o.id === rec ? '<span class="rec" data-testid="recommended">recommended</span>' : ""}<div class="muted" data-testid="consequence-${esc(o.id)}">${esc(o.consequence ?? "")}</div></div></div>`,
     )
     .join("");
-  // the recommendation with its reason, and what happens if it is wrong: read after the options, before anything is signed
-  const best = opts.find((o) => o.id === rec);
-  const why = (row["why"] ?? "").trim();
-  const advice = `${best ? `<h2 class="said">Recommended: ${esc(best.id)} · ${esc(best.label)}</h2>${why ? `<div class="para" data-testid="why">${esc(why)}</div>` : ""}` : ""}${saysUnder(RISK_HEADING, "risk", row["risk"])}`;
+  const advice = adviceOf(row);
   const choice = view.answer ? answerForm(opts, rec, view.answer, off, !!view.conditions && !cannot, advice) : "";
   const records = (view.records ?? [])
     .map((r) => `<div class="box" data-testid="agent-record">Recorded by ${esc(signerLabel(r["by"], r["byTier"]))}: <b>${esc(r["choice"] ?? r["outcome"] ?? "")}</b>. <span class="muted" title="${esc(LINKED_TOOLTIP)}">${esc(notADecision(r["by"], row["decider"]))}</span></div>`)
@@ -186,16 +191,18 @@ export function decisionPage(row: Row, nonce: string, view: DecisionView = {}): 
   const info = `<div class="box" data-testid="guard"><b>Rules</b><div class="muted">${esc(RULES_LABEL)}</div></div>
 ${view.decidesWith && "template" in view.decidesWith ? `<div class="muted" data-testid="decides-with">A decision here signs <b>${esc(view.decidesWith.template)}</b>: ${esc(view.decidesWith.why)}.</div>` : ""}
 `;
+  const hint = cannot ? "" : `<div class="muted">${view.answer ? "Sign…" : "Choosing"} opens the sign dialog. Nothing is signed before you confirm there and press Sign.</div>`;
+  // what stops the person or changes what is signed stands above the choice, never in the details
   const body = `<h1>${esc(row["title"] ?? "Decision")}</h1>
 <div class="muted">${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · ${/^(?:https:\/\/kton\.dev\/o\/|sha256:)?[0-9a-f]{64}$/.test(id) ? hashChip(id) : `<code>${esc(id)}</code>`}</div>
 ${proposalText(row)}
-${why && !best ? `<div class="muted para" data-testid="why">Why: ${esc(why)}</div>` : ""}
 ${saysUnder(CHANGES_HEADING, "changes", row["changes"])}
+${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` : ""}
 ${view.conditions && !cannot ? `<div class="box" data-testid="conditions"><b>Conditions</b> <span class="muted">(optional: what must hold for the option you choose; signed with it)</span><ol id="conds" data-testid="conditions-list"></ol>
 <div class="cond-new"><input id="cond-text" data-testid="condition-text" placeholder="Condition" aria-label="Condition"> <input id="cond-owner" data-testid="condition-owner" placeholder="Owner (lane or person)" aria-label="Owner"> <select id="cond-when" data-testid="condition-when" aria-label="When">${view.conditions.when.map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join("")}</select> <button id="cond-add" data-testid="condition-add">Add condition</button></div></div>` : ""}
-${choice || `<div class="box"><b>Options</b>${list || '<div class="muted">This proposal has no options.</div>'}</div>${advice}`}
+${choice || `<div class="box"><b>Options</b>${list || '<div class="muted">This proposal has no options.</div>'}${opts.length ? hint : ""}</div>${advice}`}
 ${records}
-${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` : `<div class="muted">${view.answer ? "Sign…" : "Choosing"} opens the sign dialog. Nothing is signed before you confirm there and press Sign.</div>`}
+${view.answer ? hint : ""}
 ${detailsBlock(row, info)}`;
   const conds = view.conditions && !cannot
     ? `const conds=[];const ol=document.getElementById('conds');const draw=()=>{ol.textContent='';conds.forEach((c,i)=>{const li=document.createElement('li');li.dataset.condition=String(i);li.textContent=c.text+(c.owner?' · owner '+c.owner:'')+(c.when?' · '+c.when:'');const x=document.createElement('button');x.textContent='Remove';x.dataset.testid='condition-remove';x.addEventListener('click',()=>{conds.splice(i,1);draw();});li.append(' ',x);ol.append(li);});};document.getElementById('cond-add').addEventListener('click',()=>{const t=document.getElementById('cond-text');const text=t.value.trim();if(!text)return;const owner=document.getElementById('cond-owner').value.trim();const when=document.getElementById('cond-when').value;conds.push(Object.assign({id:'c'+(conds.length+1),text},owner?{owner}:{},when?{when}:{}));t.value='';draw();});const extra=()=>conds.length?{conditions:JSON.stringify(conds)}:{};`
