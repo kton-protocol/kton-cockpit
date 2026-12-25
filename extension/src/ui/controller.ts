@@ -1363,6 +1363,7 @@ export class Workbench {
   }
 
   async refresh(): Promise<void> {
+    if (this.stopped) return;
     const first = this.firstRead;
     this.firstRead = false;
     this.checkServedFailures();
@@ -1418,6 +1419,7 @@ export class Workbench {
         this.cfg.startLog?.step("the inbox is shown");
       }
       await packages;
+      if (this.stopped) return;
       // a package was refused at its load, or brings a query the listing did not name: the inbox is asked again of the right ones
       if (first && askedOf && askedOf !== this.inboxProviders()) take(await this.readInbox());
       if (!this.cfg.startup) this.checkTemplates();
@@ -1429,6 +1431,7 @@ export class Workbench {
       const st = this.packages.statusText();
       if (st) this.host.setStatus("slots", st, this.packages.statusTooltip());
     } catch (e) {
+      if (this.stopped) return;
       const msg = describe(e);
       this.reportPollFailure(e, msg);
       this.transport.refusal(msg);
@@ -1484,6 +1487,7 @@ export class Workbench {
 
   /** What the start left for after the inbox and the view that opens: the runs, doctor, the sources (and their first pull), the tiles' numbers. */
   private startRest(): void {
+    if (this.stopped) return;
     this.besideReads();
     void this.packages.tiles().then(() => this.render(), () => undefined);
     const over = (): void => this.cfg.startLog?.end();
@@ -1632,6 +1636,8 @@ export class Workbench {
   }
 
   private render(): void {
+    // the window was built again (a changed setting): the panes and the status bar are the new workbench's
+    if (this.stopped) return;
     if (this.goodAt === undefined && this.lastError !== undefined) {
       // S7.1: no data is not "nothing open".
       const none: TreeNode = { id: "nodata", label: "No data: the cockpit cannot be read", tooltip: this.lastError };
@@ -1912,7 +1918,8 @@ export class Workbench {
       ...this.packages.areaNodes(),
       ...this.packages.viewNodes(this.archived ? this.cfg.briefingViews : ""),
       ...this.packages.homeNodes(),
-      ...(this.packages.loaded || this.packages.error ? [] : [{ id: "pkgs", label: "Packages", description: "reading…" }]),
+      // an id of its own: VS Code keeps a row's state by its id, and one first seen without children stays closed when they come
+      ...(this.packages.loaded || this.packages.error ? [] : [{ id: "pkgs-reading", label: "Packages", description: "reading…" }]),
     ];
     if (this.stale) nodes.unshift({ id: "stale", label: "Stale: the last poll failed", description: `data from ${time(this.goodAt)}`, tooltip: this.lastError ?? "" });
     return nodes;
