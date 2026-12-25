@@ -31,6 +31,10 @@
 
 ### Fixed
 
+- **After a decision is signed the window shows it.** The decision's page still offered its options, and closing the sign dialog
+  led back to it. Now, in every window, the page shows the decision (option, signer, time) as soon as it is signed; when the
+  dialog closes, the view the decision was opened from is in front; and in a window that polls, the open views ask again.
+- **An option clicked on a decision's page in the first moment after a start is no longer refused** ("outcome is required").
 - **A program the recorder cannot see into excuses less**: check-in lets a changed file pass, with a note, when such a
   program (a static one: pandoc, docker) may have written it. One that was the last line of its log, or was typed into a
   recorded terminal, excused every later edit by hand, also in other recorded folders. When its end is not known it now

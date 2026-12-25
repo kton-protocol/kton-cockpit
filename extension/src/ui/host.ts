@@ -105,6 +105,10 @@ export interface UiHost {
    * pending or stored-but-refused outcome: those stay open until the person closes them.
    */
   signOutcome(dialogId: string, ok: boolean, text: string, note?: { readonly text: string; readonly tone: "muted" | "warning" }, opts?: { readonly close?: boolean }): void;
+  /** The key of the view or page in front, if one of the workbench's is. */
+  activePanel?(): string | undefined;
+  /** When this signed dialog closes, by itself or by the person, and it was in front: the panel `key` comes to the front, if it is still open. */
+  afterSigning?(dialogId: string, key: string): void;
   /** Close a panel shown with showPanel (a sent compose form). */
   closePanel(key: string): void;
   /** `preselect`: the item the quick pick starts on (an item of `items`); Enter takes it */
