@@ -1,0 +1,11 @@
+{
+  "name": "holds",
+  "target": "either",
+  "predicate": "https://kton.dev/v/deputy/holds",
+  "note": "A key acts in a role: the subject is the key's agent IRI (https://kton.dev/agent/<keyid>), role the role's IRI, chosen by whoever sets it up (for example urn:kton:role:<name>). A person signs it with the key that also signs the role's delegates. A key can hold several roles and a role several keys; the signer's latest word about one key and one role stands. state ended ends it, absent means held. It counts from when it was signed: there is no field for an earlier date.",
+  "fields": {
+    "role": {"type": "iri", "required": true},
+    "state": {"type": "enum", "required": false, "values": ["held", "ended"]},
+    "note": {"type": "string", "required": false}
+  }
+}

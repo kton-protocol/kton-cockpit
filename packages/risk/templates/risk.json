@@ -1,0 +1,12 @@
+{
+  "name": "risk",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/risk/risk",
+  "note": "One more risk of an assessment (the subject, an assesses).",
+  "fields": {
+    "title": {"type": "string", "required": true},
+    "severity": {"type": "enum", "required": true, "values": ["low", "medium", "high", "critical"]},
+    "likelihood": {"type": "enum", "required": true, "values": ["low", "medium", "high"]},
+    "mitigation": {"type": "string", "required": true}
+  }
+}

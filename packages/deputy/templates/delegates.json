@@ -1,0 +1,12 @@
+{
+  "name": "delegates",
+  "target": "either",
+  "predicate": "https://kton.dev/v/deputy/delegates",
+  "replace": "previous",
+  "note": "A person lets a role decide for them: the subject is the role's IRI, the signer is the person. may lists the kinds of decision, comma-separated names of the signer's choosing (a name holds no comma). state ended ends it, absent means open. A changed delegation is a new claim that replaces the signer's previous one about the role.",
+  "fields": {
+    "may": {"type": "string", "required": true},
+    "state": {"type": "enum", "required": false, "values": ["open", "ended"]},
+    "note": {"type": "string", "required": false}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "confirms",
+  "target": "claim",
+  "answers": "deputes",
+  "predicate": "https://kton.dev/v/deputy/confirms",
+  "note": "The person signs a deputy decision (the subject) off. Counts only from the person it was taken for. The later of confirms and rewinds stands. It names no thread, so it is no message to the one who decided.",
+  "fields": {
+    "text": {"type": "string", "required": false},
+    "via": {"type": "string", "required": false}
+  }
+}
