@@ -59,19 +59,26 @@ func TestAStepsOwnRewritesAreNoChangeFromOutside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	job := `awk 'BEGIN { print 1; system("sleep 0.3"); print "done" }'`
 	for name, line := range map[string]string{
-		"written twice, read after each":  "echo 1 > a.txt; cat a.txt > b.txt; echo 2 > a.txt; cat a.txt b.txt > out.txt",
-		"read while it is written":        "{ echo 1; cat out.txt > b.txt; echo 2; } > out.txt",
-		"a child closed it, read":         "{ sh -c 'echo 1'; echo 2; cat out.txt > b.txt; } > out.txt",
-		"read, appended to, read":         "{ echo 1; cat out.txt > b.txt; echo 2 >> out.txt; echo 3; } > out.txt",
-		"read twice while written, added": "{ echo 1; cat out.txt > b.txt; echo 2; cat out.txt > b.txt; echo 3 >> out.txt; } > out.txt",
-		"appended to, read":               "echo 1 > a.txt; cat a.txt > b.txt; echo 2 >> a.txt; cat a.txt > out.txt",
-		"sed -i, read":                    "echo 1 > a.txt; cat a.txt > b.txt; sed -i s/1/2/ a.txt; cat a.txt > out.txt",
-		"renamed over, read":              "echo 1 > a.txt; cat a.txt > b.txt; echo 2 > t.txt; mv t.txt a.txt; cat a.txt > out.txt",
-		"deleted, written anew, read":     "echo 1 > a.txt; cat a.txt > b.txt; rm a.txt; echo 2 > a.txt; cat a.txt > out.txt",
-		"an input rewritten, read":        "cat s.txt > b.txt; sed s/1/2/ s.txt > t.txt; mv t.txt s.txt; cat s.txt > out.txt",
-		"a program that logs nothing":     "echo 1 > a.txt; cat a.txt > b.txt; env -u LD_PRELOAD sh -c 'echo 2 > a.txt'; cat a.txt > out.txt", // pandoc is static
-		"bash, a child's redirected file": bash + " -c 'sed s/1/2/ s.txt > t.txt; read x < t.txt; echo $x > out.txt'",
+		"written twice, read after each":                "echo 1 > a.txt; cat a.txt > b.txt; echo 2 > a.txt; cat a.txt b.txt > out.txt",
+		"read while it is written":                      "{ echo 1; cat out.txt > b.txt; echo 2; } > out.txt",
+		"a child closed it, read":                       "{ sh -c 'echo 1'; echo 2; cat out.txt > b.txt; } > out.txt",
+		"read, appended to, read":                       "{ echo 1; cat out.txt > b.txt; echo 2 >> out.txt; echo 3; } > out.txt",
+		"read twice while written, added":               "{ echo 1; cat out.txt > b.txt; echo 2; cat out.txt > b.txt; echo 3 >> out.txt; } > out.txt",
+		"a background job's log, watched":               job + " > run.log & until grep -q done run.log; do cat run.log > b.txt; sleep 0.05; done; wait; cat run.log > out.txt",
+		"the same, added to":                            job + " > run.log & until grep -q done run.log; do sleep 0.05; done; wait; echo 2 >> run.log; cat run.log > out.txt",
+		"a job that adds to its log":                    "echo 0 > run.log; " + job + " >> run.log & sleep 0.1; until grep -q done run.log; do sleep 0.05; done; wait; cat run.log > out.txt",
+		"a job of shell commands only":                  bash + " -c '(echo 1; sleep 0.2; echo done) > run.log & until grep -q done run.log; do sleep 0.05; done; wait; cat run.log > out.txt'",
+		"a job that starts no program":                  bash + " -c '(i=0; while [ $i -lt 20000 ]; do i=$((i+1)); echo $i; done; echo done) > run.log & until grep -q done run.log; do sleep 0.02; done; wait; cat run.log > out.txt'",
+		"a log handed to a child, closed by the parent": "{ echo 1; " + job + " & } > run.log; until grep -q done run.log; do sleep 0.05; done; wait; cat run.log > out.txt",
+		"appended to, read":                             "echo 1 > a.txt; cat a.txt > b.txt; echo 2 >> a.txt; cat a.txt > out.txt",
+		"sed -i, read":                                  "echo 1 > a.txt; cat a.txt > b.txt; sed -i s/1/2/ a.txt; cat a.txt > out.txt",
+		"renamed over, read":                            "echo 1 > a.txt; cat a.txt > b.txt; echo 2 > t.txt; mv t.txt a.txt; cat a.txt > out.txt",
+		"deleted, written anew, read":                   "echo 1 > a.txt; cat a.txt > b.txt; rm a.txt; echo 2 > a.txt; cat a.txt > out.txt",
+		"an input rewritten, read":                      "cat s.txt > b.txt; sed s/1/2/ s.txt > t.txt; mv t.txt s.txt; cat s.txt > out.txt",
+		"a program that logs nothing":                   "echo 1 > a.txt; cat a.txt > b.txt; env -u LD_PRELOAD sh -c 'echo 2 > a.txt'; cat a.txt > out.txt", // pandoc is static
+		"bash, a child's redirected file":               bash + " -c 'sed s/1/2/ s.txt > t.txt; read x < t.txt; echo $x > out.txt'",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, rec := shimWorld(t, map[string]string{"s.txt": "1\n"})
