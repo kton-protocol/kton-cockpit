@@ -143,7 +143,7 @@ func TestWhatExplainsAChangedFile(t *testing.T) {
 		for i, l := range c.log {
 			log += strconv.Itoa(i+1) + "\t" + l + "\n"
 		}
-		steps := parseTrace(strings.NewReader(log), "/p", nil, nil)
+		steps := parseTrace(strings.NewReader(log), "/p", logInfo{})
 		if len(steps) != 1 || len(steps[0].Mixed) != c.want {
 			t.Errorf("%s: %+v, want %d changed files", name, steps, c.want)
 		}

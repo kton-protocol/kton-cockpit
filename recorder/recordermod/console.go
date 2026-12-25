@@ -122,7 +122,7 @@ func (st *stepState) consoleSteps(roots []string, rel func(string) (string, bool
 		if i >= len(cmds) {
 			break
 		}
-		if step := cmds[i].consoleStep(t, watch.MakeDraft(s, t), rel); step != nil {
+		if step := cmds[i].consoleStep(t, watch.MakeDraft(s, t), rel, st.s.Cwd); step != nil {
 			if step.Command == "" {
 				step.Command = program(st.s.Command) // its command line has paths of this machine
 			}
@@ -136,11 +136,14 @@ func (st *stepState) consoleSteps(roots []string, rel func(string) (string, bool
 }
 
 // consoleStep is the step of one command: the draft's files and command line, with what only check-in's reader knows.
-// nil when it touched no file of the checkout.
-func (c *stepState) consoleStep(t *watch.Task, d watch.Draft, rel func(string) (string, bool)) *traceStep {
+// cwd is where the console was started. nil when it touched no file of the checkout.
+func (c *stepState) consoleStep(t *watch.Task, d watch.Draft, rel func(string) (string, bool), cwd string) *traceStep {
 	s := c.s
 	s.ID += "/" + t.ID
 	s.Command, s.Cwd = d.Cmd, ""
+	if o := t.Origin(); d.Cmd == "" || d.Cmd == t.Expr || o != nil && d.Cmd == strings.TrimSpace(o.Code) {
+		s.Cwd = cwd // a line holds where it was typed; a script's name is the draft's, from the checkout
+	}
 	if o := t.Origin(); o != nil && o.TS > s.Start {
 		s.Start = o.TS // before that the console waited, while Positron read its files
 	}
@@ -190,7 +193,7 @@ func (c *stepState) consoleStep(t *watch.Task, d watch.Draft, rel func(string) (
 			s.Mixed = append(s.Mixed, p)
 		}
 	}
-	if len(s.Reads)+len(s.Writes) == 0 {
+	if len(s.Reads)+len(s.Writes)+len(s.quiet) == 0 {
 		return nil
 	}
 	return s

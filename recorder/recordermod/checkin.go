@@ -292,8 +292,10 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 				From: from[f.Path+"\x00"+strings.TrimPrefix(f.Hash, "sha256:")]})
 			if by := wroteOtherwise(steps, s, f); by == nil || n.Inputs[len(n.Inputs)-1].From != "" {
 				// from outside, or as a step left it
-			} else if watch.IsCodeFile(f.Path) && !setting(f.Path) {
+			} else if personal(f.Path) {
 				n.Notes = append(n.Notes, f.Path+" was edited after "+by.Command+" wrote it; the record has it as it ran")
+			} else if q := quietWriter(steps, f.seen); q != "" {
+				n.Notes = append(n.Notes, f.Path+" was not as "+by.Command+" wrote it; "+q+", a program the recorder cannot see into, ran then and may have changed it")
 			} else {
 				n.Changed = append(n.Changed, f.Path+" was not as "+by.Command+" wrote it, and nothing recorded here changed it (an edit by hand?)")
 				n.edited = append(n.edited, f.Path)
@@ -364,13 +366,29 @@ func madeBefore(steps []*traceStep, s *traceStep, f traceFile) *traceStep {
 	return nil
 }
 
-// setting says whether p is a settings file by its name. A script can write its results into one.
-func setting(p string) bool {
+// personal says whether p is a script, control stream or model by its name: a file a person writes. A settings file is
+// not among them, since a script can write its results into one.
+func personal(p string) bool {
 	switch strings.ToLower(filepath.Ext(p)) {
 	case ".yaml", ".yml", ".toml":
+		return false
+	case ".stan", ".cpp", ".sas", ".mlxtran", ".m", ".do":
 		return true
 	}
-	return false
+	return watch.IsCodeFile(p)
+}
+
+// quietWriter is the program that logs nothing and can have left a file with this mtime, "" when there is none.
+func quietWriter(steps []*traceStep, mtime int64) string {
+	if mtime == 0 {
+		return ""
+	}
+	for _, o := range steps {
+		if q := o.wroteQuietly(mtime); q != "" {
+			return q
+		}
+	}
+	return ""
 }
 
 // wroteOtherwise is the latest step before s that wrote f with other bytes than s read, nil when there is none. For a

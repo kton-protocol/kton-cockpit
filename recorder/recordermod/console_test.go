@@ -62,7 +62,7 @@ func consoleLog(t *testing.T, start string, origins []watch.Origin, lines ...str
 	for i, l := range lines {
 		log += fmt.Sprintf("%d\t%s\n", (i+2)*1_000_000_000, l)
 	}
-	return parseTrace(strings.NewReader(log), "/p", nil, origins)
+	return parseTrace(strings.NewReader(log), "/p", logInfo{origins: origins})
 }
 
 func opened(path, h string) string { return "10\t1\topen\tr\t" + path + "\t0\t0\t0\tsha256=" + h }
@@ -218,6 +218,19 @@ func TestCheckInOrdersByFilesWhenTheClockSteppedBack(t *testing.T) {
 	}
 }
 
+// A typed line holds in the folder the console was started in; a script is named from the checkout.
+func TestWhereAConsolesCommandRan(t *testing.T) {
+	log := "#ktontrace v3\thash=/p\n1\t10\t1\texec\tq\t/p/sub\t0\t0\t0\tR\n2\t" + opened("/p/sub/run1.ctl", "aa") + "\n3\t" +
+		marker("TASK", "ok", "1", `system("nmfe75 run1.ctl run1.lst")`) + "\n4\t" + marker("SOURCE", "-", "/p/sub/a.R", "-") + "\n5\t" +
+		opened("/p/sub/a.R", "bb") + "\n6\t" + marker("TASK", "ok", "2", `source("a.R")`) + "\n"
+	steps := parseTrace(strings.NewReader(log), "/p", logInfo{})
+	if len(steps) != 2 || steps[0].Cwd != "sub" || steps[1].Command != "Rscript sub/a.R" || steps[1].Cwd != "" {
+		for _, s := range steps {
+			t.Errorf("%q in %q", s.Command, s.Cwd)
+		}
+	}
+}
+
 // A command that reads what another one made comes after it, whatever the clocks say.
 func TestProducersComeFirst(t *testing.T) {
 	made, read := &traceStep{ID: "made", Start: 9}, &traceStep{ID: "read", Start: 1, Reads: []traceFile{{Path: "a", Hash: "sha256:1"}}}
@@ -239,7 +252,7 @@ func TestAFileChangedAfterTheConsoleIsNotTakenForItsOwn(t *testing.T) {
 	}
 	log := "#ktontrace v3\thash=" + root + "\n1\t10\t1\texec\tq\t" + root + "\t0\t0\t0\tR\n" +
 		"2\t10\t1\topen\tr\t" + root + "/a.csv\t0\t0\t0\t-\n3\t10\t0\tTASK\tok\t1\t0\t0\t0\tone()\n"
-	steps := parseTrace(strings.NewReader(log), root, nil, nil)
+	steps := parseTrace(strings.NewReader(log), root, logInfo{})
 	if len(steps) != 1 || len(steps[0].Reads) != 1 || steps[0].Reads[0].Hash != "" {
 		t.Errorf("got %s", show(steps))
 	}

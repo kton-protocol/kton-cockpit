@@ -30,7 +30,7 @@ func TestCheckInKeepsTheProgramOfAScriptedBuild(t *testing.T) {
 		if !c.kept {
 			l.write(101, 100, "run1.lst", "ofv\n")
 		}
-		steps := parseTrace(strings.NewReader("#ktontrace v3\thash=/p\n"+strings.Join(l.lines, "\n")+"\n"), "/p", nil, nil)
+		steps := parseTrace(strings.NewReader("#ktontrace v3\thash=/p\n"+strings.Join(l.lines, "\n")+"\n"), "/p", logInfo{})
 		if len(steps) != 1 {
 			t.Errorf("%s: %d steps", c.cmd, len(steps))
 			continue

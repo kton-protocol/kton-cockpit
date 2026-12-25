@@ -40,8 +40,9 @@
   listed as one from outside, like delivered data, and nothing told that a step here had written it otherwise. The
   refusal names that step and how to keep the change. An edited script or control stream is not refused, since the
   record has it as it ran; check-in says so. It also says when a step rewrote a file in place (`sed -i`) and the version
-  before, with the step that made it, is not in the record. Checked by `TestAResultFromAnEditedFileIsRefused` and
-  `TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord` Which version came first is told by
+  before, with the step that made it, is not in the record, or when a program that the recorder cannot see into (pandoc)
+  may have changed the file. Checked by `TestAResultFromAnEditedFileIsRefused` and
+  `TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord`. Which version came first is told by
   the file's own times too, since the clock can step back while a step runs (WSL). Checked by
   `TestWhatChangedAFileWhenTheClockSteppedBack`.
 - **Check-in orders steps by their files, not only by the clock.** A step comes after the ones that made what it read,

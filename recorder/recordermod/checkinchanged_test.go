@@ -132,6 +132,14 @@ func TestAResultFromAnEditedFileIsRefused(t *testing.T) {
 			t.Errorf("%s: %q", n.Command, n.Changed)
 		}
 	}
+	rec("cp run1.ctl m2.stan")
+	r.Write(t, "m2.stan", "model 2\n")
+	rec("cat m2.stan > m2.txt")
+	for _, n := range checkInJSON(t, "m2.txt").New {
+		if n.Command == "cat m2.stan > m2.txt" && (len(n.Changed) > 0 || len(n.Notes) != 1) {
+			t.Errorf("a model: changed %q, notes %q", n.Changed, n.Notes)
+		}
+	}
 	rec("wc -l raw.txt > n.txt; sleep 0.01")
 	rec("echo 3 > raw.txt") // a later step's writing says nothing about what an earlier one read
 	for _, n := range checkInJSON(t, "n.txt").New {
@@ -261,6 +269,79 @@ func TestWhatChangedAFileWhenTheClockSteppedBack(t *testing.T) {
 	if got := changedBy([]*traceStep{{ID: "later", Command: "later", Start: 1, Writes: []traceFile{{Path: "a", Hash: "sha256:2", left: fileStat{mtime: 6}}}}},
 		&traceStep{ID: "s", Start: 2, Writes: []traceFile{{Path: "a", Hash: "sha256:1", left: fileStat{mtime: 5}}}}, r.Root, "a", "sha256:2"); got != ", by later" {
 		t.Errorf("changed by a step that seems to start before: %q", got)
+	}
+}
+
+// A program that logs nothing (pandoc is static) may have written what a later step read: that is no edit by hand, and
+// check-in says what it does not know. An edit long after it is one.
+func TestAProgramThatLogsNothingIsNoEditByHand(t *testing.T) {
+	// in a console, what is written within 2 s of a command's end still counts as its own
+	const silent = `env -u LD_PRELOAD sh -c "echo html > rep.html"`
+	for name, c := range map[string]struct {
+		cmds    []string
+		edited  bool
+		refused bool
+	}{
+		"in the step that wrote the file":         {cmds: []string{"cat raw.txt > rep.html; " + silent}},
+		"and the step goes on":                    {cmds: []string{"cat raw.txt > rep.html; " + silent + "; cat raw.txt > z.txt"}},
+		"as a step of its own":                    {cmds: []string{"cat raw.txt > rep.html", silent}},
+		"as a console's command":                  {cmds: []string{asConsole("cat raw.txt > rep.html", "sleep 2.1", silent, "cat raw.txt > z.txt")}},
+		"the file edited long after":              {cmds: []string{"cat raw.txt > rep.html; " + silent + "; cat raw.txt > z.txt"}, edited: true, refused: true},
+		"edited long after the console's command": {cmds: []string{asConsole("cat raw.txt > rep.html", "sleep 2.1", silent, "cat raw.txt > z.txt")}, edited: true, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n"})
+			for _, l := range c.cmds {
+				rec(l)
+			}
+			if c.edited {
+				r.Write(t, "rep.html", "by hand\n")
+				late := time.Now().Add(time.Minute)
+				if err := os.Chtimes(filepath.Join(r.Root, "rep.html"), late, late); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec("wc -l rep.html > out.txt")
+			for _, n := range checkInJSON(t, "out.txt").New {
+				if n.Command != "wc -l rep.html > out.txt" {
+					continue
+				}
+				if (len(n.Changed) > 0) != c.refused {
+					t.Errorf("changed %q", n.Changed)
+				}
+				if said := len(n.Notes) == 1 && strings.Contains(n.Notes[0], "a program the recorder cannot see into"); said == c.refused {
+					t.Errorf("notes %q", n.Notes)
+				}
+			}
+		})
+	}
+}
+
+// A child that logs into a file of its own (bash hands the log's name on unexpanded) is no program that logs nothing.
+func TestAChildWithItsOwnLogIsSeen(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "terminal-10.tsv")
+	const text = "#ktontrace v3\thash=/p\n1000000000\t10\t1\texec\tq\t/p\t0\t0\t0\tR\n" +
+		"2000000000\t10\t1\topen\tr\t/p/a.csv\t0\t0\t0\tsha256=aa\n3000000000\t10\t1\tspawn\tq\t/bin/uname\t0\t0\t0\tchild=11;argv=uname\n"
+	quiet := func() []span {
+		return parseTrace(strings.NewReader(text), "/p", logInfoOf(log))[0].quiet
+	}
+	if q := quiet(); len(q) != 1 || q[0].program != "uname" {
+		t.Errorf("no log of its own: %+v", q)
+	}
+	other := filepath.Join(dir, "terminal-11.tsv")
+	if err := os.WriteFile(other, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if q := quiet(); len(q) != 0 {
+		t.Errorf("its own log is there: %+v", q)
+	}
+	before := time.Unix(0, 0).Add(-time.Hour) // an earlier process had that number
+	if err := os.Chtimes(other, before, before); err != nil {
+		t.Fatal(err)
+	}
+	if q := quiet(); len(q) != 1 {
+		t.Errorf("an old log of that number: %+v", q)
 	}
 }
 

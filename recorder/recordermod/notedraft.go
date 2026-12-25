@@ -107,7 +107,7 @@ func draftTarget(root string, steps []*traceStep, local *checkInState, arg strin
 		}
 	}
 	for _, match := range []func(*traceStep) bool{
-		func(s *traceStep) bool { return s.names(rel) },
+		func(s *traceStep) bool { return len(s.Reads)+len(s.Writes) > 0 && s.names(rel) },
 		func(s *traceStep) bool { w, ok := s.write(rel); return ok && w.leftAsNow(filepath.Join(root, rel)) },
 		func(s *traceStep) bool { _, ok := s.wrote(rel); return ok },
 	} {
