@@ -30,9 +30,10 @@ export interface UiHost {
   /**
    * A composition panel (C1.5 v3): kton-web's composition frame with the host-owned CSP. The host serves the
    * checked bytes of these viewer trees and nothing else; `urls` says where each module is (the plan the frame
-   * gets names those). Messages from the frame arrive after this returns (it loads first).
+   * gets names those). Messages from the frame arrive after this returns (it loads first). `restorable`: a package's view,
+   * whose tab a window reload brings back (takeRestored).
    */
-  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string>; onVisible?(cb: (visible: boolean) => void): void; onClosed?(cb: () => void): void };
+  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void, restorable?: boolean): { post: (msg: unknown) => void; urls: ReadonlyMap<string, string>; onVisible?(cb: (visible: boolean) => void): void; onClosed?(cb: () => void): void };
   /** A leaf panel: the vendored viewer's own page (tree-checked against the package's pin), the host's head and CSP. */
   showLeaf(key: string, title: string, leaf: LeafViewer, onMessage: (msg: unknown) => void): { post: (msg: unknown) => void };
   /**
@@ -66,6 +67,8 @@ export interface UiHost {
   commitFact?(repo: string, sha: string): Promise<import("./sources.js").CommitFact | undefined>;
   /** The keys of the panels shown with showPanel that are still open. */
   openPanels(): string[];
+  /** The keys of view tabs a window reload brought back that nobody has filled yet; each is given once. Absent: none come back. */
+  takeRestored?(): string[];
   /** Open a file as it was at a commit, read-only (kton-src), at its line; says what was opened or why not. */
   openSource?(t: import("./sources.js").SourceTarget): Promise<string>;
   /** Show text read-only beside the view (a declaration of an admitted package, a query): says what was opened. */

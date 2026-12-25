@@ -20,6 +20,9 @@ const ITEM = `https://kton.dev/o/${"3".repeat(64)}`;
 function views(memo?: Map<string, unknown>, fx = [listed(join(PKGS, "views", "qa.views"), "qa.views")]) {
   const logs: string[] = [];
   const shown: Array<{ key: string; title: string }> = [];
+  const closed: string[] = [];
+  const restorable: unknown[] = [];
+  const tabs: string[] = [];
   const errors: string[] = [];
   const asked: Array<{ name: string; terms: unknown }> = [];
   const posts: unknown[] = [];
@@ -33,17 +36,17 @@ function views(memo?: Map<string, unknown>, fx = [listed(join(PKGS, "views", "qa
     },
   } as unknown as Transport;
   const ui: CompositionUi = {
-    showComposition: (key, title) => (shown.push({ key, title }), { post: (m) => posts.push(m), urls: new Map() }),
+    showComposition: (key, title, _v, _m, back) => (restorable.push(back), shown.push({ key, title }), { post: (m) => posts.push(m), urls: new Map() }),
     showLeaf: () => ({ post: () => undefined }),
-    closePanel: () => undefined,
-    openPanels: () => [],
+    closePanel: (k) => void closed.push(k),
+    openPanels: () => tabs,
     info: () => undefined,
     error: (x) => errors.push(x),
     log: (l) => logs.push(l),
     ...(memo ? { memo: { get: (k: string) => memo.get(k), set: (k: string, v: unknown) => void memo.set(k, v) } } : {}),
   };
   const path: ActPath = { act: async () => "signed", open: async () => "opened", identityName: () => "qa-decider" };
-  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, posts, logs };
+  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, closed, restorable, tabs, errors, asked, posts, logs };
 }
 
 test("views: an activity entry with a composition and no area is listed under Views, with its own place as the subject", async () => {
@@ -323,4 +326,30 @@ test("archive: the matching views stand newest first by their first seal; Views 
   assert.deepEqual(w.area.viewNodesNewestFirst("r-*").map((n) => n.description), ["r-b", "r-c", "r-a"]);
   assert.deepEqual(w.area.viewNodes("r-*")[0]?.children?.map((n) => n.description), ["other"]);
   assert.equal(w.area.viewNodes()[0]?.children?.length, 4, "no pattern: all");
+});
+
+test("after a reload: a view's tab is filled with its view, and one whose view is gone is closed with a line in the log", async () => {
+  const w = views();
+  await w.area.refresh();
+  const e = (w.area.loaded as Loaded).entries.find(isView);
+  assert.ok(e);
+  const panel = `composition:qa.views/${e.file}`;
+  // the person closed the tab while it was being filled: it stays closed, and a click after it opens the view
+  await w.area.restoreView(panel);
+  assert.deepEqual([w.shown, w.errors], [[], []]);
+  assert.match(w.logs.at(-1) ?? "", /its tab was closed meanwhile/);
+  w.closed.length = 0;
+  await w.area.openSlot(`qa.views/${e.file}`, viewSubject(e));
+  assert.equal(w.shown.splice(0).length, 1);
+  w.restorable.length = 0;
+  w.tabs.push(panel);
+  await w.area.restoreView(panel);
+  assert.deepEqual([w.shown, w.restorable, w.closed], [[{ key: panel, title: e.label }], [true], []]);
+  const other = (w.area.loaded as Loaded).entries.find((x) => !isView(x));
+  for (const gone of ["composition:gone/ui/v.json", ...(other ? [`composition:qa.views/${other.file}`] : [])]) {
+    await w.area.restoreView(gone);
+    assert.equal(w.closed.at(-1), gone);
+    assert.match(w.logs.at(-1) ?? "", /is no installed view any more: its tab is closed/);
+  }
+  assert.deepEqual([w.shown.length, w.errors], [1, []], "no error to the person");
 });

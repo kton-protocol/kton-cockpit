@@ -196,9 +196,11 @@ class FakeHost implements UiHost {
   }
   openPanels(): string[] { return [...new Set(this.panels.map((p) => p.key))].filter((k) => !this.closed.includes(k)); }
   closePanel(key: string): void { this.closed.push(key); }
-  compositions: Array<{ key: string; onMessage: (m: unknown) => void; posted: unknown[]; viewers: number }> = [];
-  showComposition(key: string, _t: string, viewers: readonly { module: string }[], onMessage: (m: unknown) => void) {
-    const c = { key, onMessage, posted: [] as unknown[], viewers: viewers.length };
+  restored: string[] = [];
+  takeRestored(): string[] { return this.restored.splice(0); }
+  compositions: Array<{ key: string; onMessage: (m: unknown) => void; posted: unknown[]; viewers: number; restorable?: boolean | undefined }> = [];
+  showComposition(key: string, _t: string, viewers: readonly { module: string }[], onMessage: (m: unknown) => void, restorable?: boolean) {
+    const c = { key, onMessage, posted: [] as unknown[], viewers: viewers.length, restorable };
     this.compositions.push(c);
     return { post: (m: unknown) => void c.posted.push(m), urls: new Map(viewers.map((v) => [v.module, `served:${v.module}`])) };
   }
@@ -1557,6 +1559,7 @@ test("first screen 2b: kton.home.openViewOnStart without a match leaves the one 
   const { h, wb } = await setup({ openOnStart: true, openViewOnStart: "none-*" }, oneProposal(withTestPackage()));
   assert.equal(h.compositions.length, 1);
   assert.equal(h.compositions[0]?.key, `composition:${REVIEW_KEY}`);
+  assert.equal(h.compositions[0]?.restorable, false, "a proposal's page does not come back after a reload");
   await wb.refresh();
   assert.equal(h.logs.filter((l) => /no installed view matches/.test(l)).length, 1, "once per start, not per poll");
   const alone = withTestPackage();
@@ -5357,4 +5360,28 @@ test("kton.briefing.key: To me holds the answers to this window's own requests t
   (wb as unknown as { answers: unknown[] }).answers = [...(t.answers["N answers"] ?? [])];
   wb.openThread(iri("d"));
   assert.equal((h.panels.at(-1)?.html.match(/data-testid="answer"/g) ?? []).length, 1);
+});
+
+test("after a reload: a view's tab waits for the first good poll, is filled once, and one that comes back later is filled at once", async () => {
+  const t = new FakeTransport();
+  const { h, wb } = await setup({}, t);
+  const asked: string[] = [];
+  (wb.packages as unknown as { restoreView: (k: string) => Promise<void> }).restoreView = async (k) => void asked.push(k);
+  h.restored = ["composition:a/ui/v.json"];
+  await wb.refresh();
+  await wb.refresh();
+  assert.deepEqual(asked, ["composition:a/ui/v.json"], "once");
+  h.restored = ["composition:b/ui/v.json"];
+  await wb.restoreViews();
+  assert.deepEqual(asked.at(-1), "composition:b/ui/v.json");
+  wb.stop();
+  h.restored = ["composition:c/ui/v.json"];
+  await wb.restoreViews();
+  assert.deepEqual([asked.length, h.restored.length], [2, 1], "a stopped workbench leaves it for the next one");
+  const down = new FakeTransport();
+  down.askError = new Error("no cockpit");
+  const bad = await setup({}, down);
+  bad.h.restored = ["composition:a/ui/v.json"];
+  await bad.wb.restoreViews();
+  assert.equal(bad.h.restored.length, 1, "no good poll yet: the tab waits");
 });

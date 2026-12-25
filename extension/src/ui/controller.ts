@@ -1410,11 +1410,21 @@ export class Workbench {
       const opened = this.cfg.openViewOnStart ? await this.packages.openViewOnStart(this.cfg.openViewOnStart) : false;
       if (!opened && this.cfg.openOnStart) await this.openOnStart();
     }
+    await this.restoreViews();
     if (this.reopen.length) {
       const keys = this.reopen;
       this.reopen = [];
       this.renderPanels(keys);
     }
+  }
+
+  /**
+   * The view tabs a window reload brought back are filled: after a good poll (the packages are read then), and by the host for
+   * a tab VS Code brings back later, when the person first looks at it.
+   */
+  async restoreViews(): Promise<void> {
+    if (this.stopped || !this.goodAt) return;
+    await Promise.all((this.host.takeRestored?.() ?? []).map((key) => this.packages.restoreView(key)));
   }
 
   /** What the last good poll's answers looked like (a digest), to see that claims arrived from outside between two polls. */
