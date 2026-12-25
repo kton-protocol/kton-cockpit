@@ -8,6 +8,7 @@ import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
 import { LaneOfKey } from "../sessions/lane-of-key.js";
 import { PersonKeys } from "./person-keys.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { StartLog } from "../transport/start-log.js";
 import type { BoundTerm, EventsSource, KeptAnswer, Outcome, SayResult, TemplateInfo, Transport } from "../transport/port.js";
 import { warningLine, warningsOf } from "./../warnings.js";
 import { Dedupe, Learned, kindOf as eventKind, type IndexMoved } from "../events.js";
@@ -168,6 +169,8 @@ export interface WorkbenchConfig {
     /** True once the window was built again (the doctor report settled a key id differently): this workbench's keys are old. */
     readonly superseded?: () => boolean;
   };
+  /** this start's times, for the output channel (src/transport/start-log.ts) */
+  readonly startLog?: Pick<StartLog, "step" | "end">;
 }
 
 export const DEFAULT_CONFIG: WorkbenchConfig = {
@@ -694,7 +697,6 @@ export class Workbench {
     this.host.setTree("inbox", [{ ...reading, id: "reading-inbox" }]);
     this.host.setTree("decisions", [{ ...reading, id: "reading-decisions" }]);
     this.showProblemsItem(); // the support file says "problems: 0" from the start
-    await this.showIdentity();
     if (this.cfg.testKeys ?? true) this.host.setStatus("mode", "TEST MODE", FOOTER);
     else this.host.setStatus("mode", "", "");
     await this.readSurfaces();
@@ -705,8 +707,10 @@ export class Workbench {
       const pullEvery = this.cfg.federationPullSeconds ?? 60;
       if (!this.servePulls && !this.stopped && pullEvery >= 1) this.scheduler.add("federation-pull", pullEvery * 1000, () => this.pullSources());
     });
-    void this.refreshRuns();
     if (this.cfg.events) void this.listen(this.cfg.events);
+    // after the first read's own first command is on its way (the poll's timer): who the keys are is for the status bar
+    await new Promise<void>((go) => setTimeout(go, 0));
+    await this.showIdentity();
   }
 
   /**
@@ -1339,15 +1343,26 @@ export class Workbench {
    *    graph of the index, so no event would announce a change in them.
    * Without events every read runs on every tick.
    */
-  async refresh(): Promise<void> {
-    this.checkServedFailures();
+  /** the window's first read is still to come: what the person waits for (the inbox, then the view that opens) goes before the rest */
+  private firstRead = true;
+
+  /** What a poll reads beside the inbox and the packages. At the start it comes after them: each would hold the inbox up. */
+  private besideReads(): void {
     void this.refreshRuns();
     // an open jobs block reads its request claims if they are due (at most one ask pair a tick, none while no block is open)
     void this.packages.refreshJobs();
     // no events on the command line: the poll tick reads the feed for what came from the federation sources
     if (!this.live) void this.packages.incoming.refresh();
     if (this.transportDue || (!this.live && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
-    await this.readSurfaces();
+  }
+
+  async refresh(): Promise<void> {
+    const first = this.firstRead;
+    this.firstRead = false;
+    this.checkServedFailures();
+    if (!first) this.besideReads();
+    // start read them just now
+    if (!first || !this.surfacesRead) await this.readSurfaces();
     const explicit = this.manual;
     this.manual = false;
     let indexRead = !this.live || explicit || this.eventRuns > 0 || this.ownWrite || this.goodAt === undefined || this.lastError !== undefined;
@@ -1365,9 +1380,17 @@ export class Workbench {
     try {
       // one poll's cockpit calls run side by side: the listing, the queries and the packages (ui list, which never
       // throws: its errors are shown in the Packages node), so a poll takes as long as its slowest call
-      const packages = this.packages.refresh();
-      // the inbox's queries come from the admitted packages: before the first package read there is nothing to ask them of
-      const inbox = () => (this.packages.loaded ? this.readInbox() : packages.then(() => this.readInbox()));
+      let named = (): void => undefined;
+      const names = new Promise<void>((go) => (named = go));
+      const packages = this.packages.refresh(first ? { named } : undefined);
+      void packages.then(named, named);
+      // the inbox's queries come from the admitted packages: at the first read it is asked as soon as their names are known, not
+      // after every package's files are read
+      let askedOf = "";
+      const inbox = () => (this.packages.loaded ? this.readInbox() : (first ? names : packages).then(() => {
+        askedOf = this.inboxProviders();
+        return this.readInbox();
+      }));
       const [tpl, index] = await Promise.all([this.cfg.startup ? this.keptTemplates() : this.t.templates(), indexRead ? inbox() : Promise.resolve(undefined)]);
       if (!tpl.ok) throw new Error(`the cockpit refused its template listing: ${tpl.refusal.reason}`);
       // a copy re-signed by a configured relay names its sender in its text: shown as the sender; nobody else's text is
@@ -1378,11 +1401,18 @@ export class Workbench {
         return out;
       };
       Object.assign(this, { templates: tpl.value });
-      if (index) {
-        const { proposals, decides, messages, answers, missing, openPkgs, since } = index;
+      const take = (read: NonNullable<typeof index>): void => {
+        const { proposals, decides, messages, answers, missing, openPkgs, since } = read;
         Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing, openPkgs, since: since.map((x) => ({ ...x, rows: x.rows.map(relay) })) });
+      };
+      if (index) take(index);
+      if (first && index && !this.packages.loaded && !this.packages.error) {
+        this.render();
+        this.cfg.startLog?.step("the inbox is shown");
       }
       await packages;
+      // a package was refused at its load, or brings a query the listing did not name: the inbox is asked again of the right ones
+      if (first && askedOf && askedOf !== this.inboxProviders()) take(await this.readInbox());
       if (!this.cfg.startup) this.checkTemplates();
       // push blocks read git and their reviews again on every tick (a review signed elsewhere, a fetch in a terminal)
       void this.packages.refreshPush();
@@ -1408,6 +1438,7 @@ export class Workbench {
       this.host.log(`poll failed: ${msg} (${fresh ? "error shown" : "same error, not shown again"})`);
       this.lastError = msg;
       this.render();
+      if (first) this.startRest();
       return;
     }
     this.lastError = undefined;
@@ -1417,22 +1448,41 @@ export class Workbench {
     this.stale = false;
     this.goodAt = new Date();
     this.render();
+    if (first) this.cfg.startLog?.step("the packages are read");
     // after the first view's asks, in the background lane: what the window kept from its last start is read again
     this.probeArchitecture();
     void this.templatesReady();
     this.noteClaims();
-    if ((this.cfg.openOnStart || this.cfg.openViewOnStart) && !this.startOpened) {
-      this.startOpened = true;
-      // one view at most opens by itself: the new package view, else the one waiting decision's
-      const opened = this.cfg.openViewOnStart ? await this.packages.openViewOnStart(this.cfg.openViewOnStart) : false;
-      if (!opened && this.cfg.openOnStart) await this.openOnStart();
+    try {
+      if ((this.cfg.openOnStart || this.cfg.openViewOnStart) && !this.startOpened) {
+        this.startOpened = true;
+        // one view at most opens by itself: the new package view, else the one waiting decision's
+        const opened = this.cfg.openViewOnStart ? await this.packages.openViewOnStart(this.cfg.openViewOnStart) : false;
+        if (!opened && this.cfg.openOnStart) await this.openOnStart();
+      }
+      await this.restoreViews();
+      if (this.reopen.length) {
+        const keys = this.reopen;
+        this.reopen = [];
+        this.renderPanels(keys);
+      }
+    } finally {
+      if (first) this.startRest();
     }
-    await this.restoreViews();
-    if (this.reopen.length) {
-      const keys = this.reopen;
-      this.reopen = [];
-      this.renderPanels(keys);
-    }
+  }
+
+  /** What the start left for after the inbox and the view that opens: the runs, doctor, the sources (and their first pull), the tiles' numbers. */
+  private startRest(): void {
+    this.besideReads();
+    void this.packages.tiles().then(() => this.render(), () => undefined);
+    const over = (): void => this.cfg.startLog?.end();
+    void (this.cfg.startup?.doctorSettled?.() ?? Promise.resolve()).then(over, over);
+  }
+
+  /** Which packages the inbox's queries are asked of, as one text to compare. */
+  private inboxProviders(): string {
+    const q = this.cfg.queries;
+    return JSON.stringify([q.proposals, q.decides, q.messages, q.answers, "withdrawals", "decided", "open", "thread", "answers-since"].map((n) => [n, this.packages.queryProviders(n)]));
   }
 
   /**
@@ -1851,6 +1901,7 @@ export class Workbench {
       ...this.packages.areaNodes(),
       ...this.packages.viewNodes(this.archived ? this.cfg.briefingViews : ""),
       ...this.packages.homeNodes(),
+      ...(this.packages.loaded || this.packages.error ? [] : [{ id: "pkgs", label: "Packages", description: "reading…" }]),
     ];
     if (this.stale) nodes.unshift({ id: "stale", label: "Stale: the last poll failed", description: `data from ${time(this.goodAt)}`, tooltip: this.lastError ?? "" });
     return nodes;

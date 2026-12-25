@@ -31,6 +31,11 @@
 
 ### Fixed
 
+- **A window shows the inbox and the waiting decisions sooner after a start.** They waited until every package's files were read,
+  and behind doctor, the listing and the first pull of the sources. Now they are asked as soon as the window knows which package
+  brings their queries; then the packages, the view that opens, and the rest.
+- **The output channel says where the time of a start goes**: each command the window sent, how long it waited in the window's
+  queue and how long the cockpit took, when the inbox was shown, and a sum at the end. It names queries and packages, no values.
 - **After a decision is signed the window shows it.** The decision's page still offered its options, and closing the sign dialog
   led back to it. Now, in every window, the page shows the decision (option, signer, time) as soon as it is signed; when the
   dialog closes, the view the decision was opened from is in front; and in a window that polls, the open views ask again.
