@@ -4,6 +4,7 @@
 // nothing; a click never signs by itself. Reject and Answer differently are acts on the decision, and Open the lane's
 // session opens the proposer's lane (lane@1's lane query by the signer's key id), only where it has a Sessions row; else a
 // muted row says the signer has no session here. Nothing is guessed from the area.
+import { takenPage } from "../src/ui/archive.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1049,11 +1050,48 @@ test("the answer on the page: a page built again from the same html (its tab was
   p.get("comment").value = "";
   p.get("comment").fire("input");
   assert.equal(pageOf(html, kept).get("comment").value, "");
-  // information only stands below the answer here, above the options otherwise
+  // information only stands below the answer, in the closed details
   const w = { decidesWith: { template: "decides", why: "x" } };
   const order = (h: string) => ["guard", "decides-with", "choices", "answer-sign", "option-a"].filter((x) => h.includes(`data-testid="${x}"`)).sort((x, y) => h.indexOf(`data-testid="${x}"`) - h.indexOf(`data-testid="${y}"`));
   assert.deepEqual(order(decisionPage(row, "n", { ...w, answer })), ["choices", "option-a", "answer-sign", "guard", "decides-with"]);
-  assert.deepEqual(order(decisionPage(row, "n", w)), ["guard", "decides-with", "option-a"]);
+  assert.deepEqual(order(decisionPage(row, "n", w)), ["option-a", "guard", "decides-with"]);
+});
+
+test("a decision's page helps to decide: what it is, what changes, the options, the recommendation with its reason, the risk; the rest is in closed details", () => {
+  const row = { msg: `https://kton.dev/o/${"1".repeat(64)}`, title: "T", text: "First part.\n\nSecond <part>.", why: "It is quick.", changes: "You sign less.", risk: "It comes late.", fullText: "the technical part", recommended: "a", options: JSON.stringify([{ id: "a", label: "Now", consequence: "today" }, { id: "b", label: "Later" }]) };
+  const w = { decidesWith: { template: "decides", why: "x" } };
+  const inOrder = (h: string, ...marks: string[]) => {
+    for (const m of marks) assert.equal(h.split(m).length, 2, `${m} once`);
+    const at = marks.map((m) => h.indexOf(m));
+    assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  };
+  const answered = decisionPage(row, "n", { ...w, answer: { comment: true, differently: true } });
+  inOrder(answered, "First part.", ">What changes<", "You sign less.", 'data-testid="consequence-a"', ">Recommended: a · Now<", "It is quick.", ">If the recommendation is wrong<", "It comes late.", 'data-testid="answer-comment"', 'data-testid="answer-sign"', "<details ", "the technical part", 'data-testid="guard"', 'data-testid="decides-with"', "</details>");
+  const buttons = decisionPage(row, "n", w);
+  inOrder(buttons, "First part.", ">What changes<", 'data-testid="consequence-a"', ">Recommended: a · Now<", "It is quick.", ">If the recommendation is wrong<", "<details ", "the technical part", "</details>");
+  const taken = takenPage(row, [{ choice: "a", by: "me", byTier: "self", when: "2026-12-25T10:00:00Z" }], "n");
+  inOrder(taken, "First part.", ">What changes<", ">Options<", "Why: It is quick.", ">If the recommendation is wrong<", "<details ", "the technical part", "</details>");
+  for (const h of [answered, buttons, taken]) {
+    assert.match(h, /class="box para" data-testid="proposal-text">First part\.\n\nSecond &lt;part&gt;\.</);
+    assert.ok(h.includes(".para{white-space:pre-line}") && !/<details[^>]*open/.test(h));
+  }
+  // a proposal without the new fields: no empty heading; the reason stands before the options when no option is recommended
+  const old: Record<string, string> = { msg: row.msg, title: "T", text: "x", why: "It is quick.", options: row.options };
+  for (const r of [old, { ...old, changes: " ", risk: "", fullText: "" }]) {
+    const h = decisionPage(r, "n", w);
+    inOrder(h, "Why: It is quick.", 'data-testid="consequence-a"', "<details ");
+    assert.ok(!/What changes|If the recommendation is wrong|Recommended:|full-text/.test(h));
+    assert.ok(!/<details |What changes|If the recommendation is wrong/.test(takenPage(r, [], "n")));
+  }
+  assert.ok(!decisionPage({ ...old, why: "" }, "n", w).includes('data-testid="why"'));
+  // every word of the proposal is text, never markup
+  const bad = { ...row, text: "<i>1", why: "<i>2", changes: "<i>3", risk: "<i>4", fullText: "<i>5", options: JSON.stringify([{ id: "a", label: "<i>6", consequence: "<i>7" }]) };
+  for (const h of [decisionPage(bad, "n", { ...w, answer: { comment: true, differently: true } }), decisionPage(bad, "n", w), takenPage(bad, [], "n")]) {
+    assert.ok(!h.includes("<i>"));
+    for (const i of [1, 2, 3, 4, 5, 6, 7]) assert.ok(h.includes(`&lt;i&gt;${i}`), `field ${i} is shown`);
+  }
+  // why it cannot be signed is never in the details
+  inOrder(decisionPage(row, "n", { cannotSign: "no key" }), "no key", "<details ");
 });
 
 test("the answer on the page: the window keeps the 20 newest unsigned comments", async () => {

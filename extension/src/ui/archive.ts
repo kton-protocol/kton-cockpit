@@ -2,7 +2,7 @@
 // itself, the decisions and the messages. A window that names the key of the one who briefs its person has no Inbox and no Decisions
 // pane, and Home has no count of messages. Everything stays readable here: closed threads and taken decisions too. Pure (no VS Code).
 import type { TreeNode } from "./host.js";
-import { esc, pageShell, parseOptions, signerLabel } from "./pages.js";
+import { CHANGES_HEADING, RISK_HEADING, detailsBlock, esc, pageShell, parseOptions, proposalText, saysUnder, signerLabel } from "./pages.js";
 import { messageLabel, type Row } from "./queries.js";
 import { ageText } from "./waiting.js";
 
@@ -113,9 +113,12 @@ export function takenPage(proposal: Row, decides: readonly Row[], nonce: string)
 <div class="muted">${esc(proposal["area"] ?? "")} · from ${esc(signerLabel(proposal["from"], proposal["fromTier"]))} · ${esc(proposal["when"] ?? "")}</div>
 <div class="muted" data-testid="taken-note">This decision was taken. It can be read here, not changed.</div>
 ${taken}
-<div class="box" data-testid="proposal-text">${esc(proposal["text"] ?? "")}</div>
-${proposal["why"] ? `<div class="muted">Why: ${esc(proposal["why"])}</div>` : ""}
-${opts ? `<div class="box"><b>Options</b>${opts}</div>` : ""}`,
+${proposalText(proposal)}
+${saysUnder(CHANGES_HEADING, "changes", proposal["changes"])}
+${opts ? `<div class="box"><b>Options</b>${opts}</div>` : ""}
+${proposal["why"] ? `<div class="muted para" data-testid="why">Why: ${esc(proposal["why"])}</div>` : ""}
+${saysUnder(RISK_HEADING, "risk", proposal["risk"])}
+${detailsBlock(proposal)}`,
     nonce,
   );
 }

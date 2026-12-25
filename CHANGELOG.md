@@ -48,6 +48,10 @@
 - **The Archive's lists keep their filter, "Show all" and the place on the page** when their tab was hidden or is drawn again.
 - **Conditions typed on a decision's page stay when its tab was hidden.** The sign dialog hides it, so after Cancel they were
   gone, and the next choice was prepared without them.
+- **A decision's page is ordered to help deciding**: what it is (its paragraphs stay; they ran together), what changes, the options,
+  the recommended one with its reason, and what happens if it is wrong. The proposal's full text, which the page did not show, and
+  the technical lines are under Details, closed. "What changes" and "If the recommendation is wrong" come from the columns `changes` and `risk` of
+  the proposals query; without them the page has no such heading. A taken decision in the Archive shows the same.
 - **The sign dialog shows a text of several lines with its line breaks**, as it is signed; it ran the lines together. In a narrow
   tab the labels stand above their values, so a value has the whole width.
   The confirmation and its buttons stand in line with the text above them, and a
