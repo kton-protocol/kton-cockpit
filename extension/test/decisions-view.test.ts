@@ -269,6 +269,19 @@ test("Decisions view: an option opens the one sign dialog titled 'Sign: <option>
   assert.equal(h.dialogs.length, 2);
 });
 
+test("the sign dialog shows a value of several lines as it is signed, and puts the labels above the values when it is narrow; one signature and several alike", () => {
+  const plan = { control: { package: "decisions", name: "decide", template: "decides", kind: "decision" }, template: "decides", subject: `sha256:${HEX("1")}`, fields: { choice: "a", text: "line one\n  line <two>" }, as: "qa-decider", keyRole: "person", needsDialog: true, footer: "f", rules: "r", expect: {} } as never;
+  const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
+  for (const html of [signDialogPage("t", "", "p", "n", { plan, signer }), signDialogPage("t", "", "p", "n", { batch: [plan], signer })]) {
+    assert.match(html, /<div class="ln" data-field="text">.*?line one\n {2}line &lt;two&gt;<\/span>/s, "the text itself is unchanged");
+    assert.match(html, /\.ln\[data-field\] \.v\{white-space:pre-wrap\}/);
+    assert.match(html, /\.foot\{position:sticky;[^}]*padding:10px 18px 4px;/, "the confirmation starts where the text above it starts (.dlg)");
+    assert.match(html, /\.dlg\{padding:14px 18px 0\}/);
+    assert.match(html, /\.foot \.actions\{flex-wrap:wrap\} \.foot \.actions button\{overflow-wrap:normal\}/, "a button's label never breaks inside a word; Cancel goes below Sign when both do not fit");
+    assert.match(html, /@media\(max-width:420px\)\{\.ln\{grid-template-columns:minmax\(0,1fr\)/);
+  }
+});
+
 test("Decisions view: the dialog page has the note field in the same dialog: Sign posts the note, Escape and Cancel post cancel, Enter does nothing", () => {
   const plan = { control: { package: "decisions", name: "decide", template: "decides", kind: "decision" }, template: "decides", subject: `sha256:${HEX("1")}`, fields: { outcome: ACCEPT, choice: "a" }, as: "qa-decider", keyRole: "person", needsDialog: true, footer: "f", rules: "r", expect: {}, digest: "d", shown: {} } as never;
   const signer = { verified: true, name: "qa-decider", tier: "self" } as never;
