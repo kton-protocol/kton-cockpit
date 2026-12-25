@@ -56,11 +56,19 @@
         },
         {
           "id": "ktonWorkbench.inbox",
-          "name": "Inbox"
+          "name": "Inbox",
+          "when": "!kton.archive"
         },
         {
           "id": "ktonWorkbench.decisions",
-          "name": "Decisions"
+          "name": "Decisions",
+          "when": "!kton.archive"
+        },
+        {
+          "id": "ktonWorkbench.archive",
+          "name": "Archive",
+          "when": "kton.archive",
+          "visibility": "collapsed"
         },
         {
           "id": "ktonWorkbench.tree1",
@@ -278,6 +286,11 @@
           "type": "string",
           "default": "",
           "description": "When the window starts, open the view of the newest installed package whose name matches this pattern (* stands for any characters, for example report-*). Newest is the one first sealed last; without seal dates, the name that sorts last. It opens by itself only once; after that it stays as you left it. Empty: off."
+        },
+        "kton.briefing.key": {
+          "type": "string",
+          "default": "",
+          "description": "The key id (16 hex digits) of the one who briefs you. Set: the messages and decisions move into an Archive pane that starts closed, with the views named by kton.home.openViewOnStart as Briefings, newest first; Home shows no count of messages. Empty: the Inbox and Decisions panes as usual."
         },
         "kton.home.guardRules": {
           "type": "string",

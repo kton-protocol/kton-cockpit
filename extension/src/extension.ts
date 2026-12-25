@@ -125,6 +125,7 @@ import { traceTitle, tracePage } from "./trace/view.js";
 import { assertionsOf } from "./trace/assertions.js";
 import { artifactImagePage, signDialogPage } from "./ui/pages.js";
 import { workbenchCommands } from "./ui/commands.js";
+import { isKeyId } from "./ui/archive.js";
 import type { ProblemsList, StatusId, TreeNode, UiHost, ViewId } from "./ui/host.js";
 import { TreeRedraw } from "./ui/redraw-guard.js";
 
@@ -291,7 +292,7 @@ class VsHost implements UiHost {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   /** The latest handler per panel: a rebuilt workbench (changed setting) takes over open panels. */
   private readonly handlers = new Map<string, (msg: unknown) => void>();
-  readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree(), decisions: new Tree() };
+  readonly trees: Record<ViewId, Tree> = { home: new Tree(), inbox: new Tree(), decisions: new Tree(), archive: new Tree() };
   /** Home, Inbox and Decisions, once created (the Decisions view shows a count badge; a quiet window shows its line in each) */
   readonly views = new Map<ViewId, vscode.TreeView<TreeNode>>();
   readonly out = vscode.window.createOutputChannel("kton cockpit workbench");
@@ -433,7 +434,7 @@ class VsHost implements UiHost {
     if (this.quietAs) return;
     this.trees[view].set(nodes);
   }
-  setBadge(view: "decisions", count: number, tooltip: string): void {
+  setBadge(view: "decisions" | "home", count: number, tooltip: string): void {
     const v = this.views.get(view);
     if (!v || this.quietAs) return;
     // a badge set again unchanged is left alone; a badge never redraws the rows
@@ -553,7 +554,7 @@ class VsHost implements UiHost {
         // a clean success closes itself (the page asks after its 2 s, unless kept open): back to the Decisions view
         if (done && o?.type === "close" && this.signing.get(dialogId) === panel && this.closing.has(dialogId)) {
           panel.dispose();
-          void vscode.commands.executeCommand("ktonWorkbench.decisions.focus");
+          void vscode.commands.executeCommand(archiveKey() ? "ktonWorkbench.home.focus" : "ktonWorkbench.decisions.focus");
           return;
         }
         if (done) return;
@@ -1133,6 +1134,8 @@ let generation = 0;
 
 async function build(host: VsHost): Promise<void> {
   const mine = ++generation;
+  // the Archive pane in place of the Inbox and Decisions panes (package.json's when): before anything that may end the build early
+  void vscode.commands.executeCommand("setContext", "kton.archive", archiveKey() !== "");
   wb?.stop();
   wb = undefined;
   stdio?.dispose();
@@ -1234,6 +1237,8 @@ async function build(host: VsHost): Promise<void> {
     }
     return;
   }
+  const keySet = (cfg.get<string>("briefing.key") ?? "").trim();
+  if (keySet && !archiveKey()) host.log(`kton.briefing.key is no key id (16 hex digits): ${keySet.slice(0, 40)}: the window has no Archive`);
   wb = new Workbench(transport, host, queries, identity, {
     ...DEFAULT_CONFIG,
     personTiers: cfg.get<string[]>("identity.personTiers") ?? [],
@@ -1263,6 +1268,8 @@ async function build(host: VsHost): Promise<void> {
     guardRules: guardRulesSetting(cfg.get<string>("home.guardRules")),
     askPending: () => gate.pending,
     openOnStart: firstBuild && (cfg.get<boolean>("home.openOnStart") ?? true),
+    briefingKey: archiveKey(),
+    briefingViews: (cfg.get<string>("home.openViewOnStart") ?? "").trim(),
     openViewOnStart: firstBuild ? (cfg.get<string>("home.openViewOnStart") ?? "").trim() : "",
     cockpitLabel: executable.split(/[\\/]/).pop() ?? executable,
     // surfaces are the group nodes of the session module's control tree, read through the cockpit (a cockpit without it: none)
@@ -1274,6 +1281,11 @@ async function build(host: VsHost): Promise<void> {
   void doctorSettled();
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
   wb.setFocused(vscode.window.state.focused, vscode.window.state.active);
+}
+/** kton.briefing.key when it is a key id, else empty: the window has no Archive then */
+function archiveKey(): string {
+  const v = (vscode.workspace.getConfiguration("kton").get<string>("briefing.key") ?? "").trim();
+  return isKeyId(v) ? v.toLowerCase() : "";
 }
 function guardRulesSetting(v: string | undefined): GuardMode {
   return GUARD_MODES.find((m) => m === v) ?? "onOpen";
@@ -1454,6 +1466,11 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     (() => {
       const v = vscode.window.createTreeView("ktonWorkbench.decisions", { treeDataProvider: host.trees.decisions });
       host.views.set("decisions", v);
+      return v;
+    })(),
+    (() => {
+      const v = vscode.window.createTreeView("ktonWorkbench.archive", { treeDataProvider: host.trees.archive });
+      host.views.set("archive", v);
       return v;
     })(),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
