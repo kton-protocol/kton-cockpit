@@ -82,7 +82,11 @@ func pathsAndHashes(fs []traceFile) (out []string) {
 func show(steps []*traceStep) string {
 	var b strings.Builder
 	for _, s := range steps {
-		fmt.Fprintf(&b, "%s | %v -> %v mixed %v\n", s.Command, pathsAndHashes(s.Reads), pathsAndHashes(s.Writes), s.Mixed)
+		fmt.Fprintf(&b, "%s | %v -> %v mixed %v", s.Command, pathsAndHashes(s.Reads), pathsAndHashes(s.Writes), s.Mixed)
+		if len(s.Replaced) > 0 {
+			fmt.Fprintf(&b, " replaced %v", pathsAndHashes(s.Replaced))
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }
@@ -130,6 +134,8 @@ func TestTheStepsOfAConsole(t *testing.T) {
 			"12\t11\topen\tw\t/p/x.o\t0\t0\t0\ttrunc=1", "12\t11\tclosew\tw\t/p/x.o\t0\t7\t0\tsha256=cc",
 			toWrite("/p/out.csv"), wrote("/p/out.csv", "bb"), marker("TASK", "ok", "1", "run()")},
 			want: "run() | [] -> [out.csv=bb] mixed []\n"},
+		"a command that rewrites its input": {start: "R", log: []string{opened("/p/pk.csv", "aa"), toWrite("/p/pk.csv"), wrote("/p/pk.csv", "bb"),
+			marker("TASK", "ok", "1", "fix()")}, want: "fix() | [] -> [pk.csv=bb] mixed [] replaced [pk.csv=aa]\n"},
 		"R's startup files": {start: "R", log: []string{opened("/p/.Renviron", "ee"), opened("/p/pk.csv", "aa"), marker("TASK", "ok", "1", "one()")},
 			want: "one() | [pk.csv=aa] -> [] mixed []\n"},
 	} {

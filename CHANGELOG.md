@@ -26,8 +26,10 @@
   `TestAConsoleIsCheckedInCommandByCommand` and `TestTheStepsOfAConsole`.
 - **Check-in refuses a result that rests on a data file edited by hand after a recorded step wrote it.** The file was
   listed as one from outside, like delivered data, and nothing told that a step here had written it otherwise. The
-  refusal names that step and how to keep the change. Scripts and control streams are left out: the record has them as
-  they ran. Checked by `TestAResultFromAnEditedFileIsRefused`.
+  refusal names that step and how to keep the change. An edited script or control stream is not refused, since the
+  record has it as it ran; check-in says so. It also says when a step rewrote a file in place (`sed -i`) and the version
+  before, with the step that made it, is not in the record. Checked by `TestAResultFromAnEditedFileIsRefused` and
+  `TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord`.
 - **Check-in orders steps by their files, not only by the clock.** A step comes after the ones that made what it read,
   also when the clock stepped back between them. Checked by `TestCheckInOrdersByFilesWhenTheClockSteppedBack`.
 - **Check-in refuses a step during which a file changed under it.** A step can meet a file in two versions: a script that

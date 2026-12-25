@@ -63,6 +63,9 @@ type traceStep struct {
 	// read before, with other bytes. Somebody changed it while the step ran (an edit during a console session), and
 	// its reads and writes name one version only.
 	Mixed []string `json:"-"`
+	// Replaced are files the step read and then wrote anew, as it read them (sed -i, a script that rewrites its
+	// input): Writes has what it left, and Reads does not name them.
+	Replaced []traceFile `json:"-"`
 
 	rootPID, rootPPID int
 }
@@ -313,6 +316,16 @@ func (st *stepState) met(p, h string, n int) {
 	st.now[p] = known{h, n}
 }
 
+// replaced are the files of writes that the step read before it wrote them, as it read them.
+func (st *stepState) replaced(writes []traceFile) (out []traceFile) {
+	for _, w := range writes {
+		if h := st.reads[w.Path]; h != "" && !sameHash(h, w.Hash) {
+			out = append(out, traceFile{Path: w.Path, Hash: h})
+		}
+	}
+	return out
+}
+
 // readChanged says whether p, read with hash h, is another version than the step last met, and nothing the step did
 // can have made it: no program that logs nothing (a static one: pandoc) was started since, by the console command that
 // is still running or in a session that says nothing of its commands.
@@ -552,6 +565,7 @@ func parseTrace(r io.ReadSeeker, root string, owner []int, origins []watch.Origi
 				st.s.Reads = append(st.s.Reads, traceFile{Path: p, Hash: st.reads[p]})
 			}
 		}
+		st.s.Replaced = st.replaced(st.s.Writes)
 		for _, p := range st.mixN {
 			if _, still := st.mixed[p]; still && !watch.Scratch(p) && !st.toolWork[p] && !contains(st.s.Mixed, p) {
 				st.s.Mixed = append(st.s.Mixed, p)

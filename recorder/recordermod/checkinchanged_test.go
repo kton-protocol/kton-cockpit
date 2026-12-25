@@ -141,9 +141,57 @@ func TestAResultFromAnEditedFileIsRefused(t *testing.T) {
 	rec("cp run1.ctl run2.ctl") // a control stream copied, then edited, as one does
 	r.Write(t, "run2.ctl", "fit 2\n")
 	rec("cat run2.ctl > run2.lst")
-	capture(t, func() error { return cmdCheckIn(context.Background(), []string{"run2.lst"}) })
+	out := capture(t, func() error { return cmdCheckIn(context.Background(), []string{"run2.lst"}) })
+	if !strings.Contains(string(out), "note: cat run2.ctl > run2.lst: run2.ctl was edited after cp run1.ctl run2.ctl wrote it") {
+		t.Errorf("said %s", out)
+	}
 	if a := checkInJSON(t, "run2.lst"); len(a.New) != 0 || len(a.CheckedIn) != 1 {
 		t.Errorf("new %q, checked in %+v", commandsOf(a.New), a.CheckedIn)
+	}
+}
+
+// A result written as a settings file is a result: an edit of it is no edit of a script.
+func TestAnEditedResultInYAMLIsRefused(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "ke: 0.08\n"})
+	rec("cat raw.txt > est.yml")
+	r.Write(t, "est.yml", "ke: 0.09\n")
+	rec("cat est.yml > sim.txt")
+	if err := cmdCheckIn(context.Background(), []string{"sim.txt"}); err == nil || !strings.Contains(err.Error(), "est.yml was not as") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A file rewritten in place on record: the version before, and the step that made it, are not in the record yet, and
+// check-in says so.
+func TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n2\n"})
+	rec("cat raw.txt > pk.txt")
+	rec("sed -i s/2/7/ pk.txt")
+	rec("wc -l pk.txt > fit.txt")
+	out := capture(t, func() error { return cmdCheckIn(context.Background(), []string{"fit.txt"}) })
+	if n := strings.Count(string(out), "note: "); n != 1 || !strings.Contains(string(out),
+		"note: sed -i s/2/7/ pk.txt: it read pk.txt before it wrote it; that version, made by cat raw.txt > pk.txt, is not in this record") {
+		t.Errorf("said %s", out)
+	}
+	notes := func(file, cmd string) []string {
+		for _, n := range checkInJSON(t, file).New {
+			if n.Command == cmd {
+				return n.Notes
+			}
+		}
+		t.Fatalf("%s: no step %s", file, cmd)
+		return nil
+	}
+	rec("echo 3 > a.txt")
+	rec("echo 4 > a.txt")
+	r.Write(t, "a.txt", "3\n") // put back: the first command's version, not the latest one's
+	rec("sed -i s/3/5/ a.txt")
+	if got := notes("a.txt", "sed -i s/3/5/ a.txt"); len(got) != 1 || !strings.Contains(got[0], "made by echo 3 > a.txt") {
+		t.Errorf("notes %q", got)
+	}
+	rec("sed -i s/none/5/ a.txt") // nothing changed: nothing is missing
+	if got := notes("a.txt", "sed -i s/none/5/ a.txt"); len(got) != 0 {
+		t.Errorf("notes %q", got)
 	}
 }
 

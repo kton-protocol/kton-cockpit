@@ -178,6 +178,7 @@ func (c *stepState) consoleStep(t *watch.Task, d watch.Draft, rel func(string) (
 		}
 		s.Writes = append(s.Writes, w)
 	}
+	s.Replaced = c.replaced(s.Writes)
 	for _, p := range c.mixN {
 		// a script the console read while it waited, edited before the command that ran it, is one version
 		_, written := s.wrote(p)
