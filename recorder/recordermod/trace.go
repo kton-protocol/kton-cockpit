@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
@@ -335,8 +336,9 @@ type stepState struct {
 	joined        bool   // files of it come from a log joined to its own
 	runs          string // what its first process runs now: a shell's last command takes the shell's place
 	reads, writes map[string]string
-	seen          map[string]int64    // each read's mtime
-	left          map[string]fileStat // each write's file as its last close left it
+	seen          map[string]int64       // each read's mtime
+	left          map[string]fileStat    // each write's file as its last close left it
+	later         map[string]watch.Event // the reads whose hash the shim left to the reader of the log
 	readN, writeN []string
 	writtenHere   map[string]bool
 	mixed         map[string]bool  // see Mixed; false while a close can still show that the step itself wrote it
@@ -356,7 +358,7 @@ type stepState struct {
 func newStepState(e watch.Event) *stepState {
 	return &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID,
 		ID: "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)},
-		reads: map[string]string{}, writes: map[string]string{}, seen: map[string]int64{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
+		reads: map[string]string{}, writes: map[string]string{}, seen: map[string]int64{}, later: map[string]watch.Event{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
 		mixed: map[string]bool{}, writers: map[writer]int64{}, now: map[string]known{}, unseen: map[int]started{}, toolWork: map[string]bool{}}
 }
 
@@ -439,6 +441,34 @@ func (st *stepState) replaced(writes []traceFile) (out []traceFile) {
 		}
 	}
 	return out
+}
+
+// asRead are the hashes hashAsRead took, by path, size and mtime: a large file is hashed once, not for every step.
+var asRead sync.Map
+
+// hashAsRead is the hash of the file that e, a read the shim did not hash, names; "" when it is not as it was then.
+func hashAsRead(e watch.Event) string {
+	type version struct {
+		path        string
+		size, mtime int64
+	}
+	v := version{e.Path, e.Size, e.Mtime}
+	same := func() bool {
+		fi, err := os.Stat(e.Path)
+		return err == nil && fi.Size() == v.size && fi.ModTime().UnixNano() == v.mtime
+	}
+	if !same() {
+		return ""
+	}
+	if h, ok := asRead.Load(v); ok {
+		return h.(string)
+	}
+	h, err := fileHash(e.Path)
+	if err != nil || !same() {
+		return ""
+	}
+	asRead.Store(v, h)
+	return h
 }
 
 // readChanged says whether p, read with hash h, is another version than the step last met, and nothing the step did
@@ -563,6 +593,9 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			if e.Mode == "r" {
 				if _, had := st.reads[p]; hash() == "" && e.KV("inherited") != "" && (had || st.writtenHere[p]) {
 					return // a loop's program got the file the loop reads: nothing new, and its version is not known
+				}
+				if e.KV("unhashed") == "later" {
+					st.later[p] = e
 				}
 				if st.readChanged(p, hash()) {
 					if _, noted := st.mixed[p]; !noted {
@@ -701,6 +734,9 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 		if len(st.cmds) > 0 && !runsScript(st.s.Command) && !runsScript(st.runs) {
 			out = append(out, st.consoleSteps(roots, rel, l.origins)...)
 			continue
+		}
+		for p, e := range st.later {
+			st.reads[p] = hashAsRead(e)
 		}
 		// what a compiler or linker wrote under a tool that builds its own program is the tool's work (NONMEM
 		// compiles the control stream into FSUBS.o and links nonmem); a person's own build keeps its result

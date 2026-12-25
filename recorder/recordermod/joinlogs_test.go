@@ -398,11 +398,37 @@ func TestARedirectInAShellThatIsNotRecordedNamesItsInput(t *testing.T) {
 // Every program in a loop that reads a file receives it; a large one is named without its hash then, which must not
 // make the step forget the version it read.
 func TestALoopsProgramsDoNotHideAChangedInput(t *testing.T) {
-	again := func(ms int) string { return ev(ms, 11, 10, "open", "r", "/p/a", "inherited=1;unhashed=large") }
+	again := func(ms int) string { return ev(ms, 11, 10, "open", "r", "/p/a", "inherited=1;unhashed=later") }
 	got := stepsOfLogs(t, map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash run.sh"), ev(1, 10, 1, "open", "r", "/p/a", "sha256=aa"), again(2),
 		ev(3, 10, 1, "open", "r", "/p/a", "sha256=bb"), again(4), ev(5, 10, 1, "closew", "w", "/p/b", "sha256=cc")}})
 	if want := []string{"bash run.sh: a > b mixed a"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+	got = stepsOfLogs(t, map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash run.sh"), ev(1, 10, 1, "open", "w", "/p/a", "new=1"), ev(1, 10, 1, "closew", "w", "/p/a", "sha256=aa"),
+		again(2), ev(3, 10, 1, "open", "r", "/p/a", "sha256=bb")}})
+	if want := []string{"bash run.sh:  > a mixed a"}; !slices.Equal(got, want) {
+		t.Errorf("a file it wrote itself: got %q, want %q", got, want)
+	}
+}
+
+// A large file redirected into a program is hashed when the log is read, as long as it is the file it was then.
+func TestALargeRedirectedFileIsHashedByTheReader(t *testing.T) {
+	big := strings.Repeat("0123456789abcde\n", 1<<17)
+	r, rec := shimWorld(t, map[string]string{"big.txt": big})
+	d, _ := traceCache()
+	rec("SHIM=$LD_PRELOAD exec env -u LD_PRELOAD sh -c 'export LD_PRELOAD=$SHIM KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + "; wc -l < big.txt > n.txt'")
+	n := checkInJSON(t, "n.txt").New
+	if len(n) != 1 || len(n[0].Inputs) != 1 || len(n[0].Changed) != 0 || n[0].Inputs[0].Path != "big.txt" {
+		t.Fatalf("got %+v", n)
+	}
+	steps, err := readTrace(r.Root)
+	want, _ := fileHash(filepath.Join(r.Root, "big.txt"))
+	if err != nil || len(steps) == 0 || len(steps[len(steps)-1].Reads) != 1 || steps[len(steps)-1].Reads[0].Hash != want {
+		t.Errorf("read as %+v (%v), want %s", steps, err, want)
+	}
+	r.Write(t, "big.txt", strings.Replace(big, "0", "1", 1)) // as long as before
+	if n := checkInJSON(t, "n.txt").New; len(n) != 1 || len(n[0].Changed) != 1 {
+		t.Errorf("edited since: %+v", n)
 	}
 }
 

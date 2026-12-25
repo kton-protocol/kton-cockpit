@@ -597,8 +597,8 @@ func TestShim_ARedirectedStdinIsAnInput(t *testing.T) {
 	for name, c := range map[string]struct{ content, line, want string }{
 		"read from its start":            {"3\n1\n", "%s read none < in.csv", "sha256=" + sum("3\n1\n")},
 		"partly read":                    {"3\n1\n", "{ read x; %s read none; } < in.csv", "sha256=" + sum("3\n1\n")},
-		"large":                          {big, "%s read none < in.csv", "sha256=" + sum(big)},
-		"large and partly read":          {big, "{ read x; %s read none; } < in.csv", "unhashed=large"},
+		"large":                          {big, "%s read none < in.csv", "unhashed=later"},
+		"open for writing too":           {"3\n1\n", "%s read none <> in.csv", ""},
 		"another handle may have leaked": {"3\n1\n", "%s read none 3< in.csv", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -621,9 +621,9 @@ func TestShim_ARedirectedStdinIsAnInput(t *testing.T) {
 }
 
 func TestShim_WhatIsReadBelowProcIsNotLogged(t *testing.T) {
-	_, evs := run(t, nil, opsPath(t), "read", "/proc/self/stat", "read", "/proc/version")
+	_, evs := run(t, nil, opsPath(t), "read", "/proc/self/stat", "read", "/proc/version", "read", "/proc")
 	for _, e := range evs {
-		if strings.HasPrefix(e.path, "/proc/") {
+		if strings.HasPrefix(e.path, "/proc") {
 			t.Errorf("logged: %+v", e)
 		}
 	}
@@ -643,6 +643,33 @@ func TestShim_AProgramThatClosesTheLogsHandle(t *testing.T) {
 		if c := find(evs, "closew", p); len(c) != 1 || c[0].kv("sha256") != sum(want) {
 			t.Errorf("%s: %+v", f, c)
 		}
+	}
+}
+
+// A here-document too large for a pipe comes as a file bash has deleted already: no input.
+func TestShim_AHereDocumentIsNoInput(t *testing.T) {
+	doc := strings.Repeat("0123456789abcde\n", 6000)
+	_, evs := run(t, func(p string) {
+		write(t, filepath.Join(p, "run.sh"), "read x <<EOF\n"+doc+"EOF\nexec "+opsPath(t)+" read none <<EOF\n"+doc+"EOF\n")
+	}, "/usr/bin/env", "-u", "LD_PRELOAD", "SHIM="+built.lib, "sh", "-c", "export TMPDIR=$PWD; LD_PRELOAD=$SHIM exec bash run.sh")
+	var ops bool
+	for _, e := range evs {
+		ops = ops || e.op == "exec" && strings.Contains(e.extra, "read none")
+		if strings.Contains(e.extra, "inherited=1") {
+			t.Errorf("logged: %+v", e)
+		}
+	}
+	if !ops {
+		t.Errorf("the program did not run: %+v", evs)
+	}
+}
+
+func TestShim_TheLogOpenedAgainIsClosedAgain(t *testing.T) {
+	proj, _ := run(t, nil, "python3", "-c", "import os\nos.closerange(3, 256)\n"+
+		"for i in range(40): open('f%d' % i, 'w').close()\n"+
+		"n = len(os.listdir('/proc/self/fd'))\nopen('n', 'w').write(str(n))")
+	if b, _ := os.ReadFile(filepath.Join(proj, "n")); string(b) != "4" { // the standard ones and the listing's own
+		t.Errorf("%s handles open, want 4", b)
 	}
 }
 

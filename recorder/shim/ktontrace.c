@@ -15,7 +15,8 @@
  *   op        mode      path            extra
  *   exec      q         cwd             command line              (once per process image)
  *   open      r|w|rw[d] file or dir     k=v;… (sha256, new, trunc, unhashed)
- *   open      r         file            inherited=1;…  the file this process received as its stdin (`< f`)
+ *   open      r         file            inherited=1;…  the file this process received as its stdin (`< f`);
+ *                                       unhashed=later: too large to be hashed by each program that receives it
  *   inherit   w|rw      file            k=v;…  a write fd this process received at exec (e.g. `> f`)
  *   openfail  r|w|rw    file            errno=N  (only under $KTON_TRACE_HASH)
  *   closew    w         file            sha256=… (content after the last write through this fd)
@@ -334,7 +335,7 @@ static void emit_fd(const char *op, const char *mode, int fd, int is_new, int tr
     if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return;  /* pipes, ttys, sockets */
     char path[4096];
     if (fd_path(fd, path, sizeof path) != 0) return;
-    if (strncmp(path, "/proc/", 6) == 0) return; /* the system's state, no file of anybody's work */
+    if (strncmp(path, "/proc", 5) == 0 && (path[5] == '/' || !path[5])) return; /* the system's state, no file of anybody's work */
     char m[8], extra[256] = "";
     snprintf(m, sizeof m, "%s%s", mode, S_ISDIR(st.st_mode) ? "d" : "");
     if (is_new) add_kv(extra, sizeof extra, "new=1");
@@ -438,16 +439,19 @@ static const char *env(const char *name) {
 }
 
 /* The file this image received as its stdin: `prog < file` in a shell that is not recorded is seen by nobody else.
- * Only stdin: other handles may have leaked from a parent that forgot them. In a loop that reads the file line by
- * line every program receives it, partly read: then a file larger than STDIN_AGAIN is named without its hash. */
-#define STDIN_AGAIN (1 << 20)
+ * Only stdin: other handles may have leaked from a parent that forgot them. Every program of a script started with
+ * `< file` receives it, whether it reads it or not: above STDIN_HASH the reader of the log takes the hash, from the
+ * file with this size and mtime. A file without a name is none of anybody's (bash deletes a here-document's before
+ * it hands it over). */
+#define STDIN_HASH (1 << 20)
 static void emit_stdin(void) {
     struct stat st;
     long fl = syscall(SYS_fcntl, 0, F_GETFL);
-    if (log_fd == 0 || fl < 0 || (fl & O_ACCMODE) != O_RDONLY || fstat(0, &st) != 0 || !S_ISREG(st.st_mode)) return;
+    if (log_fd == 0 || fl < 0 || (fl & O_ACCMODE) != O_RDONLY || fstat(0, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_nlink == 0) return;
     char path[4096], extra[256] = "inherited=1";
     if (fd_path(0, path, sizeof path) != 0 || !under_hash_prefix(path)) return;
-    if (st.st_size > STDIN_AGAIN && syscall(SYS_lseek, 0, 0, SEEK_CUR) > 0) add_kv(extra, sizeof extra, "unhashed=large");
+    if (st.st_size > STDIN_HASH && (long long)st.st_size <= hash_max) add_kv(extra, sizeof extra, "unhashed=later");
     else add_hash(0, &st, 1, extra, sizeof extra);
     emit_line("open", "r", path, (long long)st.st_size, mtime_of(&st), (unsigned long long)st.st_ino, extra);
 }
