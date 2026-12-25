@@ -35,6 +35,10 @@
   led back to it. Now, in every window, the page shows the decision (option, signer, time) as soon as it is signed; when the
   dialog closes, the view the decision was opened from is in front; and in a window that polls, the open views ask again.
 - **An option clicked on a decision's page in the first moment after a start is no longer refused** ("outcome is required").
+- **The sign dialog shows a text of several lines with its line breaks**, as it is signed; it ran the lines together. In a narrow
+  tab the labels stand above their values, so a value has the whole width.
+  The confirmation and its buttons stand in line with the text above them, and a
+  button's label never breaks inside a word.
 - **A program the recorder cannot see into excuses less**: check-in lets a changed file pass, with a note, when such a
   program (a static one: pandoc, docker) may have written it. One that was the last line of its log, or was typed into a
   recorded terminal, excused every later edit by hand, also in other recorded folders. When its end is not known it now
