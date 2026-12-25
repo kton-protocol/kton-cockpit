@@ -198,9 +198,9 @@ class FakeHost implements UiHost {
   closePanel(key: string): void { this.closed.push(key); }
   restored: string[] = [];
   takeRestored(): string[] { return this.restored.splice(0); }
-  compositions: Array<{ key: string; onMessage: (m: unknown) => void; posted: unknown[]; viewers: number }> = [];
-  showComposition(key: string, _t: string, viewers: readonly { module: string }[], onMessage: (m: unknown) => void) {
-    const c = { key, onMessage, posted: [] as unknown[], viewers: viewers.length };
+  compositions: Array<{ key: string; onMessage: (m: unknown) => void; posted: unknown[]; viewers: number; restorable?: boolean | undefined }> = [];
+  showComposition(key: string, _t: string, viewers: readonly { module: string }[], onMessage: (m: unknown) => void, restorable?: boolean) {
+    const c = { key, onMessage, posted: [] as unknown[], viewers: viewers.length, restorable };
     this.compositions.push(c);
     return { post: (m: unknown) => void c.posted.push(m), urls: new Map(viewers.map((v) => [v.module, `served:${v.module}`])) };
   }
@@ -1559,6 +1559,7 @@ test("first screen 2b: kton.home.openViewOnStart without a match leaves the one 
   const { h, wb } = await setup({ openOnStart: true, openViewOnStart: "none-*" }, oneProposal(withTestPackage()));
   assert.equal(h.compositions.length, 1);
   assert.equal(h.compositions[0]?.key, `composition:${REVIEW_KEY}`);
+  assert.equal(h.compositions[0]?.restorable, false, "a proposal's page does not come back after a reload");
   await wb.refresh();
   assert.equal(h.logs.filter((l) => /no installed view matches/.test(l)).length, 1, "once per start, not per poll");
   const alone = withTestPackage();

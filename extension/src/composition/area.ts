@@ -1255,13 +1255,20 @@ export class PackagesArea {
     return !!(await this.openSlot(entryKey(e), viewSubject(e)));
   }
 
+  /** the tabs being filled after a reload: one the person closes meanwhile stays closed */
+  private readonly restoring = new Set<string>();
   /** A window reload brought this panel's tab back empty: its view is shown in it again; a tab whose view is gone is closed. */
   async restoreView(panel: string): Promise<void> {
     const key = panel.slice(PANEL.length);
     const e = this.loaded?.entries.find((x) => entryKey(x) === key);
     if (e && isView(e)) {
       this.ui.log(`open after a reload: ${key}`);
-      if (await this.openSlot(key, viewSubject(e)).catch(() => undefined)) return;
+      this.restoring.add(panel);
+      try {
+        if (await this.openSlot(key, viewSubject(e)).catch(() => undefined)) return;
+      } finally {
+        this.restoring.delete(panel);
+      }
     } else this.ui.log(`open after a reload: ${key} is no installed view any more: its tab is closed`);
     this.ui.closePanel(panel);
   }
@@ -1451,6 +1458,10 @@ export class PackagesArea {
     packages: Readonly<Record<string, MirrorPackage>>,
     opts: { revisions?: readonly string[]; scope?: string; open?: Backend["open"]; annotate?: { package: string; query: string }; scopes?: readonly string[]; narrow?: readonly string[]; restorable?: boolean },
   ): CompositionHost | undefined {
+    if (this.restoring.delete(panel) && !this.ui.openPanels().includes(panel)) {
+      this.ui.log(`open after a reload: ${panel.slice(PANEL.length)}: its tab was closed meanwhile`);
+      return undefined;
+    }
     let plan = plan0;
     const viewers = new Map<string, LoadedViewer>();
     for (const p of Object.values(packages)) for (const v of Object.values(p.viewers)) viewers.set(v.module, v);

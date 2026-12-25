@@ -512,7 +512,7 @@ class VsHost implements UiHost {
       return false;
     }
     panel.webview.options = { enableScripts: true, localResourceRoots: this.viewRoots() };
-    panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body><p>Reading the cockpit…</p></body></html>`;
+    panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body><p>This view comes back once the cockpit has been read.</p></body></html>`;
     this.keepComposition(key, panel);
     this.restored.add(key);
     if (panel.active) this.supportActive = key;
