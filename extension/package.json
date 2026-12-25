@@ -277,7 +277,7 @@
         "kton.home.openViewOnStart": {
           "type": "string",
           "default": "",
-          "description": "When the window starts, open the view of the newest installed package whose name matches this pattern (* stands for any characters, for example report-*). It opens by itself only once; after that it stays as you left it. Empty: off."
+          "description": "When the window starts, open the view of the newest installed package whose name matches this pattern (* stands for any characters, for example report-*). Newest is the one first sealed last; without seal dates, the name that sorts last. It opens by itself only once; after that it stays as you left it. Empty: off."
         },
         "kton.home.guardRules": {
           "type": "string",
@@ -430,6 +430,11 @@
           "items": { "type": "string" },
           "default": [],
           "description": "Sessions (by name) whose terminal opens at once when they get a new message, instead of a toast."
+        },
+        "kton.sessions.notifyNewMessages": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when a session gets a new message, also for a session whose conversation is open in this window (\"N new, type check\"). Off: the message only shows in the Inbox and on the session's row; a session in kton.sessions.bringForward still opens its terminal, and messages about the window itself still show."
         },
         "kton.sessions.orphanLookSeconds": {
           "type": "number",

@@ -45,6 +45,7 @@ test("package.json: the Status button is in session trees' view titles while a c
   assert.ok(pj.contributes.menus["editor/title"]?.some((m) => m.command === "ktonWorkbench.sessionsStatusRefresh" && m.when === "resourceScheme == kton-status"));
   assert.deepEqual(pj.contributes.configuration.properties["kton.sessions.statusCommand"]?.default, []);
   assert.deepEqual(pj.contributes.configuration.properties["kton.sessions.bringForward"]?.default, []);
+  assert.equal(pj.contributes.configuration.properties["kton.sessions.notifyNewMessages"]?.default, true);
 });
 
 test("status: a bare cockpit runs the window's configured cockpit in its folder with its environment; other programs run as written", async () => {

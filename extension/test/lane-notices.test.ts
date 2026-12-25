@@ -11,12 +11,12 @@ function laneMessages(ms: ReadonlyArray<Record<string, string>>): Map<string, Ar
   return out;
 }
 
-function harness(forward: string[] = []) {
+function harness(forward: string[] = [], tells?: boolean) {
   const toasts: Array<{ text: string; button: string; run: () => void }> = [];
   const opened: string[] = [];
   const logs: string[] = [];
   let inbox = 0;
-  const n = new LaneNotices({ toast: (text, button, run) => void toasts.push({ text, button, run }), openLane: (l) => void opened.push(l), openInbox: () => void inbox++, bringForward: () => forward, log: (l) => void logs.push(l) });
+  const n = new LaneNotices({ toast: (text, button, run) => void toasts.push({ text, button, run }), openLane: (l) => void opened.push(l), openInbox: () => void inbox++, bringForward: () => forward, ...(tells === undefined ? {} : { tells: () => tells }), log: (l) => void logs.push(l) });
   return { n, toasts, opened, logs, inbox: () => inbox };
 }
 const msg = (id: string, to: string, extra: Record<string, string> = {}) => ({ msg: id, to, title: `t${id}`, from: "lane-x", area: "qa", ...extra });
@@ -44,6 +44,26 @@ test("lane messages: a lane in bringForward opens its terminal at once (once per
   assert.deepEqual(h.opened, ["ops-1"]);
   assert.deepEqual(h.toasts.map((t) => t.text), ["core-1: t3 (from lane-x)"]);
   assert.ok(h.logs.some((l) => /\(bringForward\)/.test(l)));
+});
+
+test("lane messages: kton.sessions.notifyNewMessages off: no toast for one, for many, only a log line; a lane brought forward still opens; on: as before", () => {
+  const h = harness(["ops-1"], false);
+  h.n.update(new Map());
+  assert.equal(h.n.update(laneMessages([msg("1", "core-1"), msg("2", "ops-1")])), 1 + 1);
+  assert.deepEqual(h.opened, ["ops-1"]);
+  h.n.update(laneMessages(Array.from({ length: BURST + 1 }, (_x, i) => msg(`n${i}`, `l${i}`))));
+  assert.equal(h.toasts.length, 0);
+  const off = h.logs.filter((l) => /no toast \(kton\.sessions\.notifyNewMessages is off\)/.test(l));
+  assert.equal(off.length, 2);
+  assert.match(off[0] ?? "", /1 new \(core-1: 1\)/);
+  const forwardOnly = harness(["ops-1"], false);
+  forwardOnly.n.update(new Map());
+  forwardOnly.n.update(laneMessages([msg("1", "ops-1")]));
+  assert.ok(!forwardOnly.logs.some((l) => /notifyNewMessages/.test(l)), "nothing was left untold: no line");
+  const on = harness([], true);
+  on.n.update(new Map());
+  on.n.update(laneMessages([msg("1", "core-1")]));
+  assert.equal(on.toasts.length, 1);
 });
 
 test("lane messages: more than 3 new at once are one toast 'N new messages' with Open Inbox", () => {
@@ -157,11 +177,12 @@ test("lane messages: bringForward with a lane that is not started opens nothing 
 
 // ---- the conversation notice: a lane open in this window's conversation view with new kept wakes (status conversation, pending)
 
-function conv() {
+function conv(tells?: boolean) {
   const infos: string[] = [];
-  const n = new ConversationNotices({ info: (t) => void infos.push(t), log: () => undefined });
+  const logs: string[] = [];
+  const n = new ConversationNotices({ info: (t) => void infos.push(t), ...(tells === undefined ? {} : { tells: () => tells }), log: (l) => void logs.push(l) });
   const row = (pending: number, o: Partial<ConversationRow> = {}): ConversationRow => ({ session: "lane-a", lane: "lane-a", status: "conversation", pending, here: true, ...o });
-  return { n, infos, row };
+  return { n, infos, logs, row };
 }
 
 test("conversation notice: pending 2 in this window's conversation view is one toast 'lane-a: 2 new, type check'; the same 2 again is none; 3 is one more", () => {
@@ -213,4 +234,14 @@ test("conversation notice: held (the module's word for a view in a terminal tab)
   assert.deepEqual(c.infos, ["lane-a: 1 new, type check"]);
   assert.equal(c.n.update([c.row(1, { status: "held" })]), 0, "the same count: no toast");
   assert.equal(c.n.update([c.row(2, { status: "held", session: "b", lane: "b", here: false })]), 0, "another window's take: no toast");
+});
+
+test("conversation notice: kton.sessions.notifyNewMessages off: no toast, one log line per rise; on: told", () => {
+  const c = conv(false);
+  assert.equal(c.n.update([c.row(2)]), 0);
+  c.n.update([c.row(2)]);
+  assert.equal(c.infos.length, 0);
+  assert.equal(c.logs.filter((l) => /2 new .*no toast \(kton\.sessions\.notifyNewMessages is off\)/.test(l)).length, 1);
+  const on = conv(true);
+  assert.equal(on.n.update([on.row(2)]), 1);
 });

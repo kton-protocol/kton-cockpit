@@ -1243,6 +1243,7 @@ async function build(host: VsHost): Promise<void> {
     cockpit: { executable: opts.executable, cwd: opts.cwd },
     hostName: hostname(),
     bringForward: (cfg.get<string[]>("sessions.bringForward") ?? []).filter((x) => typeof x === "string" && x !== ""),
+    notifyNewMessages: cfg.get<boolean>("sessions.notifyNewMessages") ?? true,
     orphanLookSeconds: cfg.get<number>("sessions.orphanLookSeconds") ?? 60,
     leftOpenMinutes: cfg.get<number>("sessions.leftOpenMinutes") ?? 3,
     inboxAreas: (cfg.get<string[]>("inbox.areas") ?? []).filter((x) => typeof x === "string" && x !== ""),
