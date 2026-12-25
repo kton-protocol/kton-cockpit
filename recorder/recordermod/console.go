@@ -15,7 +15,7 @@ import (
 // reads it the same way, with the editor's own reader (watch.Session, watch.MakeDraft): a command's files, the files it
 // used through objects of earlier commands, and the command line that stands for it.
 
-// command notes e, line n of the log, for the console command that runs, and ends that command at its marker.
+// command notes e, the log's nth event, for the console command that runs, and ends that command at its marker.
 func (st *stepState) command(e watch.Event, n int, apply func(*stepState, watch.Event, int)) {
 	st.events = append(st.events, e)
 	if st.cur == nil {
