@@ -198,7 +198,7 @@ func ktonGraphOf(tasks []*Task, project string, blob func(path, sum string) stri
 			if !sources[src] {
 				sources[src] = true
 				kind := "dataset"
-				if isCodeFile(in.Path) {
+				if IsCodeFile(in.Path) {
 					kind = "code"
 				}
 				g.Nodes = append(g.Nodes, kgNode{ID: src, Type: "source", Kind: kind, Role: rel(in.Path), Participant: p})
@@ -238,7 +238,8 @@ func ktonGraphOf(tasks []*Task, project string, blob func(path, sum string) stri
 	return KtonGraphDoc{Graph: g}
 }
 
-func isCodeFile(p string) bool {
+// IsCodeFile says whether p is a file a person writes, by its name: a script, a control stream, a setting.
+func IsCodeFile(p string) bool {
 	switch strings.ToLower(filepath.Ext(p)) {
 	case ".r", ".py", ".qmd", ".rmd", ".ctl", ".mod", ".yaml", ".yml", ".sh", ".toml", ".jl":
 		return true

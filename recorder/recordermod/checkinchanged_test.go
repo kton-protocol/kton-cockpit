@@ -109,6 +109,44 @@ func TestAnEarlierCommandIsNotNamedForWhatWasPutBack(t *testing.T) {
 	}
 }
 
+// A result that rests on a hand-edited file is refused also when the step that wrote the file is not part of its story.
+func TestAResultFromAnEditedFileIsRefused(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n2\n", "run1.ctl": "fit 1\n"})
+	rec("cat raw.txt > pk.txt")
+	r.Write(t, "pk.txt", "1\n7\n")
+	rec("wc -l pk.txt > fit.txt")
+	head := r.HeadSHA(t)
+	err := cmdCheckIn(context.Background(), []string{"fit.txt"})
+	if err == nil || !strings.Contains(err.Error(), "pk.txt was not as cat raw.txt > pk.txt wrote it, and nothing recorded here changed it") ||
+		!strings.Contains(err.Error(), "writes a new file") || strings.Contains(err.Error(), "rerun") {
+		t.Errorf("got %v", err)
+	}
+	if r.HeadSHA(t) != head {
+		t.Error("a refused check-in wrote a commit")
+	}
+	rec("sed -i s/7/8/ pk.txt") // a change on record is a step
+	rec("wc -l pk.txt > fit2.txt")
+	for _, n := range checkInJSON(t, "fit2.txt").New {
+		if n.Command == "wc -l pk.txt > fit2.txt" && len(n.Changed) > 0 {
+			t.Errorf("%s: %q", n.Command, n.Changed)
+		}
+	}
+	rec("wc -l raw.txt > n.txt; sleep 0.01")
+	rec("echo 3 > raw.txt") // a later step's writing says nothing about what an earlier one read
+	for _, n := range checkInJSON(t, "n.txt").New {
+		if len(n.Changed) != 1 || !strings.Contains(n.Changed[0], "raw.txt changed since this run, by echo 3 > raw.txt") {
+			t.Errorf("%s: %q", n.Command, n.Changed)
+		}
+	}
+	rec("cp run1.ctl run2.ctl") // a control stream copied, then edited, as one does
+	r.Write(t, "run2.ctl", "fit 2\n")
+	rec("cat run2.ctl > run2.lst")
+	capture(t, func() error { return cmdCheckIn(context.Background(), []string{"run2.lst"}) })
+	if a := checkInJSON(t, "run2.lst"); len(a.New) != 0 || len(a.CheckedIn) != 1 {
+		t.Errorf("new %q, checked in %+v", commandsOf(a.New), a.CheckedIn)
+	}
+}
+
 // The advised way works: the correction in a script of its own, which writes a new file.
 func TestTheAdvisedWayToKeepACorrectionChecksIn(t *testing.T) {
 	_, rec := shimWorld(t, map[string]string{"raw.txt": "x\n1\n2\n", "clean.sh": "grep -v x raw.txt > pk.txt\n",

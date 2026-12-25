@@ -24,6 +24,10 @@
   a script (`Rscript`, `R -f`, `R -e`) stays one step. A console checked in before as one step can be checked in anew.
   A line typed in Positron is published with its text; the command was empty. Checked by
   `TestAConsoleIsCheckedInCommandByCommand` and `TestTheStepsOfAConsole`.
+- **Check-in refuses a result that rests on a data file edited by hand after a recorded step wrote it.** The file was
+  listed as one from outside, like delivered data, and nothing told that a step here had written it otherwise. The
+  refusal names that step and how to keep the change. Scripts and control streams are left out: the record has them as
+  they ran. Checked by `TestAResultFromAnEditedFileIsRefused`.
 - **Check-in orders steps by their files, not only by the clock.** A step comes after the ones that made what it read,
   also when the clock stepped back between them. Checked by `TestCheckInOrdersByFilesWhenTheClockSteppedBack`.
 - **Check-in refuses a step during which a file changed under it.** A step can meet a file in two versions: a script that

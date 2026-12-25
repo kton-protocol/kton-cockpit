@@ -111,6 +111,8 @@ type newStep struct {
 	draft *watch.Note
 	// overwritten are the outputs that hold other bytes here now: a rerun of the step replaces them
 	overwritten []string
+	// edited are the inputs that were not as a recorded step wrote them, changed by nothing recorded
+	edited []string
 }
 
 type checkedInStep struct {
@@ -286,6 +288,10 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		for _, f := range s.Reads {
 			n.Inputs = append(n.Inputs, stepFile{Path: f.Path, Hash: f.Hash, NotCommitted: ignored[f.Path],
 				From: from[f.Path+"\x00"+strings.TrimPrefix(f.Hash, "sha256:")]})
+			if by := wroteOtherwise(steps, s, f); by != nil && n.Inputs[len(n.Inputs)-1].From == "" {
+				n.Changed = append(n.Changed, f.Path+" was not as "+by.Command+" wrote it, and nothing recorded here changed it (an edit by hand?)")
+				n.edited = append(n.edited, f.Path)
+			}
 			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
 				n.Changed = append(n.Changed, f.Path+" is gone since this run")
 			} else if f.Hash == "" || !sameHash(now, f.Hash) {
@@ -329,6 +335,23 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	a.NotPart = notPart(ctx, root, a)
 	a.Says = fmt.Sprintf("%s comes from %s: %d new, %d already checked in.", path, plural(len(a.New)+len(a.CheckedIn), "step"), len(a.New), len(a.CheckedIn))
 	return a, nil
+}
+
+// wroteOtherwise is the latest step before s that wrote f with other bytes than s read, nil when there is none. A
+// script or control stream is no such file: a person copies one and edits the copy, and the record has it as it ran.
+func wroteOtherwise(steps []*traceStep, s *traceStep, f traceFile) *traceStep {
+	if watch.IsCodeFile(f.Path) {
+		return nil
+	}
+	for _, o := range slices.Backward(steps) {
+		if o == s || o.Start >= s.Start {
+			continue
+		}
+		if w, ok := o.write(f.Path); ok && !sameHash(w.Hash, f.Hash) {
+			return o
+		}
+	}
+	return nil
 }
 
 // producersFirst keeps the order of steps, but puts a step after the ones that made what it read, whatever the clock
@@ -380,6 +403,10 @@ func changedBy(steps []*traceStep, s *traceStep, root, path, hash string) string
 func rerunAdvice(n newStep) string {
 	if n.step != nil && len(n.step.Mixed) > 0 {
 		return "run what comes after that change as a command of its own, then check in"
+	}
+	if len(n.edited) > 0 && len(n.overwritten) == 0 {
+		f := andList(n.edited)
+		return "to keep the change, make it in a script that reads " + f + " as it was written and writes a new file, or give a file from outside a name of its own; then run this step on that file, and check in"
 	}
 	if len(n.overwritten) == 0 {
 		return "rerun it, then check in"
