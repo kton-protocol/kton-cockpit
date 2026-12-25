@@ -61,7 +61,13 @@ func cmdRestore(ctx context.Context, args []string) error {
 	}
 	ans := restoreAnswer{Bring: []restoreItem{}, Same: []string{}}
 	if rel, ok := missingHere(root, pos[0]); ok {
-		return restoreMissing(ctx, c, root, rel, o, &ans)
+		step, err := namesAStep(ctx, c, root, pos[0], rel)
+		if err != nil {
+			return err
+		}
+		if !step {
+			return restoreMissing(ctx, c, root, rel, o, &ans)
+		}
 	}
 	f, err := restoreTarget(ctx, c, root, pos[0], &ans)
 	if err != nil {
@@ -177,16 +183,30 @@ func missingHere(root, arg string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// restoreMissing brings back a file that is gone (T32: a run failed on it): the bytes the steps here read at
-// that path (the manifest's steps), with the step that made them, its other files and the steps it rests on, as
-// a check-out of that step would. A path no step here read, or bytes no readable step made, offer nothing.
-func restoreMissing(ctx context.Context, c *cockpit.Cockpit, root, rel string, o *opts, ans *restoreAnswer) error {
+// namesAStep says whether arg, no file here, is the backend's name for a step (improve's ST-n), as select, base-on
+// and checkout take it. A path a step here read is that file, and the backend is not asked.
+func namesAStep(ctx context.Context, c *cockpit.Cockpit, root, arg, rel string) (bool, error) {
+	r := currentResolver()
+	if r == nil {
+		return false, nil
+	}
+	if _, hashes, err := readersHere(ctx, c, root, rel); err != nil || len(hashes) > 0 {
+		return false, err
+	}
+	local, err := r.Record(ctx, root, arg)
+	if err != nil {
+		return false, fmt.Errorf("recorder restore: %s is no file here and no step here read one there; looking it up as a step in the backend failed: %w", arg, err)
+	}
+	return local != "", nil
+}
+
+// readersHere are the steps here (the manifest's) that read rel, by the hash they read, and those hashes in order.
+func readersHere(ctx context.Context, c *cockpit.Cockpit, root, rel string) (read map[string][]string, hashes []string, err error) {
 	es, err := readManifest(root)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	read := map[string][]string{} // hash -> the steps here that read it at rel
-	var hashes []string
+	read = map[string][]string{}
 	seen := map[string]bool{}
 	for _, e := range es {
 		if seen[e.Version] {
@@ -205,6 +225,17 @@ func restoreMissing(ctx context.Context, c *cockpit.Cockpit, root, rel string, o
 				read[in.Hash] = append(read[in.Hash], f.ID)
 			}
 		}
+	}
+	return read, hashes, nil
+}
+
+// restoreMissing brings back a file that is gone (T32: a run failed on it): the bytes the steps here read at
+// that path (the manifest's steps), with the step that made them, its other files and the steps it rests on, as
+// a check-out of that step would. A path no step here read, or bytes no readable step made, offer nothing.
+func restoreMissing(ctx context.Context, c *cockpit.Cockpit, root, rel string, o *opts, ans *restoreAnswer) error {
+	read, hashes, err := readersHere(ctx, c, root, rel)
+	if err != nil {
+		return err
 	}
 	if len(hashes) > 1 {
 		var b strings.Builder
