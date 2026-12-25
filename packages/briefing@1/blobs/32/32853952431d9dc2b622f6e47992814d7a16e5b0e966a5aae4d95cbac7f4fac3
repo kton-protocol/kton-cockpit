@@ -1,0 +1,18 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX br:   <https://kton.dev/v/briefing/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+# The items of the briefing one briefs claim delivers, in their order: $BRIEFS (a claim, its id as sha256:<hex> or its
+# IRI) as the query latest returns it in c. ?claim is the claim an item names and ?title that claim's title when it has one; ?under the
+# item it belongs under, unbound for an item of the briefing itself.
+SELECT ?i ?section ?order ?topic ?text ?claim ?title ?claimType ?under ?when WHERE {
+  BIND (IRI(REPLACE(STR(?BRIEFS), "^sha256:", "https://kton.dev/o/")) AS ?c)
+  ?c nk:predicate br:briefs ; nk:about ?b ; nk:signer ?s ; dct:created ?bw .
+  ?i nk:predicate br:item ; nk:about ?b ; nk:signer ?s ; lab:section ?section ; dct:created ?when .
+  FILTER (?when <= ?bw)
+  OPTIONAL { ?i lab:order ?order }
+  OPTIONAL { ?i lab:topic ?topic }
+  OPTIONAL { ?i lab:text ?text }
+  OPTIONAL { ?i lab:under ?under }
+  OPTIONAL { ?i lab:claim ?claim . OPTIONAL { ?claim lab:title ?title } OPTIONAL { ?claim nk:predicate ?claimType } }
+} ORDER BY (!BOUND(?order)) ?order ?when ?i

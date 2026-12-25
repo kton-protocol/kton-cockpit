@@ -1,0 +1,24 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX rk:   <https://kton.dev/v/risk/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+# The standing verdict of each signer on each ref, newest first: their latest assesses. ?ok is true for accept alone, not for
+# accept-with-conditions. $REF (optional) is one ref, $ASOF (optional, a full xsd:dateTime) the moment to read it at: a merge
+# is judged by the verdict that stood then. Whose verdict counts is the reader's call (?s, ?tier). Two of one signer in the
+# same second are two rows: read ok as true only when no row says false.
+SELECT ?c ?ref ?verdict ?ok ?severity ?likelihood ?mitigation ?conditions ?text ?author ?thread ?s ?by ?tier ?when ?type WHERE {
+  BIND (IF(BOUND(?ASOF), xsd:dateTime(STR(?ASOF)), NOW()) AS ?now)
+  ?c nk:predicate rk:assesses ; nk:about ?thread ; nk:signer ?s ; dct:created ?when ; lab:ref ?ref ; lab:verdict ?verdict ;
+     lab:severity ?severity ; lab:likelihood ?likelihood ; lab:mitigation ?mitigation .
+  BIND (rk:assesses AS ?type)
+  FILTER (?when <= ?now && (!BOUND(?REF) || STR(?ref) = STR(?REF)))
+  FILTER NOT EXISTS { ?n nk:predicate rk:assesses ; lab:ref ?ref ; nk:signer ?s ; dct:created ?nw FILTER (?nw > ?when && ?nw <= ?now) }
+  BIND (STR(?verdict) = "accept" AS ?ok)
+  OPTIONAL { ?c lab:conditions ?conditions }
+  OPTIONAL { ?c lab:text ?text }
+  OPTIONAL { ?c lab:author ?author }
+  OPTIONAL { ?s rdfs:label ?by }
+  OPTIONAL { ?s nk:tier ?tier }
+} ORDER BY DESC(?when) ?c

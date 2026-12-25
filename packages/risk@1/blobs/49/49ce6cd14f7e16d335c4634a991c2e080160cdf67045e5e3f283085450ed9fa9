@@ -1,0 +1,13 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX rk:   <https://kton.dev/v/risk/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+# Finding: an assesses that says accept-with-conditions and names none, or that is signed by the author it names. One row each.
+SELECT ?rule ?focus ?claim ?message WHERE {
+  BIND ("unsound" AS ?rule)
+  ?claim nk:predicate rk:assesses ; nk:about ?focus ; nk:signer ?s ; lab:verdict ?verdict .
+  OPTIONAL { ?claim lab:conditions ?conditions }
+  OPTIONAL { ?claim lab:author ?author }
+  VALUES ?message { "accept-with-conditions names no conditions" "the author signed their own assessment" }
+  FILTER (IF(STRSTARTS(?message, "accept"), STR(?verdict) = "accept-with-conditions" && COALESCE(STRLEN(STR(?conditions)) = 0, true),
+             COALESCE(LCASE(STR(?author)) = SUBSTR(STR(?s), 24), false)))
+} ORDER BY ?claim ?message

@@ -1,0 +1,15 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX br:   <https://kton.dev/v/briefing/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# The newest briefing delivered for $PERSON (a key id, 16 hex): one row, or none. $KEY (optional, 16 hex) counts only that
+# key's. Of two in the same second, the one with the greater claim id, so every reader gets the same one.
+SELECT ?briefing ?title ?text ?area ?s ?by ?when ?c WHERE {
+  BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?PERSON)))) AS ?me)
+  ?c nk:predicate br:briefs ; nk:about ?briefing ; lab:for ?me ; lab:title ?title ; nk:signer ?s ; dct:created ?when .
+  FILTER (BOUND(?PERSON) && (!BOUND(?KEY) || LCASE(STR(?KEY)) = SUBSTR(STR(?s), 24)))
+  OPTIONAL { ?c lab:text ?text }
+  OPTIONAL { ?c lab:area ?area }
+  OPTIONAL { ?s rdfs:label ?by }
+} ORDER BY DESC(?when) DESC(STR(?c)) LIMIT 1

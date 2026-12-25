@@ -22,6 +22,9 @@ installs its latest revision.
 | [`member/`](member/README.md) | `member@1/` | package `sha256:435734c0e5dffc187a9ba2e0f56c0d5a37cf75c2ddc4b42402ae86f6ee7a2b6a`; revision 1 `sha256:f173ac02eaf8464932cfa2ef318558187d5805f1a2ec4817f0c5421961431461`, revision 2 `sha256:f2893fc6363995d1c051753c0d747be97d1e45da51e9ae502f7b16ddf77c680f` (`key`, `keys`) | a member and the branch they write on: the read list for recorder users; from revision 2 the keys of one person, each link signed by both keys | `members`, `member`, `keys` |
 | [`tools/`](tools/README.md) | `tools@1/` | package `sha256:ccaa92f9cfa4b7363c8be4ca76307014d6e2e41bf035c659996b46a4da51690c`, revision `sha256:04430585665701da37bbef1dd91135d052ee4f2bb56a20e32cbc94dccd6dc1aa` | the words for tools (ADR-038): what a tool is, what it is used for, which ray steps are normalisers and comparators, installs, qualifications and objections, composed spectra | `tool-of-run`, `qualification`, `class`, `steps-described`, `parts` |
 | [`workgroup/`](workgroup/README.md) | `workgroup@1/` | package `sha256:cb15ffca3000e3a33f2a53b15ca267f198640d2e40e4770e110fb34c99923618`; revision 4 `sha256:4ea2e09b601a9e2449202560184b2b648f888054aba86c7be8e9148ea0e9678e` (its first: the sources of the former `recorder/workgroup/package/workgroup@4`, removed in #892) | the workbench's Sessions view: the composition `sessions` (a side-bar tree over the session module's `session list`, following the chosen surface by `tree.bySurface`) and its host source `sessions`; ids and shapes only, the window's `.kton/local/host.json` maps them to command lines (`cockpit session host-config` writes them) | none |
+| [`deputy/`](deputy/README.md) | `deputy@1/` | package `sha256:66255fb3c100ab2023aa31ddf53c9e0b21dbd6f1a938e2107f6578c9b0f7c657`, revision 1 `sha256:6c82e511dedee3990e1a2f80cf12f4ff3dd585d436af5dfcdf8e0beec586ae70` | a decision a role takes for a person under a delegation, and the person's sign-off or rewind of it (SPEC §8.14) | `deputed`, `undelegated`, `outward` |
+| [`briefing/`](briefing/README.md) | `briefing@1/` | package `sha256:6bc3c0b3b48c2894545e4514fdcbe1c0257e3b49131bf4323daff8c660479447`, revision 1 `sha256:e8bc412b5510933bc0373aa2f39339e5a48f6d646ddd25e757cda9f618732f19` | a briefing that names its items by claim id, what cannot wait for it, and the answers (SPEC §8.14) | `latest`, `items`, `calling`, `left-out`, `unbriefed` |
+| [`risk/`](risk/README.md) | `risk@1/` | package `sha256:d6eaf132be6f6649a17109e3de4de67ed88809cf0a81ab18819f5bac2ebbf678`, revision 1 `sha256:c419e634d852af56812742c0939b07738122933fabe65932f95990d6543cb646` | a review as a risk assessment with one verdict (SPEC §8.14) | `verdicts`, `unsound` |
 
 A release attaches each sealed build as `package-<name>-<n>.tar.gz` (for `lane@1`, `package-lane-1.tar.gz`), with
 its line in the release's `SHA256SUMS`; the name has no `@` because GitHub renames an asset whose name holds one.
@@ -180,4 +183,12 @@ tools@1 (ADR-038, build step B1) was built into a new folder with `verticle`, af
 
 ```sh
 bin/scope verticle packages/tools@1 tools 1 --src packages/tools --key <package key>
+```
+
+deputy@1, briefing@1 and risk@1 are built into new folders with `verticle`, each from its own sources:
+
+```sh
+bin/scope verticle packages/deputy@1   deputy 1   --src packages/deputy   --key <package key>
+bin/scope verticle packages/briefing@1 briefing 1 --src packages/briefing --key <package key>
+bin/scope verticle packages/risk@1     risk 1     --src packages/risk     --key <package key>
 ```

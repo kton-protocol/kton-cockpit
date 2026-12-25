@@ -1,0 +1,48 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dp:   <https://kton.dev/v/deputy/>
+PREFIX mb:   <https://kton.dev/v/member/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+# Every deputy decision, newest first, and where it stands: ?state is waiting, confirmed, rewound, or undone (rewound, and
+# a key that holds the role carried the rewind out). Only the word of the person it was taken for counts (the signer of the
+# delegates it names, or a key linked to theirs by member@1 when it was said); the later word stands, a rewind in the
+# same second wins. ?done: a holder of the role said it is carried out. ?role and ?person are unbound when the delegates
+# is not in view.
+SELECT ?d ?thread ?role ?person ?kind ?title ?text ?why ?undo ?reach ?ref ?state ?done ?rewind ?s ?by ?when ?type WHERE {
+  ?d nk:predicate dp:deputes ; nk:about ?thread ; nk:signer ?s ; dct:created ?when ; lab:delegatedUnder ?g ; lab:kind ?kind ;
+     lab:title ?title ; lab:text ?text ; lab:why ?why ; lab:undo ?undo ; lab:reach ?reach .
+  BIND (dp:deputes AS ?type)
+  OPTIONAL { ?g nk:predicate dp:delegates ; nk:about ?role ; nk:signer ?person }
+  OPTIONAL { ?d lab:ref ?ref }
+  OPTIONAL { ?s rdfs:label ?by }
+  # the standing word: the one no other word of the person outdoes
+  OPTIONAL { SELECT ?d (MAX(?cw) AS ?confirmed) WHERE {
+    ?c nk:predicate dp:confirms ; nk:about ?d ; nk:signer ?ck ; dct:created ?cw .
+    ?d lab:delegatedUnder ?cg . ?cg nk:predicate dp:delegates ; nk:signer ?cp .
+  FILTER (?ck = ?cp || EXISTS {
+    ?lac nk:predicate mb:key ; nk:signer ?cp ; nk:about ?ck ; lab:person ?nac ; dct:created ?tac .
+    ?lbc nk:predicate mb:key ; nk:signer ?ck ; nk:about ?ck ; lab:person ?nbc ; dct:created ?tbc .
+    FILTER (?tac <= ?cw && ?tbc <= ?cw && LCASE(STR(?nac)) = SUBSTR(STR(?cp), 24) && LCASE(STR(?nbc)) = SUBSTR(STR(?cp), 24))
+    FILTER NOT EXISTS { VALUES ?zc { "withdrawn" } { ?lac lab:state ?zc } UNION { ?lbc lab:state ?zc } }
+    FILTER NOT EXISTS { { ?lac nk:replacedBy ?rc } UNION { ?lbc nk:replacedBy ?rc } ?rc dct:created ?rwc FILTER (?rwc <= ?cw) }
+  }) } GROUP BY ?d }
+  OPTIONAL { SELECT ?d (MAX(CONCAT(STR(?rw), " ", STR(?r))) AS ?last) WHERE {
+    ?r nk:predicate dp:rewinds ; nk:about ?d ; nk:signer ?rk ; dct:created ?rw .
+    ?d lab:delegatedUnder ?rg . ?rg nk:predicate dp:delegates ; nk:signer ?rp .
+  FILTER (?rk = ?rp || EXISTS {
+    ?lar nk:predicate mb:key ; nk:signer ?rp ; nk:about ?rk ; lab:person ?nar ; dct:created ?tar .
+    ?lbr nk:predicate mb:key ; nk:signer ?rk ; nk:about ?rk ; lab:person ?nbr ; dct:created ?tbr .
+    FILTER (?tar <= ?rw && ?tbr <= ?rw && LCASE(STR(?nar)) = SUBSTR(STR(?rp), 24) && LCASE(STR(?nbr)) = SUBSTR(STR(?rp), 24))
+    FILTER NOT EXISTS { VALUES ?zr { "withdrawn" } { ?lar lab:state ?zr } UNION { ?lbr lab:state ?zr } }
+    FILTER NOT EXISTS { { ?lar nk:replacedBy ?rr } UNION { ?lbr nk:replacedBy ?rr } ?rr dct:created ?rwr FILTER (?rwr <= ?rw) }
+  }) } GROUP BY ?d }
+  # the latest rewind's time and id, read together so both are the person's
+  BIND (xsd:dateTime(STRBEFORE(?last, " ")) AS ?rewound)
+  BIND (BOUND(?rewound) && !COALESCE(?confirmed > ?rewound, false) AS ?back)
+  BIND (IF(?back, IRI(STRAFTER(?last, " ")), ?none) AS ?rewind)
+  BIND (EXISTS { ?u nk:predicate dp:carries-out ; nk:about ?rewind ; nk:signer ?uk . ?uh nk:predicate dp:holds ; nk:about ?uk ; nk:signer ?person ; lab:role ?role } AS ?undone)
+  BIND (EXISTS { ?o nk:predicate dp:carries-out ; nk:about ?d ; nk:signer ?ok . ?oh nk:predicate dp:holds ; nk:about ?ok ; nk:signer ?person ; lab:role ?role } AS ?done)
+  BIND (IF(?back, IF(?undone, "undone", "rewound"), IF(BOUND(?confirmed), "confirmed", "waiting")) AS ?state)
+} ORDER BY DESC(?when) ?d

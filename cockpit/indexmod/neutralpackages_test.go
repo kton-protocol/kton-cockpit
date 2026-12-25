@@ -30,16 +30,16 @@ import (
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
 
 // sealedPackages are the neutral packages, steps@1 (ADR-037, SPEC §8.12), listen@1 (SPEC §12.7), workgroup@1 (the
-// workbench's Sessions view, ADR-033 1.3) and tools@1 (ADR-038, SPEC §8.13): every sealed build kton-cockpit ships in
-// packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), tools keeps kton's
+// workbench's Sessions view, ADR-033 1.3), tools@1 (ADR-038, SPEC §8.13) and deputy@1, briefing@1 and risk@1
+// (SPEC §8.14, deputyPackages): every sealed build kton-cockpit ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), tools keeps kton's
 // qualifies-as, listen@1 is installed only where a listener runs and workgroup@1 only where a window shows sessions
 // (it brings no template or query, only a composition and a host source), so none is one of neutralPackages, which
 // every neutral repository installs.
-var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", "listen", "workgroup", "tools")
+var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", "listen", "workgroup", "tools", "deputy", "briefing", "risk")
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "6", "member": "2", "steps": "2", "listen": "3", "workgroup": "4", "tools": "1"}
+var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "6", "member": "2", "steps": "2", "listen": "3", "workgroup": "4", "tools": "1", "deputy": "1", "briefing": "1", "risk": "1"}
 
 // neutralFirst is a package's first sealed revision where it is not 1: workgroup@1 was sealed from revision 4, the
 // sources the workbench's Sessions view needs (revisions 2 and 3, once in recorder/workgroup/package, removed
@@ -71,6 +71,7 @@ type neutralRepo struct {
 	c                *cockpit.Cockpit
 	own, lead, peer  string // key ids, 16 hex
 	ownAgent, peerAg string // agent IRIs
+	ring             string // the folder of lead's and peer's keys
 }
 
 func newNeutralRepo(t *testing.T, image string) *neutralRepo {
@@ -126,7 +127,7 @@ func newNeutralRepoWith(t *testing.T, image string, dirs []string) *neutralRepo 
 	need(t, err)
 	pk, err := core.ParsePublicKeyHex(strings.TrimSpace(string(ownPub)))
 	need(t, err)
-	n := &neutralRepo{r: r, c: cockpit.New(cockpit.Start{}), own: core.KeyIDHex(pk), lead: ids["lead"], peer: ids["peer"]}
+	n := &neutralRepo{r: r, c: cockpit.New(cockpit.Start{}), own: core.KeyIDHex(pk), lead: ids["lead"], peer: ids["peer"], ring: ring}
 	n.ownAgent, n.peerAg = "https://kton.dev/agent/"+n.own, "https://kton.dev/agent/"+n.peer
 	for _, dir := range dirs {
 		inst, err := workflowmod.Install(ctx, n.c, workflowmod.InstallRequest{Path: dir, Allow: true})
@@ -386,7 +387,7 @@ func TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName(t *testing.T) {
 	}
 	wordRe := regexp.MustCompile(`[A-Za-z]+`)
 	files := 0
-	for _, name := range neutralPackages {
+	for _, name := range slices.Concat(neutralPackages, deputyPackages) {
 		root := neutralSource(t, name)
 		need(t, filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
@@ -427,7 +428,7 @@ func TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName(t *testing.T) {
 			return nil
 		}))
 	}
-	if files < 4*3 {
+	if files < 7*3 {
 		t.Fatalf("read %d files of the packages: the sources are missing", files)
 	}
 }
