@@ -96,6 +96,19 @@ func TestCheckInSaysWhatChangedAResultAndThatARerunOverwritesIt(t *testing.T) {
 	}
 }
 
+// The old content put back by hand is not the work of the command that first wrote it.
+func TestAnEarlierCommandIsNotNamedForWhatWasPutBack(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"one.sh": "echo 1 > pk.txt\n", "clean.sh": "echo 2 > pk.txt\n", "nca.sh": "wc -l < pk.txt > n.txt\n"})
+	rec("sh one.sh")
+	rec("sh clean.sh")
+	rec("sh nca.sh")
+	r.Write(t, "pk.txt", "1\n")
+	err := cmdCheckIn(context.Background(), []string{"n.txt"})
+	if err == nil || !strings.Contains(err.Error(), "pk.txt changed since this run, by nothing recorded here") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // The advised way works: the correction in a script of its own, which writes a new file.
 func TestTheAdvisedWayToKeepACorrectionChecksIn(t *testing.T) {
 	_, rec := shimWorld(t, map[string]string{"raw.txt": "x\n1\n2\n", "clean.sh": "grep -v x raw.txt > pk.txt\n",
