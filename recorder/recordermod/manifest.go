@@ -36,6 +36,20 @@ type entry struct {
 	// brought to change and rerun, so a call that reads it unchanged is based on that step (BaseOf). A
 	// check-out that brings the same version keeps the mark; putting the base-on back drops it.
 	Base string `json:"base,omitempty"`
+	// Act numbers the acts (check-out, base-on, select, restore) that wrote lines here, 1 for the first: which of
+	// two came later, where When has only seconds and the feed may not have moved. BaseAct is the act of the
+	// base-on Base names, kept with it. 0 in lines written before 25.12.
+	Act     int `json:"act,omitempty"`
+	BaseAct int `json:"baseAct,omitempty"`
+}
+
+// nextAct is the number of the act about to write lines beside es.
+func nextAct(es []entry) int {
+	n := 0
+	for _, e := range es {
+		n = max(n, e.Act, e.BaseAct)
+	}
+	return n + 1
 }
 
 // wasDir is where the files a check-out replaced are kept, by hash, until it is put back.
@@ -118,7 +132,7 @@ func writeManifest(root string, es []entry) error {
 				}
 			}
 			if e.Base == "" {
-				e.Base = old.Base
+				e.Base, e.BaseAct = old.Base, old.BaseAct
 			}
 		}
 		byPath[e.Path] = e
