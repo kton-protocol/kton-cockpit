@@ -250,7 +250,7 @@ type stepState struct {
 	mixed         map[string]bool // see Mixed; false while a close can still show that the step itself wrote it
 	mixN          []string
 	now           map[string]known // each file's version as the step last met it
-	unseen        map[int]int      // the processes started that have logged no exec, and the line that started them
+	unseen        map[int]started  // the processes started that have logged no exec
 	toolWork      map[string]bool  // written by a compiler or linker under the step: the tool's own work files
 }
 
@@ -258,6 +258,20 @@ type stepState struct {
 type known struct {
 	hash string
 	at   int
+}
+
+// started is a process start: the number of the log's line, and the process that started it.
+type started struct{ at, parent int }
+
+// startedBy says whether pid is by, or a process under it.
+func startedBy(pid, by int, parentOf map[int]int) bool {
+	for i := 0; pid > 0 && i < 64; i++ {
+		if pid == by {
+			return true
+		}
+		pid = parentOf[pid]
+	}
+	return false
 }
 
 // met notes that the step met p with hash h at line n, by its own write or a read.
@@ -270,14 +284,15 @@ func (st *stepState) met(p, h string, n int) {
 }
 
 // readChanged says whether p, read with hash h, is another version than the step last met, and nothing the step did
-// can have made it: no program that logs nothing (a static one: pandoc) was started since.
+// can have made it: no program that logs nothing (a static one: pandoc) was started since, by the console command that
+// is still running or in a session that says nothing of its commands.
 func (st *stepState) readChanged(p, h string) bool {
 	k, ok := st.now[p]
 	if !ok || h == "" || sameHash(k.hash, h) {
 		return false
 	}
-	for _, at := range st.unseen {
-		if at > k.at {
+	for _, u := range st.unseen {
+		if u.at > k.at {
 			return false
 		}
 	}
@@ -347,7 +362,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		}
 		if st == nil {
 			st = &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID}, reads: map[string]string{},
-				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}, mixed: map[string]bool{}, now: map[string]known{}, unseen: map[int]int{}}
+				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}, mixed: map[string]bool{}, now: map[string]known{}, unseen: map[int]started{}}
 			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
 			steps = append(steps, st)
 			if owned && own == nil {
@@ -453,11 +468,17 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 				delete(st.writes, p)
 				delete(st.now, p)
 			}
+		case "TASK": // a console command is done: what it started has written what it had to write
+			for pid, u := range st.unseen {
+				if startedBy(u.parent, e.PID, parentOf) { // not what an R around this one started
+					delete(st.unseen, pid)
+				}
+			}
 		case "spawn":
 			if c, err := strconv.Atoi(e.KV("child")); err != nil {
-				st.unseen[e.PID] = n // the process is to become the program, unless its exec follows
+				st.unseen[e.PID] = started{n, e.PPID} // the process is to become the program, unless its exec follows
 			} else if !execed[c] { // posix_spawn is logged once the child runs, which may have logged its exec already
-				st.unseen[c] = n
+				st.unseen[c] = started{n, e.PID}
 			}
 		}
 	}

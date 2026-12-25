@@ -88,18 +88,27 @@ func TestAStepsOwnRewritesAreNoChangeFromOutside(t *testing.T) {
 // What explains a change, on logs written by hand: line n of each is an event of the step's process 10 or its child 11.
 func TestWhatExplainsAChangedFile(t *testing.T) {
 	ev := func(pid, op, mode, path, extra string) string {
-		return strings.Join([]string{pid, map[string]string{"10": "1", "11": "10"}[pid], op, mode, path, "0", "0", "0", extra}, "\t")
+		return strings.Join([]string{pid, map[string]string{"10": "1", "11": "10", "13": "10"}[pid], op, mode, path, "0", "0", "0", extra}, "\t")
 	}
 	start := ev("10", "exec", "q", "/p", "run")
 	first, second := ev("10", "open", "r", "/p/a.txt", "sha256=1111"), ev("10", "open", "r", "/p/a.txt", "sha256=2222")
 	spawn, exec := ev("10", "spawn", "q", "tool", "child=11;argv=tool"), ev("11", "exec", "q", "/p", "tool")
+	task := strings.Replace(ev("10", "TASK", "ok", "1", "quarto::quarto_render()"), "10\t1", "10\t0", 1) // ktonrec writes parent 0
+	nested := strings.Replace(ev("13", "TASK", "ok", "1", "1+1"), "13\t10", "13\t0", 1)
+	own1, own2 := ev("10", "open", "w", "/p/a.txt", "trunc=1"), ev("10", "closew", "w", "/p/a.txt", "sha256=3333")
 	for name, c := range map[string]struct {
 		log  []string
 		want int
 	}{
 		"nothing": {[]string{start, first, second}, 1},
-		"a child that logged no exec may have written it":                    {[]string{start, first, spawn, second}, 0},
-		"such a child from before the first read did not":                    {[]string{start, spawn, first, second}, 1},
+		"a child that logged no exec may have written it":                   {[]string{start, first, spawn, second}, 0},
+		"such a child from before the first read did not":                   {[]string{start, spawn, first, second}, 1},
+		"a report rendered, its console command done, then the data edited": {[]string{start, first, spawn, task, second}, 1},
+		"a program the shell under R started": {[]string{start, first, ev("11", "exec", "q", "/p", "sh"),
+			ev("11", "spawn", "q", "tool", "child=12;argv=tool"), task, second}, 1},
+		"an R under this one ends a command, this one's still runs": {[]string{start, first, spawn, ev("13", "exec", "q", "/p", "R"), nested, second}, 0},
+		"two renders, pandoc rewrites what R reads and writes": {[]string{start, first, spawn, second, own1, own2, task,
+			spawn, ev("10", "open", "r", "/p/a.txt", "sha256=4444"), own1, own2, task}, 0},
 		"a child that logged its exec, before the spawn as posix_spawn does": {[]string{start, first, exec, spawn, second}, 1},
 		"the step had it open for writing, a copy closed before": {[]string{start, ev("10", "open", "w", "/p/a.txt", "trunc=1"),
 			ev("11", "closew", "w", "/p/a.txt", "sha256=1111"), second, ev("10", "closew", "w", "/p/a.txt", "sha256=3333")}, 0},
