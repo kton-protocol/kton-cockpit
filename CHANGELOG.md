@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **ktonpkg at 1a1895a** (ADR-041): its package format knows where each capability and slot works (web or an editor only),
+  the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
+  `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
+
 ## v0.5.47 — 2026-12-25
 
 From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;
