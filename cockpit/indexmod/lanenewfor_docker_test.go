@@ -105,7 +105,9 @@ func TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage(t *testing.T) {
 	// the lanes alpha (the peer key) and lead's both list the area
 	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
 	n.say(t, "lead", "lane", "urn:kton:lane:beta", map[string]string{"session": "beta", "key": n.lead, "branch": "lane/beta", "areas": "review"})
-	newFor := func(lane string) []string { return colOf(n.ask(t, "new-for", map[string]string{"SESSION": lane}, nil), "c") }
+	newFor := func(lane string) []string {
+		return colOf(n.ask(t, "new-for", map[string]string{"SESSION": lane}, nil), "c")
+	}
 	post := func(who, about, text string, more ...string) string {
 		f := map[string]string{"text": text}
 		for i := 0; i+1 < len(more); i += 2 {

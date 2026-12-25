@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **lane@1 revision 6: an answer no longer hides messages the lane has not seen** (SPEC §8.11; found in real use). Anything
+  a lane said on a thread made every earlier message there handled in `new-for`, so a message that arrived while the
+  lane was working was lost to it. Now a message is handled when the lane cites it (`say posts … cites=<c>`), says something
+  about it, or marks it read (`cockpit say read <c>`, a new template); a root also by any word on its thread. A lane takes
+  this up with its first `read`; until then, and for older messages, the old rule holds. The wake line on the lanes page
+  says so (`session config look`): change yours after installing revision 6 (`sha256:71099db8ed57d8c9faa9d08da8e84dcda8c040dc0e78b6cef2103591ae4ea7e7`).
+  Checked by `TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage`.
 - **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
   on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
   reason showed only in the window that was now behind it. On the desktop the window now opens once the module
