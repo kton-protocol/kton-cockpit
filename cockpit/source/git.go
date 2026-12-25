@@ -93,20 +93,29 @@ type Shared struct {
 	Dir     string
 	mu      sync.Mutex
 	fetched map[string]bool
+	failed  map[string]error // a fetch that failed: every source on that repository says so, none asks again
 }
+
+// The bounds of the calls to a remote. They run under the sources' lock, which every read waits for, so a
+// remote that does not answer must not hold it without end, whoever pulls (a listener and serve bound their
+// whole pull more tightly: PullTimeout). A first fetch has none: it can be large, and there is nothing to read yet.
+var (
+	FetchTimeout   = 60 * time.Second // one fetch into a repository that is there
+	SetHeadTimeout = 20 * time.Second // asking for the default branch, a few bytes
+)
 
 type sharedKey struct{}
 
 // WithShared returns ctx carrying a fresh round over the bare repositories in dir.
 func WithShared(ctx context.Context, dir string) context.Context {
-	return context.WithValue(ctx, sharedKey{}, &Shared{Dir: dir, fetched: map[string]bool{}})
+	return context.WithValue(ctx, sharedKey{}, &Shared{Dir: dir, fetched: map[string]bool{}, failed: map[string]error{}})
 }
 
 func sharedOf(ctx context.Context, cache string) *Shared {
 	if s, ok := ctx.Value(sharedKey{}).(*Shared); ok {
 		return s
 	}
-	return &Shared{Dir: filepath.Join(cache, "remotes"), fetched: map[string]bool{}}
+	return &Shared{Dir: filepath.Join(cache, "remotes"), fetched: map[string]bool{}, failed: map[string]error{}}
 }
 
 // gitRun runs git; a variable so a test can count what goes to the network.
@@ -187,11 +196,23 @@ func (s *Shared) bare(ctx context.Context, remote, base, branch string, fetch bo
 		if readOnly(ctx) {
 			return "", ErrNeedsWrite
 		}
-		if _, err := g("fetch", "--quiet", "--prune", "origin"); err != nil {
+		if err := s.failed[dir]; err != nil {
 			return "", err
 		}
-		// The remote's default branch, for a source naming none.
-		_, _ = g("remote", "set-head", "origin", "--auto")
+		fctx, cancel := ctx, context.CancelFunc(func() {})
+		if have, _ := g("for-each-ref", "--count=1", "refs/remotes/origin"); have != "" {
+			fctx, cancel = context.WithTimeout(ctx, FetchTimeout)
+		}
+		_, err := gitRun(fctx, "--git-dir", dir, "fetch", "--quiet", "--prune", "origin")
+		cancel()
+		if err != nil {
+			s.failed[dir] = err
+			return "", err
+		}
+		// The remote's default branch, for a source naming none. When it is not told, the last one known stays.
+		hctx, cancel := context.WithTimeout(ctx, SetHeadTimeout)
+		_, _ = gitRun(hctx, "--git-dir", dir, "remote", "set-head", "origin", "--auto")
+		cancel()
 		s.fetched[dir] = true
 	}
 	return dir, nil
