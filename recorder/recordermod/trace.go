@@ -74,10 +74,12 @@ type traceStep struct {
 }
 
 // span is the time a program that logs nothing may have run: from the line that started it to the last line while it
-// could still run; until 0: no line came after.
+// could still run. When no line came after, or a person typed it into a shell, whose next line can be hours later, its end
+// is not known: until is 0.
 type span struct {
 	from, until int64
 	program     string
+	pid         int
 }
 
 // quietSlack is how far a file's time may lie outside such a span. A file's time moves in ticks of some ms, comes from
@@ -87,7 +89,7 @@ const quietSlack = int64(10e9)
 // wroteQuietly is the program of s that logs nothing and can have left a file with this mtime, "" when there is none.
 func (s *traceStep) wroteQuietly(mtime int64) string {
 	for _, q := range s.quiet {
-		if mtime >= q.from-quietSlack && (q.until == 0 || mtime <= q.until+quietSlack) {
+		if mtime >= q.from-quietSlack && mtime <= max(q.from, q.until)+quietSlack {
 			return q.program
 		}
 	}
@@ -96,24 +98,38 @@ func (s *traceStep) wroteQuietly(mtime int64) string {
 
 // logInfo is what a log's name and its folder say about it.
 type logInfo struct {
-	owner   []int                        // logOwner of its name
-	origins []watch.Origin               // originsBeside it
-	logged  func(pid int, ts int64) bool // whether process pid, started at ts, has a log of its own beside it
+	owner   []int                              // logOwner of its name
+	ranIn   []string                           // where the programs typed into this shell ran
+	origins []watch.Origin                     // originsBeside it
+	logged  func(pid, ppid int, ts int64) bool // whether process pid, started by ppid at ts, has a log of its own beside it
 }
 
 func logInfoOf(log string) logInfo {
 	l := logInfo{owner: logOwner(log), origins: originsBeside(log)}
-	dir, name := filepath.Split(log)
-	l.logged = func(pid int, ts int64) bool {
-		for _, o := range l.owner { // <prefix><owner>.tsv beside <prefix><pid>.tsv
-			if i := strings.LastIndex(name, strconv.Itoa(o)); i >= 0 {
-				fi, err := os.Stat(dir + name[:i] + strconv.Itoa(pid) + ".tsv")
-				if err == nil && fi.ModTime().UnixNano() >= ts-quietSlack { // not an earlier process of that number
-					return true
+	var first map[int][]watch.Event // the first events of the logs beside this one, by process; read when first asked for
+	l.logged = func(pid, ppid int, ts int64) bool {
+		if len(l.owner) == 0 {
+			return false
+		}
+		if first == nil {
+			first = map[int][]watch.Event{}
+			// any prefix: Positron's console logs as positron-<pid>, the terminal that started Positron as terminal-<pid>
+			beside, _ := filepath.Glob(filepath.Join(filepath.Dir(log), "*.tsv"))
+			for _, p := range beside {
+				if len(logOwner(p)) == 0 {
+					continue
+				}
+				if fh, err := os.Open(p); err == nil {
+					if e, ok := newLogReader(fh).next(); ok {
+						first[e.PID] = append(first[e.PID], e)
+					}
+					fh.Close()
 				}
 			}
 		}
-		return false
+		return slices.ContainsFunc(first[pid], func(e watch.Event) bool { // not another process of that number
+			return e.PPID == ppid && max(e.TS-ts, ts-e.TS) <= quietSlack
+		})
 	}
 	return l
 }
@@ -299,6 +315,8 @@ func logOwner(path string) []int {
 // stepState is a step while its log is read.
 type stepState struct {
 	s             *traceStep
+	typed         bool   // that is a shell a person types into
+	here          bool   // a program of it ran in the checkout, or its command line names it
 	joined        bool   // files of it come from a log joined to its own
 	runs          string // what its first process runs now: a shell's last command takes the shell's place
 	reads, writes map[string]string
@@ -372,9 +390,20 @@ func (st *stepState) met(p, h string, n int) {
 	st.now[p] = known{h, n}
 }
 
-// noteQuiet notes when a program that logs nothing may be writing.
-func (st *stepState) noteQuiet(e watch.Event) {
+// noteQuiet notes when a program that logs nothing may be writing. e is the log's nth event.
+func (st *stepState) noteQuiet(e watch.Event, n int) {
 	q := &st.s.quiet
+	if st.typed {
+		for pid, u := range st.unseen {
+			if u.at == n {
+				*q = append(*q, span{from: e.TS, program: filepath.Base(e.Path), pid: pid})
+			}
+		}
+		if e.Op == "exec" { // it logs
+			*q = slices.DeleteFunc(*q, func(s span) bool { return s.pid == e.PID })
+		}
+		return
+	}
 	switch {
 	case len(st.unseen) > 0 && !st.isQuiet:
 		*q, st.isQuiet = append(*q, span{from: e.TS, program: filepath.Base(e.Path)}), true
@@ -421,7 +450,11 @@ func (l *logFile) steps(root string) []*traceStep {
 	}
 	defer f.Close()
 	marked := mentions(f, [][]byte{[]byte("\tTASK\t")}, make([]byte, 64*1024))
-	return parseEvents(l.events(), marked, root, logInfoOf(l.path))
+	info := logInfoOf(l.path)
+	for _, c := range l.typed {
+		info.ranIn = append(info.ranIn, c.first.Path)
+	}
+	return parseEvents(l.events(), marked, root, info)
 }
 
 // parseTrace cuts one log into steps.
@@ -467,7 +500,7 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 	execed := map[int]bool{} // the processes that logged an exec
 	// apply notes what event e, the log's nth, says of st's files
 	apply := func(st *stepState, e watch.Event, n int) {
-		defer st.noteQuiet(e)
+		defer st.noteQuiet(e, n)
 		s := st.s
 		hash := func() string {
 			if h := e.KV("sha256"); h != "" {
@@ -480,7 +513,14 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			delete(st.unseen, e.PID)
 			execed[e.PID] = true
 			if e.PID == s.rootPID {
-				st.runs = e.Extra
+				st.runs, st.typed = e.Extra, shellKindOf(e.Extra) == shellTyped
+			}
+			within := func(p string) bool {
+				return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
+			}
+			if within(e.Path) || slices.ContainsFunc(roots, func(r string) bool { return strings.Contains(e.Extra, r) }) ||
+				st.typed && slices.ContainsFunc(l.ranIn, within) { // opened at home, then cd
+				st.here = true
 			}
 			prog[e.PID] = program(e.Extra)
 			if selfBuilding(e.Extra) {
@@ -579,8 +619,12 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			}
 		case "spawn":
 			if c, err := strconv.Atoi(e.KV("child")); err != nil {
+				// a process that logged its exec has its log already: what takes its place now (nice X) may log nothing
+				if l.logged != nil && !execed[e.PID] && !slices.Contains(l.owner, e.PID) && l.logged(e.PID, e.PPID, e.TS) {
+					break
+				}
 				st.unseen[e.PID] = started{n, e.PPID} // the process is to become the program, unless its exec follows
-			} else if !execed[c] && (l.logged == nil || !l.logged(c, e.TS)) {
+			} else if !execed[c] && (l.logged == nil || !l.logged(c, e.PID, e.TS)) {
 				// posix_spawn is logged once the child runs, which may have logged its exec already
 				st.unseen[c] = started{n, e.PID}
 			}
@@ -663,7 +707,7 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 				st.s.Mixed = append(st.s.Mixed, p)
 			}
 		}
-		if len(st.s.Writes) == 0 && len(st.s.Reads) == 0 && len(st.s.quiet) == 0 {
+		if len(st.s.Writes) == 0 && len(st.s.Reads) == 0 && (len(st.s.quiet) == 0 || !st.here) {
 			continue // touched no file of the checkout
 		}
 		out = append(out, st.s)
