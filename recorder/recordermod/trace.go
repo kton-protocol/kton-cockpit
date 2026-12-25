@@ -99,6 +99,7 @@ func (s *traceStep) wroteQuietly(mtime int64) string {
 // logInfo is what a log's name and its folder say about it.
 type logInfo struct {
 	owner   []int                              // logOwner of its name
+	ranIn   []string                           // where the programs typed into this shell ran
 	origins []watch.Origin                     // originsBeside it
 	logged  func(pid, ppid int, ts int64) bool // whether process pid, started by ppid at ts, has a log of its own beside it
 }
@@ -449,7 +450,11 @@ func (l *logFile) steps(root string) []*traceStep {
 	}
 	defer f.Close()
 	marked := mentions(f, [][]byte{[]byte("\tTASK\t")}, make([]byte, 64*1024))
-	return parseEvents(l.events(), marked, root, logInfoOf(l.path))
+	info := logInfoOf(l.path)
+	for _, c := range l.typed {
+		info.ranIn = append(info.ranIn, c.first.Path)
+	}
+	return parseEvents(l.events(), marked, root, info)
 }
 
 // parseTrace cuts one log into steps.
@@ -510,10 +515,12 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			if e.PID == s.rootPID {
 				st.runs, st.typed = e.Extra, shellKindOf(e.Extra) == shellTyped
 			}
-			for _, r := range roots {
-				if e.Path == r || strings.HasPrefix(e.Path, r+"/") || strings.Contains(e.Extra, r) {
-					st.here = true
-				}
+			within := func(p string) bool {
+				return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
+			}
+			if within(e.Path) || slices.ContainsFunc(roots, func(r string) bool { return strings.Contains(e.Extra, r) }) ||
+				st.typed && slices.ContainsFunc(l.ranIn, within) { // opened at home, then cd
+				st.here = true
 			}
 			prog[e.PID] = program(e.Extra)
 			if selfBuilding(e.Extra) {
@@ -612,7 +619,8 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			}
 		case "spawn":
 			if c, err := strconv.Atoi(e.KV("child")); err != nil {
-				if l.logged != nil && !slices.Contains(l.owner, e.PID) && l.logged(e.PID, e.PPID, e.TS) {
+				// a process that logged its exec has its log already: what takes its place now (nice X) may log nothing
+				if l.logged != nil && !execed[e.PID] && !slices.Contains(l.owner, e.PID) && l.logged(e.PID, e.PPID, e.TS) {
 					break
 				}
 				st.unseen[e.PID] = started{n, e.PPID} // the process is to become the program, unless its exec follows

@@ -397,6 +397,9 @@ func orQuiet(steps []*traceStep, mtime int64) string {
 	var last span
 	for _, o := range steps {
 		for _, q := range o.quiet {
+			if q.program == "cockpit" || q.program == "ktonwatch" {
+				continue // kton's own, which Positron's extension starts all the time
+			}
 			if q.until == 0 && q.from > last.from && q.from < mtime {
 				last = q
 			}

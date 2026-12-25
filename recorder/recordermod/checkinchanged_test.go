@@ -365,7 +365,7 @@ func TestHowLongASilentProgramCounts(t *testing.T) {
 	const s = 1000 // ev counts in ms
 	at := func(sec int) int64 { return 1_000_000_000_000 + int64(sec)*1e9 }
 	version := func(sec, pid, ppid int) string {
-		return ev(sec*s, pid, ppid, "spawn", "q", "/bin/cockpit", "argv=cockpit version")
+		return ev(sec*s, pid, ppid, "spawn", "q", "/bin/pandoc", "argv=pandoc")
 	}
 	read := func(sec, pid int) string { return ev(sec*s, pid, 1, "open", "r", "/p/a", "sha256=aa") }
 	for name, c := range map[string]struct {
@@ -373,14 +373,14 @@ func TestHowLongASilentProgramCounts(t *testing.T) {
 		yes, no  []int
 		question string // what a later refusal asks
 	}{
-		"the last line of its log": {[]string{ev(0, 10, 1, "exec", "q", "/p", "nice cockpit version"), version(5, 10, 1)}, []int{5, 14}, []int{16, 3600}, ", or cockpit"},
+		"the last line of its log": {[]string{ev(0, 10, 1, "exec", "q", "/p", "nice pandoc"), version(5, 10, 1)}, []int{5, 14}, []int{16, 3600}, ", or pandoc"},
 		"its script goes on":       {[]string{ev(0, 10, 1, "exec", "q", "/p", "bash run.sh"), version(5, 11, 10), read(100, 10)}, []int{5, 60, 109}, []int{111}, ""},
 		"typed, and the shell goes on": {[]string{ev(0, 10, 1, "exec", "q", "/p", "bash -i"), read(1, 10), version(5, 11, 10), read(100, 10), version(200, 12, 10), read(300, 10)},
-			[]int{5, 14, 205}, []int{60, 100, 189, 250, 300}, ", or cockpit"},
+			[]int{5, 14, 205}, []int{60, 100, 189, 250, 300}, ", or pandoc"},
 		"typed, with its exec in the same log": {[]string{ev(0, 10, 1, "exec", "q", "/p", "zsh"), read(1, 10), version(5, 11, 10), ev(5*s+1, 11, 10, "exec", "q", "/p", "sort"), read(100, 10)},
 			nil, []int{5, 14, 60}, ""},
-		"in another folder":                  {[]string{ev(0, 10, 1, "exec", "q", "/q", "nice cockpit version"), version(5, 10, 1)}, nil, []int{5}, ""},
-		"in another folder, naming this one": {[]string{ev(0, 10, 1, "exec", "q", "/q", "nice cockpit version /p/a"), version(5, 10, 1)}, []int{5}, []int{60}, ", or cockpit"},
+		"in another folder":                  {[]string{ev(0, 10, 1, "exec", "q", "/q", "nice pandoc"), version(5, 10, 1)}, nil, []int{5}, ""},
+		"in another folder, naming this one": {[]string{ev(0, 10, 1, "exec", "q", "/q", "nice pandoc /p/a"), version(5, 10, 1)}, []int{5}, []int{60}, ", or pandoc"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			steps := parseTrace(strings.NewReader("#ktontrace v3\thash=/p\n"+strings.Join(c.log, "\n")+"\n"), "/p", logInfo{})
@@ -403,7 +403,7 @@ func TestHowLongASilentProgramCounts(t *testing.T) {
 
 // The refusal names the last such program before the change.
 func TestTheRefusalNamesTheLastSilentProgram(t *testing.T) {
-	steps := []*traceStep{{quiet: []span{{from: 10, program: "pandoc"}, {from: 30, program: "docker"}}}, {quiet: []span{{from: 20, program: "quarto"}, {from: 25, until: 26, program: "ended"}}}}
+	steps := []*traceStep{{quiet: []span{{from: 10, program: "pandoc"}, {from: 30, program: "docker"}, {from: 40, program: "cockpit"}, {from: 50, program: "ktonwatch"}}}, {quiet: []span{{from: 20, program: "quarto"}, {from: 25, until: 26, program: "ended"}}}}
 	for mtime, want := range map[int64]string{5: "", 15: "pandoc", 28: "quarto", 99: "docker"} {
 		got := orQuiet(steps, mtime)
 		if want == "" && got != "" || !strings.Contains(got, want) {

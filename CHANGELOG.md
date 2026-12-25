@@ -29,6 +29,8 @@
   recorded terminal, excused every later edit by hand, also in other recorded folders. When its end is not known it now
   counts for 10 s after its start, and only where it ran; a later change is refused, and the refusal names the program.
   Positron's own R is no longer taken for one when Positron was started from a recorded terminal.
+- **A command whose process changed its log's name is read again** (since the joined logs, never released): it was in no
+  step at all.
 - **Check-in reads a shell command as one step also when its programs log into files of their own.** With a log name
   that holds `%p`, as the README has it, bash hands the name on as it is, and each program it starts writes its own log.
   `sed … > t; mv t a` under `bash -c` was several steps, one of which had written `t` empty; `nmfe75 … && Rscript gof.R`

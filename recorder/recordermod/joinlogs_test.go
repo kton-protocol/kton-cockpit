@@ -275,6 +275,88 @@ func TestAPartCheckedInDoesNotStandForTheCommand(t *testing.T) {
 	}
 }
 
+// A silent program in a script, started in the place of one that logs (nice pandoc …), may have written the file: the
+// change is no edit by hand. The shim is taken away from it, as it cannot get into a static program.
+func TestASilentProgramUnderAScriptMayHaveChangedAFile(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const silent = `env -u LD_PRELOAD sh -c "echo html > rep.html"`
+	for name, script := range map[string]string{
+		"in the place of a program":     silent + "\n:\n",
+		"in the place of an inner bash": bash + " -c 'cat raw.txt; " + silent + "'\n:\n",
+		"under nice":                    "nice " + silent + "\n:\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, rec := shimWorld(t, map[string]string{"raw.txt": "1\n", "run.sh": script})
+			d, err := traceCache()
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec("cat raw.txt > rep.html")
+			rec("KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + " " + bash + " run.sh")
+			rec("wc -l rep.html > out.txt")
+			found := false
+			for _, n := range checkInJSON(t, "out.txt").New {
+				if n.Command == "wc -l rep.html > out.txt" {
+					found = true
+					if len(n.Changed) != 0 || len(n.Notes) != 1 {
+						t.Errorf("changed %q, notes %q", n.Changed, n.Notes)
+					}
+				}
+			}
+			if !found {
+				t.Error("the step is missing")
+			}
+		})
+	}
+}
+
+// One process can log under two names, when a program it became was given another log: its command is still one step.
+func TestAProcessWithTwoLogsIsOneStep(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n"})
+	d, err := traceCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec("exec env KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + " " + bash + " -c 'cat raw.txt > z.txt; sort -o out.txt z.txt'")
+	steps, err := readTrace(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 1 || pathsOf(steps[0].Reads) != "raw.txt" || pathsOf(steps[0].Writes) != "out.txt z.txt" {
+		for _, s := range steps {
+			t.Errorf("%q: %q > %q", s.Command, pathsOf(s.Reads), pathsOf(s.Writes))
+		}
+		t.Errorf("%d steps, want one", len(steps))
+	}
+}
+
+// A terminal opened elsewhere that went into the project: a silent program typed there counts.
+func TestATerminalThatWentIntoTheProjectCounts(t *testing.T) {
+	dir := t.TempDir()
+	for cwd, want := range map[string]int{"/p": 1, "/q": 0} {
+		sh, wc := filepath.Join(dir, "terminal-10.tsv"), filepath.Join(dir, "terminal-11.tsv")
+		os.WriteFile(sh, []byte("#ktontrace v3\n"+ev(0, 10, 1, "exec", "q", "/home", "bash")+"\n"+ev(1, 11, 10, "spawn", "q", "/bin/wc", "argv=wc")+"\n"+
+			ev(9, 12, 10, "spawn", "q", "/bin/pandoc", "argv=pandoc a.md")+"\n"), 0o644)
+		os.WriteFile(wc, []byte("#ktontrace v3\n"+ev(2, 11, 10, "exec", "q", cwd, "wc")+"\n"), 0o644)
+		got := 0
+		for _, l := range joinLogs([]string{sh, wc}, map[string]bool{wc: true}) { // only wc's log names the project
+			for _, s := range l.steps("/p") {
+				got += len(s.quiet)
+			}
+		}
+		if got != want {
+			t.Errorf("with a program typed in %s: %d silent programs, want %d", cwd, got, want)
+		}
+	}
+}
+
 func TestShellKindOf(t *testing.T) {
 	for line, want := range map[string]shellKind{
 		"bash": shellTyped, "-bash": shellTyped, "/bin/bash -l -i": shellTyped, "bash --rcfile /x/rc": shellTyped, "bash --init-file /x/i.sh -i": shellTyped,
