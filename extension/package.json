@@ -36,7 +36,8 @@
   },
   "main": "./out/extension.cjs",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onWebviewPanel:ktonWorkbench.view"
   ],
   "contributes": {
     "viewsContainers": {

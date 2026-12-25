@@ -9,6 +9,9 @@
 //   PDF). styles only from the resource origin, never 'unsafe-inline' (the Mermaid frame, the one exception,
 //   is not in this kton-web pin).
 
+/** the keys of composition panels start with this, the entry (package/file) follows */
+export const PANEL = "composition:";
+
 export interface PageUris {
   /** webview.cspSource */
   readonly cspSource: string;
@@ -20,6 +23,8 @@ export interface PageUris {
   readonly design?: { readonly css: string; readonly js?: string };
   /** where the sandboxed Mermaid frame is served (H13: 127.0.0.1 through asExternalUri); none: no diagrams */
   readonly mermaidFrame?: string;
+  /** the panel's key, kept by VS Code as the tab's state: a window reload brings the tab back with it (a package's view only) */
+  readonly restoreKey?: string;
 }
 
 export function compositionCsp(nonce: string, cspSource: string, mermaidOrigin?: string): string {
@@ -38,6 +43,17 @@ export function compositionCsp(nonce: string, cspSource: string, mermaidOrigin?:
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 
+/**
+ * The key the page left as its tab's state, or undefined for anything else (the state comes back from VS Code's storage).
+ */
+export function restoredKey(state: unknown): string | undefined {
+  const key = (state as { panel?: unknown } | null | undefined)?.panel;
+  return typeof key === "string" && key.startsWith(PANEL) && key.length > PANEL.length ? key : undefined;
+}
+
+/** The page's bridge may be taken once: this takes it, leaves the key as the state, and hands the same bridge to the frame. */
+const keepKey = (key: string): string => `(()=>{const a=acquireVsCodeApi();a.setState({panel:${JSON.stringify(key).replace(/</g, "\\u003c")}});globalThis.acquireVsCodeApi=()=>a})()`;
+
 export function compositionPage(title: string, nonce: string, uris: PageUris): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -46,7 +62,7 @@ export function compositionPage(title: string, nonce: string, uris: PageUris): s
 <title>${esc(title)}</title>
 <link rel="stylesheet" href="${esc(uris.css)}">${uris.design ? `\n<link rel="stylesheet" href="${esc(uris.design.css)}">` : ""}
 </head><body><div id="kton-root" data-settled="false">Waiting for the host…</div>
-<script type="module" nonce="${nonce}" src="${esc(uris.frame)}"></script>${uris.design?.js ? `\n<script type="module" nonce="${nonce}" src="${esc(uris.design.js)}"></script>` : ""}</body></html>`;
+${uris.restoreKey ? `<script nonce="${nonce}">${keepKey(uris.restoreKey)}</script>\n` : ""}<script type="module" nonce="${nonce}" src="${esc(uris.frame)}"></script>${uris.design?.js ? `\n<script type="module" nonce="${nonce}" src="${esc(uris.design.js)}"></script>` : ""}</body></html>`;
 }
 
 /**

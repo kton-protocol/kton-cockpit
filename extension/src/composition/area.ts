@@ -39,12 +39,13 @@ import { depthOf, jobsModel, rootedTree, type JobsOptions } from "../jobs/model.
 import { jobsComposition, withJobs } from "../jobs/composition.js";
 import type { JobNode, RequestRow, RunRow } from "../jobs/tree.js";
 import { answersQuery, joinRequests, requestPredicates, requestsQuery, startedQuery } from "../jobs/requests.js";
+import { PANEL } from "./page.js";
 import { readSetOf, reads, type IndexMoved, type Learned, type NarrowedReads, type ReadSet } from "../events.js";
 import { revealText, type ArchTarget } from "../arch/reveal.js";
 
 export interface CompositionUi {
   /** Open (or update) a composition panel; returns how to post to its frame. */
-  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): {
+  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void, restorable?: boolean): {
     post: (msg: unknown) => void;
     urls: ReadonlyMap<string, string>;
     /** the panel is shown / hidden (a host source with an interval is read only while its view is shown) */
@@ -171,7 +172,6 @@ export const BLOCK_ROW_LIMIT = 10000;
 /** A scope label (as `say --scope` takes it), never an IRI or a path. */
 export const SCOPE_LABEL = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 
-const PANEL = "composition:";
 const entryKey = (e: SlotEntry) => `${e.package}/${e.file}`;
 
 /** An open panel: its host, and the (name, revision) of every package it was opened with and may act through. */
@@ -1255,6 +1255,17 @@ export class PackagesArea {
     return !!(await this.openSlot(entryKey(e), viewSubject(e)));
   }
 
+  /** A window reload brought this panel's tab back empty: its view is shown in it again; a tab whose view is gone is closed. */
+  async restoreView(panel: string): Promise<void> {
+    const key = panel.slice(PANEL.length);
+    const e = this.loaded?.entries.find((x) => entryKey(x) === key);
+    if (e && isView(e)) {
+      this.ui.log(`open after a reload: ${key}`);
+      if (await this.openSlot(key, viewSubject(e)).catch(() => undefined)) return;
+    } else this.ui.log(`open after a reload: ${key} is no installed view any more: its tab is closed`);
+    this.ui.closePanel(panel);
+  }
+
   private async openSlotPlanned(key: string, s: Subject): Promise<CompositionHost | LeafHost | undefined> {
     const e = this.loaded?.entries.find((x) => entryKey(x) === key);
     if (!e || !this.loaded) {
@@ -1287,7 +1298,7 @@ export class PackagesArea {
       return undefined;
     }
     plan = await this.withReviewState(plan);
-    return this.showPlanned(`${PANEL}${key}`, e.label, e.package, plan, loaded, this.builtin ? { ...loaded.packages, [BUILTIN]: this.builtin } : loaded.packages, { ...(records ? { scope: records } : {}), scopes: scopesOf(e.scopes), ...(e.scopes?.narrow ? { narrow: scopesOf(e.scopes) } : {}) });
+    return this.showPlanned(`${PANEL}${key}`, e.label, e.package, plan, loaded, this.builtin ? { ...loaded.packages, [BUILTIN]: this.builtin } : loaded.packages, { ...(records ? { scope: records } : {}), scopes: scopesOf(e.scopes), ...(e.scopes?.narrow ? { narrow: scopesOf(e.scopes) } : {}), restorable: isView(e) });
   }
 
   /**
@@ -1438,7 +1449,7 @@ export class PackagesArea {
     plan0: Plan,
     loaded: Loaded,
     packages: Readonly<Record<string, MirrorPackage>>,
-    opts: { revisions?: readonly string[]; scope?: string; open?: Backend["open"]; annotate?: { package: string; query: string }; scopes?: readonly string[]; narrow?: readonly string[] },
+    opts: { revisions?: readonly string[]; scope?: string; open?: Backend["open"]; annotate?: { package: string; query: string }; scopes?: readonly string[]; narrow?: readonly string[]; restorable?: boolean },
   ): CompositionHost | undefined {
     let plan = plan0;
     const viewers = new Map<string, LoadedViewer>();
@@ -1448,7 +1459,7 @@ export class PackagesArea {
     let me: OpenPanel | undefined;
     let shown: ReturnType<CompositionUi["showComposition"]>;
     try {
-      shown = this.ui.showComposition(panel, label, used, (m) => void host?.onMessage(m));
+      shown = this.ui.showComposition(panel, label, used, (m) => void host?.onMessage(m), opts.restorable === true);
     } catch (err) {
       this.refuseView(panel, pkg, label, (err as Error).message);
       return undefined;

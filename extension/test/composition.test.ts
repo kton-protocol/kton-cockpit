@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { answerBytes, CompositionHost, type Backend, type Plan } from "../src/composition/host.js";
-import { compositionCsp, compositionPage } from "../src/composition/page.js";
+import { compositionCsp, compositionPage, restoredKey } from "../src/composition/page.js";
 import { applies, oneNumber, partition, planEntry } from "../src/composition/slots.js";
 import { loadPackages, type Loaded, type SlotEntry } from "../src/packages/model.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
@@ -131,6 +131,26 @@ test("the composition page: a host-owned CSP with no 'unsafe-inline' and connect
   assert.equal([...html.matchAll(/Content-Security-Policy/g)].length, 1);
   assert.ok(!/\sstyle=/.test(html));
   assert.match(html, /<script type="module" nonce="N0nce" src="https:\/\/webview\.example\/frame\.js">/);
+});
+
+test("the composition page of a package's view leaves its key as the tab's state, before the frame takes the bridge; any other page leaves none", () => {
+  const uris = { cspSource: "https://w", frame: "https://w/frame.js", css: "https://w/c.css" };
+  const key = "composition:qa.views/ui/</script><b>.json";
+  const html = compositionPage("T", "N0nce", { ...uris, restoreKey: key });
+  const script = /<script nonce="N0nce">(.*?)<\/script>\n<script type="module"/.exec(html)?.[1] ?? "";
+  assert.ok(!script.includes("</"), "a key cannot end the script");
+  // run as the webview would: the bridge can be taken once
+  let taken = 0;
+  let state: unknown;
+  const bridge = { setState: (s: unknown) => (state = s) };
+  const g = { acquireVsCodeApi: () => { if (taken++) throw new Error("taken already"); return bridge; } };
+  new Function("globalThis", "acquireVsCodeApi", script)(g, g.acquireVsCodeApi);
+  assert.deepEqual(state, { panel: key });
+  assert.equal(g.acquireVsCodeApi(), bridge, "the frame gets the same bridge");
+  assert.equal(taken, 1);
+  assert.equal(restoredKey(JSON.parse(JSON.stringify(state))), key);
+  assert.ok(!compositionPage("T", "N0nce", uris).includes("setState"));
+  for (const other of [undefined, null, "composition:a/b", {}, { panel: 3 }, { panel: "thread:a-longer-key-than-the-prefix" }, { panel: "composition:" }]) assert.equal(restoredKey(other), undefined);
 });
 
 test("vendored kton-web: every file matches its pin (PIN.json, e1119d5, untagged: v0.2.0-9-ge1119d5), the licences included", async () => {

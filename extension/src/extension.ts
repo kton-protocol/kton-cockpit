@@ -104,7 +104,7 @@ class ArtifactFs implements vscode.FileSystemProvider {
 }
 
 const STALE_TITLE = " (stale: the last poll failed)";
-import { compositionPage, leafPage } from "./composition/page.js";
+import { compositionPage, leafPage, restoredKey } from "./composition/page.js";
 import { loadVendored } from "./packages/vendored.js";
 import { loadBuiltin } from "./composition/qm-area.js";
 import { startMermaidServer } from "./composition/mermaid-server.js";
@@ -162,6 +162,9 @@ class Tree implements vscode.TreeDataProvider<TreeNode> {
 /** The scheme of a declaration shown read-only. */
 const DECL_SCHEME = "kton-decl";
 const SIGNED_SCHEME = "kton-signed";
+
+/** the tab type of a package's view: the one type a window reload brings back (package.json's onWebviewPanel) */
+const VIEW_TAB = "ktonWorkbench.view";
 
 class VsHost implements UiHost {
   reviewedState(repo: string, head: string, reviewOf: (sha: string) => string | undefined, base?: string) {
@@ -463,15 +466,67 @@ class VsHost implements UiHost {
     p.webview.html = html;
     if (reveal) p.reveal(undefined, column === vscode.ViewColumn.Beside);
   }
+  private viewerStore(): vscode.Uri {
+    return vscode.Uri.joinPath(this.ctx.globalStorageUri, "viewers");
+  }
+  private viewRoots(): vscode.Uri[] {
+    return [vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web"), this.viewerStore(), vscode.Uri.joinPath(this.ctx.extensionUri, "media", "workbench", "design")];
+  }
+  /** A composition's panel, new or brought back by a reload, under its key. */
+  private keepComposition(key: string, panel: vscode.WebviewPanel): void {
+    this.panels.set(key, panel);
+    panel.onDidDispose(() => {
+      this.panels.delete(key);
+      this.handlers.delete(key);
+      this.restored.delete(key);
+      this.filling.delete(key);
+      this.supportBuild.delete(key);
+      if (this.supportActive === key) this.supportActive = "";
+    });
+    // the support file follows the panel in front
+    panel.onDidChangeViewState((e) => {
+      if (!e.webviewPanel.active) return;
+      this.supportActive = key;
+      const b = this.supportBuild.get(key);
+      if (b) this.supportWriter.changed(() => withProblems(b(), this.problemsNow));
+    });
+    panel.webview.onDidReceiveMessage((m: unknown) => this.handlers.get(key)?.(m));
+  }
+  /** view tabs a reload brought back: waiting for the workbench, and taken by it but not filled yet */
+  private readonly restored = new Set<string>();
+  private readonly filling = new Set<string>();
+  takeRestored(): string[] {
+    const keys = [...this.restored];
+    this.restored.clear();
+    for (const k of keys) this.filling.add(k);
+    return keys;
+  }
+  /**
+   * VS Code brings a view's tab back after a window reload, a hidden one when the person first looks at it. The tab waits
+   * under its key until the workbench fills it. A tab without a key, one whose view is open already, and any in a chat window close.
+   */
+  restoreTab(panel: vscode.WebviewPanel, state: unknown): boolean {
+    const key = restoredKey(state);
+    if (this.quietAs || !key || this.panels.has(key)) {
+      panel.dispose();
+      return false;
+    }
+    panel.webview.options = { enableScripts: true, localResourceRoots: this.viewRoots() };
+    panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body><p>Reading the cockpit…</p></body></html>`;
+    this.keepComposition(key, panel);
+    this.restored.add(key);
+    if (panel.active) this.supportActive = key;
+    return true;
+  }
   /**
    * A composition panel: the vendored kton-web frame, a CSP the host owns, and exactly the viewer trees the
    * plan uses, written (already checked against their tree ids) to a folder named by tree id.
    */
-  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void): ReturnType<UiHost["showComposition"]> {
+  showComposition(key: string, title: string, viewers: readonly LoadedViewer[], onMessage: (msg: unknown) => void, restorable = false): ReturnType<UiHost["showComposition"]> {
     if (this.quietAs) return { post: () => undefined, urls: new Map() };
     const kit = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web");
     const design = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "workbench", "design");
-    const store = vscode.Uri.joinPath(this.ctx.globalStorageUri, "viewers");
+    const store = this.viewerStore();
     // the trees first, each path checked to stay under its tree's folder (F1 on #174): a refusal opens no panel
     const written = viewers.map((v) => {
       const dir = join(store.fsPath, v.tree.replace(/^sha256:/, ""));
@@ -479,25 +534,11 @@ class VsHost implements UiHost {
       return { v, module: inside(dir, String(v.decl["module"])) };
     });
     this.handlers.set(key, onMessage);
+    this.restored.delete(key); // opened by a click before the first poll filled it
     let p = this.panels.get(key);
     if (!p) {
-      p = vscode.window.createWebviewPanel("ktonWorkbench.composition", title, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: false, localResourceRoots: [kit, store, design] });
-      const panel = p;
-      this.panels.set(key, panel);
-      panel.onDidDispose(() => {
-        this.panels.delete(key);
-        this.handlers.delete(key);
-        this.supportBuild.delete(key);
-        if (this.supportActive === key) this.supportActive = "";
-      });
-      // the support file follows the panel in front
-      panel.onDidChangeViewState((e) => {
-        if (!e.webviewPanel.active) return;
-        this.supportActive = key;
-        const b = this.supportBuild.get(key);
-        if (b) this.supportWriter.changed(() => withProblems(b(), this.problemsNow));
-      });
-      panel.webview.onDidReceiveMessage((m: unknown) => this.handlers.get(key)?.(m));
+      p = vscode.window.createWebviewPanel(restorable ? VIEW_TAB : "ktonWorkbench.composition", title, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: false, localResourceRoots: this.viewRoots() });
+      this.keepComposition(key, p);
     }
     const webview = p.webview;
     const urls = new Map<string, string>();
@@ -509,8 +550,10 @@ class VsHost implements UiHost {
       css: webview.asWebviewUri(vscode.Uri.joinPath(kit, "base", "style", "compose.css")).toString(),
       design: { css: webview.asWebviewUri(vscode.Uri.joinPath(design, "workbench.css")).toString(), js: webview.asWebviewUri(vscode.Uri.joinPath(design, "frame-design.js")).toString() },
       ...(this.mermaidFrame ? { mermaidFrame: this.mermaidFrame } : {}),
+      ...(restorable ? { restoreKey: key } : {}),
     });
-    p.reveal();
+    // a tab a reload brought back is filled where it stands: it neither comes to the front nor takes the keyboard
+    if (!this.filling.delete(key)) p.reveal();
     const panel = p;
     return {
       post: (m) => void panel.webview.postMessage(m),
@@ -1348,6 +1391,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const host = new VsHost(ctx);
   traceNow = (l) => host.trace(l);
   closeRecordsNow = () => host.closeRecords();
+  // before anything is awaited: VS Code hands over the tabs of the last window as soon as this is registered
+  ctx.subscriptions.push(vscode.window.registerWebviewPanelSerializer(VIEW_TAB, {
+    deserializeWebviewPanel: async (panel, state) => {
+      if (host.restoreTab(panel, state)) await wb?.restoreViews();
+    },
+  }));
   host.startHeartbeat();
   host.trace(`activate (activation ${host.windowMark})`);
   // which build runs here, from where: with two versions installed side by side (a remote server keeps the older one), the log says
