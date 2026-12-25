@@ -11,6 +11,9 @@
   those of a folder nobody records and deleted them. What was recorded until then now stays, also in a terminal still open, until `prune` deletes it by age.
 - **`cockpit recorder record on` is enough for the first recording.** The folder the recordings go to was made only by `recorder env`,
   `exec` and `r`; a shell or editor started with the recorder's variables alone recorded nothing, without a word.
+- **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It said `unchanged` and
+  `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the cockpit, or builds it; when it can do
+  neither, it keeps the old one, says so and fails. `doctor` and `record on` name a shim or hook of another version, and the command.
 - **More than about 80 recorded folders.** The recorder read only the first 4 kB of their list, so projects late in the alphabet were not
   recorded although `record on` said so. It reads 64 kB now, and a folder that does not fit any more is refused.
 - **The recorder names a file redirected into a program** (`sort < raw.txt > sorted.txt`) also when the shell is not
