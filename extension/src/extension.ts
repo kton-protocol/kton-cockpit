@@ -596,8 +596,9 @@ class VsHost implements UiHost {
         const o = m as { type?: unknown; confirmed?: unknown; note?: unknown };
         // a clean success closes itself (the page asks after its 2 s, unless kept open): back to the Decisions view
         if (done && o?.type === "close" && this.signing.get(dialogId) === panel && this.closing.has(dialogId)) {
+          const back = this.back.has(dialogId);
           panel.dispose();
-          void vscode.commands.executeCommand(archiveKey() ? "ktonWorkbench.home.focus" : "ktonWorkbench.decisions.focus");
+          if (!back) void vscode.commands.executeCommand(archiveKey() ? "ktonWorkbench.home.focus" : "ktonWorkbench.decisions.focus");
           return;
         }
         if (done) return;
@@ -612,7 +613,14 @@ class VsHost implements UiHost {
           panel.dispose();
         }
       });
+      // VS Code may tell that the dialog left the front just before it tells that it was closed
+      let leftFront = 0;
+      panel.onDidChangeViewState((e) => void (leftFront = e.webviewPanel.active ? 0 : Date.now()));
       panel.onDidDispose(() => {
+        const to = this.back.get(dialogId);
+        this.back.delete(dialogId);
+        // someone who went elsewhere meanwhile is left there
+        if (to !== undefined && (leftFront === 0 || Date.now() - leftFront < 500)) this.panels.get(to)?.reveal();
         if (this.signing.get(dialogId) === panel) {
           this.signing.delete(dialogId);
           this.closing.delete(dialogId);
@@ -624,6 +632,14 @@ class VsHost implements UiHost {
       });
       panel.webview.html = signDialogPage(title, detail, person, randomBytes(16).toString("base64url"), view);
     });
+  }
+  /** by a signed dialog's id: the view that comes to the front when it closes */
+  private readonly back = new Map<string, string>();
+  afterSigning(dialogId: string, key: string): void {
+    if (this.signing.has(dialogId) && this.panels.has(key)) this.back.set(dialogId, key);
+  }
+  activePanel(): string | undefined {
+    return [...this.panels].find(([, p]) => p.active)?.[0];
   }
   /** The sign dialogs told a clean success: only these may ask to close themselves. */
   private readonly closing = new Set<string>();

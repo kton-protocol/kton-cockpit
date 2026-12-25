@@ -196,7 +196,7 @@ async function window(o: Parameters<typeof cockpit>[0] = {}, rows: string[] = []
   await wb.start();
   await wb.refresh();
   await settle();
-  return { c, h, wb, opened };
+  return { c, h, ui, wb, opened };
 }
 
 const decisionsTree = (h: { trees: Record<string, readonly TreeNode[]> }) => h.trees["decisions"] ?? [];
@@ -260,6 +260,7 @@ test("Decisions view: an option opens the one sign dialog titled 'Sign: <option>
   assert.deepEqual(c.state.says[0]?.fields, { outcome: ACCEPT, choice: "a", thread: `sha256:${HEX("5")}`, text: "tested on the bench" });
   assert.equal(c.state.says[0]?.as, "qa-decider", "the person key");
   // Sign with the note left empty: no text field
+  await wb.settled(); // this registry never lists the signed claim: the next read has the decision open again
   h.answer = { note: "" };
   assert.equal(await wb.decideOption(P1, "b"), "signed");
   assert.deepEqual(c.state.says[1]?.fields, { outcome: ACCEPT, choice: "b", thread: `sha256:${HEX("5")}` });
@@ -360,6 +361,7 @@ test("Decisions view: Reject and Answer differently are acts on the decision, ea
   assert.equal(h.dialogs[1]?.title, "Sign: Answer differently on What next?");
   assert.deepEqual(h.dialogs[1]?.view && "plan" in h.dialogs[1].view ? h.dialogs[1].view.note : undefined, { field: "text", label: "Your answer", required: true });
   assert.deepEqual(c.state.says[1]?.fields, { outcome: MODIFIED, thread: `sha256:${HEX("6")}`, text: "Build 40, with the fix" });
+  await wb.settled(); // this registry never lists the signed claim: the next read has the decision open again
   h.answer = { note: "   " };
   assert.equal(await wb.answerDecision(P2, "answer"), "failed");
   assert.equal(c.state.says.length, 2, "an empty answer is not signed");
@@ -672,8 +674,10 @@ test("real decisions fixture: an option signs AcceptAction, Reject RejectAction,
   assert.equal(await wb.decideOption(P1, "a"), "signed");
   assert.deepEqual(h.dialogs[0]?.view && "plan" in h.dialogs[0].view ? h.dialogs[0].view.note : undefined, { field: "text", label: "Note (optional)", required: false });
   assert.deepEqual(c.state.says[0]?.fields, { outcome: ACCEPT, choice: "a", thread: `sha256:${HEX("5")}`, text: "fine" });
+  await wb.settled(); // this registry never lists the signed claim: the next read has the decision open again
   assert.equal(await wb.chooseOption(P1, "b"), "signed");
   assert.equal(c.state.says[1]?.fields?.["outcome"], ACCEPT);
+  await wb.settled();
   assert.deepEqual(wb.decisionActs({ ...PROPOSALS[0] }).map((a) => a.kind), ["reject", "answer"]);
   assert.equal(await wb.answerDecision(P1, "reject"), "signed");
   assert.deepEqual(c.state.says[2]?.fields, { outcome: REJECT, thread: `sha256:${HEX("5")}`, text: "fine" });
@@ -751,6 +755,7 @@ function pageOf(html: string, kept: { state?: unknown } = {}) {
     return Object.assign({ on, removed: false, dataset: {}, addEventListener: (t: string, f: () => void) => void (on[t] ??= []).push(f), remove(this: { removed: boolean }) { this.removed = true; }, fire: (t: string) => (on[t] ?? []).forEach((f) => f()) }, x);
   };
   const radios = [...html.matchAll(/<input type="radio" name="choice" value="([^"]*)"/g)].map((m) => el({ value: m[1], checked: true }));
+  const buttons = [...html.matchAll(/<button data-choice="([^"]*)"/g)].map((m) => el({ dataset: { choice: m[1] } }));
   const has = (id: string) => new RegExp(`id="${id}"`).test(html);
   const ids: Record<string, unknown> = {
     ...(has("sign") ? { sign: el({ disabled: /id="sign"[^>]* disabled/.test(html) }) } : {}),
@@ -765,11 +770,11 @@ function pageOf(html: string, kept: { state?: unknown } = {}) {
     getElementById: (id: string) => ids[id] ?? null,
     createElement: () => el({ append: () => undefined }),
     querySelector: (q: string) => (q === "input[name=choice]:checked" ? (radios.find((r) => (r as unknown as { checked: boolean }).checked) ?? null) : null),
-    querySelectorAll: (q: string) => (q === "input[name=choice]" ? radios : []),
+    querySelectorAll: (q: string) => (q === "input[name=choice]" ? radios : q === "button[data-choice]" ? buttons : []),
   };
   new Function("acquireVsCodeApi", "document", script)(() => ({ postMessage: (m: Msg) => sent.push(m), getState: () => kept.state, setState: (x: unknown) => void (kept.state = JSON.parse(JSON.stringify(x))) }), document);
   const get = (id: string) => ids[id] as { disabled: boolean; hidden: boolean; value: string; removed: boolean; fire(t: string): void };
-  return { sent, get, choose: (v: string) => { for (const r of radios as unknown as Array<{ value: string; checked: boolean; fire(t: string): void }>) { r.checked = r.value === v; if (r.checked) r.fire("change"); } } };
+  return { sent, get, press: (v: string) => (buttons as unknown as Array<{ dataset: { choice: string }; fire(t: string): void }>).find((b) => b.dataset.choice === v)?.fire("click"), choose: (v: string) => { for (const r of radios as unknown as Array<{ value: string; checked: boolean; fire(t: string): void }>) { r.checked = r.value === v; if (r.checked) r.fire("change"); } } };
 }
 
 test("the answer on the page: nothing is chosen, Sign is off until an option is; choice and comment go to the one sign dialog and are signed together", async () => {
@@ -835,6 +840,7 @@ test("the answer on the page: Answer differently signs the comment as the answer
   assert.equal(await wb.onDecisionAnswer({ ...PROPOSALS[1] }, p.sent[0]), "signed");
   assert.deepEqual(c.state.says[0]?.fields, { outcome: MODIFIED, thread: `sha256:${HEX("6")}`, text: "Build 40" });
   assert.equal(h.dialogs[0]?.title, "Sign: Answer differently on What next?");
+  await wb.settled(); // this registry never lists the signed claim: the next read has the decision open again
   h.answer = { note: "typed there" };
   assert.equal(await wb.onDecisionAnswer({ ...PROPOSALS[1] }, { kind: "differently", comment: "  " }), "signed");
   assert.equal(c.state.says[1]?.fields?.["text"], "typed there");
@@ -847,6 +853,88 @@ test("the answer on the page: Answer differently signs the comment as the answer
   assert.equal(await none.wb.onDecisionAnswer({ ...PROPOSALS[0] }, { kind: "sign", about: `sha256:${P1.slice(-64)}`, fields: { choice: "a" }, comment: "lost?" }), "failed");
   assert.match(none.h.outcomes.concat(none.h.errors.map((text) => ({ ok: false, text }))).map((x) => x.text).join(), /no free text field for the comment/);
   assert.equal(none.c.state.says.length, 0);
+});
+
+for (const [what, cfg] of [["without", {}], ["with", CALM]] as const) {
+  test(`a signed decision, in a window ${what} the key: its page shows it as taken before the next read is over, the view it was opened from comes back, and the open views ask again`, async () => {
+    const { h, ui, wb } = await window({ templates: realTemplates() }, [], cfg);
+    const w = wb as unknown as { openTarget(t: object): unknown; packages: { claimsChanged(): number }; live: boolean; settled(): Promise<void>; afterOwnWrite(): void; ownPoll: Promise<void> };
+    let asked = 0;
+    w.packages.claimsChanged = () => ++asked;
+    const back: string[][] = [];
+    ui.activePanel = () => "view:briefing";
+    ui.afterSigning = (_dialog, key) => void back.push([key]);
+    // the read after the signature is held back
+    let read = (): void => undefined;
+    w.afterOwnWrite = () => void (w.ownPoll = new Promise<void>((r) => (read = r)));
+    w.openTarget({ uri: P1 });
+    const sign = (choice: string) => wb.onDecisionIntent({ ...PROPOSALS[0] }, { kind: "sign", about: `sha256:${P1.slice(-64)}`, fields: { answers: `sha256:${P1.slice(-64)}`, outcome: ACCEPT, choice } });
+    h.answer = false;
+    const n = h.panels.length;
+    assert.equal(await sign("b"), "cancelled");
+    assert.deepEqual([h.panels.length, back.length, asked], [n, 0, 0], "after Cancel nothing changes");
+    h.answer = true;
+    assert.equal(await sign("b"), "signed");
+    const page = h.panels.at(-1);
+    assert.deepEqual([page?.key, page?.reveal, page?.onMessage], [`decision:${P1}`, false, undefined], "in the same tab, not brought to the front");
+    assert.match(page?.html ?? "", /data-testid="taken"><b>b · Build 41<\/b> · [^<]*\((self|unverified)\) · 20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ</);
+    assert.ok(!/data-choice=|answer-sign/.test(page?.html ?? ""), "no second signature is offered");
+    assert.ok(!wb.openDecisions().some((d) => d["msg"] === P1), "no list has it as waiting");
+    assert.deepEqual(back, [["view:briefing"]]);
+    assert.equal(asked, 0, "the views ask once the claim is read");
+    // then the page says what the claim says
+    (wb as unknown as { decides: unknown[] }).decides = [{ d: iri("9"), answers: P1, outcome: ACCEPT, choice: "b", s: `https://kton.dev/agent/${identity.person.keyId}`, by: "me", byTier: "self", when: "2026-12-01T00:00:00Z" }];
+    read();
+    await settle();
+    assert.equal(asked, 1);
+    assert.match(h.panels.at(-1)?.html ?? "", /<b>b · Build 41<\/b> · me \(self\) · 2026-12-01T00:00:00Z</);
+    assert.equal(h.panels.at(-1)?.reveal, false);
+  });
+}
+
+test("the page with a button per option, drawn before the start has read the templates: its option is signed with the outcome the template gives it", async () => {
+  const { c, h, wb } = await window({ templates: realTemplates() });
+  const w = wb as unknown as { templates: unknown[] };
+  const list = w.templates;
+  w.templates = [];
+  wb.openDecision(P1);
+  const page = h.panels.at(-1);
+  const p = pageOf(page?.html ?? "");
+  w.templates = list;
+  p.press("b");
+  assert.equal((p.sent[0] as { fields: Record<string, string> }).fields["outcome"], undefined, "the page could not know it");
+  h.answer = true;
+  page?.onMessage?.(p.sent[0]);
+  for (let i = 0; i < 20 && !c.state.says.length; i++) await settle();
+  assert.deepEqual([c.state.says[0]?.fields?.["outcome"], c.state.says[0]?.fields?.["choice"]], [ACCEPT, "b"]);
+});
+
+test("a signed decision: opened from the side bar no view comes back, also when a view opened it before; with change events the views are left to the event; the Archive's open list is drawn again in place", async () => {
+  const { h, ui, wb } = await window({ templates: realTemplates() }, [], CALM);
+  const w = wb as unknown as { openTarget(t: object): unknown; packages: { claimsChanged(): number }; live: boolean };
+  let asked = 0;
+  w.packages.claimsChanged = () => ++asked;
+  const back: string[] = [];
+  ui.activePanel = () => "view:briefing";
+  ui.afterSigning = (_dialog, key) => void back.push(key);
+  h.answer = true;
+  const sign = (i: 0 | 1, comment = "") => wb.onDecisionAnswer({ ...PROPOSALS[i] }, i ? { kind: "differently", comment } : { kind: "sign", about: `sha256:${P1.slice(-64)}`, fields: { answers: `sha256:${P1.slice(-64)}`, outcome: ACCEPT, choice: "a" } });
+  w.openTarget({ uri: P1 });
+  wb.openDecision(P1);
+  w.live = true;
+  assert.equal(await sign(0), "signed");
+  await wb.settled();
+  await settle();
+  assert.deepEqual([back, asked], [[], 0]);
+  wb.openArchiveDecisions();
+  const list = h.panels.at(-1);
+  list?.onMessage?.({ kind: "open", id: P2 });
+  assert.equal(await sign(1, "Build 40"), "signed");
+  assert.deepEqual(back, ["archive:decisions"]);
+  await wb.settled();
+  await settle();
+  const again = h.panels.filter((p) => p.key === "archive:decisions");
+  assert.deepEqual([again.length, again.at(-1)?.reveal], [2, false]);
 });
 
 test("the answer on the page: only in a window with the key; without one a button per option, as before", async () => {

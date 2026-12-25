@@ -31,6 +31,10 @@
 
 ### Fixed
 
+- **After a decision is signed the window shows it.** The decision's page still offered its options, and closing the sign dialog
+  led back to it. Now, in every window, the page shows the decision (option, signer, time) as soon as it is signed; when the
+  dialog closes, the view the decision was opened from is in front; and in a window that polls, the open views ask again.
+- **An option clicked on a decision's page in the first moment after a start is no longer refused** ("outcome is required").
 - **The sign dialog shows a text of several lines with its line breaks**, as it is signed; it ran the lines together. In a narrow
   tab the labels stand above their values, so a value has the whole width.
   The confirmation and its buttons stand in line with the text above them, and a
