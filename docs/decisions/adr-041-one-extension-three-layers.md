@@ -3,7 +3,7 @@ title: "One extension in three layers; capabilities say where they work; the rec
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-23
-status: "proposed"
+status: "accepted"
 tags: [architecture, extension, packages, capabilities, slots, recorder, web]
 ---
 
@@ -11,8 +11,12 @@ tags: [architecture, extension, packages, capabilities, slots, recorder, web]
 
 ## Status
 
-Proposed 2026-12-23. Carries out a plan MH agreed on 23.12. (kton-coordination). One point is open for MH: which new
-slots there are (section 6). No code is written before MH accepts this ADR.
+**Accepted by MH (2026-12-25)**, with these answers to the two open points:
+
+- **Slots: all five** (section 6), not the two this ADR had recommended.
+- **Sign-in: confirming a code in a browser is enough** for "works from the command line alone" (section 5).
+
+Proposed 2026-12-23. Carries out a plan MH agreed on 23.12. (kton-coordination).
 
 ## Context
 
@@ -103,7 +107,8 @@ without origins are accepted. A story says that a step has no origins and does n
   `cockpit improve login`, `logout` and `whoami`. They come with the improve backend's module, which is built outside
   this repository (ADR-005). No preset released here has it; a build that includes it has the verbs, and any other
   build shows no sign-in (section 3). Login uses the device flow: it prints an address and a code, which can be
-  confirmed in a browser on any machine.
+  confirmed in a browser on any machine. That is enough (MH 25.12.): no login without any browser is built. A script or
+  a machine without one gives the module a token, or a user name and password, from the environment.
 - The core gets no sign-in verb of its own. It gets the way a module declares one.
 - The cockpit holds the token. The extension runs the same verb and shows its result. It never reads, stores or
   passes on a token, and neither does a frame.
@@ -112,39 +117,38 @@ without origins are accepted. A story says that a step has no origins and does n
   improve's name. A repository in plain git mode needs only keys and shows no sign-in.
 - This is the account at a server, not the signing key. The key stays with `cockpit identity` (SPEC §12.8) and ADR-040.
 
-### 6. Slots: open for MH
+### 6. Five new slots
 
 The slots stay as they are: `activity`, `home-tile`, `status-item`, `review-view`, `record-view`, `run-action`,
-`claim-check`, and `finding-source` and `material-editor`. The plan names five more. What each would need:
+`claim-check`, and `finding-source` and `material-editor`. Five join them, so that each place has its own name:
 
-| candidate | what it is for | finding |
+| slot | what it is for | what an entry gives |
 |---|---|---|
-| `explorer-item` | marks on recorded and checked-out files | new: no slot puts a mark on a file |
-| `editor-action` | actions on the open file | new: `run-action` runs a ray, not an act on a file. The Explorer's menu needs the same actions |
-| `panel-view` | the story beside the editor | `record-view` already opens a panel for a record. It lacks a file as its subject and a "beside" position |
-| `setup-step` | a step of first-run setup | cannot come from a package: a folder without `.kton/` has admitted none |
-| `drop-target` | a file or link dropped in | a gesture for an action that also needs a button, for the keyboard and the command palette |
+| `explorer-item` | marks on recorded and checked-out files, and actions in the Explorer's menu | one list that answers for many files (path, short badge, colour, tooltip), so marks cost one query and not one per file; or an act on the selected file |
+| `editor-action` | actions on the open file, in the editor's title | an act on that file. `run-action` stays what it is: it runs a ray |
+| `panel-view` | the story of a file beside the editor | a view with a file as its subject. `record-view` stays the view of a record |
+| `setup-step` | a step of first-run setup | a check and its fix, each a cockpit verb |
+| `drop-target` | a file or link dropped in | what it accepts, and the act it starts |
 
-All options need one change first: **`file` becomes a subject kind** beside claim, foton and scope. Its value is a
-path in the checkout and the hash of its bytes. A `record-view` today needs a `when` with a type, which a file does
-not have, so ktonpkg also needs a rule for that.
+**`file` becomes a subject kind** beside claim, foton and scope. Its value is a path in the checkout and the hash of
+its bytes. A file has no type for a `when` to name, so ktonpkg also needs a rule for that.
 
-- **A. All five slots.** Each place has its own name. ktonpkg, the shell and kton-web carry five more, `setup-step`
-  stays empty in a new folder, and one action on a file is declared up to three times (menu, editor, drop).
-- **B. Two slots (recommended).** `explorer-item` for marks, and `file-action` for actions on a file. An
-  `explorer-item` entry gives one list that answers for many files (path, short badge, colour, tooltip), so marks
-  cost one query and not one per file. The shell offers a `file-action` in the Explorer menu, in the editor title
-  and, if the entry says it accepts a drop, on the drop area of the kton side bar. The story is a `record-view` on a
-  file, with `beside`. Setup belongs to the host adapter: it shows the checks of `cockpit recorder doctor --json`,
-  each with its fix. In a build without the recorder it offers `cockpit init` in a folder that is not set up, shows
-  `cockpit doctor` in one that is, and has no recorder step.
-- **C. No new slot.** `run-action` and `record-view` accept a file. Marks on files show only in the kton side bar,
-  not in the Explorer.
+What follows from having five:
 
-B covers every stage of the plan with the fewest names. A slot can be added later without breaking a package, but
-one that packages use cannot be taken away. C loses the marks where people look for their files.
+- **Setup starts without a package.** A folder without `.kton/` has admitted none, so `setup-step` is empty there. The
+  host adapter brings the first steps itself: in a folder that is not set up it shows adding an `origin` remote and
+  then `cockpit init`, in this order; in one that is, `cockpit doctor`. In a build with the recorder it also shows
+  the checks of `cockpit recorder doctor --json`, each with its fix. Steps of admitted packages come after these.
+- **One action can be declared up to three times** (`explorer-item`, `editor-action`, `drop-target`). The three entries
+  name the same act. What the act runs is mapped once, in the host adapter or `.kton/local/host.json`, so the places
+  cannot do different things.
+- **A drop is never the only way.** An act that a `drop-target` starts is also offered by an `explorer-item` or
+  `editor-action` entry of the package, for the keyboard and the command palette; ktonpkg refuses a package without one.
 
-Two limits hold for every option. VS Code menus are fixed in `package.json`, so the menu has one kton entry that opens
+This ADR had recommended two slots (`explorer-item` and one `file-action` for menu, editor and drop), because a slot
+that packages use cannot be taken away. MH chose the five.
+
+Two limits remain. VS Code menus are fixed in `package.json`, so the menu has one kton entry that opens
 the list of actions for the file; a package cannot add a menu line of its own. An extension can take a drop on its
 own views and on a text editor, but not on the Explorer. The drop area is the side bar, because a drop on an editor
 normally inserts text.
@@ -164,7 +168,7 @@ It uses command ids of its own, because two extensions cannot register the same 
 - One install, one side bar and one place for settings. VS Code settings hold display options only; everything else
   is `.kton/` configuration, changed through verbs.
 - ktonpkg changes first (cockpit-verticleformat): the classes of capabilities and slots, `identity@1`, the subject
-  kind `file` and the new slots. It refuses a package whose slot it does not know, so no package can use one earlier.
+  kind `file` and the five new slots. It refuses a package whose slot it does not know, so no package can use one earlier.
   A shell older than a package lists its unknown slots, as today.
 - A page and the editor share the plan and the viewers. kton-web gives the reason for each block or entry it does not
   render.
