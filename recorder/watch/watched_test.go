@@ -146,3 +146,44 @@ func TestWatched_ALogThatCannotBeReadCountsAsNamingAFolder(t *testing.T) {
 		t.Error("a log that is gone names nothing")
 	}
 }
+
+// record off stops recording a folder; what was recorded there stays, also when ktonwatch starts again and reads the
+// logs anew. A session that runs there afterwards is none of its own.
+func TestService_AFolderTakenOffTheListKeepsItsRecordings(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	start := func() *Service {
+		sv := &Service{Dir: dir, Store: store, Idle: time.Minute, Logf: t.Logf, NewClassifier: func() *Classifier {
+			return &Classifier{System: DefaultSystem, Temp: DefaultTemp}
+		}}
+		if err := sv.Load(); err != nil {
+			t.Fatal(err)
+		}
+		return sv
+	}
+	log := func(id string) string {
+		p := filepath.Join(dir, id+".tsv")
+		os.WriteFile(p, []byte("#ktontrace v3\thash=/in\n1\t4194305\t1\texec\tq\t/in\t0\t0\t0\tx\n"+
+			"2\t4194305\t1\topen\tw\t/in/a.csv\t0\t0\t0\tnew=1\n3\t4194305\t1\tEND\t-\t-\t0\t0\t0\t-\n"), 0o644)
+		return p
+	}
+	sv := start()
+	sv.Watched.SetFolder("/in", true)
+	sv.Watched.SetFolder("/other", true)
+	before := log("terminal-1")
+	sv.Poll(time.Now())
+	sv.Watched.SetFolder("/in", false)
+	after := log("terminal-2")
+	for range 2 {
+		sv = start()
+		sv.Poll(time.Now())
+		if _, err := os.Stat(before); err != nil {
+			t.Fatalf("the log recorded before: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(store, "terminal-1.json")); err != nil {
+			t.Fatalf("its observations: %v", err)
+		}
+		if _, err := os.Stat(after); !os.IsNotExist(err) {
+			t.Errorf("a session after record off is kept: %v", err)
+		}
+	}
+}

@@ -257,9 +257,10 @@ func (sv *Service) Poll(now time.Time) {
 	}
 	for id, tr := range sv.sessions {
 		if tr.dirty && !sv.Watched.Wanted(tr.s) && !(tr.s.Closed && sv.Watched.Names(tr.s.Log)) {
-			// ran outside every watched folder: not stored; once it has ended, its log goes too
+			// ran outside every watched folder: not stored; once it has ended, its log goes too. One stored before ran in
+			// a folder taken off the list since (record off): what was recorded of it stays.
 			tr.dirty = false
-			if tr.s.Closed {
+			if tr.s.Closed && !sv.stored(id) {
 				sv.drop(id, tr)
 				sv.logf("session %s: not in a watched folder (%s), not kept", id, tr.s.Where)
 			}
@@ -305,6 +306,15 @@ func anyAlive(pids []int) bool {
 		}
 	}
 	return false
+}
+
+// stored says whether the store has observations of the session, or may have.
+func (sv *Service) stored(id string) bool {
+	if sv.Store == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(sv.Store, id+".json"))
+	return !os.IsNotExist(err)
 }
 
 // drop forgets a session and deletes its log and stored observations (sv.mu held).

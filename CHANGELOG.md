@@ -7,6 +7,8 @@
 - **`ktonwatch` no longer deletes the recording of a terminal opened at home that went into the project.** It kept a session by
   the folder its first command ran in, and deleted the log of any other when it ended, with the project's steps in it. Now a log
   that names a recorded folder stays, and so does one that cannot be read. A log deleted before cannot be brought back.
+- **`cockpit recorder record off` no longer costs a project its recordings.** The next start of `ktonwatch` took the project's logs for
+  those of a folder nobody records and deleted them. What was recorded before now stays, until `prune` deletes it by age.
 
 ## v0.5.47 — 2026-12-25
 
