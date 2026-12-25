@@ -78,7 +78,7 @@ today:
   host-only.
 
 A slot has a class too, because an entry without a block names no capability. `run-action` is host-only, and so are
-the file slots of section 6. The other slots are web-safe.
+the five slots of section 6. The other slots are web-safe.
 
 **The recorder is host-only** and is not offered on pages. Its stories and lineage are shown there read-only by the
 same story viewer. The story comes from published, signed records, on a page and in the editor alike. In the editor
@@ -136,14 +136,17 @@ its bytes. A file has no type for a `when` to name, so ktonpkg also needs a rule
 What follows from having five:
 
 - **Setup starts without a package.** A folder without `.kton/` has admitted none, so `setup-step` is empty there. The
-  host adapter brings the first steps itself: in a folder that is not set up it shows adding an `origin` remote and
-  then `cockpit init`, in this order; in one that is, `cockpit doctor`. In a build with the recorder it also shows
+  host adapter brings the first steps itself: in a folder that is not set up it shows `cockpit init`; in a git
+  repository without an `origin` remote it shows adding one first. That one step is a git command and no cockpit verb,
+  and setup shows its line. In a folder that is set up it shows `cockpit doctor`. In a build with the recorder it also shows
   the checks of `cockpit recorder doctor --json`, each with its fix. Steps of admitted packages come after these.
 - **One action can be declared up to three times** (`explorer-item`, `editor-action`, `drop-target`). The three entries
   name the same act. What the act runs is mapped once, in the host adapter or `.kton/local/host.json`, so the places
   cannot do different things.
-- **A drop is never the only way.** An act that a `drop-target` starts is also offered by an `explorer-item` or
-  `editor-action` entry of the package, for the keyboard and the command palette; ktonpkg refuses a package without one.
+- **A drop is never the only way.** An act that a `drop-target` starts can also be started without a drop. For a
+  file of the checkout, an `explorer-item` or `editor-action` entry of the package names the same act. For a link or
+  a file from outside, the shell offers the act in the command palette and asks for the address or the path. ktonpkg
+  refuses a package whose `drop-target` accepts files of the checkout and has no such entry.
 
 This ADR had recommended two slots (`explorer-item` and one `file-action` for menu, editor and drop), because a slot
 that packages use cannot be taken away. MH chose the five.
