@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { assertUiListing } from "../src/packages/listing.js";
-import { loadPackages, nameProblem, treeId } from "../src/packages/model.js";
+import { listedQueries, loadPackages, nameProblem, treeId } from "../src/packages/model.js";
 import { writeTree } from "../src/packages/store.js";
 import { answerBytes, type Backend } from "../src/composition/host.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -93,6 +93,18 @@ test("load: refused and not admitted packages are listed, never loaded", async (
   assert.deepEqual(Object.keys(l.packages), []);
   assert.deepEqual(l.notAdmitted, ["kton-web-test"]);
   assert.deepEqual(l.refusals.map((r) => [r.package, r.reason]), [["hostile-good", "seal does not verify"]]);
+});
+
+test("the queries known before any file is read are those of the packages that will load: none refused, none not allowed here, one version of a name", () => {
+  const h = (c: string) => `sha256:${c.repeat(64)}`;
+  const pkg = (name: string, query: string, o: object = {}) => ({ ...good().pkg, name, package: h("1"), revision: h(query === "old" ? "2" : "3"), members: [{ role: "query", name: query, hash: h("4") }, { role: "content", name: "note.md", hash: h("5") }], ...o });
+  const q = listedQueries({ packages: [
+    pkg("mine", "open"),
+    pkg("mine", "old", { usable: false }),
+    pkg("not-allowed", "open", { allowed: false }),
+    pkg("refused", "open", { refused: [{ file: "", code: "package.check", reason: "seal broken" }] }),
+  ] } as unknown as Parameters<typeof listedQueries>[0]);
+  assert.deepEqual([...q].map(([n, qs]) => [n, ...qs]), [["mine", "open"]]);
 });
 
 test("a package with allowed: false, or a non-empty refused, contributes nothing to slots or compositions (v0.5.2 lists their declarations anyway)", async () => {
