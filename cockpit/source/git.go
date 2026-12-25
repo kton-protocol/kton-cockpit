@@ -31,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -199,23 +200,59 @@ func (s *Shared) bare(ctx context.Context, remote, base, branch string, fetch bo
 		if err := s.failed[dir]; err != nil {
 			return "", err
 		}
-		fctx, cancel := ctx, context.CancelFunc(func() {})
-		if have, _ := g("for-each-ref", "--count=1", "refs/remotes/origin"); have != "" {
-			fctx, cancel = context.WithTimeout(ctx, FetchTimeout)
-		}
-		_, err := gitRun(fctx, "--git-dir", dir, "fetch", "--quiet", "--prune", "origin")
-		cancel()
-		if err != nil {
+		if err := fetchBounded(ctx, dir); err != nil {
 			s.failed[dir] = err
 			return "", err
 		}
 		// The remote's default branch, for a source naming none. When it is not told, the last one known stays.
-		hctx, cancel := context.WithTimeout(ctx, SetHeadTimeout)
+		hctx, cancel := context.WithTimeout(NonInteractive(ctx), SetHeadTimeout)
 		_, _ = gitRun(hctx, "--git-dir", dir, "remote", "set-head", "origin", "--auto")
 		cancel()
 		s.fetched[dir] = true
 	}
 	return dir, nil
+}
+
+// fetchBounded fetches the bare repository dir, within FetchTimeout when it was fetched before. A git with a
+// limit never prompts: ended at a prompt, it leaves its helper reading the terminal, and the next line typed
+// in the shell goes to the remote as the password (kton-review on #1030). So a fetch that failed for another
+// reason than the limit runs once more when a person is at a terminal, who may only be missing the prompt;
+// then git asks, for as long as they take.
+func fetchBounded(ctx context.Context, dir string) error {
+	fetch := func(ctx context.Context) error {
+		_, err := gitRun(ctx, "--git-dir", dir, "fetch", "--quiet", "--prune", "origin")
+		return err
+	}
+	if have, _ := gitRun(ctx, "--git-dir", dir, "for-each-ref", "--count=1", "refs/remotes/origin"); have == "" {
+		return fetch(ctx)
+	}
+	fctx, cancel := context.WithTimeout(NonInteractive(ctx), FetchTimeout)
+	defer cancel()
+	err := fetch(fctx)
+	switch {
+	case err == nil || ctx.Err() != nil:
+		return err
+	case fctx.Err() != nil:
+		return fmt.Errorf("%w after %s; run by hand it has no limit: git --git-dir %s fetch origin", err, FetchTimeout, dir)
+	case nonInteractive(ctx) || !atTerminal():
+		return err
+	}
+	return fetch(ctx)
+}
+
+// atTerminal: this process has a terminal git could ask a person at. A window's cockpit has none. A variable
+// so a test can say so.
+var atTerminal = func() bool {
+	name := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		name = "CONIN$"
+	}
+	f, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 func ref(branch string) string {

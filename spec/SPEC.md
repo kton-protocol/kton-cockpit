@@ -2395,7 +2395,8 @@ can be pulled (a `dir` source has nothing to pull) and MUST NOT let one that fai
 pulled; it names every one that failed. A pull holds the cache's lock, so a remote that does not answer MUST NOT hold it
 without end, whoever pulls: a fetch into a copy that is there ends after 60 s, asking for the default branch after 20 s
 (the fetch that came before it counts), and a repository whose fetch failed is not asked again in the same pull. The
-first fetch of a repository has no such bound.
+first fetch of a repository has no such bound. Git MUST NOT prompt while a bound can end it; a person pulling at a
+terminal is asked by a second fetch without a bound, when the bounded one failed for another reason than its bound.
 
 Reads of a source cache that holds every source already (its clone, its branch, its stores numbered) MUST NOT
 wait for one another: they hold the cache's lock (`fetch.lock`) shared, and a kind that can tell (the Go
