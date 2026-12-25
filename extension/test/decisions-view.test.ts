@@ -730,7 +730,7 @@ test("a decision template without a free prose field: no note field in the dialo
 const CALM = { briefingKey: "00112233445566ff" };
 type Msg = Record<string, unknown>;
 /** the page's script over a small document: what a click or a typed comment sends to the window */
-function pageOf(html: string) {
+function pageOf(html: string, kept: { state?: unknown } = {}) {
   const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
   const sent: Msg[] = [];
   const el = (x: object = {}) => {
@@ -744,15 +744,18 @@ function pageOf(html: string) {
     ...(has("comment") ? { comment: el({ value: /<textarea id="comment"[^>]*>([^<]*)</.exec(html)?.[1] ?? "" }) } : {}),
     ...(has("kept") ? { kept: el() } : {}),
     ...(has("differently") ? { differently: el() } : {}),
+    ...(has("differently-stop") ? { "differently-stop": el({ hidden: true }) } : {}),
+    ...(has("conds") ? { conds: el({ append: () => undefined }), "cond-add": el(), "cond-text": el({ value: "" }), "cond-owner": el({ value: "" }), "cond-when": el({ value: "" }) } : {}),
   };
   const document = {
     addEventListener: () => undefined,
     getElementById: (id: string) => ids[id] ?? null,
+    createElement: () => el({ append: () => undefined }),
     querySelector: (q: string) => (q === "input[name=choice]:checked" ? (radios.find((r) => (r as unknown as { checked: boolean }).checked) ?? null) : null),
     querySelectorAll: (q: string) => (q === "input[name=choice]" ? radios : []),
   };
-  new Function("acquireVsCodeApi", "document", script)(() => ({ postMessage: (m: Msg) => sent.push(m) }), document);
-  const get = (id: string) => ids[id] as { disabled: boolean; value: string; removed: boolean; fire(t: string): void };
+  new Function("acquireVsCodeApi", "document", script)(() => ({ postMessage: (m: Msg) => sent.push(m), getState: () => kept.state, setState: (x: unknown) => void (kept.state = JSON.parse(JSON.stringify(x))) }), document);
+  const get = (id: string) => ids[id] as { disabled: boolean; hidden: boolean; value: string; removed: boolean; fire(t: string): void };
   return { sent, get, choose: (v: string) => { for (const r of radios as unknown as Array<{ value: string; checked: boolean; fire(t: string): void }>) { r.checked = r.value === v; if (r.checked) r.fire("change"); } } };
 }
 
@@ -864,4 +867,54 @@ test("the answer on the page: opened before the start has read the templates, th
   const n = h.panels.length;
   await settle();
   assert.equal(h.panels.length, n, "drawn again once, also when the list could not be read");
+});
+
+test("the answer on the page: a page built again from the same html (its tab was hidden) has what was typed since; one drawn anew has the window's", () => {
+  const row = { ...PROPOSALS[0] } as Record<string, string>;
+  const answer = { comment: true, differently: true };
+  const view = { answer: { ...answer, draft: "from before" }, conditions: { when: ["w"] } };
+  const html = decisionPage(row, "n1", view);
+  const kept: { state?: unknown } = {};
+  const p = pageOf(html, kept);
+  p.get("comment").value = "typed now";
+  p.get("comment").fire("input");
+  p.get("cond-text").value = "until May";
+  p.get("cond-add").fire("click");
+  const again = pageOf(html, kept);
+  assert.equal(again.get("comment").value, "typed now");
+  assert.equal(again.get("kept").removed, true, "it is not the one from before");
+  assert.equal(again.get("sign").disabled, true, "the choice is made again");
+  again.choose("a");
+  again.get("sign").fire("click");
+  const m = again.sent.at(-1) as { comment: string; fields: Record<string, string> };
+  assert.equal(m.comment, "typed now");
+  assert.match(m.fields["conditions"] ?? "", /until May/);
+  // conditions belong to an option: Answer differently says so and sends nothing
+  const n = again.sent.length;
+  assert.equal(again.get("differently-stop").hidden, true);
+  again.get("differently").fire("click");
+  assert.deepEqual([again.get("differently-stop").hidden, again.sent.length], [false, n]);
+  again.choose("b");
+  assert.equal(again.get("differently-stop").hidden, true);
+  // the same tab drawn anew, after a signature: the old state does not bring the signed comment back
+  const anew = pageOf(decisionPage(row, "n2", { answer, conditions: { when: ["w"] } }), kept);
+  assert.equal(anew.get("comment").value, "");
+  anew.get("differently").fire("click");
+  assert.deepEqual(anew.sent, [{ kind: "differently", comment: "" }]);
+  // emptied after it was there: stays empty
+  p.get("comment").value = "";
+  p.get("comment").fire("input");
+  assert.equal(pageOf(html, kept).get("comment").value, "");
+  // information only stands below the answer here, above the options otherwise
+  const w = { decidesWith: { template: "decides", why: "x" } };
+  const order = (h: string) => ["guard", "decides-with", "choices", "answer-sign", "option-a"].filter((x) => h.includes(`data-testid="${x}"`)).sort((x, y) => h.indexOf(`data-testid="${x}"`) - h.indexOf(`data-testid="${y}"`));
+  assert.deepEqual(order(decisionPage(row, "n", { ...w, answer })), ["choices", "option-a", "answer-sign", "guard", "decides-with"]);
+  assert.deepEqual(order(decisionPage(row, "n", w)), ["guard", "decides-with", "option-a"]);
+});
+
+test("the answer on the page: the window keeps the 20 newest unsigned comments", async () => {
+  const { h, wb } = await window({ templates: realTemplates() }, [], CALM);
+  for (let i = 0; i < 25; i++) await wb.onDecisionAnswer({ ...PROPOSALS[0], msg: `sha256:${String(i).padStart(64, "0")}` }, { kind: "draft", comment: `c${i}` });
+  const v = h.memo.get("kton.decision.comments") as Array<[string, string]>;
+  assert.deepEqual([v.length, v[0]?.[1], v.at(-1)?.[1]], [20, "c5", "c24"]);
 });

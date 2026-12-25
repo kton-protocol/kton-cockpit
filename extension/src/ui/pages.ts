@@ -32,7 +32,7 @@ export const MUTED_STYLE = `:root{--wb-muted:var(--vscode-descriptionForeground,
 const STYLE = `${MUTED_STYLE}
 body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:12px 18px;line-height:1.5;overflow-wrap:anywhere}
 h1{font-size:18px;margin:0 0 8px} h2{font-size:15px} .muted{color:var(--wb-muted)} .box{border:1px solid var(--vscode-panel-border);border-radius:6px;padding:10px 12px;margin:10px 0}
-.opt{display:flex;gap:10px;align-items:flex-start;margin:6px 0} .opt > *{min-width:0} .rec{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:6px}
+.opt{display:flex;gap:10px;align-items:flex-start;margin:6px 0} .opt > *{min-width:0} .rec{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
 button{font:inherit;max-width:100%;text-align:left;padding:4px 12px;border-radius:4px;border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
@@ -159,32 +159,34 @@ export function decisionPage(row: Row, nonce: string, view: DecisionView = {}): 
 <div><b>${esc(o.id)} · ${esc(o.label)}</b>${o.id === rec ? '<span class="rec" data-testid="recommended">recommended</span>' : ""}<div class="muted" data-testid="consequence-${esc(o.id)}">${esc(o.consequence ?? "")}</div></div></div>`,
     )
     .join("");
-  const choice = view.answer ? answerForm(opts, rec, view.answer, off) : "";
+  const choice = view.answer ? answerForm(opts, rec, view.answer, off, !!view.conditions && !cannot) : "";
   const records = (view.records ?? [])
     .map((r) => `<div class="box" data-testid="agent-record">Recorded by ${esc(signerLabel(r["by"], r["byTier"]))}: <b>${esc(r["choice"] ?? r["outcome"] ?? "")}</b>. <span class="muted" title="${esc(LINKED_TOOLTIP)}">${esc(notADecision(r["by"], row["decider"]))}</span></div>`)
     .join("");
+  // information only: above the options, and below the answer where it is given on the page
+  const info = `<div class="box" data-testid="guard"><b>Rules</b><div class="muted">${esc(RULES_LABEL)}</div></div>
+${view.decidesWith && "template" in view.decidesWith ? `<div class="muted" data-testid="decides-with">A decision here signs <b>${esc(view.decidesWith.template)}</b>: ${esc(view.decidesWith.why)}.</div>` : ""}
+`;
   const body = `<h1>${esc(row["title"] ?? "Decision")}</h1>
 <div class="muted">${esc(row["area"] ?? "")} · from ${esc(signerLabel(row["from"], row["fromTier"]))} · ${esc(row["when"] ?? "")} · ${/^(?:https:\/\/kton\.dev\/o\/|sha256:)?[0-9a-f]{64}$/.test(id) ? hashChip(id) : `<code>${esc(id)}</code>`}</div>
 <div class="box" data-testid="proposal-text">${esc(row["text"] ?? "")}</div>
 <div class="muted">Why: ${esc(row["why"] ?? "")}</div>
-<div class="box" data-testid="guard"><b>Rules</b><div class="muted">${esc(RULES_LABEL)}</div></div>
-${view.decidesWith && "template" in view.decidesWith ? `<div class="muted" data-testid="decides-with">A decision here signs <b>${esc(view.decidesWith.template)}</b>: ${esc(view.decidesWith.why)}.</div>` : ""}
-${view.conditions && !cannot ? `<div class="box" data-testid="conditions"><b>Conditions</b> <span class="muted">(optional: what must hold for the option you choose; signed with it)</span><ol id="conds" data-testid="conditions-list"></ol>
+${view.answer ? "" : info}${view.conditions && !cannot ? `<div class="box" data-testid="conditions"><b>Conditions</b> <span class="muted">(optional: what must hold for the option you choose; signed with it)</span><ol id="conds" data-testid="conditions-list"></ol>
 <div class="cond-new"><input id="cond-text" data-testid="condition-text" placeholder="Condition" aria-label="Condition"> <input id="cond-owner" data-testid="condition-owner" placeholder="Owner (lane or person)" aria-label="Owner"> <select id="cond-when" data-testid="condition-when" aria-label="When">${view.conditions.when.map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join("")}</select> <button id="cond-add" data-testid="condition-add">Add condition</button></div></div>` : ""}
 ${choice || `<div class="box"><b>Options</b>${list || '<div class="muted">This proposal has no options.</div>'}</div>`}
 ${records}
-${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` : `<div class="muted">${view.answer ? "Sign…" : "Choosing"} opens the sign dialog. Nothing is signed before you confirm there and press Sign.</div>`}`;
+${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` : `<div class="muted">${view.answer ? "Sign…" : "Choosing"} opens the sign dialog. Nothing is signed before you confirm there and press Sign.</div>`}${view.answer ? `\n${info}` : ""}`;
   const conds = view.conditions && !cannot
     ? `const conds=[];const ol=document.getElementById('conds');const draw=()=>{ol.textContent='';conds.forEach((c,i)=>{const li=document.createElement('li');li.dataset.condition=String(i);li.textContent=c.text+(c.owner?' · owner '+c.owner:'')+(c.when?' · '+c.when:'');const x=document.createElement('button');x.textContent='Remove';x.dataset.testid='condition-remove';x.addEventListener('click',()=>{conds.splice(i,1);draw();});li.append(' ',x);ol.append(li);});};document.getElementById('cond-add').addEventListener('click',()=>{const t=document.getElementById('cond-text');const text=t.value.trim();if(!text)return;const owner=document.getElementById('cond-owner').value.trim();const when=document.getElementById('cond-when').value;conds.push(Object.assign({id:'c'+(conds.length+1),text},owner?{owner}:{},when?{when}:{}));t.value='';draw();});const extra=()=>conds.length?{conditions:JSON.stringify(conds)}:{};`
     : "const extra=()=>({});";
-  const script = `const vscode=acquireVsCodeApi();${COPY_JS}${conds}const intent=(choice)=>({kind:'sign',about:${JSON.stringify(id)},fields:Object.assign({answers:${JSON.stringify(id)}${view.optionOutcome !== undefined ? `,outcome:${JSON.stringify(view.optionOutcome).replace(/</g, "\\u003c")}` : ""},choice},extra())});${view.answer ? (cannot ? "" : ANSWER_JS) : "for(const b of document.querySelectorAll('button[data-choice]')){b.addEventListener('click',()=>vscode.postMessage(intent(b.dataset.choice)));}"}`;
+  const script = `const vscode=acquireVsCodeApi();${COPY_JS}${conds}const intent=(choice)=>({kind:'sign',about:${JSON.stringify(id)},fields:Object.assign({answers:${JSON.stringify(id)}${view.optionOutcome !== undefined ? `,outcome:${JSON.stringify(view.optionOutcome).replace(/</g, "\\u003c")}` : ""},choice},extra())});${view.answer ? (cannot ? "" : answerJs(nonce, !!view.conditions)) : "for(const b of document.querySelectorAll('button[data-choice]')){b.addEventListener('click',()=>vscode.postMessage(intent(b.dataset.choice)));}"}`;
   return page(row["title"] ?? "Decision", body, nonce, script, HASH_STYLE + (view.answer ? ANSWER_STYLE : ""));
 }
 
 const ANSWER_STYLE = " fieldset.choices{border:0;margin:12px 0 0;padding:0} fieldset.choices legend{font-weight:600;padding:0} label.choice{display:flex;gap:8px;align-items:flex-start;margin:8px 0} label.choice > span{min-width:0} .answer-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0} button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}";
 
 /** The answer on the page: the options as radio buttons (none chosen, the recommended one only marked), the comment, and Sign. */
-function answerForm(opts: ReturnType<typeof parseOptions>, rec: string | undefined, a: NonNullable<DecisionView["answer"]>, off: string): string {
+function answerForm(opts: ReturnType<typeof parseOptions>, rec: string | undefined, a: NonNullable<DecisionView["answer"]>, off: string, conditions: boolean): string {
   const radios = opts
     .map((o) => `<label class="choice" data-testid="option-${esc(o.id)}"><input type="radio" name="choice" value="${esc(o.id)}" data-testid="choose-${esc(o.id)}"${off}><span><b>${esc(o.id)} · ${esc(o.label)}</b>${o.id === rec ? '<span class="rec" data-testid="recommended">recommended</span>' : ""}<span class="muted" data-testid="consequence-${esc(o.id)}"><br>${esc(o.consequence ?? "")}</span></span></label>`)
     .join("");
@@ -192,15 +194,23 @@ function answerForm(opts: ReturnType<typeof parseOptions>, rec: string | undefin
   const reading = a.reading ? '<div class="muted" data-testid="answer-reading">You can answer here in a moment: the window is still reading what a decision can take.</div>' : "";
   return `<fieldset class="choices" data-testid="choices"><legend>Your choice</legend>${radios || '<div class="muted">This proposal has no options.</div>'}</fieldset>
 ${reading}${a.comment ? `<label class="field"><span>Comment (optional)</span><textarea id="comment" rows="3" data-testid="answer-comment"${off}>${esc(draft)}</textarea></label>${draft ? '<div class="muted" id="kept" data-testid="comment-kept">You typed this comment before. It is not signed yet.</div>' : ""}` : ""}
-<div class="answer-actions">${opts.length ? '<button id="sign" type="button" data-testid="answer-sign" disabled>Sign…</button>' : ""}${a.differently ? `<button id="differently" type="button" class="secondary" data-testid="answer-differently"${off}>Answer differently…</button>` : ""}</div>`;
+<div class="answer-actions">${opts.length ? '<button id="sign" type="button" data-testid="answer-sign" disabled>Sign…</button>' : ""}${a.differently ? `<button id="differently" type="button" class="secondary" data-testid="answer-differently"${off}>Answer differently…</button>` : ""}</div>${conditions && a.differently ? '<div class="error" id="differently-stop" role="status" data-testid="differently-stop" hidden>Conditions go with an option. Remove them, or choose an option.</div>' : ""}`;
 }
 
-/** Sign is on once an option is chosen. Every change of the comment goes to the window, which keeps it until it is signed. */
-const ANSWER_JS = `const chosen=()=>document.querySelector('input[name=choice]:checked');const sign=document.getElementById('sign');const comment=document.getElementById('comment');const said=()=>comment?comment.value:'';
-for(const r of document.querySelectorAll('input[name=choice]')){r.checked=false;r.addEventListener('change',()=>{if(sign)sign.disabled=!chosen();});}
-if(comment)comment.addEventListener('input',()=>{const k=document.getElementById('kept');if(k)k.remove();vscode.postMessage({kind:'draft',comment:said()});});
+/**
+ * Sign is on once an option is chosen. Every change of the comment goes to the window, which keeps it until it is signed.
+ * VS Code throws a hidden page away (the sign dialog hides this one) and builds it again from the same html: what was typed
+ * since is kept as the page's state, under this html's nonce. A page drawn anew takes the window's kept comment instead.
+ */
+const answerJs = (nonce: string, conditions: boolean): string => `const chosen=()=>document.querySelector('input[name=choice]:checked');const sign=document.getElementById('sign');const comment=document.getElementById('comment');const said=()=>comment?comment.value:'';const stop=document.getElementById('differently-stop');
+const typed=()=>{const k=document.getElementById('kept');if(k)k.remove();};
+const keep=()=>{if(stop)stop.hidden=true;vscode.setState({drawn:${JSON.stringify(nonce)},comment:said()${conditions ? ",conds" : ""}});};
+const was=vscode.getState();if(was&&was.drawn===${JSON.stringify(nonce)}){if(comment&&comment.value!==was.comment){comment.value=was.comment;typed();}${conditions ? "conds.push(...was.conds);draw();" : ""}}
+${conditions ? "for(const id of ['conds','cond-add'])document.getElementById(id).addEventListener('click',keep);" : ""}
+for(const r of document.querySelectorAll('input[name=choice]')){r.checked=false;r.addEventListener('change',()=>{if(stop)stop.hidden=true;if(sign)sign.disabled=!chosen();});}
+if(comment)comment.addEventListener('input',()=>{typed();keep();vscode.postMessage({kind:'draft',comment:said()});});
 if(sign)sign.addEventListener('click',()=>{const c=chosen();if(c)vscode.postMessage(Object.assign(intent(c.value),{comment:said()}));});
-const other=document.getElementById('differently');if(other)other.addEventListener('click',()=>vscode.postMessage({kind:'differently',comment:said()}));`;
+const other=document.getElementById('differently');if(other)other.addEventListener('click',()=>{if(stop&&extra().conditions){stop.hidden=false;return;}vscode.postMessage({kind:'differently',comment:said()});});`;
 
 export interface ThreadView {
   readonly cannotSign?: string;
