@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Ended } from "./open-tabs.js";
 import { splitAttachKey } from "./attach.js";
+import { inTmux } from "./in-tmux.js";
 
 export interface ProcAccess {
   /** the process' command line, NUL-separated; undefined when there is no such process */
@@ -19,6 +20,10 @@ export interface ProcAccess {
   killGroup?(pgid: number): void;
   /** a process' children */
   children?(pid: number): number[];
+  /** a process' parent; undefined when it is gone. Without it no process is known to run inside tmux */
+  parent?(pid: number): number | undefined;
+  /** this window's own process (default: the one that asks) */
+  self?: number;
   /** the process' start time (field 22 of /proc/<pid>/stat, clock ticks since boot); undefined when it is gone */
   start(pid: number): string | undefined;
 }
@@ -49,6 +54,7 @@ const linux: ProcAccess = {
   },
   killGroup: (pgid) => process.kill(-pgid, "SIGTERM"),
   children: (pid) => childrenOf(pid),
+  parent: (pid) => parentOf(pid),
   start: (pid) => {
     try {
       return startOfStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
@@ -72,12 +78,22 @@ export function namesMark(line: string, mark: string): boolean {
   return line.split("\0").some((w) => w === mark || (w.startsWith("-") && w.endsWith(`=${mark}`) && !w.slice(0, -mark.length - 1).includes("=")));
 }
 
-/** End `pid` if its command line names `mark` (namesMark); "gone" when it no longer runs, "other" when it is not ours (or cannot be told). */
+/**
+ * Whether a process is tmux or a session's own inside it (src/sessions/in-tmux.ts). A window opens no conversation there, so a record
+ * that names one took it for a chat's (earlier versions did): it is neither watched nor ended, ending it would end the lane.
+ */
+const sessionsOwn = (pid: number, p: ProcAccess): boolean =>
+  inTmux(pid, { program: (n) => p.cmdline(n)?.split("\0")[0], parent: (n) => p.parent?.(n), self: p.self ?? process.pid });
+
+/**
+ * End `pid` if its command line names `mark` (namesMark) and it does not run inside tmux; "gone" when it no longer runs, "other" when
+ * it is not ours (or cannot be told).
+ */
 export function endIfMarked(pid: number, mark: string, p: ProcAccess = linux, start?: string): Ended {
   if (!Number.isInteger(pid) || pid <= 1 || mark === "" || !p.readable()) return "other";
   const line = p.cmdline(pid);
   if (line === undefined) return "gone";
-  if (!namesMark(line, mark)) return "other";
+  if (!namesMark(line, mark) || sessionsOwn(pid, p)) return "other";
   // a recorded start that differs: the pid is another process now, even on the same conversation
   if (start !== undefined && p.start(pid) !== start) return "other";
   try {
@@ -96,7 +112,8 @@ export type ProcessState = "runs" | "gone" | "other" | "unknown";
 
 /**
  * Whether a recorded process still runs (never ends it): "runs" while its command line names `mark` (namesMark) and, when
- * recorded, the same start time; "gone" when there is no such process; "other" when the pid runs something else; "unknown" when
+ * recorded, the same start time; "gone" when there is no such process; "other" when the pid runs something else, or is a session's own
+ * process inside tmux; "unknown" when
  * processes cannot be read here.
  */
 export function processState(pid: number, mark: string, p: ProcAccess = linux, start?: string): ProcessState {
@@ -104,7 +121,7 @@ export function processState(pid: number, mark: string, p: ProcAccess = linux, s
   if (!p.readable()) return "unknown";
   const line = p.cmdline(pid);
   if (line === undefined) return "gone";
-  if (!namesMark(line, mark)) return "other";
+  if (!namesMark(line, mark) || sessionsOwn(pid, p)) return "other";
   return start !== undefined && p.start(pid) !== start ? "other" : "runs";
 }
 

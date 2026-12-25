@@ -133,6 +133,11 @@ func watchFolder(root string, on bool) (changed bool, err error) {
 		}
 		changed = true
 	}
+	if on { // the shim makes no folder, and without this one it logs nothing and says nothing
+		if err := os.MkdirAll(filepath.Join(cache, "kton-cockpit", "trace"), 0o755); err != nil {
+			return changed, fmt.Errorf("the folder for the recordings: %w", err)
+		}
+	}
 	return changed, nil
 }
 

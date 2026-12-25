@@ -1057,7 +1057,7 @@ class VsHost implements UiHost {
   /** A chat that ran on over a reload: watched again while its process (same start time) still resumes the conversation. */
   adoptChat(id: string, pid: number, start?: string): import("./sessions/open-tabs.js").OpenedTab | undefined {
     if (start !== undefined && startOf(pid) !== start) return undefined;
-    if (!resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
+    if (processState(pid, id, undefined, start) !== "runs" || !resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
     return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id, undefined, start) });
   }
   /** At the window's start: a hand-off for its first folder (waited for while a chat is set) opens the agent extension's chat on that conversation. */

@@ -3,12 +3,15 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // remoteWithBranches is a bare repository whose branches each hold a participant's registry.
@@ -176,5 +179,155 @@ func TestNonInteractive_TurnsPromptsOff(t *testing.T) {
 	}
 	if nonInteractive(context.Background()) || !nonInteractive(NonInteractive(context.Background())) {
 		t.Error("the mark is not read back")
+	}
+}
+
+// SPEC §9.8: a remote that does not answer ends the pull of its sources after FetchTimeout, once for all sources on
+// that repository, and one that answers the fetch but not the question for its default branch holds the pull no longer
+// than SetHeadTimeout. A pull holds the lock every read waits for (found in use: one such call blocked a folder's reads
+// for more than two minutes).
+func TestGit_ARemoteThatDoesNotAnswerIsBounded(t *testing.T) {
+	bare, _ := remoteWithBranches(t, "persona/a", "persona/b")
+	base := t.TempDir()
+	shared := filepath.Join(base, "remotes")
+	specs := []Spec{branchSpec(t, "a", bare, "persona/a"), branchSpec(t, "b", bare, "persona/b")}
+	cache := func(s Spec) string { return filepath.Join(base, "sources", s.Name) }
+	ctx := WithShared(context.Background(), shared)
+	for _, s := range specs { // the copies are there
+		if _, err := (gitKind{}).Fetch(ctx, s, "", cache(s)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func(f, h time.Duration) { FetchTimeout, SetHeadTimeout = f, h }(FetchTimeout, SetHeadTimeout)
+
+	t.Run("the default branch", func(t *testing.T) {
+		SetHeadTimeout = 300 * time.Millisecond
+		was := gitRun
+		defer func() { gitRun = was }()
+		asked := 0
+		gitRun = func(ctx context.Context, args ...string) (string, error) {
+			if len(args) > 3 && args[3] == "set-head" {
+				asked++
+				select {
+				case <-ctx.Done():
+				case <-time.After(20 * time.Second):
+					t.Error("the question for the default branch has no bound")
+				}
+				return "", ctx.Err()
+			}
+			return was(ctx, args...)
+		}
+		ctx := WithShared(context.Background(), shared)
+		for _, s := range specs {
+			if _, _, err := (gitKind{}).Pull(ctx, s, "", cache(s)); err != nil {
+				t.Errorf("%s: the fetch worked, so the pull does: %v", s.Name, err)
+			}
+		}
+		if asked != 1 {
+			t.Errorf("asked for the default branch %d times, want once", asked)
+		}
+	})
+
+	t.Run("the fetch", func(t *testing.T) {
+		cfg := filepath.Join(t.TempDir(), "gitconfig")
+		if err := os.WriteFile(cfg, []byte("[url \"ssh://stalled.invalid/x.git\"]\n\tinsteadOf = "+bare+"\n\tinsteadOf = file://"+bare+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+		t.Setenv("GIT_SSH_COMMAND", "sh -c 'exec sleep 30' --")
+		FetchTimeout = 500 * time.Millisecond
+		fetches := countFetches(t)
+		start := time.Now()
+		ctx := WithShared(context.Background(), shared)
+		for _, s := range specs {
+			if _, _, err := (gitKind{}).Pull(ctx, s, "", cache(s)); err == nil || !strings.Contains(err.Error(), "timed out") {
+				t.Errorf("%s: want the pull to time out, got %v", s.Name, err)
+			}
+		}
+		if d := time.Since(start); d > 15*time.Second {
+			t.Errorf("the pull took %s", d)
+		}
+		if *fetches != 1 {
+			t.Errorf("two sources on one remote that does not answer: %d fetches, want one", *fetches)
+		}
+		if _, err := (gitKind{}).Fetch(WithShared(context.Background(), shared), specs[0], "", cache(specs[0])); err != nil {
+			t.Errorf("the copy is still read as it was: %v", err)
+		}
+	})
+}
+
+// A git that a limit can end never prompts (ended at a prompt, its helper goes on reading the terminal and the next
+// line typed goes to the remote as the password). A person at a terminal is asked by a second fetch without a limit;
+// nobody else gets one, and neither does a remote that did not answer. The first fetch has no limit.
+func TestGit_ABoundedGitNeverPrompts(t *testing.T) {
+	bare, _ := remoteWithBranches(t, "persona/a")
+	base := t.TempDir()
+	shared := filepath.Join(base, "remotes")
+	spec, cache := branchSpec(t, "a", bare, "persona/a"), filepath.Join(base, "sources", "a")
+	was, wasTerm, wasFetch := gitRun, atTerminal, FetchTimeout
+	defer func() { gitRun, atTerminal, FetchTimeout = was, wasTerm, wasFetch }()
+
+	var calls []string
+	answer := func(ctx context.Context) error { return nil }
+	gitRun = func(ctx context.Context, args ...string) (string, error) {
+		verb := gitVerb(args)
+		if verb != "fetch" && verb != "remote" || args[len(args)-1] != "origin" && args[len(args)-1] != "--auto" {
+			return was(ctx, args...)
+		}
+		_, bounded := ctx.Deadline()
+		calls = append(calls, fmt.Sprintf("%s bounded=%t prompts=%t", verb, bounded, !nonInteractive(ctx)))
+		if verb == "fetch" {
+			if err := answer(ctx); err != nil {
+				return "", err
+			}
+		}
+		return was(ctx, args...)
+	}
+	pull := func(ctx context.Context) (string, error) {
+		calls = nil
+		_, _, err := gitKind{}.Pull(WithShared(ctx, shared), spec, "", cache)
+		return strings.Join(calls, "; "), err
+	}
+	wantsPassword := func(ctx context.Context) error {
+		if nonInteractive(ctx) {
+			return errors.New("git fetch: terminal prompts disabled")
+		}
+		return nil
+	}
+	const (
+		quiet, asks = "fetch bounded=true prompts=false", "fetch bounded=false prompts=true"
+		head        = "remote bounded=true prompts=false"
+	)
+	for _, c := range []struct {
+		name     string
+		terminal bool
+		ctx      context.Context
+		answer   func(context.Context) error
+		want     string
+		err      string
+	}{
+		{"the first fetch", true, context.Background(), answer, asks + "; " + head, ""},
+		{"a later one", true, context.Background(), answer, quiet + "; " + head, ""},
+		{"a password, a person", true, context.Background(), wantsPassword, quiet + "; " + asks + "; " + head, ""},
+		{"a password, a window", false, context.Background(), wantsPassword, quiet, "prompts disabled"},
+		{"a password, a listener", true, NonInteractive(context.Background()), wantsPassword, quiet, "prompts disabled"},
+		{"no answer, a person", true, context.Background(), func(ctx context.Context) error {
+			<-ctx.Done()
+			return errors.New("git fetch: timed out")
+		}, quiet, "timed out after 200ms; run by hand it has no limit: git --git-dir " + shared},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			atTerminal, answer = func() bool { return c.terminal }, c.answer
+			if c.err != "" && strings.HasPrefix(c.err, "timed out") {
+				FetchTimeout = 200 * time.Millisecond
+			}
+			got, err := pull(c.ctx)
+			if got != c.want {
+				t.Errorf("git ran\n  %s\nwant\n  %s", got, c.want)
+			}
+			if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) {
+				t.Errorf("error %v, want %q", err, c.err)
+			}
+		})
 	}
 }
