@@ -5,6 +5,8 @@
 // watched, so closing it hands back even before the process is gone.
 
 import { readFileSync, readdirSync } from "node:fs";
+import { parentOf } from "./end-process.js";
+import { inTmux, isTmux } from "./in-tmux.js";
 import type { OpenedTab, TabExit } from "./open-tabs.js";
 
 /** Reading the processes of this machine (Linux /proc); injectable for tests. */
@@ -13,6 +15,10 @@ export interface ProcList {
   pids(): number[];
   /** a process' arguments; undefined when it is gone */
   argv(pid: number): string[] | undefined;
+  /** a process' parent; undefined when it is gone. Without it no process is known to run inside tmux */
+  parent?(pid: number): number | undefined;
+  /** this window's own process (default: the one that asks) */
+  self?: number;
 }
 
 export const linuxProcs: ProcList = {
@@ -31,14 +37,19 @@ export const linuxProcs: ProcList = {
       return undefined;
     }
   },
+  parent: parentOf,
 };
+
+/** Whether a process is a session's own, inside tmux (src/sessions/in-tmux.ts): never a chat's. */
+const sessionsOwn = (pid: number, p: ProcList): boolean =>
+  inTmux(pid, { program: (n) => p.argv(n)?.[0], parent: (n) => p.parent?.(n), self: p.self ?? process.pid });
 
 /**
  * Whether a command line resumes this conversation: `--resume <id>` or `--resume=<id>`. tmux never does: its server keeps the
  * command line of the session it was started with, and so names that conversation for as long as any session runs in it.
  */
 export function resumes(argv: readonly string[], id: string): boolean {
-  if (/(^|\/)tmux$/.test(argv[0] ?? "")) return false;
+  if (isTmux(argv[0])) return false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--resume" && argv[i + 1] === id) return true;
     if (argv[i] === `--resume=${id}`) return true;
@@ -46,9 +57,12 @@ export function resumes(argv: readonly string[], id: string): boolean {
   return false;
 }
 
-/** The process resuming the conversation now (the lowest pid when there are several); undefined when none runs. */
+/**
+ * The chat's process resuming the conversation now (the lowest pid when there are several); undefined when none runs. The session's
+ * own process inside tmux resumes it too (a chat closed at once is handed back there while its window still looks): never that one.
+ */
 export function processOf(id: string, p: ProcList = linuxProcs, not: ReadonlySet<number> = new Set()): number | undefined {
-  const found = p.pids().filter((pid) => !not.has(pid) && resumes(p.argv(pid) ?? [], id));
+  const found = p.pids().filter((pid) => !not.has(pid) && resumes(p.argv(pid) ?? [], id) && !sessionsOwn(pid, p));
   return found.length ? Math.min(...found) : undefined;
 }
 
