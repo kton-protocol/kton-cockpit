@@ -2,7 +2,10 @@
 
 package indexmod
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // lane@1 revision 2 new-for: a listener's listen-ran about a thread's root is its record that it ran a rule for the
 // message, not a message: it is never new for the lane. Revision 1 listed one such row per wake (cockpit-runtime's
@@ -89,5 +92,55 @@ func TestNeutralPackages_LaneNewForListsTheTitle(t *testing.T) {
 	}
 	if r := byC[iriOf(post)]; r == nil || r["title"] != "" || r["text"] != "and more" {
 		t.Fatalf("new-for alpha: the post's row has title %q and text %q, want no title and its text (rows %v)", r["title"], r["text"], rows)
+	}
+}
+
+// lane@1 revision 6 new-for: an answer to one message does not hide another. Two messages arrive, the lane saw one and
+// posts one answer: the other stays new until the lane cites it, says something about it, or marks it read. Up to
+// revision 5 any post hid both (three messages lost to a working lane, 25.12.). A lane that never signed a read keeps
+// the old rule, and taking read up brings back nothing handled before it.
+func TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newNeutralRepoWith(t, oxigraphImage, []string{builtNeutral(t, "lane"), sealedNeutral(t, "threads"), sealedNeutral(t, "listen"), sealedNeutral(t, "decisions")})
+	// the lanes alpha (the peer key) and lead's both list the area
+	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
+	n.say(t, "lead", "lane", "urn:kton:lane:beta", map[string]string{"session": "beta", "key": n.lead, "branch": "lane/beta", "areas": "review"})
+	newFor := func(lane string) []string { return colOf(n.ask(t, "new-for", map[string]string{"SESSION": lane}, nil), "c") }
+	post := func(who, about, text string, more ...string) string {
+		f := map[string]string{"text": text}
+		for i := 0; i+1 < len(more); i += 2 {
+			f[more[i]] = more[i+1]
+		}
+		return n.say(t, who, "posts", about, f)
+	}
+	root := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "a question", "area": "review"})
+	old := post("", root, "an old message")
+	waitASecond()
+	post("peer", root, "an answer by the old rule")
+	want(t, "before the first read any later post hides them all", newFor("alpha"), nil)
+	n.say(t, "peer", "read", old, nil) // alpha takes read up
+	waitASecond()
+
+	first, second, third, fourth := post("", root, "one"), post("", root, "two"), post("", root, "three"), post("", root, "four")
+	prop := n.say(t, "", "proposes", root, map[string]string{"title": "t", "text": "x", "why": "y", "options": "[]"})
+	waitASecond()
+	post("peer", root, "an answer to one", "kind", "answer", "cites", first)
+	want(t, "one answer hides the message it cites, and no old one is back", newFor("alpha"), sortedOf(iriOf(second), iriOf(third), iriOf(fourth), iriOf(prop)))
+	post("peer", root, "an answer that cites the node", "cites", iriOf(second))
+	n.say(t, "peer", "read", third, map[string]string{"note": "no answer needed"})
+	n.say(t, "peer", "decides", prop, map[string]string{"outcome": "https://schema.org/AcceptAction"})
+	n.say(t, "peer", "listen-ran", fourth, map[string]string{"rule": root, "claim": fourth, "action": "session.wake", "state": "queued"})
+	want(t, "cited, read and decided are handled; a listen-ran handles nothing", newFor("alpha"), sortedOf(iriOf(fourth)))
+
+	// a new thread's root is handled by anything alpha says on the thread; reading it is no message to beta
+	root2 := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "another", "area": "review"})
+	root3 := n.say(t, "", "opens", publishOne(t, n.r).FotonID, map[string]string{"title": "a third", "area": "review"})
+	want(t, "new roots", newFor("alpha"), sortedOf(iriOf(fourth), iriOf(root2), iriOf(root3)))
+	mine := post("peer", root2, "on it")
+	read := n.say(t, "peer", "read", root3, nil)
+	want(t, "roots answered or read", newFor("alpha"), sortedOf(iriOf(fourth)))
+	beta := newFor("beta")
+	if !slices.Contains(beta, iriOf(mine)) || !slices.Contains(beta, iriOf(root3)) || slices.Contains(beta, iriOf(read)) {
+		t.Errorf("new-for beta: want alpha's post %s and the root %s, not alpha's read %s: %v", iriOf(mine), iriOf(root3), iriOf(read), beta)
 	}
 }

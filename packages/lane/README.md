@@ -38,6 +38,11 @@ Its listen rules (`rules`) are listen@1 rules about the session; the per-area an
 Whoever sets lanes up signs them. The package names no signer: a reader counts a lane claim a key of its trust
 tiers signed, and `TIER` narrows each query to one tier's signers.
 
+## Template `read` (revision 6)
+
+Target claim; the subject is one message, by its claim id. The signer has read it and answers it no further. Field `note`
+(optional). `new-for` never lists a `read` as a message.
+
 ## Queries
 
 | query | binds | columns |
@@ -54,7 +59,7 @@ lane's `areas` as a whole name (`via` = `area`), when its `to` names the lane's 
 reader's trust configuration gives that key (`via` = `to`), or, from revision 4, when the lane's key signed the
 thread's root and another key the message (`via` = `opened`): an answer on a thread the lane opened, in any area and
 without `to`, as listen@1's `on-about-signer` rule wakes the lane for it. It is new until the lane's key signs anything on that
-thread later (claim times are whole seconds), and the lane's own messages are never new. `closed` is true when a
+thread later (claim times are whole seconds; from revision 6 another rule, below), and the lane's own messages are never new. `closed` is true when a
 claim about the root carries an `outcome` (a threads `closes`). `when` is the signing time: every row is unhandled,
 however old it looks. From revision 2 a listen@1 `listen-ran` about the root is never listed: it is a listener's
 record that it ran a rule for the message (one per wake), not a message. From revision 3 a `listen-ran` signed by the
@@ -65,5 +70,21 @@ on the thread make a message handled. Revision 4 (`sha256:e950db61eb25c84fff6f44
 message's `title` (before `text`), so a question asked only in an `opens`'s title reaches the lane in the rows.
 Revision 5 (`sha256:3c7ab7d74b5e6a36218df8fba0a9bc5545a7db1bd9810d5c7c5eb49755c294e4`, sealed by
 `sha256:297f8a6b4aebc010baa6c17bba3b2ee6ffae057e488a11059b1d58133b0c3478` at head
-`sha256:4afc4a03f9d2674153443e27239a062ec80f07dd1b4584f34d6b30d4f86fa9ee`) adds `title`; installing `packages/lane@1`
-installs revision 5.
+`sha256:4afc4a03f9d2674153443e27239a062ec80f07dd1b4584f34d6b30d4f86fa9ee`) adds `title`.
+
+### One answer, one message (revision 6)
+
+Up to revision 5 anything the lane said on a thread hid every message signed before it. A message that arrived while the
+lane was working was hidden by the lane's own next post, and the lane never saw it. From revision 6 a message stops
+being new when the lane handled that message:
+
+- its answer cites it: `cockpit say posts <thread> "text=…" kind=answer cites=<c>`, with `c` as `new-for` prints it;
+- a claim of the lane is about it, as a `decides` is about its proposal;
+- the lane marked it read, because it needs no answer or was answered in another way: `cockpit say read <c>`;
+- it is a thread's root, and the lane said anything on that thread.
+
+A lane takes this up with its first `read`. Messages signed before that keep the old rule, so no old message comes back,
+and a lane that never signs a `read` keeps the old rule altogether, with its gap. An answer without `cites` leaves its
+message new: it is listed again, not lost.
+
+Installing `packages/lane@1` installs revision 6 (its ids are in [the packages' README](../README.md)).

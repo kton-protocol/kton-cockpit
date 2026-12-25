@@ -39,7 +39,7 @@ var sealedPackages = append(append([]string(nil), neutralPackages...), "steps", 
 
 // neutralLatest is each package's latest sealed revision: a changed source is a new revision of the same package,
 // built into the same folder (as listen@1 gained its revision 2), so the package id an operator allowed stays.
-var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "5", "member": "2", "steps": "2", "listen": "3", "workgroup": "4", "tools": "1"}
+var neutralLatest = map[string]string{"threads": "5", "decisions": "5", "lane": "6", "member": "2", "steps": "2", "listen": "3", "workgroup": "4", "tools": "1"}
 
 // neutralFirst is a package's first sealed revision where it is not 1: workgroup@1 was sealed from revision 4, the
 // sources the workbench's Sessions view needs (revisions 2 and 3, once in recorder/workgroup/package, removed
@@ -177,6 +177,7 @@ func TestNeutralPackages_InstallAndSignWithEveryTemplate(t *testing.T) {
 	n.say(t, "lead", "decides", prop, map[string]string{"outcome": "https://schema.org/AcceptAction", "choice": "a", "thread": root})
 	n.say(t, "", "withdraws", prop, map[string]string{"text": "moot", "thread": root})
 	n.say(t, "lead", "lane", "urn:kton:lane:alpha", map[string]string{"session": "alpha", "key": n.peer, "branch": "lane/alpha", "areas": "review"})
+	n.say(t, "", "read", root, nil)
 	n.say(t, "", "member", n.ownAgent, map[string]string{"branch": "member/own"})
 	n.say(t, "", "key", n.peerAg, map[string]string{"person": n.own, "note": "agent key"})
 

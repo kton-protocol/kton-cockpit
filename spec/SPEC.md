@@ -1959,7 +1959,11 @@ ran a rule for a message, not a message, and a wake would otherwise bring one su
 signing as the lane would otherwise hide the message that woke it. From revision 4 `new-for` MUST also list a claim
 by another key on a thread whose root the lane's key signed (`via` `opened`), in any area and without `to`: an
 answer on a thread the lane opened, which a listen rule with `on-about-signer` (§12.7) wakes the lane for. From revision 5 each row MUST carry the
-message's `title` when it has one: a question asked only in an `opens`'s title has no `text`.
+message's `title` when it has one: a question asked only in an `opens`'s title has no `text`. From revision 6 a claim of the lane on a
+thread MUST NOT hide another message there that it does not handle: a message is handled when a claim of the lane cites
+it (`cites`) or is about it, when the lane marked it with lane@1's `read`, or, for a root, when the lane said anything on its
+thread. The older rule holds for messages signed before the lane's first `read`, and for a lane that signed none. A `read` MUST NOT be
+listed as a message.
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`, `TestNeutralPackages_InstallAndSignWithEveryTemplate`, `TestNeutralPackages_DecisionsHasOneDecisionControl`,
 > `TestNeutralPackages_ThreadsReplyAndEndControls`, `TestNeutralPackages_ThreadsControlsReadBack`, `TestNeutralPackages_DecisionsWithdrawals`,
@@ -1968,7 +1972,7 @@ message's `title` when it has one: a question asked only in an `opens`'s title h
 > `TestNeutralPackages_DecisionsProposalsDecidesOpenDecided`, `TestNeutralPackages_LaneLanesLaneRoutes`,
 > `TestNeutralPackages_MemberMembersAndMember`, `TestNeutralPackages_DecisionsHonourTheDecider`,
 > `TestNeutralPackages_MemberOnlyAboutItself`, `TestNeutralPackages_MemberKeysOfOnePerson`, `TestNeutralPackages_MemberKeysAKeyThatNamesItselfIsNoLink`,
-> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`, `TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened`, `TestNeutralPackages_LaneNewForListsTheTitle`,
+> `TestNeutralPackages_DecisionsLinkedKeysDecide`, `TestNeutralPackages_DecisionsDecidedWhileLinked`, `TestNeutralPackages_DecisionsWithoutMember`, `TestNeutralPackages_LaneNewFor`, `TestNeutralPackages_LaneNewForLeavesOutListenRan`, `TestNeutralPackages_LaneNewForListsAnswersOnThreadsTheLaneOpened`, `TestNeutralPackages_LaneNewForListsTheTitle`, `TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage`,
 > `TestNeutralPackages_LaneNewForListenRanByTheLaneKeyIsNoAnswer`,
 > `TestReview677_AnotherKeyDoesNotRetireListsDecideForTheDeciderOrFileMembers`.
 
