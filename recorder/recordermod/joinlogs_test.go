@@ -122,21 +122,23 @@ func TestWhichLogsAreReadAsOne(t *testing.T) {
 			[]string{"-bash:  > c", "sort: a > b"}},
 		"a shell that became one to type into": {map[int][]string{10: shell("bash -c 'cd /p; exec bash'", append([]string{ev(1, 10, 1, "exec", "q", "/p", "bash")}, redirects...)...), 11: sortLog},
 			[]string{"sort: a > b"}},
+		"typed twice under one number": {map[int][]string{10: shell("bash", append(slices.Clone(redirects), ev(20_000, 11, 10, "open", "r", "/p/z", a), ev(20_000, 11, 10, "spawn", "q", "/bin/wc", "argv=wc"))...), 11: sortLog},
+			[]string{"bash: z >  quiet", "sort: a > b"}},
 		"another process of that number": {map[int][]string{10: shell("bash -c 'sort < a > b'", redirects...), 11: {ev(3, 11, 12, "exec", "q", "/p", "sort"), ev(5, 11, 12, "closew", "w", "/p/b", b)}},
 			[]string{"sort < a > b: a > b quiet", "sort:  > b"}},
 		"the same, long after": {map[int][]string{10: shell("bash -c 'sort < a > b'", redirects...), 11: {ev(60_000, 11, 10, "exec", "q", "/p", "sort"), ev(60_001, 11, 10, "closew", "w", "/p/b", b)}},
 			[]string{"sort < a > b: a > b quiet", "sort:  > b"}},
 		"a script that starts a console": {map[int][]string{10: shell("bash start.sh", ev(1, 10, 1, "open", "r", "/p/start.sh", a), ev(2, 11, 10, "spawn", "q", "/bin/R", "argv=R")), 11: console},
-			[]string{"bash start.sh: start.sh >  quiet", "f(): a > b", "g():  > c"}},
+			[]string{"bash start.sh: start.sh > ", "f(): a > b", "g():  > c"}},
 		"a script that starts a shell to type into": {map[int][]string{10: shell("bash start.sh", ev(1, 11, 10, "spawn", "q", "/bin/bash", "argv=bash")),
 			11: {ev(2, 11, 10, "exec", "q", "/p", "bash"), ev(3, 12, 11, "spawn", "q", "/bin/x", "argv=x"), ev(6, 13, 11, "spawn", "q", "/bin/y", "argv=y")},
 			12: {ev(4, 12, 11, "exec", "q", "/p", "x"), ev(5, 12, 11, "closew", "w", "/p/b", b)}, 13: {ev(7, 13, 11, "exec", "q", "/p", "y"), ev(8, 13, 11, "closew", "w", "/p/c", a)}},
-			[]string{"bash start.sh:  >  quiet", "x:  > b", "y:  > c"}},
+			[]string{"x:  > b", "y:  > c"}},
 		"R -e under a script marks its lines": {map[int][]string{10: shell("bash run.sh", ev(2, 11, 10, "spawn", "q", "/bin/R", "argv=R -e x")),
 			11: append([]string{ev(3, 11, 10, "exec", "q", "/p", "R -e 'f();g()'")}, console[1:]...)}, []string{"bash run.sh: a > b c"}},
 		"R -e as the last command of sh -c": {map[int][]string{10: append(shell("bash -c 'cd /p; R -e x'"), ev(1, 10, 1, "exec", "q", "/p", "R -e x"), ev(4, 10, 1, "closew", "w", "/p/b", b), ev(5, 10, 0, "TASK", "ok", "1", "f()"))},
 			[]string{"cd /p; R -e x:  > b"}},
-		"another program's children": {map[int][]string{10: shell("node server.js", redirects...), 11: sortLog}, []string{"node server.js: a > b quiet", "sort:  > b"}},
+		"another program's children": {map[int][]string{10: shell("node server.js", redirects...), 11: sortLog}, []string{"node server.js: a > b", "sort:  > b"}},
 		"posix_spawn": {map[int][]string{10: shell("bash -c 'x; y'", ev(4, 10, 1, "spawn", "q", "/bin/sort", "child=11;argv=sort"), ev(6, 10, 1, "open", "r", "/p/b", b)), 11: sortLog},
 			[]string{"x; y:  > b"}},
 		"the clock steps back while a child runs": {map[int][]string{10: shell("bash -c 'sort > b; read x < b'", ev(10_000, 11, 10, "open", "w", "/p/b", "new=1"), ev(10_000, 11, 10, "closew", "w", "/p/b", "sha256=e3"),
@@ -270,6 +272,88 @@ func TestAPartCheckedInDoesNotStandForTheCommand(t *testing.T) {
 				t.Errorf("alone %s, joined %+v", alone[0].ID, steps)
 			}
 		})
+	}
+}
+
+// A silent program in a script, started in the place of one that logs (nice pandoc …), may have written the file: the
+// change is no edit by hand. The shim is taken away from it, as it cannot get into a static program.
+func TestASilentProgramUnderAScriptMayHaveChangedAFile(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const silent = `env -u LD_PRELOAD sh -c "echo html > rep.html"`
+	for name, script := range map[string]string{
+		"in the place of a program":     silent + "\n:\n",
+		"in the place of an inner bash": bash + " -c 'cat raw.txt; " + silent + "'\n:\n",
+		"under nice":                    "nice " + silent + "\n:\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, rec := shimWorld(t, map[string]string{"raw.txt": "1\n", "run.sh": script})
+			d, err := traceCache()
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec("cat raw.txt > rep.html")
+			rec("KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + " " + bash + " run.sh")
+			rec("wc -l rep.html > out.txt")
+			found := false
+			for _, n := range checkInJSON(t, "out.txt").New {
+				if n.Command == "wc -l rep.html > out.txt" {
+					found = true
+					if len(n.Changed) != 0 || len(n.Notes) != 1 {
+						t.Errorf("changed %q, notes %q", n.Changed, n.Notes)
+					}
+				}
+			}
+			if !found {
+				t.Error("the step is missing")
+			}
+		})
+	}
+}
+
+// One process can log under two names, when a program it became was given another log: its command is still one step.
+func TestAProcessWithTwoLogsIsOneStep(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n"})
+	d, err := traceCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec("exec env KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + " " + bash + " -c 'cat raw.txt > z.txt; sort -o out.txt z.txt'")
+	steps, err := readTrace(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 1 || pathsOf(steps[0].Reads) != "raw.txt" || pathsOf(steps[0].Writes) != "out.txt z.txt" {
+		for _, s := range steps {
+			t.Errorf("%q: %q > %q", s.Command, pathsOf(s.Reads), pathsOf(s.Writes))
+		}
+		t.Errorf("%d steps, want one", len(steps))
+	}
+}
+
+// A terminal opened elsewhere that went into the project: a silent program typed there counts.
+func TestATerminalThatWentIntoTheProjectCounts(t *testing.T) {
+	dir := t.TempDir()
+	for cwd, want := range map[string]int{"/p": 1, "/q": 0} {
+		sh, wc := filepath.Join(dir, "terminal-10.tsv"), filepath.Join(dir, "terminal-11.tsv")
+		os.WriteFile(sh, []byte("#ktontrace v3\n"+ev(0, 10, 1, "exec", "q", "/home", "bash")+"\n"+ev(1, 11, 10, "spawn", "q", "/bin/wc", "argv=wc")+"\n"+
+			ev(9, 12, 10, "spawn", "q", "/bin/pandoc", "argv=pandoc a.md")+"\n"), 0o644)
+		os.WriteFile(wc, []byte("#ktontrace v3\n"+ev(2, 11, 10, "exec", "q", cwd, "wc")+"\n"), 0o644)
+		got := 0
+		for _, l := range joinLogs([]string{sh, wc}, map[string]bool{wc: true}) { // only wc's log names the project
+			for _, s := range l.steps("/p") {
+				got += len(s.quiet)
+			}
+		}
+		if got != want {
+			t.Errorf("with a program typed in %s: %d silent programs, want %d", cwd, got, want)
+		}
 	}
 }
 

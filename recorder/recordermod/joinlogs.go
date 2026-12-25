@@ -30,6 +30,7 @@ type logFile struct {
 	children map[int][]*logFile // the logs of the processes started at a line of this one
 	skip     map[int]bool       // lines that belong to a child's step
 	lent     []watch.Event      // what the shell did for this process before it became the program
+	typed    []*logFile         // the logs of the programs typed into this shell
 	console  bool               // it holds commands a person typed into R or Python
 }
 
@@ -182,6 +183,9 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 		var best *logFile
 		for _, c := range byPID[s.pid] {
 			d := func(l *logFile) int64 { return max(l.first.TS-s.ts, s.ts-l.first.TS) }
+			if c.first.PID == by.first.PID && c.first.TS < by.first.TS {
+				continue // this process before it became by's program, under another log name
+			}
 			if c != by && c.first.PPID == s.ppid && d(c) <= quietSlack && (best == nil || d(c) < d(best)) {
 				best = c
 			}
@@ -245,6 +249,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 		if cs := childrenOf(l); l.kind == shellTyped {
 			byProcess := map[[2]int][]child{}
 			for _, c := range cs {
+				l.typed = append(l.typed, c.log)
 				k := [2]int{c.at.pid, c.at.ppid}
 				byProcess[k] = append(byProcess[k], c)
 			}
@@ -276,7 +281,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 	}
 	var wants func(l *logFile) bool
 	wants = func(l *logFile) bool {
-		if want(l) || len(l.lent) > 0 {
+		if want(l) || len(l.lent) > 0 || slices.ContainsFunc(l.typed, want) {
 			return true
 		}
 		for _, cs := range l.children {
