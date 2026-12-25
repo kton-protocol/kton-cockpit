@@ -37,17 +37,19 @@ type entry struct {
 	// check-out that brings the same version keeps the mark; putting the base-on back drops it.
 	Base string `json:"base,omitempty"`
 	// Act numbers the acts (check-out, base-on, select, restore) that wrote lines here, 1 for the first: which of
-	// two came later, where When has only seconds and the feed may not have moved. BaseAct is the act of the
-	// base-on Base names, kept with it. 0 in lines written before 25.12.
-	Act     int `json:"act,omitempty"`
-	BaseAct int `json:"baseAct,omitempty"`
+	// two came later, where When has only seconds and the feed may not have moved. ActOf is the foton that act was
+	// asked for, when it kept none of its files as they were here (--keep). BaseAct is the act of the base-on Base
+	// names, kept with it. 0 and "" in lines written before 25.12.
+	Act     int    `json:"act,omitempty"`
+	ActOf   string `json:"actOf,omitempty"`
+	BaseAct int    `json:"baseAct,omitempty"`
 }
 
 // nextAct is the number of the act about to write lines beside es.
 func nextAct(es []entry) int {
 	n := 0
 	for _, e := range es {
-		n = max(n, e.Act, e.BaseAct)
+		n = max(n, e.Act) // BaseAct is never above its own line's Act
 	}
 	return n + 1
 }

@@ -12,9 +12,10 @@
   `TestAFlagACommandDoesNotActOnIsRefusedAndNothingIsWritten`.
 - **A rerun after `base-on` is based on the step base-on was given, also after a `select`.** With another version of
   the same step selected before, the rerun was signed as based on the selected version, because its outputs lay in the
-  checkout. What was brought last now counts: the check-out list (`.kton/local/checkouts.json`) numbers its acts.
+  checkout. What was brought last now counts, in every order of select, check-out,
+  restore and base-on: the check-out list (`.kton/local/checkouts.json`) numbers its acts.
   Checked by `TestARerunIsBasedOnTheStepBaseOnWasGivenAlsoAfterASelect` and
-  `TestARerunIsBasedOnTheVersionBroughtAfterTheBaseOn`.
+  `TestWhatWasBroughtLastIsTheBaseInEveryOrder`.
 - **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
   on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
   reason showed only in the window that was now behind it. On the desktop the window now opens once the module

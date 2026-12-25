@@ -639,7 +639,11 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 			if verb == "base-on" {
 				base, baseAct = p.root.ID, act
 			}
-			manifest = append(manifest, entry{Path: path, Step: step, Version: from.ID, Hash: pl.file.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was[path], Base: base, Act: act, BaseAct: baseAct})
+			actOf := p.root.ID
+			if len(keeps[i]) > 0 {
+				actOf = ""
+			}
+			manifest = append(manifest, entry{Path: path, Step: step, Version: from.ID, Hash: pl.file.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was[path], Base: base, Act: act, ActOf: actOf, BaseAct: baseAct})
 			fmt.Printf("%-9s %s  (%s)\n", action, path, short(pl.group.ID))
 		}
 		if i == 0 {

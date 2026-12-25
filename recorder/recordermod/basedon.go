@@ -106,7 +106,7 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 		if b, ok := BaseOf(root, inputs); ok {
 			based = &entry{Version: b, FeedAt: baseFeedAt(man, b)}
 		}
-	} else if b, act := lastBase(man, inputs); b != "" && b != checked.Version && act > checked.Act && sameRun(ctx, c, b, cmd, outputs) {
+	} else if b := lastBase(man, inputs, broughtAt(man, checked.Version), func(b string) bool { return sameRun(ctx, c, b, cmd, outputs) }); b != "" && b != checked.Version {
 		checked, rebased = nil, &entry{Version: b, FeedAt: baseFeedAt(man, b)}
 	}
 	at := checked
@@ -201,15 +201,28 @@ func baseFeedAt(man []entry, foton string) string {
 	return at
 }
 
-// lastBase is the step the newest base-on that brought one of inputs named, and that act's number. An input
-// changed since counts too: changing it is what base-on is for.
-func lastBase(man []entry, inputs []string) (foton string, act int) {
+// lastBase is the step the newest base-on after the act since named, of those that brought one of inputs and whose
+// step is this run (same); "" when none. An input changed since counts too: changing it is what base-on is for.
+func lastBase(man []entry, inputs []string, since int, same func(foton string) bool) string {
+	foton, act := "", since
 	for _, e := range man {
-		if e.Base != "" && e.BaseAct > act && slices.Contains(inputs, e.Path) {
+		if e.Base != "" && e.BaseAct > act && slices.Contains(inputs, e.Path) && same(e.Base) {
 			foton, act = e.Base, e.BaseAct
 		}
 	}
-	return foton, act
+	return foton
+}
+
+// broughtAt is the newest act that brought version, or a file for it: a restore or a check-out --inputs-only brings
+// only inputs, some of them made by other steps, and leaves the line of the version's output as it was.
+func broughtAt(man []entry, version string) int {
+	act := 0
+	for _, e := range man {
+		if e.Version == version || e.ActOf == version {
+			act = max(act, e.Act)
+		}
+	}
+	return act
 }
 
 // sameRun: a run of cmd writing outputs is the step foton run again, changed: foton ran the same command or wrote
