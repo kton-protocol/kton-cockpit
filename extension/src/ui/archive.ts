@@ -77,7 +77,10 @@ const STYLE = `.arch{max-width:900px} .arch table{width:100%;table-layout:fixed}
 @media (max-width:600px){.arch table,.arch tbody,.arch tr,.arch td{display:block;width:auto} .arch tr:first-child{display:none} .arch tr{border-bottom:1px solid var(--vscode-panel-border);padding:6px 0} .arch td{border:0;padding:0 0 2px} .arch td+td{display:inline;color:var(--wb-muted)} .arch td+td:not(:last-child)::after{content:" · "}}
 .arch tr[hidden]{display:none}`;
 
-/** A page of the Archive: one table, a filter, a click opens the row. It posts {kind: "open", id}; the controller checks the id. */
+/**
+ * A page of the Archive: one table, a filter, a click opens the row. It posts {kind: "open", id}; the controller checks the id.
+ * The filter, "Show all" and the place on the page are the tab's state: kept when it was hidden and when it is drawn again.
+ */
 export function archivePage(p: ArchivePage, nonce: string): string {
   const line = (r: ArchiveRow, i: number): string =>
     `<tr data-row="${i}" data-first="${r.first ? "1" : "0"}"><td><a href="#" data-open="${esc(r.id)}">${esc(r.title)}</a></td><td>${esc(r.from)}</td><td>${esc(r.state)}</td><td title="${esc(r.when ?? "")}">${esc(ageText(r.when, p.now) || "–")}</td></tr>`;
@@ -86,10 +89,11 @@ export function archivePage(p: ArchivePage, nonce: string): string {
 <select id="filter" data-testid="archive-filter" aria-label="Show">${opt("first")}${opt("all")}</select>
 <table data-testid="archive-rows"><tr><th>${esc(p.title.replace(/s$/, ""))}</th>${p.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>${p.rows.map(line).join("")}</table>
 <div class="muted" id="none" data-testid="archive-none" hidden>Nothing here.</div><button id="more" data-testid="archive-more" hidden></button></div>`;
-  const script = `const vscode=acquireVsCodeApi();const rows=[...document.querySelectorAll('tr[data-row]')];const f=document.getElementById('filter');const more=document.getElementById('more');let all=false;
+  const script = `const vscode=acquireVsCodeApi();const rows=[...document.querySelectorAll('tr[data-row]')];const f=document.getElementById('filter');const more=document.getElementById('more');const was=vscode.getState()||{};let all=was.all===true;if(was.filter==='first'||was.filter==='all')f.value=was.filter;
+const keep=()=>vscode.setState({filter:f.value,all,top:window.scrollY});
 const draw=()=>{const hit=rows.filter((r)=>f.value==='all'||r.dataset.first==='1');const show=new Set(all?hit:hit.slice(0,${PAGE_ROWS}));for(const r of rows)r.hidden=!show.has(r);document.getElementById('none').hidden=hit.length>0;more.hidden=show.size===hit.length;more.textContent='Show all '+hit.length;};
-f.addEventListener('change',()=>{all=false;draw();});more.addEventListener('click',()=>{all=true;draw();});
-document.addEventListener('click',(e)=>{const a=e.target&&e.target.closest&&e.target.closest('a[data-open]');if(a){e.preventDefault();vscode.postMessage({kind:'open',id:a.dataset.open});}});draw();`;
+f.addEventListener('change',()=>{all=false;draw();keep();});more.addEventListener('click',()=>{all=true;draw();keep();});window.addEventListener('scroll',keep,{passive:true});
+document.addEventListener('click',(e)=>{const a=e.target&&e.target.closest&&e.target.closest('a[data-open]');if(a){e.preventDefault();vscode.postMessage({kind:'open',id:a.dataset.open});}});draw();if(was.top>0)window.scrollTo(0,was.top);`;
   return pageShell(p.title, body, nonce, script, STYLE);
 }
 

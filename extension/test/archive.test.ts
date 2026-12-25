@@ -56,3 +56,36 @@ test("archive: a taken decision is read only: the choice marked, who and when, n
   assert.ok(!/data-testid="option-a"><div><b>a · The first<\/b><span/.test(h));
   assert.ok(h.includes("because") && h.includes(day(4)) && h.includes("was taken"));
 });
+
+test("archive: the filter, Show all and the place on the page are kept when the tab was hidden or is drawn again; a new tab starts afresh", () => {
+  const now = Date.parse(day(9));
+  const row = (i: number) => ({ id: `r${i}`, title: `t${i}`, from: "x", state: "s", first: i % 2 === 0, when: day(1) });
+  const page = (n: number) => archivePage({ title: "Decisions", intro: "", columns: ["From", "Answer", "Age"], filter: { first: "Waiting", all: "All", start: "all" }, rows: Array.from({ length: n }, (_x, i) => row(i)), now, asOf: "now" }, "n");
+  const open = (html: string, kept: { state?: unknown }) => {
+    const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+    const on: Record<string, () => void> = {};
+    const el = (name: string, x: object = {}) => ({ hidden: false, textContent: "", addEventListener: (t: string, f: () => void) => void (on[`${name}.${t}`] = f), ...x });
+    const rows = [...html.matchAll(/<tr data-row="\d+" data-first="(\d)"/g)].map((m) => ({ hidden: false, dataset: { first: m[1] } }));
+    const ids: Record<string, { value?: string; hidden: boolean }> = { filter: el("filter", { value: /<option value="(\w+)" selected/.exec(html)?.[1] }), more: el("more"), none: el("none") };
+    const window = { scrollY: 0, addEventListener: (t: string, f: () => void) => void (on[`window.${t}`] = f), scrollTo: (_x: number, y: number) => void (window.scrollY = y) };
+    new Function("acquireVsCodeApi", "document", "window", script)(() => ({ postMessage: () => undefined, getState: () => kept.state, setState: (x: unknown) => void (kept.state = JSON.parse(JSON.stringify(x))) }), { getElementById: (id: string) => ids[id], querySelectorAll: () => rows, addEventListener: () => undefined }, window);
+    return { on, window, filter: ids["filter"] as { value: string }, more: ids["more"] as { hidden: boolean }, shown: () => rows.filter((r) => !r.hidden).length };
+  };
+  const n = 2 * PAGE_ROWS + 20;
+  const kept: { state?: unknown } = {};
+  const a = open(page(n), kept);
+  assert.deepEqual([a.filter.value, a.shown(), a.window.scrollY], ["all", PAGE_ROWS, 0]);
+  a.filter.value = "first";
+  a.on["filter.change"]?.();
+  const filtered = open(page(n), kept);
+  assert.deepEqual([filtered.filter.value, filtered.shown(), filtered.more.hidden], ["first", PAGE_ROWS, false]);
+  a.on["more.click"]?.();
+  assert.equal(open(page(n), kept).shown(), PAGE_ROWS + 10, "without any scrolling");
+  a.window.scrollY = 700;
+  a.on["window.scroll"]?.();
+  // drawn again with one row more
+  const b = open(page(n + 1), kept);
+  assert.deepEqual([b.filter.value, b.shown(), b.more.hidden, b.window.scrollY], ["first", PAGE_ROWS + 11, true, 700]);
+  assert.deepEqual([open(page(n), {}).filter.value, open(page(n), {}).shown()], ["all", PAGE_ROWS]);
+  assert.equal(open(page(n), { state: { filter: "x", top: "y" } }).filter.value, "all", "a state it does not know is left");
+});
