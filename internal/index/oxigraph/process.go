@@ -36,6 +36,11 @@ const processEngine = "process"
 // process says the daemon of the lock runs as a process from the pinned binary.
 func (l lock) process() bool { return l.Engine == processEngine }
 
+// started says whether l names a daemon a cockpit started, a container or a process: one a flush may restart. The
+// idle flush asked for a container alone, so a process daemon's log was never flushed while idle, only by a build
+// or a start everybody then waited for.
+func (l lock) started() bool { return l.Container != "" || l.process() }
+
 // wantedImage is what cfg's daemon runs: query.image (its digest reference), or, without one, the pinned binary of
 // this platform (its id). "" where neither is: no image, and no binary pinned for this platform.
 func wantedImage(cfg *config.Config) string {

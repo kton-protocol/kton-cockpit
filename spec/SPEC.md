@@ -3761,7 +3761,8 @@ the log is below the threshold, when the daemon or the index directory is gone, 
 flushes), and writes one line saying which to `flush.log` in the index directory. `cockpit index flush` is that
 waiter; where `index.kind` is not `oxigraph`, or for `index.url`, it does nothing.
 
-> **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`,
+> **Checked by:** `TestOxigraph_ASweepFlushesALargeWriteAheadLog`, `TestProcessDaemon_AnIdleOneIsFlushedWithoutAnAsk`,
+> `TestOxigraph_ABuildFlushesALargeWriteAheadLogBeforeItWrites`,
 > `TestOxigraph_AnIdleIndexAboveTheThresholdIsFlushedWithoutAnAsk`, `TestOxigraph_AnIndexWithAQueryInFlightIsNotRestartedByTheIdlePath`,
 > `TestOxigraph_ABuildRunningIsNotRestartedByTheIdlePath` (`-tags docker`), `TestIndexFlush_TheCommandAnAskLeavesIsDetached`,
 > `TestIndexFlush_DoesNothingWithoutAnOxigraphIndex`,
