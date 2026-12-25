@@ -162,7 +162,7 @@ func TestAConsolesCommandKeepsItsOwnMarks(t *testing.T) {
 		"10\t1\tagent\t-\tmodeller\t0\t0\t0\t-", opened("/p/a.csv", "a1"), opened("/p/a.csv", "a2"), marker("TASK", "paused", "1", "-"), // 2 to 5 s
 		"11\t10\texec\tq\t/p\t0\t0\t0\tR", "11\t0\tTASK\tok\t1\t0\t0\t0\t1+1", // 6, 7 s
 		toWrite("/p/b.csv"), wrote("/p/b.csv", "bb"), marker("TASK", "ok", "2", "base::x"), // 8 to 10 s
-		opened("/p/c.csv", "c1"), opened("/p/c.csv", "c2"), toWrite("/p/d.csv"), wrote("/p/d.csv", "dd"), marker("TASK", "ok", "3", "base::x")) // 11 to 15 s
+		"10\t1\topen\tr\t/p/c.csv\t0\t42\t0\tsha256=c1", opened("/p/c.csv", "c2"), toWrite("/p/d.csv"), wrote("/p/d.csv", "dd"), marker("TASK", "ok", "3", "base::x")) // 11 to 15 s
 	if len(steps) != 2 {
 		t.Fatalf("got %s", show(steps))
 	}
@@ -179,6 +179,9 @@ func TestAConsolesCommandKeepsItsOwnMarks(t *testing.T) {
 	// not the id the whole console had when it was one step: what was checked in under that is another step
 	if two.ID != "trace/6000000000-11/2" || three.ID != "trace/11000000000-10/3" {
 		t.Errorf("ids %s, %s", two.ID, three.ID)
+	}
+	if three.Reads[0].seen != 42 {
+		t.Errorf("the time of the version it read is lost: %+v", three.Reads)
 	}
 	for _, s := range steps {
 		for _, w := range s.Writes {

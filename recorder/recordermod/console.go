@@ -163,7 +163,11 @@ func (c *stepState) consoleStep(t *watch.Task, d watch.Draft, rel func(string) (
 	for _, f := range d.Inputs {
 		if p, ok := path(f); ok {
 			if versions[p]++; versions[p] == 1 {
-				s.Reads = append(s.Reads, traceFile{Path: p, Hash: hash(f.SHA256)})
+				in := traceFile{Path: p, Hash: hash(f.SHA256)}
+				if sameHash(c.reads[p], in.Hash) { // not one an earlier command read
+					in.seen = c.seen[p]
+				}
+				s.Reads = append(s.Reads, in)
 			}
 		}
 	}

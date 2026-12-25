@@ -29,7 +29,9 @@
   refusal names that step and how to keep the change. An edited script or control stream is not refused, since the
   record has it as it ran; check-in says so. It also says when a step rewrote a file in place (`sed -i`) and the version
   before, with the step that made it, is not in the record. Checked by `TestAResultFromAnEditedFileIsRefused` and
-  `TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord`.
+  `TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord` Which version came first is told by
+  the file's own times too, since the clock can step back while a step runs (WSL). Checked by
+  `TestWhatChangedAFileWhenTheClockSteppedBack`.
 - **Check-in orders steps by their files, not only by the clock.** A step comes after the ones that made what it read,
   also when the clock stepped back between them. Checked by `TestCheckInOrdersByFilesWhenTheClockSteppedBack`.
 - **Check-in refuses a step during which a file changed under it.** A step can meet a file in two versions: a script that

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
@@ -192,6 +193,96 @@ func TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord(t *testing.T) {
 	rec("sed -i s/none/5/ a.txt") // nothing changed: nothing is missing
 	if got := notes("a.txt", "sed -i s/none/5/ a.txt"); len(got) != 0 {
 		t.Errorf("notes %q", got)
+	}
+}
+
+// startLater moves the start of a recorded command, and nothing else, an hour ahead: the clock stepped back while it ran.
+func startLater(t *testing.T, n int) {
+	t.Helper()
+	cache, err := traceCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(cache, "kton-cockpit", "trace", "run"+strconv.Itoa(n)+".tsv")
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, l := range lines {
+		if ts, rest, _ := strings.Cut(l, "\t"); !strings.HasPrefix(l, "#") {
+			ns, err := strconv.ParseInt(ts, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines[i] = strconv.FormatInt(ns+3_600_000_000_000, 10) + "\t" + rest
+			break
+		}
+	}
+	if err := os.WriteFile(log, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What came first is told by the file's own versions where the clock stepped back while a step ran.
+func TestWhatChangedAFileWhenTheClockSteppedBack(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n2\n"})
+	rec("cat raw.txt > pk.txt")       // 1
+	time.Sleep(20 * time.Millisecond) // a file's time moves in ticks of some ms; nobody edits as fast
+	r.Write(t, "pk.txt", "1\n7\n")
+	rec("wc -l pk.txt > fit.txt") // 2
+	rec("cat raw.txt > a.txt")    // 3
+	rec("sed -i s/2/5/ a.txt")    // 4
+	rec("cat raw.txt > b.txt")    // 5
+	rec("wc -l raw.txt > b.txt")  // 6
+	startLater(t, 1)
+	startLater(t, 3)
+	startLater(t, 5)
+	step := func(file, cmd string) newStep {
+		t.Helper()
+		for _, n := range checkInJSON(t, file).New {
+			if n.Command == cmd {
+				return n
+			}
+		}
+		t.Fatalf("%s: no step %s", file, cmd)
+		return newStep{}
+	}
+	if c := step("fit.txt", "wc -l pk.txt > fit.txt").Changed; len(c) != 1 || !strings.Contains(c[0], "pk.txt was not as cat raw.txt > pk.txt wrote it") {
+		t.Errorf("the hand edit: %q", c)
+	}
+	if n := step("a.txt", "sed -i s/2/5/ a.txt").Notes; len(n) != 1 || !strings.Contains(n[0], "made by cat raw.txt > a.txt") {
+		t.Errorf("rewritten in place: %q", n)
+	}
+	rec("cat b.txt > c.txt") // 7
+	if c := step("c.txt", "cat b.txt > c.txt").Changed; len(c) != 0 {
+		t.Errorf("read as the last step left it: %q", c)
+	}
+	if got := changedBy([]*traceStep{{ID: "later", Command: "later", Start: 1, Writes: []traceFile{{Path: "a", Hash: "sha256:2", left: fileStat{mtime: 6}}}}},
+		&traceStep{ID: "s", Start: 2, Writes: []traceFile{{Path: "a", Hash: "sha256:1", left: fileStat{mtime: 5}}}}, r.Root, "a", "sha256:2"); got != ", by later" {
+		t.Errorf("changed by a step that seems to start before: %q", got)
+	}
+}
+
+// Where a log has no time of a version, the start of the steps decides.
+func TestWhichVersionCameFirstWithoutItsTime(t *testing.T) {
+	early := &traceStep{ID: "early", Start: 1, Writes: []traceFile{{Path: "a", Hash: "sha256:1"}}}
+	late := &traceStep{ID: "late", Start: 3, Writes: []traceFile{{Path: "a", Hash: "sha256:1"}}}
+	s := &traceStep{ID: "s", Start: 2}
+	steps := []*traceStep{early, s, late}
+	read := func(h string, seen int64) traceFile { return traceFile{Path: "a", Hash: "sha256:" + h, seen: seen} }
+	if got := madeBefore(steps, s, read("1", 7)); got != early {
+		t.Errorf("made by %+v", got)
+	}
+	if got := wroteOtherwise(steps, s, read("2", 7)); got != early {
+		t.Errorf("written otherwise by %+v", got)
+	}
+	if got := wroteOtherwise([]*traceStep{s, late}, s, read("2", 7)); got != nil {
+		t.Errorf("a later step counts: %+v", got)
+	}
+	late.Writes[0].left.mtime = 9 // its version is the later one: also when the old bytes were put back since
+	if got := wroteOtherwise([]*traceStep{s, late}, s, read("2", 7)); got != nil {
+		t.Errorf("a later version counts: %+v", got)
 	}
 }
 

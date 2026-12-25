@@ -354,10 +354,10 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 // madeBefore is the latest step before s that wrote f as s read it, nil when there is none.
 func madeBefore(steps []*traceStep, s *traceStep, f traceFile) *traceStep {
 	for _, o := range slices.Backward(steps) {
-		if o == s || o.Start >= s.Start {
+		if o == s {
 			continue
 		}
-		if h, ok := o.wrote(f.Path); ok && sameHash(h, f.Hash) {
+		if w, ok := o.write(f.Path); ok && sameHash(w.Hash, f.Hash) && (o.Start < s.Start || f.seen != 0 && f.seen == w.left.mtime) {
 			return o
 		}
 	}
@@ -377,10 +377,10 @@ func setting(p string) bool {
 // script or control stream that is daily work and no reason to refuse: a person copies one and edits the copy.
 func wroteOtherwise(steps []*traceStep, s *traceStep, f traceFile) *traceStep {
 	for _, o := range slices.Backward(steps) {
-		if o == s || o.Start >= s.Start {
+		if o == s {
 			continue
 		}
-		if w, ok := o.write(f.Path); ok && !sameHash(w.Hash, f.Hash) {
+		if w, ok := o.write(f.Path); ok && !sameHash(w.Hash, f.Hash) && (o.Start < s.Start || newer(f.seen, w.left.mtime)) {
 			return o
 		}
 	}
@@ -416,12 +416,33 @@ func producersFirst(steps []*traceStep, from map[string]string) []*traceStep {
 	return out
 }
 
+// newer says whether one version of a file is later than another, by their mtimes; false when one is not known. The start
+// of a step alone does not tell which came first: under WSL the clock steps back by seconds, also while a step runs.
+func newer(a, b int64) bool { return a != 0 && b != 0 && a > b }
+
+// versionTime is the mtime of path as s left it, else as s read it; 0 when it is not known.
+func versionTime(s *traceStep, path string) int64 {
+	if w, ok := s.write(path); ok {
+		return w.left.mtime
+	}
+	for _, r := range s.Reads {
+		if r.Path == path {
+			return r.seen
+		}
+	}
+	return 0
+}
+
 // changedBy says what left path as it is here now (hash), after step s read or wrote it otherwise: the recorded command, or
 // that none here did. One that ran before s did not: its bytes were put back.
 func changedBy(steps []*traceStep, s *traceStep, root, path, hash string) string {
+	mine := versionTime(s, path)
 	var after []*traceStep
 	for _, o := range steps {
-		if o.Start > s.Start {
+		if o == s {
+			continue
+		}
+		if w, ok := o.write(path); ok && (o.Start > s.Start || newer(w.left.mtime, mine)) {
 			after = append(after, o)
 		}
 	}

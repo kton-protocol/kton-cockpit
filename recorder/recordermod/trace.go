@@ -31,6 +31,7 @@ type traceFile struct {
 	Hash string `json:"hash"`
 
 	left fileStat // a write's: the file as the step's last close of it left it
+	seen int64    // a read's: the file's mtime when the step first read it
 }
 
 // fileStat is a file's size and mtime as the shim logged them at a close.
@@ -248,6 +249,7 @@ func logOwner(path string) []int {
 type stepState struct {
 	s             *traceStep
 	reads, writes map[string]string
+	seen          map[string]int64    // each read's mtime
 	left          map[string]fileStat // each write's file as its last close left it
 	readN, writeN []string
 	writtenHere   map[string]bool
@@ -267,7 +269,7 @@ type stepState struct {
 func newStepState(e watch.Event) *stepState {
 	return &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID,
 		ID: "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)},
-		reads: map[string]string{}, writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
+		reads: map[string]string{}, writes: map[string]string{}, seen: map[string]int64{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
 		mixed: map[string]bool{}, writers: map[writer]int64{}, now: map[string]known{}, unseen: map[int]started{}, toolWork: map[string]bool{}}
 }
 
@@ -320,7 +322,7 @@ func (st *stepState) met(p, h string, n int) {
 func (st *stepState) replaced(writes []traceFile) (out []traceFile) {
 	for _, w := range writes {
 		if h := st.reads[w.Path]; h != "" && !sameHash(h, w.Hash) {
-			out = append(out, traceFile{Path: w.Path, Hash: h})
+			out = append(out, traceFile{Path: w.Path, Hash: h, seen: st.seen[w.Path]})
 		}
 	}
 	return out
@@ -423,7 +425,7 @@ func parseTrace(r io.ReadSeeker, root string, owner []int, origins []watch.Origi
 				}
 				st.met(p, hash(), n)
 				if _, seen := st.reads[p]; !seen && !st.writtenHere[p] {
-					st.reads[p] = hash()
+					st.reads[p], st.seen[p] = hash(), e.Mtime
 					st.readN = append(st.readN, p)
 				}
 			} else {
@@ -562,7 +564,7 @@ func parseTrace(r io.ReadSeeker, root string, owner []int, origins []watch.Origi
 				continue // a tool's work file, left by an earlier run
 			}
 			if _, written := st.writes[p]; !written {
-				st.s.Reads = append(st.s.Reads, traceFile{Path: p, Hash: st.reads[p]})
+				st.s.Reads = append(st.s.Reads, traceFile{Path: p, Hash: st.reads[p], seen: st.seen[p]})
 			}
 		}
 		st.s.Replaced = st.replaced(st.s.Writes)
