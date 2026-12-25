@@ -20,7 +20,7 @@
 - **A calm window with an Archive** (`kton.briefing.key`, off by default): a window that names the key of the one who briefs
   its person has an Archive pane, closed at first, in place of the Inbox and Decisions panes. It holds the briefings (the views
   named by `kton.home.openViewOnStart`, newest first), all decisions and all messages. Closed threads and taken decisions open
-  there, read only. Home shows no count of messages; the waiting decisions and their badge stay on Home.
+  there, read only. Home and the status bar show no count of messages; the waiting decisions and their badge stay on Home.
 
 ### Fixed
 

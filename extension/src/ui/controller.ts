@@ -1551,7 +1551,7 @@ export class Workbench {
       this.host.setTree("inbox", [{ ...none, id: "nodata-inbox" }]);
       this.host.setTree("decisions", [{ ...none, id: "nodata-decisions" }]);
       if (this.archived) this.host.setTree("archive", [{ ...none, id: "nodata-archive" }]);
-      this.host.setBadge?.(this.archived ? "home" : "decisions", 0, "");
+      this.decisionsBadge(0);
       return;
     }
     // the keys of this window's person (member@1's keys query), read again after its TTL: drawn again when they change
@@ -1596,7 +1596,7 @@ export class Workbench {
     else if (!this.stale) {
       this.host.setStatus(
         "poll",
-        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`}${noMessages ? "" : ` · ${open.length} open`}${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
+        `${this.live ? "events" : `poll ${this.cfg.pollSeconds} s`}${noMessages || this.archived ? "" : ` · ${open.length} open`}${this.cfg.cockpitLabel ? ` · ${this.cfg.cockpitLabel}` : ""}`,
         this.live ? "The cockpit tells the window when the index moved: a view asks again only when a graph it reads changed. Code, never an LLM." : "Polled by code, never by an LLM. One scheduler.",
       );
     }
@@ -2097,6 +2097,12 @@ export class Workbench {
     this.host.showPanel(`taken:${msg}`, p["title"] ?? "Decision", takenPage(p, by, nonce()), undefined, !this.quiet);
   }
 
+  /** The badge of the waiting decisions: on Home in a window with an Archive, else on the Decisions view; the other one has none (the key may have changed). */
+  private decisionsBadge(n: number): void {
+    this.host.setBadge?.(this.archived ? "decisions" : "home", 0, "");
+    this.host.setBadge?.(this.archived ? "home" : "decisions", n, n ? decisionsBadgeTooltip(n) : "");
+  }
+
   /** kton.briefing.key names a key: this window has an Archive, and no Inbox and Decisions panes */
   private get archived(): boolean {
     return isKeyId(this.cfg.briefingKey);
@@ -2137,7 +2143,13 @@ export class Workbench {
     const me = new Set([this.cfg.personName, k.hintName, `${k.hintName}-claims`, k.person.keyName, `${k.person.keyName}-claims`, k.person.keyId].filter((n): n is string => !!n && n !== "-claims"));
     // the poll's row where both have one: it is the newer read
     const byId = new Map([...this.archiveRead.messages, ...this.messages].map((m) => [m["msg"] ?? "", m]));
-    const rows = messageRows([...byId.values()].filter((m) => inSurface(m["area"])), (m) => this.closersOf(m).length > 0, (m) => me.has(m["to"] ?? ""));
+    // every closing once, as a set: closersOf looks through all of them for each message
+    const ended = new Set([...this.answers, ...this.archiveRead.answers].flatMap((a) => (a["answers"] ? [idOf(a["answers"])] : [])));
+    // to me: named in `to`, or an answer that waits for this window's requests (Home does not list those here)
+    const waiting = this.waitingAnswers();
+    const answersToMe = new Set(waiting.map((w) => w.answer["msg"]));
+    for (const w of waiting) if (!byId.has(w.answer["msg"] ?? "")) byId.set(w.answer["msg"] ?? "", w.answer);
+    const rows = messageRows([...byId.values()].filter((m) => inSurface(m["area"])), (m) => ended.has(idOf(m["msg"] ?? "")) || ended.has(idOf(m["thread"] || (m["msg"] ?? ""))), (m) => me.has(m["to"] ?? "") || answersToMe.has(m["msg"]));
     this.showArchive("messages", { title: "Messages", intro: `Everything that was written, also in closed threads.${cut ? ` The cockpit gave only the newest ${this.archiveRead.messages.length}; older ones are not listed.` : ""}`, columns: ["From", "Thread", "Age"], filter: { first: "To me", all: "All messages", start: "all" }, rows, now: Date.now(), asOf: time(new Date()) }, (id) => this.openThread(id));
   }
 
@@ -2695,7 +2707,7 @@ export class Workbench {
     const notRead = this.notReadLine("decisions");
     this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), noSession: (r) => this.decisionNoSession(r), slots: (r) => this.packages.slotNodes(claimSubject(r["msg"] ?? "", r["type"])), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
     const n = notRead ? 0 : decisions.length;
-    this.host.setBadge?.(this.archived ? "home" : "decisions", n, decisionsBadgeTooltip(n));
+    this.decisionsBadge(n);
   }
 
   /**

@@ -1134,6 +1134,8 @@ let generation = 0;
 
 async function build(host: VsHost): Promise<void> {
   const mine = ++generation;
+  // the Archive pane in place of the Inbox and Decisions panes (package.json's when): before anything that may end the build early
+  void vscode.commands.executeCommand("setContext", "kton.archive", archiveKey() !== "");
   wb?.stop();
   wb = undefined;
   stdio?.dispose();
@@ -1235,8 +1237,6 @@ async function build(host: VsHost): Promise<void> {
     }
     return;
   }
-  // the Archive pane in place of the Inbox and Decisions panes (package.json's when)
-  void vscode.commands.executeCommand("setContext", "kton.archive", archiveKey() !== "");
   const keySet = (cfg.get<string>("briefing.key") ?? "").trim();
   if (keySet && !archiveKey()) host.log(`kton.briefing.key is no key id (16 hex digits): ${keySet.slice(0, 40)}: the window has no Archive`);
   wb = new Workbench(transport, host, queries, identity, {

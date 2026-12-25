@@ -1607,15 +1607,17 @@ test("kton.briefing.key: the Archive pane, Home without the messages, the badge 
     assert.ok(home.includes("decisions"), "the waiting decisions stay on Home");
     for (const id of ["inbox", "areas", "answers", "views"]) assert.ok(!home.includes(id), id);
     assert.deepEqual((h.trees["archive"] ?? []).map((n) => [n.label, n.children?.length ?? 0]), [["Briefings", 1], ["Decisions", 0], ["Messages", 0]]);
-    assert.deepEqual(b.badges.at(-1), ["home", 2]);
-    assert.ok(b.badges.every(([v]) => v === "home"));
+    assert.deepEqual(b.badges.slice(-2), [["decisions", 0], ["home", 2]], "one badge; the other view's is taken off");
+    assert.ok(b.badges.every(([v, n]) => v === "home" || n === 0));
+    assert.ok(!/open/.test(h.status.get("poll") ?? "open"), "no count of messages in the status bar");
     assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.archiveDecisions");
     for (const briefingKey of ["", "a name"]) {
       const o = await setup({ briefingKey, briefingViews: "qa.*" }, withTestPackage());
       const ids = (o.h.trees["home"] ?? []).map((n) => n.id);
       for (const id of ["inbox", "areas", "answers", "decisions"]) assert.ok(ids.includes(id), id);
       assert.equal(o.h.trees["archive"], undefined);
-      assert.deepEqual(b.badges.at(-1), ["decisions", 2]);
+      assert.deepEqual(b.badges.slice(-2), [["home", 0], ["decisions", 2]]);
+      assert.match(o.h.status.get("poll") ?? "", / · 1 open/);
       assert.equal(o.h.statusCommand.get("decisions"), "ktonWorkbench.decisions.focus");
       o.wb.openDecision("nope");
       assert.match(o.h.errors.at(-1) ?? "", /no longer open/);
@@ -5333,4 +5335,26 @@ test("kton.briefing.key: with a package read through its open threads, the Archi
   await wb.openArchiveMessages();
   assert.match(h.errors.at(-1) ?? "", /could not be read: .*no cockpit/);
   assert.equal(h.panels.length, n, "no page with half a list");
+});
+
+test("kton.briefing.key: To me holds the answers to this window's own requests too; the Messages page keeps to the window's areas; a closing read twice shows once", async () => {
+  const t = openThreadsTransport();
+  t.queryList = [...t.queryList.filter((q) => q.name !== "messages" && q.name !== "answers"), { name: "messages", parameters: [], package: "threads" }, { name: "answers", parameters: [], package: "threads" }];
+  const mine = OPENS("a", PKID, { title: "My question" });
+  const reply = POST("b", "a", HELPER, { title: "Here is how", postKind: "answer", answers: iri("a") });
+  const other = OPENS("c", HELPER, { title: "Another area", area: "ops" });
+  t.answers["N threads/open"] = [reply, mine, other];
+  // d is closed at its root, so its post e is too; of the open thread a only the post 5 is closed
+  t.answers["N messages"] = [reply, mine, other, OPENS("d", HELPER, { title: "Ended" }), POST("e", "d", HELPER, { title: "Post in the ended" }), POST("5", "a", HELPER, { title: "Ended alone" })];
+  // the answer 6 is in no list of messages yet
+  t.answers["N answers-since"] = [SINCE_ROW("b", "a", HELPER), SINCE_ROW("6", "7", HELPER, { title: "Only since" })];
+  t.answers["N answers"] = [{ d: iri("4"), answers: iri("d"), outcome: "done", s: agentIri(HELPER), by: "helper", byTier: "self" }, { d: iri("8"), answers: iri("5"), outcome: "done", s: agentIri(HELPER), by: "helper", byTier: "self" }];
+  const { h, wb } = await setup({ briefingKey: "00112233445566ff", inboxAreas: ["qa"] }, t, PERSON_ONLY);
+  await wb.openArchiveMessages();
+  const rows = [...(h.panels.at(-1)?.html ?? "").matchAll(/data-first="(.)"><td><a href="#" data-open="([^"]*)">[^<]*<\/a><\/td><td>[^<]*<\/td><td>([^<]*)</g)].map((m) => [m[2], m[1], m[3]]);
+  assert.deepEqual(rows.sort(), [["5", "0", "closed"], ["6", "1", "open"], ["a", "0", "open"], ["b", "1", "open"], ["d", "0", "closed"], ["e", "0", "closed"]].map(([n, ...r]) => [iri(n as string), ...r]).sort());
+  // the same closing from the poll and from the Archive's read
+  (wb as unknown as { answers: unknown[] }).answers = [...(t.answers["N answers"] ?? [])];
+  wb.openThread(iri("d"));
+  assert.equal((h.panels.at(-1)?.html.match(/data-testid="answer"/g) ?? []).length, 1);
 });
