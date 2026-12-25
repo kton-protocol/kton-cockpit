@@ -148,6 +148,8 @@ function host(saysNow: () => number) {
     picks: [] as Array<{ title: string; items: readonly string[] }>,
     pickAnswer: undefined as string | undefined,
     answer: false as boolean | { note: string },
+    panels: [] as Array<{ key: string; title: string; html: string; reveal: boolean | undefined; onMessage?: (m: unknown) => void }>,
+    memo: new Map<string, unknown>(),
     errors: [] as string[],
     infos: [] as string[],
     logs: [] as string[],
@@ -162,8 +164,9 @@ function host(saysNow: () => number) {
       if (r && r.kind !== "none") h.fires.push({ view, kind: r.kind });
     },
     setBadge: (view, count, tooltip) => void h.badges.push({ view, count, tooltip }),
-    showPanel: () => undefined,
-    openPanels: () => [],
+    showPanel: (key, title, html, onMessage, reveal) => void h.panels.push({ key, title, html, reveal, ...(onMessage ? { onMessage } : {}) }),
+    openPanels: () => [...new Set(h.panels.map((p) => p.key))],
+    memo: { get: (k) => h.memo.get(k), set: (k, v) => void h.memo.set(k, v) },
     // the number of says when the dialog opens: a click signs nothing before the dialog's answer
     signDialog: async (_id, title, _detail, _person, view) => (h.dialogs.push({ title, ...(view ? { view } : {}), saysBefore: saysNow() }), h.answer),
     signOutcome: (_id, ok, text) => void h.outcomes.push({ ok, text }),
@@ -682,7 +685,7 @@ test("real decisions fixture: an option signs AcceptAction, Reject RejectAction,
   assert.equal(outcomeHtml(REJECT, labels?.["outcome"]), "rejected");
   assert.equal(outcomeHtml(MODIFIED, labels?.["outcome"]), `<span title="${MODIFIED}">Modified</span>`);
   // the decision page's option buttons post the same outcome
-  assert.match(decisionPage({ ...PROPOSALS[0] }, "n", { optionOutcome: optionOutcome(decides, controlOf(wb)) as string }), /outcome:"https:\/\/schema\.org\/AcceptAction",choice:b\.dataset\.choice/);
+  assert.match(decisionPage({ ...PROPOSALS[0] }, "n", { optionOutcome: optionOutcome(decides, controlOf(wb)) as string }), /outcome:"https:\/\/schema\.org\/AcceptAction",choice\}/);
 });
 
 test("a decisions variant with other outcomes: an option signs the template's value, the words are the control's labels, and Reject and Answer differently are not offered", async () => {
@@ -732,4 +735,198 @@ test("a decision template without a free prose field: no note field in the dialo
   assert.match(h.errors.concat(h.infos, h.outcomes.map((o) => o.text)).join("\n"), /decides has no free text field for the answer/);
   // two prose fields the act leaves open: none is chosen
   assert.equal(noteFieldOf({ name: "t", fields: { outcome: { type: "enum", values: [APPROVED] }, text: { type: "string" }, why: { type: "string" } } }, ["outcome"]), undefined);
+});
+
+// --- the answer on the decision's page, in a window with kton.briefing.key ---
+
+const CALM = { briefingKey: "00112233445566ff" };
+type Msg = Record<string, unknown>;
+/** the page's script over a small document: what a click or a typed comment sends to the window */
+function pageOf(html: string, kept: { state?: unknown } = {}) {
+  const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+  const sent: Msg[] = [];
+  const el = (x: object = {}) => {
+    const on: Record<string, Array<() => void>> = {};
+    return Object.assign({ on, removed: false, dataset: {}, addEventListener: (t: string, f: () => void) => void (on[t] ??= []).push(f), remove(this: { removed: boolean }) { this.removed = true; }, fire: (t: string) => (on[t] ?? []).forEach((f) => f()) }, x);
+  };
+  const radios = [...html.matchAll(/<input type="radio" name="choice" value="([^"]*)"/g)].map((m) => el({ value: m[1], checked: true }));
+  const has = (id: string) => new RegExp(`id="${id}"`).test(html);
+  const ids: Record<string, unknown> = {
+    ...(has("sign") ? { sign: el({ disabled: /id="sign"[^>]* disabled/.test(html) }) } : {}),
+    ...(has("comment") ? { comment: el({ value: /<textarea id="comment"[^>]*>([^<]*)</.exec(html)?.[1] ?? "" }) } : {}),
+    ...(has("kept") ? { kept: el() } : {}),
+    ...(has("differently") ? { differently: el() } : {}),
+    ...(has("differently-stop") ? { "differently-stop": el({ hidden: true }) } : {}),
+    ...(has("conds") ? { conds: el({ append: () => undefined }), "cond-add": el(), "cond-text": el({ value: "" }), "cond-owner": el({ value: "" }), "cond-when": el({ value: "" }) } : {}),
+  };
+  const document = {
+    addEventListener: () => undefined,
+    getElementById: (id: string) => ids[id] ?? null,
+    createElement: () => el({ append: () => undefined }),
+    querySelector: (q: string) => (q === "input[name=choice]:checked" ? (radios.find((r) => (r as unknown as { checked: boolean }).checked) ?? null) : null),
+    querySelectorAll: (q: string) => (q === "input[name=choice]" ? radios : []),
+  };
+  new Function("acquireVsCodeApi", "document", script)(() => ({ postMessage: (m: Msg) => sent.push(m), getState: () => kept.state, setState: (x: unknown) => void (kept.state = JSON.parse(JSON.stringify(x))) }), document);
+  const get = (id: string) => ids[id] as { disabled: boolean; hidden: boolean; value: string; removed: boolean; fire(t: string): void };
+  return { sent, get, choose: (v: string) => { for (const r of radios as unknown as Array<{ value: string; checked: boolean; fire(t: string): void }>) { r.checked = r.value === v; if (r.checked) r.fire("change"); } } };
+}
+
+test("the answer on the page: nothing is chosen, Sign is off until an option is; choice and comment go to the one sign dialog and are signed together", async () => {
+  const decides: Array<Record<string, string>> = [];
+  const { c, h, wb } = await window({ templates: realTemplates(), decides }, [], CALM);
+  wb.openDecision(P1);
+  const first = h.panels.at(-1);
+  assert.ok(first?.onMessage);
+  assert.ok(!/ checked/.test(first.html) && !/data-choice=/.test(first.html), "no option is chosen beforehand, and no button per option");
+  assert.match(first.html, /data-testid="recommended"/);
+  assert.ok(!/comment-kept/.test(first.html));
+  const p = pageOf(first.html);
+  assert.equal(p.get("sign").disabled, true);
+  p.get("sign").fire("click");
+  assert.deepEqual(p.sent, [], "without a choice Sign sends nothing");
+  p.choose("b");
+  assert.equal(p.get("sign").disabled, false);
+  p.get("comment").value = "Only until March\n<b>then again</b>";
+  p.get("comment").fire("input");
+  assert.deepEqual(p.sent.map((m) => m["kind"]), ["draft"]);
+  p.get("sign").fire("click");
+  for (const m of p.sent.splice(0)) first.onMessage(m);
+  await settle();
+  assert.equal(h.dialogs.length, 1);
+  assert.match(h.dialogs[0]?.title ?? "", /^Sign: .* on Which build\?$/);
+  const plan = h.dialogs[0]?.view && "plan" in h.dialogs[0].view ? h.dialogs[0].view : undefined;
+  assert.equal(plan?.plan.fields["choice"], "b");
+  assert.equal(plan?.plan.fields["text"], "Only until March\n<b>then again</b>", "the dialog shows the comment");
+  assert.equal(plan?.note, undefined, "and asks for no second one");
+  assert.equal(c.state.says.length, 0, "Cancel signs nothing");
+  // cancelled: the comment is kept, also over a reload, and it says so; the choice is made again
+  wb.openDecision(P1);
+  const again = h.panels.at(-1);
+  assert.match(again?.html ?? "", /data-testid="answer-comment">Only until March\n&lt;b&gt;then again&lt;\/b&gt;<\/textarea>/);
+  assert.match(again?.html ?? "", /You typed this comment before. It is not signed yet\./);
+  assert.ok(!/ checked/.test(again?.html ?? ""));
+  wb.openDecision(P2);
+  assert.ok(!/Only until March/.test(h.panels.at(-1)?.html ?? ""), "each decision its own");
+  h.answer = true;
+  const q = pageOf(again?.html ?? "");
+  q.choose("b");
+  q.get("comment").value = " fine ";
+  q.get("comment").fire("input");
+  assert.equal(q.get("kept").removed, true);
+  q.get("sign").fire("click");
+  // the poll after the signature finds the decision taken: the page, where it stands, offers no second signature
+  decides.push({ d: iri("9"), answers: P1, outcome: ACCEPT, choice: "b", text: "fine", s: `https://kton.dev/agent/${identity.person.keyId}`, by: "me", byTier: "self", when: "2026-12-01T00:00:00Z" });
+  assert.equal(await wb.onDecisionAnswer({ ...PROPOSALS[0] }, q.sent.at(-1)), "signed");
+  assert.deepEqual(c.state.says[0]?.fields, { outcome: ACCEPT, choice: "b", thread: `sha256:${HEX("5")}`, text: "fine" });
+  const after = h.panels.at(-1);
+  assert.deepEqual([after?.key, after?.reveal, after?.onMessage], [`decision:${P1}`, false, undefined]);
+  assert.ok(!/answer-sign/.test(after?.html ?? "") && /fine/.test(after?.html ?? ""));
+  assert.deepEqual(h.memo.get("kton.decision.comments"), [], "signed: no longer kept");
+});
+
+test("the answer on the page: Answer differently signs the comment as the answer, or asks for one; a choice that is no option, and a comment with no field for it, are refused", async () => {
+  const { c, h, wb } = await window({ templates: realTemplates() }, [], CALM);
+  h.answer = true;
+  wb.openDecision(P2);
+  const p = pageOf(h.panels.at(-1)?.html ?? "");
+  p.get("comment").value = "Build 40";
+  p.get("differently").fire("click");
+  assert.equal(await wb.onDecisionAnswer({ ...PROPOSALS[1] }, p.sent[0]), "signed");
+  assert.deepEqual(c.state.says[0]?.fields, { outcome: MODIFIED, thread: `sha256:${HEX("6")}`, text: "Build 40" });
+  assert.equal(h.dialogs[0]?.title, "Sign: Answer differently on What next?");
+  h.answer = { note: "typed there" };
+  assert.equal(await wb.onDecisionAnswer({ ...PROPOSALS[1] }, { kind: "differently", comment: "  " }), "signed");
+  assert.equal(c.state.says[1]?.fields?.["text"], "typed there");
+  for (const bad of [{ kind: "sign", about: `sha256:${P1.slice(-64)}`, fields: { choice: "zz" } }, { kind: "sign", about: `sha256:${P2.slice(-64)}`, fields: { choice: "a" } }, { kind: "open" }, null, 3]) assert.equal(await wb.onDecisionAnswer({ ...PROPOSALS[0] }, bad), "failed");
+  assert.equal(h.dialogs.length, 2, "refused before any dialog");
+  const none = await window({ templates: realTemplates().map((x) => (x.name === "decides" ? { ...x, fields: Object.fromEntries(Object.entries(x.fields).filter(([k]) => k !== "text")) } : x)) }, [], CALM);
+  none.wb.openDecision(P1);
+  assert.ok(!/answer-comment|answer-differently/.test(none.h.panels.at(-1)?.html ?? ""), "no field to sign a comment in: none is asked");
+  none.h.answer = true;
+  assert.equal(await none.wb.onDecisionAnswer({ ...PROPOSALS[0] }, { kind: "sign", about: `sha256:${P1.slice(-64)}`, fields: { choice: "a" }, comment: "lost?" }), "failed");
+  assert.match(none.h.outcomes.concat(none.h.errors.map((text) => ({ ok: false, text }))).map((x) => x.text).join(), /no free text field for the comment/);
+  assert.equal(none.c.state.says.length, 0);
+});
+
+test("the answer on the page: only in a window with the key; without one a button per option, as before", async () => {
+  const { h, wb } = await window({ templates: realTemplates() });
+  wb.openDecision(P1);
+  assert.match(h.panels.at(-1)?.html ?? "", /data-choice="a"/);
+  assert.ok(!/data-testid="(choices|answer-sign|answer-comment)"/.test(h.panels.at(-1)?.html ?? ""));
+});
+
+test("the answer on the page: opened before the start has read the templates, the answer is off and says so; then the page is drawn again where it stands", async () => {
+  const { h, wb } = await window({ templates: realTemplates() }, [], CALM);
+  const w = wb as unknown as { templates: unknown[]; tplPending: Promise<void> | undefined; tplSettled: boolean; cfg: Record<string, unknown> };
+  const list = w.templates;
+  for (const read of [true, false]) {
+    let done = (): void => undefined;
+    w.templates = [];
+    w.tplSettled = false;
+    w.tplPending = new Promise<void>((r) => (done = r));
+    wb.openDecision(P1);
+    const first = h.panels.at(-1);
+    assert.match(first?.html ?? "", /data-testid="answer-reading"/);
+    assert.equal((first?.html.match(/type="radio"[^>]* disabled/g) ?? []).length, (first?.html.match(/type="radio"/g) ?? []).length, "nothing can be chosen yet");
+    if (read) w.templates = list;
+    w.tplSettled = true;
+    done();
+    await settle();
+    const then = h.panels.at(-1);
+    assert.notEqual(then, first);
+    assert.deepEqual([then?.key, then?.reveal, /answer-reading/.test(then?.html ?? ""), /answer-comment/.test(then?.html ?? "")], [`decision:${P1}`, false, false, read]);
+  }
+  const n = h.panels.length;
+  await settle();
+  assert.equal(h.panels.length, n, "drawn again once, also when the list could not be read");
+});
+
+test("the answer on the page: a page built again from the same html (its tab was hidden) has what was typed since; one drawn anew has the window's", () => {
+  const row = { ...PROPOSALS[0] } as Record<string, string>;
+  const answer = { comment: true, differently: true };
+  const view = { answer: { ...answer, draft: "from before" }, conditions: { when: ["w"] } };
+  const html = decisionPage(row, "n1", view);
+  const kept: { state?: unknown } = {};
+  const p = pageOf(html, kept);
+  p.get("comment").value = "typed now";
+  p.get("comment").fire("input");
+  p.get("cond-text").value = "until May";
+  p.get("cond-add").fire("click");
+  const again = pageOf(html, kept);
+  assert.equal(again.get("comment").value, "typed now");
+  assert.equal(again.get("kept").removed, true, "it is not the one from before");
+  assert.equal(again.get("sign").disabled, true, "the choice is made again");
+  again.choose("a");
+  again.get("sign").fire("click");
+  const m = again.sent.at(-1) as { comment: string; fields: Record<string, string> };
+  assert.equal(m.comment, "typed now");
+  assert.match(m.fields["conditions"] ?? "", /until May/);
+  // conditions belong to an option: Answer differently says so and sends nothing
+  const n = again.sent.length;
+  assert.equal(again.get("differently-stop").hidden, true);
+  again.get("differently").fire("click");
+  assert.deepEqual([again.get("differently-stop").hidden, again.sent.length], [false, n]);
+  again.choose("b");
+  assert.equal(again.get("differently-stop").hidden, true);
+  // the same tab drawn anew, after a signature: the old state does not bring the signed comment back
+  const anew = pageOf(decisionPage(row, "n2", { answer, conditions: { when: ["w"] } }), kept);
+  assert.equal(anew.get("comment").value, "");
+  anew.get("differently").fire("click");
+  assert.deepEqual(anew.sent, [{ kind: "differently", comment: "" }]);
+  // emptied after it was there: stays empty
+  p.get("comment").value = "";
+  p.get("comment").fire("input");
+  assert.equal(pageOf(html, kept).get("comment").value, "");
+  // information only stands below the answer here, above the options otherwise
+  const w = { decidesWith: { template: "decides", why: "x" } };
+  const order = (h: string) => ["guard", "decides-with", "choices", "answer-sign", "option-a"].filter((x) => h.includes(`data-testid="${x}"`)).sort((x, y) => h.indexOf(`data-testid="${x}"`) - h.indexOf(`data-testid="${y}"`));
+  assert.deepEqual(order(decisionPage(row, "n", { ...w, answer })), ["choices", "option-a", "answer-sign", "guard", "decides-with"]);
+  assert.deepEqual(order(decisionPage(row, "n", w)), ["guard", "decides-with", "option-a"]);
+});
+
+test("the answer on the page: the window keeps the 20 newest unsigned comments", async () => {
+  const { h, wb } = await window({ templates: realTemplates() }, [], CALM);
+  for (let i = 0; i < 25; i++) await wb.onDecisionAnswer({ ...PROPOSALS[0], msg: `sha256:${String(i).padStart(64, "0")}` }, { kind: "draft", comment: `c${i}` });
+  const v = h.memo.get("kton.decision.comments") as Array<[string, string]>;
+  assert.deepEqual([v.length, v[0]?.[1], v.at(-1)?.[1]], [20, "c5", "c24"]);
 });

@@ -261,6 +261,12 @@ export function noteFieldOf(tpl: TemplateInfo | undefined, filled: readonly stri
   return free.length === 1 ? free[0] : undefined;
 }
 
+/** The field a comment typed on the decision's page is signed in: a note's (conditions have their own place on the page). */
+const commentFieldOf = (tpl: TemplateInfo | undefined, filled: readonly string[]): string | undefined => noteFieldOf(tpl, [...filled, "conditions"]);
+/** the window's own state: comments typed on decision pages and not signed yet, the newest this many */
+const COMMENT_DRAFTS = "kton.decision.comments";
+const COMMENT_DRAFTS_MAX = 20;
+
 const SHA = /^sha256:[0-9a-f]{64}$/;
 /** While events are live, a timer tick reads the inbox anyway after this many ticks without an event (2 minutes at 30 s). */
 export const QUIET_TICKS = 4;
@@ -1281,6 +1287,8 @@ export class Workbench {
 
   /** The background read of the template list; a signature waits for it (a plan is made against the cockpit's own list). */
   private tplPending: Promise<void> | undefined;
+  /** that read has ended, with a list or without one */
+  private tplSettled = false;
   private templatesReady(): Promise<void> | undefined {
     if (this.cfg.startup && !this.tplPending) this.tplPending = this.refreshKeptTemplates(this.cfg.startup);
     return this.tplPending;
@@ -1306,6 +1314,8 @@ export class Workbench {
       if (r.changed) this.render();
     } catch (e) {
       this.host.log(`the template list could not be read at start: ${describe(e)}`);
+    } finally {
+      this.tplSettled = true;
     }
   }
 
@@ -2191,6 +2201,20 @@ export class Workbench {
     const choice = this.decideControlFor(row, {});
     const tpl = choice.control ? templateFor(choice.control, this.templates) : undefined;
     const cf = tpl?.fields["conditions"];
+    // the first poll does not wait for the start's template list: without the decision's template the page could not say whether
+    // it takes a comment. It is shown with the answer off, and drawn again, where it stands, once the list is read
+    const pending = this.archived && !cannot && !tpl && !this.tplSettled ? this.templatesReady() : undefined;
+    const reading = pending !== undefined;
+    void pending?.then(() => {
+      if (this.stopped || !this.host.openPanels().includes(`decision:${msg}`) || !this.openDecisions().some((d) => d["msg"] === msg)) return;
+      const was = this.quiet;
+      this.quiet = true;
+      try {
+        this.openDecision(msg);
+      } finally {
+        this.quiet = was;
+      }
+    });
     this.host.showPanel(
       `decision:${msg}`,
       row["title"] ?? "Decision",
@@ -2202,8 +2226,10 @@ export class Workbench {
         ...(choice.cannot === undefined ? ((v) => (v === undefined ? {} : { optionOutcome: v }))(optionOutcome(tpl, this.packages.control(choice.control.package, choice.control.name))) : {}),
         // structured conditions only where the decision's template has the field (else they would not be signed)
         ...(cf ? { conditions: { when: CONDITION_WHEN } } : {}),
+        // a calm window: the answer is given on the page
+        ...(this.archived ? { answer: { ...(reading ? { reading } : {}), comment: commentFieldOf(tpl, []) !== undefined, differently: this.decisionActs(row).some((a) => a.kind === "answer"), draft: this.commentDraft(msg) } } : {}),
       }),
-      (m) => void this.onDecisionIntent(row, m),
+      (m) => void (this.archived ? this.onDecisionAnswer(row, m) : this.onDecisionIntent(row, m)),
       !this.quiet,
     );
   }
@@ -2741,7 +2767,56 @@ export class Workbench {
   private readonly clicking = new Set<string>();
 
   /** An intent from the decision page or the Home card: untrusted. Checked, planned, shown in the dialog, then signed. */
-  async onDecisionIntent(row: Row, raw: unknown, o: { readonly title?: string; readonly note?: Omit<NoteAsk, "field">; readonly optionClick?: true } = {}): Promise<SignResult> {
+  /** The comments typed on decision pages and not signed yet, by decision id, the newest last; kept over a reload. */
+  private commentDrafts(): Array<readonly [string, string]> {
+    const v = this.host.memo?.get(COMMENT_DRAFTS);
+    return Array.isArray(v) ? v.filter((x): x is [string, string] => Array.isArray(x) && typeof x[0] === "string" && typeof x[1] === "string") : [];
+  }
+  private commentDraft(msg: string): string {
+    return this.commentDrafts().find(([d]) => d === idOf(msg))?.[1] ?? "";
+  }
+  private keepCommentDraft(msg: string, text: string): void {
+    const rest = this.commentDrafts().filter(([d]) => d !== idOf(msg));
+    this.host.memo?.set(COMMENT_DRAFTS, [...rest, ...(text.trim() ? [[idOf(msg), text] as const] : [])].slice(-COMMENT_DRAFTS_MAX));
+  }
+
+  /**
+   * The answer given on a decision's page (a window with an Archive): the chosen option with a comment, or an answer that is none
+   * of the options. It goes through the one sign dialog, which shows both. The comment is kept until it is signed.
+   */
+  async onDecisionAnswer(row: Row, raw: unknown): Promise<SignResult> {
+    const msg = row["msg"] ?? "";
+    const id = idOf(msg);
+    const { comment: said, ...intent } = (typeof raw === "object" && raw !== null ? raw : {}) as { kind?: unknown; comment?: unknown; fields?: Record<string, unknown> };
+    const comment = typeof said === "string" ? said : "";
+    if (intent.kind === "draft") {
+      this.keepCommentDraft(msg, comment);
+      return "cancelled";
+    }
+    const name = row["title"] ?? id;
+    let done: SignResult;
+    if (intent.kind === "differently") {
+      // without a comment the dialog asks for the answer, as from the Decisions view
+      done = comment.trim() ? await this.onDecisionIntent(row, { kind: "sign", about: id, fields: { answers: id, [OUTCOME]: MODIFIED } }, { title: `Sign: Answer differently on ${name}`, comment }) : await this.answerDecision(msg, "answer");
+    } else {
+      const opt = parseOptions(row["options"]).find((x) => x.id === intent.fields?.["choice"]);
+      if (!opt) {
+        this.signRefused("Not signed: that option is not one of the decision's options");
+        return "failed";
+      }
+      done = await this.onDecisionIntent(row, intent, { title: `Sign: ${opt.label} on ${name}`, comment });
+    }
+    if (done === "signed") {
+      this.keepCommentDraft(msg, "");
+      await this.settled();
+      // the page would offer to sign again: a decision that is taken now is shown as taken, where it stands
+      const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d));
+      if (by.length && this.host.openPanels().includes(`decision:${msg}`)) this.host.showPanel(`decision:${msg}`, row["title"] ?? "Decision", takenPage(row, by, nonce()), undefined, false);
+    }
+    return done;
+  }
+
+  async onDecisionIntent(row: Row, raw: unknown, o: { readonly comment?: string; readonly title?: string; readonly note?: Omit<NoteAsk, "field">; readonly optionClick?: true } = {}): Promise<SignResult> {
     const id = idOf(row["msg"] ?? "");
     const r = raw as { fields?: Record<string, unknown> } | null;
     const option = typeof r?.fields?.["choice"] === "string" ? r.fields["choice"] : typeof r?.fields?.["outcome"] === "string" ? r.fields["outcome"] : "?";
@@ -2788,7 +2863,15 @@ export class Workbench {
         this.signRefused(`Not signed: ${choice.control.template} has no free text field for the answer`);
         return "failed";
       }
-      return await this.signThroughDialog({ ...intent.value, fields: choice.fields }, choice.control, o.title ?? `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track, undefined, note);
+      // a comment from the page is a field of the plan, so the dialog shows it; one that could not be signed refuses the act
+      const comment = (o.comment ?? "").trim();
+      const commentField = comment ? commentFieldOf(templateFor(choice.control, this.templates), Object.keys(choice.fields)) : undefined;
+      if (comment && commentField === undefined) {
+        this.signRefused(`Not signed: ${choice.control.template} has no free text field for the comment`);
+        return "failed";
+      }
+      const fields = commentField === undefined ? choice.fields : { ...choice.fields, [commentField]: comment };
+      return await this.signThroughDialog({ ...intent.value, fields }, choice.control, o.title ?? `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track, undefined, note);
     } finally {
       track.end();
       this.clicking.delete(key);
