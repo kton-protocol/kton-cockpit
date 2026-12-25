@@ -113,6 +113,8 @@ export interface WorkbenchConfig {
   readonly askPending?: () => number;
   /** kton.home.openOnStart: after the first good poll, open the review view of the one waiting decision that has one */
   readonly openOnStart?: boolean;
+  /** kton.home.openViewOnStart: a package name pattern; after the first good poll the newest match's view opens, once per window */
+  readonly openViewOnStart?: string;
   /**
    * kton.inbox.areas: when not empty, the window shows only messages and proposals of these areas (e.g. one role's
    * own area); it replaces the surface's area filter for the inbox, Home and the decisions waiting.
@@ -1392,9 +1394,11 @@ export class Workbench {
     this.probeArchitecture();
     void this.templatesReady();
     this.noteClaims();
-    if (this.cfg.openOnStart && !this.startOpened) {
+    if ((this.cfg.openOnStart || this.cfg.openViewOnStart) && !this.startOpened) {
       this.startOpened = true;
-      await this.openOnStart();
+      // one view at most opens by itself: the new package view, else the one waiting decision's
+      const opened = this.cfg.openViewOnStart ? await this.packages.openViewOnStart(this.cfg.openViewOnStart) : false;
+      if (!opened && this.cfg.openOnStart) await this.openOnStart();
     }
     if (this.reopen.length) {
       const keys = this.reopen;

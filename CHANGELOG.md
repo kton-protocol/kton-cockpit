@@ -10,6 +10,9 @@
   briefing left out and for a decision that reached no briefing by the end of the next day, in a named time zone.
   `risk@1`: a review as severity, likelihood, mitigation and one verdict. Checked by `TestNeutralPackages_Deputy…`,
   `TestNeutralPackages_Briefing…` and `TestNeutralPackages_Risk…`.
+- **The window can open the newest view by itself** (`kton.home.openViewOnStart`, off by default): a package name pattern
+  such as `report-*`. On start the view of the matching package sealed last opens, only the first time this window shows it;
+  a reload does not open it again. It then takes the place of the one waiting decision's view (`kton.home.openOnStart`).
 
 ### Fixed
 
