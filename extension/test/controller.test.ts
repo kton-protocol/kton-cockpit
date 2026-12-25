@@ -1641,7 +1641,7 @@ test("kton.briefing.key: the Archive's messages hold closed threads and open the
   assert.equal(p?.key, "archive:messages");
   assert.equal((p?.html.match(/data-row=/g) ?? []).length, 3);
   assert.match(p?.html ?? "", /Answered one<\/a><\/td><td>[^<]*<\/td><td>closed</);
-  assert.match(p?.html ?? "", /data-first="1"><td><a href="#" data-open="[^"]*">For you</);
+  assert.match(p?.html ?? "", /data-first="1"><td><a href="#open" data-open="[^"]*">For you</);
   assert.equal((p?.html.match(/data-first="1"/g) ?? []).length, 1);
   const n = h.panels.length;
   for (const m of [null, {}, { kind: "open", id: iri("e") }, { kind: "sign", id: M2 }]) p?.onMessage?.(m);
@@ -5355,7 +5355,7 @@ test("kton.briefing.key: To me holds the answers to this window's own requests t
   t.answers["N answers"] = [{ d: iri("4"), answers: iri("d"), outcome: "done", s: agentIri(HELPER), by: "helper", byTier: "self" }, { d: iri("8"), answers: iri("5"), outcome: "done", s: agentIri(HELPER), by: "helper", byTier: "self" }];
   const { h, wb } = await setup({ briefingKey: "00112233445566ff", inboxAreas: ["qa"] }, t, PERSON_ONLY);
   await wb.openArchiveMessages();
-  const rows = [...(h.panels.at(-1)?.html ?? "").matchAll(/data-first="(.)"><td><a href="#" data-open="([^"]*)">[^<]*<\/a><\/td><td>[^<]*<\/td><td>([^<]*)</g)].map((m) => [m[2], m[1], m[3]]);
+  const rows = [...(h.panels.at(-1)?.html ?? "").matchAll(/data-first="(.)"><td><a href="#open" data-open="([^"]*)">[^<]*<\/a><\/td><td>[^<]*<\/td><td>([^<]*)</g)].map((m) => [m[2], m[1], m[3]]);
   assert.deepEqual(rows.sort(), [["5", "0", "closed"], ["6", "1", "open"], ["a", "0", "open"], ["b", "1", "open"], ["d", "0", "closed"], ["e", "0", "closed"]].map(([n, ...r]) => [iri(n as string), ...r]).sort());
   // the same closing from the poll and from the Archive's read
   (wb as unknown as { answers: unknown[] }).answers = [...(t.answers["N answers"] ?? [])];

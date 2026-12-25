@@ -72,6 +72,7 @@ test("archive: the filter, Show all and the place on the page are kept when the 
     return { on, window, filter: ids["filter"] as { value: string }, more: ids["more"] as { hidden: boolean }, shown: () => rows.filter((r) => !r.hidden).length };
   };
   const n = 2 * PAGE_ROWS + 20;
+  assert.ok(!page(1).includes('href="#"') && !page(1).includes('id="open"'), "a click on a row does not scroll the page away");
   const kept: { state?: unknown } = {};
   const a = open(page(n), kept);
   assert.deepEqual([a.filter.value, a.shown(), a.window.scrollY], ["all", PAGE_ROWS, 0]);

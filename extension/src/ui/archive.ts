@@ -80,10 +80,11 @@ const STYLE = `.arch{max-width:900px} .arch table{width:100%;table-layout:fixed}
 /**
  * A page of the Archive: one table, a filter, a click opens the row. It posts {kind: "open", id}; the controller checks the id.
  * The filter, "Show all" and the place on the page are the tab's state: kept when it was hidden and when it is drawn again.
+ * A row's link names a place that is not there: at a click on a plain "#" VS Code scrolls the page to its top.
  */
 export function archivePage(p: ArchivePage, nonce: string): string {
   const line = (r: ArchiveRow, i: number): string =>
-    `<tr data-row="${i}" data-first="${r.first ? "1" : "0"}"><td><a href="#" data-open="${esc(r.id)}">${esc(r.title)}</a></td><td>${esc(r.from)}</td><td>${esc(r.state)}</td><td title="${esc(r.when ?? "")}">${esc(ageText(r.when, p.now) || "–")}</td></tr>`;
+    `<tr data-row="${i}" data-first="${r.first ? "1" : "0"}"><td><a href="#open" data-open="${esc(r.id)}">${esc(r.title)}</a></td><td>${esc(r.from)}</td><td>${esc(r.state)}</td><td title="${esc(r.when ?? "")}">${esc(ageText(r.when, p.now) || "–")}</td></tr>`;
   const opt = (v: "first" | "all"): string => `<option value="${v}"${p.filter.start === v ? " selected" : ""}>${esc(p.filter[v])}</option>`;
   const body = `<div class="arch"><div class="muted">Archive</div><h1>${esc(p.title)}</h1><div class="muted">${esc(p.intro)} As of ${esc(p.asOf)} UTC.</div>
 <select id="filter" data-testid="archive-filter" aria-label="Show">${opt("first")}${opt("all")}</select>

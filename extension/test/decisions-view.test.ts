@@ -935,10 +935,12 @@ test("a signed decision: opened from the side bar no view comes back, also when 
   list?.onMessage?.({ kind: "open", id: P2 });
   assert.equal(await sign(1, "Build 40"), "signed");
   assert.deepEqual(back, ["archive:decisions"]);
+  const row = (html = "") => new RegExp(`data-open="${P2}">[^<]*</a></td><td>[^<]*</td><td>([^<]*)<`).exec(html)?.[1];
+  assert.deepEqual([row(list?.html), row(h.panels.filter((p) => p.key === "archive:decisions").at(-1)?.html)], ["waiting", "Modified"], "the list has it as taken at once");
   await wb.settled();
   await settle();
   const again = h.panels.filter((p) => p.key === "archive:decisions");
-  assert.deepEqual([again.length, again.at(-1)?.reveal], [2, false]);
+  assert.deepEqual([again.length, again[1]?.reveal, again[2]?.reveal], [3, false, false]);
 });
 
 test("the answer on the page: only in a window with the key; without one a button per option, as before", async () => {

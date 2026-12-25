@@ -2847,6 +2847,14 @@ export class Workbench {
     const show = () => {
       const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d));
       if (by.length && this.host.openPanels().includes(`decision:${msg}`)) this.host.showPanel(`decision:${msg}`, row["title"] ?? "Decision", takenPage(row, by, nonce()), undefined, false);
+      if (!this.host.openPanels().includes("archive:decisions")) return;
+      const was = this.quiet;
+      this.quiet = true;
+      try {
+        this.openArchiveDecisions();
+      } finally {
+        this.quiet = was;
+      }
     };
     show();
     this.render();
@@ -2856,14 +2864,6 @@ export class Workbench {
       show();
       // with change events the claim's own event asks the views again
       if (!this.live) this.packages.claimsChanged();
-      if (!this.host.openPanels().includes("archive:decisions")) return;
-      const was = this.quiet;
-      this.quiet = true;
-      try {
-        this.openArchiveDecisions();
-      } finally {
-        this.quiet = was;
-      }
     });
   }
 
