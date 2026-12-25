@@ -3,6 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
+import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
@@ -468,7 +469,7 @@ class VsHost implements UiHost {
     if (reveal) p.reveal(undefined, column === vscode.ViewColumn.Beside);
   }
   private viewerStore(): vscode.Uri {
-    return vscode.Uri.joinPath(this.ctx.globalStorageUri, "viewers");
+    return viewerStoreOf(vscode.Uri, this.ctx.globalStorageUri);
   }
   private viewRoots(): vscode.Uri[] {
     return [vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web"), this.viewerStore(), vscode.Uri.joinPath(this.ctx.extensionUri, "media", "workbench", "design")];

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A view of a package shows its tables also in a desktop window that runs its extensions on the same computer.** Every
+  block was empty there ("1 block hidden: no viewer rows"): VS Code names the extension's storage by an address of its own
+  kind in such a window, and refused the page the viewers written there. Windows over SSH or WSL and in the browser were
+  not affected. Checked by `extension/test/viewer-store.test.ts`.
+
 ## v0.5.47 — 2026-12-25
 
 From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;
