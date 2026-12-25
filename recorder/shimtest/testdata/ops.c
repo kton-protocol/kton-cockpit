@@ -1,6 +1,7 @@
 /* ops: one file/network operation per argument group, for the shim tests.
  *   read F | write F TEXT | writeonly F TEXT | append F TEXT | fopenw F TEXT
  *   rename A B | unlink F | openfail F | connect PORT | dupwrite F TEXT
+ *   mkstemp F TEXT  (and its seven kin): a temporary file, written and renamed to F
  *   rewritekeep F TEXT   overwrite F in place from offset 0 and put its old mtime back (touch -r)
  * Runs them in order; exits 0 even if an operation fails (the test reads the log). */
 #define _GNU_SOURCE
@@ -40,6 +41,18 @@ int main(int argc, char **argv) {
                 struct timespec ts[2] = {st.st_atim, st.st_mtim}; futimens(fd, ts);
                 close(fd);
             }
+        } else if (!strncmp(op, "mk", 2) && strstr(op, "stemp")) {
+            const char *f = argv[++i], *t = argv[++i];
+            char tmp[] = "tmpXXXXXX.t", bare[] = "tmpXXXXXX", *p = bare; int fd = -1;
+            if (!strcmp(op, "mkstemp")) fd = mkstemp(p);
+            else if (!strcmp(op, "mkstemp64")) fd = mkstemp64(p);
+            else if (!strcmp(op, "mkostemp")) fd = mkostemp(p, O_CLOEXEC);
+            else if (!strcmp(op, "mkostemp64")) fd = mkostemp64(p, O_CLOEXEC);
+            else if (!strcmp(op, "mkstemps")) fd = mkstemps(p = tmp, 2);
+            else if (!strcmp(op, "mkstemps64")) fd = mkstemps64(p = tmp, 2);
+            else if (!strcmp(op, "mkostemps")) fd = mkostemps(p = tmp, 2, O_CLOEXEC);
+            else if (!strcmp(op, "mkostemps64")) fd = mkostemps64(p = tmp, 2, O_CLOEXEC);
+            if (fd >= 0) { if (write(fd, t, strlen(t)) < 0) {} close(fd); rename(p, f); }
         } else if (!strcmp(op, "rename")) {
             const char *a = argv[++i], *b = argv[++i]; rename(a, b);
         } else if (!strcmp(op, "unlink")) {

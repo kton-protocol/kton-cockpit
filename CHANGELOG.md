@@ -13,6 +13,12 @@
 
 ### Fixed
 
+- **The recorder sees what `sed -i` wrote.** The shim did not log a file made with `mkstemp` and its kin, the temporary
+  file `sed -i` and other tools rename onto the real one: the change was in no story. Folders recorded before keep
+  their gap; the shim of a new install records it.
+- **Check-in no longer advises a rerun that would overwrite a correction without saying so.** When a step's result was
+  changed after it ran, the refusal names the recorded command that changed it, or says that none here did, and how to
+  keep the change. Checked by `TestCheckInSaysWhatChangedAResultAndThatARerunOverwritesIt`.
 - **lane@1 revision 6: an answer no longer hides messages the lane has not seen** (SPEC §8.11; found in real use). Anything
   a lane said on a thread made every earlier message there handled in `new-for`, so a message that arrived while the
   lane was working was lost to it. Now a message is handled when the lane cites it (`say posts … cites=<c>`), says something

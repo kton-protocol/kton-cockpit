@@ -1,0 +1,112 @@
+package recordermod
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
+)
+
+// shimWorld is a project with recording on and a way to run commands in it under the real shim.
+func shimWorld(t *testing.T, files map[string]string) (r *testrepo.Repo, rec func(cmd string)) {
+	t.Helper()
+	cache := ownCache(t)
+	lib := filepath.Join(t.TempDir(), "libktontrace.so")
+	if out, err := exec.Command("gcc", "-shared", "-fPIC", "-O2", "-o", lib, "../shim/ktontrace.c", "-ldl").CombinedOutput(); err != nil {
+		t.Fatalf("building the shim: %v\n%s", err, out)
+	}
+	r = testrepo.New(t)
+	r.Use(t)
+	t.Chdir(r.Root)
+	for p, b := range files {
+		r.Write(t, p, b)
+	}
+	r.Git(t, "add", "-A")
+	r.Git(t, "-c", "user.name=user-a", "-c", "user.email=user-a@example.invalid", "commit", "-q", "-m", "the project")
+	capture(t, func() error { return cmdRecord(context.Background(), []string{"on"}) })
+	real, err := filepath.EvalSymlinks(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(cache, "kton-cockpit", "trace")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	return r, func(line string) {
+		t.Helper()
+		n++
+		cmd := exec.Command("sh", "-c", line)
+		cmd.Dir = real
+		cmd.Env = append(os.Environ(), "LD_PRELOAD="+lib, "KTON_TRACE_LOG="+filepath.Join(logs, "run"+strconv.Itoa(n)+".tsv"),
+			"KTON_TRACE_HASH=@"+filepath.Join(cache, "kton-cockpit", "watched"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", line, err, out)
+		}
+	}
+}
+
+// Clean, analyse, correct the cleaned file, fit on both: check-in refuses, since the cleaning's result is another one
+// now. It names what changed it, and says that the rerun it used to advise would overwrite the correction.
+func TestCheckInSaysWhatChangedAResultAndThatARerunOverwritesIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		correct func(r *testrepo.Repo, rec func(string))
+		want    string
+	}{
+		"sed -i": {func(r *testrepo.Repo, rec func(string)) { rec("sed -i s/2/7/ pk.txt") }, "pk.txt changed since this run, by sed -i s/2/7/ pk.txt"},
+		"by hand": {func(r *testrepo.Repo, rec func(string)) { r.Write(t, "pk.txt", "1\n7\n") },
+			"pk.txt changed since this run, by nothing recorded here (an edit by hand?)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, rec := shimWorld(t, map[string]string{"raw.txt": "x\n1\n2\n", "clean.sh": "grep -v x raw.txt > pk.txt\n",
+				"nca.sh": "wc -l < pk.txt > n.txt\n", "fit.sh": "cat pk.txt n.txt > fit.txt\n"})
+			rec("sh clean.sh")
+			rec("sh nca.sh")
+			c.correct(r, rec)
+			rec("sh fit.sh")
+			head := r.HeadSHA(t)
+			err := cmdCheckIn(context.Background(), []string{"fit.txt"})
+			if err == nil {
+				t.Fatal("checked in")
+			}
+			var clean, nca string
+			for _, l := range strings.Split(err.Error(), "\n") {
+				if strings.Contains(l, "(sh clean.sh)") {
+					clean = l
+				}
+				if strings.Contains(l, "(sh nca.sh)") {
+					nca = l
+				}
+			}
+			if !strings.Contains(clean, c.want) || !strings.Contains(clean, "a rerun overwrites that change to pk.txt") || strings.Contains(clean, "; rerun it, then check in") {
+				t.Errorf("clean.sh: %q\nwant %q and the warning", clean, c.want)
+			}
+			if !strings.Contains(nca, "pk.txt changed since this run; rerun it, then check in") {
+				t.Errorf("nca.sh only read it, a rerun is right: %q", nca)
+			}
+			if r.HeadSHA(t) != head {
+				t.Error("a refused check-in wrote a commit")
+			}
+		})
+	}
+}
+
+// The advised way works: the correction in a script of its own, which writes a new file.
+func TestTheAdvisedWayToKeepACorrectionChecksIn(t *testing.T) {
+	_, rec := shimWorld(t, map[string]string{"raw.txt": "x\n1\n2\n", "clean.sh": "grep -v x raw.txt > pk.txt\n",
+		"correct.sh": "sed s/2/7/ pk.txt > pk2.txt\n", "fit.sh": "cat pk2.txt > fit.txt\n"})
+	rec("sh clean.sh")
+	rec("sed -i s/2/7/ pk.txt")
+	rec("sh clean.sh")
+	rec("sh correct.sh")
+	rec("sh fit.sh")
+	capture(t, func() error { return cmdCheckIn(context.Background(), []string{"fit.txt"}) })
+	if a := checkInJSON(t, "fit.txt"); len(a.New) != 0 || len(a.CheckedIn) != 3 {
+		t.Errorf("new %+v, checked in %+v, want the three steps", a.New, a.CheckedIn)
+	}
+}
