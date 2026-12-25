@@ -14,7 +14,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number; reconnectGate: Promise<unknown>; waitGate: Promise<unknown>; opens: Array<Outcome<SessionOpened>> }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number; reconnectGate: Promise<unknown>; waitGate: Promise<unknown>; opens: Array<Outcome<SessionOpened>>; tab: "throws" }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -39,6 +39,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   let clock = 1_000_000;
   const host: TabHost = {
     openTab(o): OpenedTab {
+      if (over.tab === "throws") throw new Error("no space left on device");
       let onClosed: ((e: TabExit) => void) | undefined;
       const t = { o, closed: false, exit: (e: TabExit) => (t.closed = true, onClosed?.(e)), close: () => t.exit({ by: "closed" }) };
       tabs.push(t);
@@ -133,6 +134,19 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   return { ct, calls, warned, status, tabs, logs, ended, checked, infos, dirs, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
 }
 const settle = () => new Promise((r) => setImmediate(r));
+
+test("a tab that does not open: the session goes back to tmux, its take ends and is no longer refreshed, and the reason is said", async () => {
+  const f = fake({ tab: "throws" });
+  await f.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "handover s-a", "release s-a"]);
+  assert.deepEqual(f.warned, ["Can't open lane-a in a tab: no space left on device"]);
+  assert.ok(f.logs.includes("session s-a: the tab did not open: no space left on device"));
+  assert.equal(f.changes(), 1);
+  assert.deepEqual(f.records(), {});
+  // nothing is left of it in this window: the next click opens it again
+  await f.ct.openTab("s-a", "lane-a");
+  assert.equal(f.calls.filter((x) => x === "open s-a").length, 2);
+});
 
 test("open: take as the window, then open; the tab runs the module's command line in its folder, titled with the lane", async () => {
   const f = fake();

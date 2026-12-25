@@ -51,6 +51,19 @@ test("a pass is an empty file only its owner reads, new for each tab, and gone o
   assert.ok(existsSync(b), "another tab's pass stays");
 }));
 
+test("a pass that is there but cannot be taken away: the program does not start, and the tab says why", posix, inDir((dir) => {
+  // a folder in the pass' place is such a one for every user, root too
+  const r = spawnSync(SH, tabShellArgs({ pass: dir, program: "echo", args: ["started"] }), { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, "");
+  assert.notEqual(r.stderr, "");
+  assert.ok(existsSync(dir));
+}));
+
+test("where no pass can be written there is none: the error goes to the one who opens the tab", posix, inDir((dir) => {
+  assert.throws(() => writePass(join(dir, "gone")), /ENOENT/);
+}));
+
 test("a conversation's tab is opened with that command line", () => {
   const src = readFileSync(join(import.meta.dirname, "..", "..", "src", "extension.ts"), "utf8");
   assert.match(src, /const shellArgs = tabShellArgs\(\{ pass: writePass\(tmpdir\(\)\), program: o\.program, args: o\.args, \.\.\.\(o\.env \? \{ env: o\.env \} : \{\}\) \}\);[\s\S]{0,400}createTerminal\(\{ name: o\.title, cwd: o\.cwd, shellPath: shell, shellArgs,/);
