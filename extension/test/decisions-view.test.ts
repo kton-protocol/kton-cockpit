@@ -976,6 +976,30 @@ test("the answer on the page: opened before the start has read the templates, th
   assert.equal(h.panels.length, n, "drawn again once, also when the list could not be read");
 });
 
+test("the decision page with a button per option keeps typed conditions when it is built again from the same html (its tab was hidden), not when it is drawn anew", () => {
+  const row = { ...PROPOSALS[0] } as Record<string, string>;
+  const view = { conditions: { when: ["w"] } };
+  const signed = (p: ReturnType<typeof pageOf>) => { p.press("a"); return (p.sent.at(-1) as { fields: Record<string, string> }).fields["conditions"]; };
+  const html = decisionPage(row, "n1", view);
+  const kept: { state?: unknown } = {};
+  const p = pageOf(html, kept);
+  assert.equal(signed(p), undefined);
+  for (const text of ["until May", "only here"]) {
+    p.get("cond-text").value = text;
+    p.get("cond-add").fire("click");
+  }
+  const typed = signed(p);
+  assert.match(typed ?? "", /until May.*only here/);
+  assert.equal(signed(pageOf(html, kept)), typed, "the same conditions, in their order");
+  // the list changed (Remove is a click inside it): what is there now is what is kept
+  kept.state = undefined;
+  p.get("conds").fire("click");
+  assert.equal(signed(pageOf(html, kept)), typed);
+  assert.equal(signed(pageOf(decisionPage(row, "n2", view), kept)), undefined, "a page drawn anew starts empty");
+  // a decision that cannot be signed has no conditions, and its script runs
+  assert.doesNotThrow(() => pageOf(decisionPage(row, "n1", { ...view, cannotSign: "no key" }), kept));
+});
+
 test("the answer on the page: a page built again from the same html (its tab was hidden) has what was typed since; one drawn anew has the window's", () => {
   const row = { ...PROPOSALS[0] } as Record<string, string>;
   const answer = { comment: true, differently: true };
