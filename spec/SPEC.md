@@ -2039,6 +2039,41 @@ every standing `composed-of`, and with `SPECTRUM` bound the composed spectra who
 > `TestNeutralPackages_ToolsToolOfRun`, `TestNeutralPackages_ToolsQualification`,
 > `TestNeutralPackages_ToolsClassStepsDescribedParts`, `TestNeutralPackages_ToolsCountOnlyTheVerdictQualified`.
 
+### 8.14 Deputy decisions, briefings and risk assessments
+
+kton-cockpit ships three packages for work that a role does for a person, each usable without the others and never built
+in: `deputy@1` (templates `holds`, `delegates`, `deputes`, `confirms`, `rewinds`, `carries-out`; queries `deputed`,
+`undelegated`, `outward`; controls `confirms`, `rewinds`), `briefing@1` (`item`, `briefs`, `calls`, `hears`; `latest`, `items`, `calling`,
+`left-out`, `unbriefed`; control `hears`) and `risk@1` (`assesses`, `risk`; `verdicts`, `unsound`; no controls). Their sources are in
+`packages/<name>/`, whose READMEs are normative for fields and columns; the builds sealed with the package key
+`f0e3240cff7089ab` are in `packages/<name>@1/`: deputy@1 package `sha256:66255fb3c100ab2023aa31ddf53c9e0b21dbd6f1a938e2107f6578c9b0f7c657`, revision 1 `sha256:6c82e511dedee3990e1a2f80cf12f4ff3dd585d436af5dfcdf8e0beec586ae70`; briefing@1
+package `sha256:6bc3c0b3b48c2894545e4514fdcbe1c0257e3b49131bf4323daff8c660479447`, revision 1 `sha256:e8bc412b5510933bc0373aa2f39339e5a48f6d646ddd25e757cda9f618732f19`; risk@1 package `sha256:d6eaf132be6f6649a17109e3de4de67ed88809cf0a81ab18819f5bac2ebbf678`, revision 1 `sha256:c419e634d852af56812742c0939b07738122933fabe65932f95990d6543cb646`.
+What §8.11 requires of its packages' builds, predicates and names holds for these. Each template MUST sign, and a
+missing required field or a value outside an enum MUST be refused.
+
+**deputy@1.** A `deputes` MUST name the `delegates` it rests on, which says the role (its subject) and the person (its
+signer). `deputed` MUST give the state by the latest word of that person: `waiting`, `confirmed`, `rewound`, or `undone` once a
+key the person gave the role carried the rewind out; in the same second a rewind wins. A word counts from the
+person's key or from a key linked to it by member@1 when it was signed (§8.11), and from no other. `undelegated` MUST find a
+decision whose delegation is not in view, was signed by another key than `PERSON` (when bound), was not in force when
+the decision was signed, or does not list its `kind`, and one whose signer did not hold the role then.
+
+**briefing@1.** A briefing holds the items its signer signed about its IRI no later than its `briefs`. An item that names
+another in `under` MUST NOT count as naming its claim. `unbriefed` MUST find a deputy decision that no briefing for its person
+named by the end of the day after it was signed, in the days of `ZONE` (UTC when unbound), and MUST NOT read a zone it
+does not know as UTC: every decision is then a finding. With `ASOF` bound the same claims MUST give the same rows. `left-out`
+MUST return the proposals (decisions@1) naming the person as decider that they have not decided, the deputy decisions
+they have not answered and the `calls` they answered with `later`, less what a delivered briefing names; for a call, one delivered after
+that answer. `calling` MUST return only the calls that `KEY` signed, and none without `KEY`. `latest` MUST return at most one row.
+
+**risk@1.** `verdicts` MUST return a signer's latest `assesses` of a ref, as of `ASOF` when it is bound, with `ok` true for `accept` alone.
+`unsound` MUST find an `accept-with-conditions` without conditions and an assessment signed by the `author` it names.
+
+> **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`,
+> `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_DeputyBriefingRiskSignWithEveryTemplate`,
+> `TestNeutralPackages_DeputyDeputed`, `TestNeutralPackages_DeputyUndelegatedAndOutward`, `TestNeutralPackages_BriefingUnbriefed`,
+> `TestNeutralPackages_BriefingLeftOutCallsLatestItems`, `TestNeutralPackages_RiskVerdictsAndUnsound`.
+
 ## 9 ask
 
 Queries the graph. Six core queries: `producer`, `uses`, `lineage`, `reproductions`, `about`, `by`; besides them

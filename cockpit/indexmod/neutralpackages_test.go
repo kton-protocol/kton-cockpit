@@ -30,8 +30,8 @@ import (
 var neutralPackages = []string{"threads", "decisions", "lane", "member"}
 
 // sealedPackages are the neutral packages, steps@1 (ADR-037, SPEC §8.12), listen@1 (SPEC §12.7), workgroup@1 (the
-// workbench's Sessions view, ADR-033 1.3), tools@1 (ADR-038, SPEC §8.13) and deputy@1, briefing@1 and risk@1 (SPEC
-// §8.14, deputyPackages): every sealed build kton-cockpit ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), tools keeps kton's
+// workbench's Sessions view, ADR-033 1.3), tools@1 (ADR-038, SPEC §8.13) and deputy@1, briefing@1 and risk@1
+// (SPEC §8.14, deputyPackages): every sealed build kton-cockpit ships in packages/. steps keeps predicates outside https://kton.dev/v/steps/ (the IRIs already signed), tools keeps kton's
 // qualifies-as, listen@1 is installed only where a listener runs and workgroup@1 only where a window shows sessions
 // (it brings no template or query, only a composition and a host source), so none is one of neutralPackages, which
 // every neutral repository installs.

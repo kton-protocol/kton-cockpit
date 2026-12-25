@@ -1,0 +1,23 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX br:   <https://kton.dev/v/briefing/>
+PREFIX mb:   <https://kton.dev/v/member/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+# What cannot wait: the calls for $PERSON (a key id, 16 hex) signed by $KEY (16 hex) that the person, or a key linked to
+# theirs by member@1 when it signed, has not answered; newest first. $KEY is the reader's own setting; without it nothing
+# is returned, so a calls by any other key is never shown.
+SELECT ?c ?about ?title ?why ?otherwise ?s ?when WHERE {
+  BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?PERSON)))) AS ?me)
+  BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?KEY)))) AS ?s)
+  ?c nk:predicate br:calls ; nk:about ?about ; nk:signer ?s ; lab:for ?me ; lab:title ?title ; lab:why ?why ;
+     lab:otherwise ?otherwise ; dct:created ?when .
+  FILTER (BOUND(?KEY) && BOUND(?PERSON))
+  FILTER NOT EXISTS { ?h nk:predicate br:hears ; nk:about ?c ; nk:signer ?hk ; dct:created ?hw .
+  FILTER (?hk = ?me || EXISTS {
+    ?lah nk:predicate mb:key ; nk:signer ?me ; nk:about ?hk ; lab:person ?nah ; dct:created ?tah .
+    ?lbh nk:predicate mb:key ; nk:signer ?hk ; nk:about ?hk ; lab:person ?nbh ; dct:created ?tbh .
+    FILTER (?tah <= ?hw && ?tbh <= ?hw && LCASE(STR(?nah)) = SUBSTR(STR(?me), 24) && LCASE(STR(?nbh)) = SUBSTR(STR(?me), 24))
+    FILTER NOT EXISTS { VALUES ?zh { "withdrawn" } { ?lah lab:state ?zh } UNION { ?lbh lab:state ?zh } }
+    FILTER NOT EXISTS { { ?lah nk:replacedBy ?rh } UNION { ?lbh nk:replacedBy ?rh } ?rh dct:created ?rwh FILTER (?rwh <= ?hw) }
+  }) }
+} ORDER BY DESC(?when) ?c
