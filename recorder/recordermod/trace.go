@@ -96,6 +96,16 @@ func (s *traceStep) wroteQuietly(mtime int64) string {
 	return ""
 }
 
+// spawnCwd is the folder a spawn line says the program was started in; "" in a log of an older shim.
+func spawnCwd(e watch.Event) string {
+	before, _, _ := strings.Cut(e.Extra, "argv=")
+	_, cwd, ok := strings.Cut(before, "cwd=")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSuffix(cwd, ";")
+}
+
 // logInfo is what a log's name and its folder say about it.
 type logInfo struct {
 	owner   []int                              // logOwner of its name
@@ -238,9 +248,14 @@ func readSharedTrace(root string) []*traceStep {
 	if len(logs) > maxSharedLogs {
 		logs = logs[:maxSharedLogs]
 	}
-	needles := [][]byte{[]byte(watch.Escape(root) + "/"), []byte("\t" + watch.Escape(root) + "\t")} // a file in it, or a command started there
+	var needles [][]byte
+	needle := func(r string) { // a file in it, a command started there, a program started from there
+		r = watch.Escape(r)
+		needles = append(needles, []byte(r+"/"), []byte("\t"+r+"\t"), []byte("cwd="+r+";"))
+	}
+	needle(root)
 	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
-		needles = append(needles, []byte(watch.Escape(real)+"/"), []byte("\t"+watch.Escape(real)+"\t"))
+		needle(real)
 	}
 	buf := make([]byte, 256*1024)
 	var paths []string
@@ -498,6 +513,9 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 	var own *stepState        // the log owner's step, when the log is one process's own
 	first, owned := true, false
 	execed := map[int]bool{} // the processes that logged an exec
+	within := func(p string) bool {
+		return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
+	}
 	// apply notes what event e, the log's nth, says of st's files
 	apply := func(st *stepState, e watch.Event, n int) {
 		defer st.noteQuiet(e, n)
@@ -514,9 +532,6 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			execed[e.PID] = true
 			if e.PID == s.rootPID {
 				st.runs, st.typed = e.Extra, shellKindOf(e.Extra) == shellTyped
-			}
-			within := func(p string) bool {
-				return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
 			}
 			if within(e.Path) || slices.ContainsFunc(roots, func(r string) bool { return strings.Contains(e.Extra, r) }) ||
 				st.typed && slices.ContainsFunc(l.ranIn, within) { // opened at home, then cd
@@ -546,6 +561,9 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 				return
 			}
 			if e.Mode == "r" {
+				if _, had := st.reads[p]; hash() == "" && e.KV("inherited") != "" && (had || st.writtenHere[p]) {
+					return // a loop's program got the file the loop reads: nothing new, and its version is not known
+				}
 				if st.readChanged(p, hash()) {
 					if _, noted := st.mixed[p]; !noted {
 						st.mixN = append(st.mixN, p)
@@ -618,6 +636,9 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 				}
 			}
 		case "spawn":
+			if within(spawnCwd(e)) || slices.ContainsFunc(roots, func(r string) bool { return strings.Contains(e.Extra[strings.Index(e.Extra, "argv=")+1:], r) }) {
+				st.here = true // the program may log nothing itself (a static one)
+			}
 			if c, err := strconv.Atoi(e.KV("child")); err != nil {
 				// a process that logged its exec has its log already: what takes its place now (nice X) may log nothing
 				if l.logged != nil && !execed[e.PID] && !slices.Contains(l.owner, e.PID) && l.logged(e.PID, e.PPID, e.TS) {

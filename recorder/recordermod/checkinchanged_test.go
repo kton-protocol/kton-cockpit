@@ -381,6 +381,12 @@ func TestHowLongASilentProgramCounts(t *testing.T) {
 			nil, []int{5, 14, 60}, ""},
 		"in another folder":                  {[]string{ev(0, 10, 1, "exec", "q", "/q", "nice pandoc"), version(5, 10, 1)}, nil, []int{5}, ""},
 		"in another folder, naming this one": {[]string{ev(0, 10, 1, "exec", "q", "/q", "nice pandoc /p/a"), version(5, 10, 1)}, []int{5}, []int{60}, ", or pandoc"},
+		"typed in a shell opened elsewhere, after a cd": {[]string{ev(0, 10, 1, "exec", "q", "/home", "bash"), ev(5*s, 11, 10, "spawn", "q", "/bin/pandoc", "cwd=/p;argv=pandoc a.md")},
+			[]int{5}, []int{60}, ", or pandoc"},
+		"typed elsewhere, with a file of this one": {[]string{ev(0, 10, 1, "exec", "q", "/home", "bash"), ev(5*s, 11, 10, "spawn", "q", "/bin/pandoc", "cwd=/q;argv=pandoc /p/a.md")},
+			[]int{5}, []int{60}, ", or pandoc"},
+		"typed in a folder whose name begins the same": {[]string{ev(0, 10, 1, "exec", "q", "/home", "bash"), ev(5*s, 11, 10, "spawn", "q", "/bin/pandoc", "cwd=/p2;argv=pandoc a.md")},
+			nil, []int{5}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			steps := parseTrace(strings.NewReader("#ktontrace v3\thash=/p\n"+strings.Join(c.log, "\n")+"\n"), "/p", logInfo{})

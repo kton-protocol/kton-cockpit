@@ -31,6 +31,14 @@
 
 ### Fixed
 
+- **The recorder names a file redirected into a program** (`sort < raw.txt > sorted.txt`) also when the shell is not
+  recorded itself. The step was checked in without that input and without a word about it. Typed pipes are still missing.
+- **The recorder no longer writes into a program's own file.** After a program had closed all handles it does not know, the next
+  file it opened could get the log's number, and trace lines went into that file. For the same reason a program that Python's
+  `subprocess` starts was missing in the log.
+- **The recorder does not log reads below `/proc`.** Positron's supervisor reads there about once a second: one log grew to 918 MB in three days.
+- **A program that logs nothing itself (a static one), typed in a terminal opened elsewhere after `cd` into the project, counts as run in
+  the project.**
 - **An idle index is flushed also when its daemon is a process** (v0.5.46, real use): the wait for an idle index looked for
   a container, so with the pinned Oxigraph binary it ended with "no daemon of this index". The write-ahead log grew until a
   build or a start flushed it, and every query then waited (20 to 39 s for about 0.5 GB). `cockpit index flush` works there too.

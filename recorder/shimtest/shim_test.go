@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -587,5 +588,79 @@ func TestShim_EveryMkstempIsHashed(t *testing.T) {
 		if c := find(evs, "closew", r[0].extra); len(c) != 1 || c[0].kv("sha256") != sum("by "+n) {
 			t.Errorf("%s: closew %+v", n, c)
 		}
+	}
+}
+
+// `prog < file` typed in a shell that is not recorded: only the program itself can say what it read.
+func TestShim_ARedirectedStdinIsAnInput(t *testing.T) {
+	big := strings.Repeat("0123456789abcde\n", 1<<17) // 2 MB
+	for name, c := range map[string]struct{ content, line, want string }{
+		"read from its start":            {"3\n1\n", "%s read none < in.csv", "sha256=" + sum("3\n1\n")},
+		"partly read":                    {"3\n1\n", "{ read x; %s read none; } < in.csv", "sha256=" + sum("3\n1\n")},
+		"large":                          {big, "%s read none < in.csv", "sha256=" + sum(big)},
+		"large and partly read":          {big, "{ read x; %s read none; } < in.csv", "unhashed=large"},
+		"another handle may have leaked": {"3\n1\n", "%s read none 3< in.csv", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ops := opsPath(t)
+			proj, evs := run(t, func(p string) { write(t, filepath.Join(p, "in.csv"), c.content) },
+				"/usr/bin/env", "-u", "LD_PRELOAD", "SHIM="+built.lib, "sh", "-c", "export LD_PRELOAD=$SHIM; "+fmt.Sprintf(c.line, "exec "+ops))
+			var got []string
+			for _, e := range find(evs, "open", filepath.Join(proj, "in.csv")) {
+				got = append(got, e.mode+" "+e.extra)
+			}
+			want := []string{"r inherited=1;" + c.want}
+			if c.want == "" {
+				want = nil
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestShim_WhatIsReadBelowProcIsNotLogged(t *testing.T) {
+	_, evs := run(t, nil, opsPath(t), "read", "/proc/self/stat", "read", "/proc/version")
+	for _, e := range evs {
+		if strings.HasPrefix(e.path, "/proc/") {
+			t.Errorf("logged: %+v", e)
+		}
+	}
+	if len(evs) != 1 {
+		t.Errorf("%d events, want the exec alone: %+v", len(evs), evs)
+	}
+}
+
+// A program that closes every handle it does not know gives the log's number to the next file it opens.
+func TestShim_AProgramThatClosesTheLogsHandle(t *testing.T) {
+	proj, evs := run(t, nil, opsPath(t), "closeall", "write", "out.csv", "data\n", "write", "two.csv", "more\n")
+	for f, want := range map[string]string{"out.csv": "data\n", "two.csv": "more\n"} {
+		p := filepath.Join(proj, f)
+		if b, err := os.ReadFile(p); err != nil || string(b) != want {
+			t.Errorf("%s holds %q (%v), want %q: the trace went into the program's file", f, b, err, want)
+		}
+		if c := find(evs, "closew", p); len(c) != 1 || c[0].kv("sha256") != sum(want) {
+			t.Errorf("%s: %+v", f, c)
+		}
+	}
+}
+
+// Python's subprocess closes them in the child, between the fork and the start of the program.
+func TestShim_PythonsSubprocessNamesWhatItStarts(t *testing.T) {
+	proj, evs := run(t, nil, "python3", "-c", "import os, subprocess\n"+
+		"for i in range(3): subprocess.run(['/bin/true', 'x'])\n"+
+		"print(len(os.listdir('/proc/self/fd')), file=open('n', 'w'))")
+	var n int
+	for _, e := range find(evs, "spawn", "/bin/true") {
+		if n++; !strings.HasPrefix(e.extra, "cwd="+proj+";argv=/bin/true x") {
+			t.Errorf("the line says %q", e.extra)
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d program starts named, want 3: %+v", n, evs)
+	}
+	if b, _ := os.ReadFile(filepath.Join(proj, "n")); strings.TrimSpace(string(b)) > "6" || len(b) != 2 {
+		t.Errorf("%s handles open afterwards: the log was opened again and left open", b)
 	}
 }

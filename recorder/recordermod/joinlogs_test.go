@@ -369,3 +369,56 @@ func TestShellKindOf(t *testing.T) {
 		}
 	}
 }
+
+// `sort < a > b` typed in a shell that is not recorded: the step has its input, and check-in follows it.
+func TestARedirectInAShellThatIsNotRecordedNamesItsInput(t *testing.T) {
+	_, rec := shimWorld(t, map[string]string{"raw.txt": "3\n1\n2\n"})
+	d, _ := traceCache()
+	outside := func(line string) {
+		rec("SHIM=$LD_PRELOAD exec env -u LD_PRELOAD sh -c 'export LD_PRELOAD=$SHIM KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + "; " + line + "'")
+	}
+	outside("sort < raw.txt > sorted.txt")
+	outside("wc -l < sorted.txt > n.txt")
+	var got []string
+	for _, n := range checkInJSON(t, "n.txt").New {
+		names := func(fs []stepFile) string {
+			var out []string
+			for _, f := range fs {
+				out = append(out, f.Path)
+			}
+			return strings.Join(out, " ")
+		}
+		got = append(got, n.Command+": "+names(n.Inputs)+" > "+names(n.Outputs))
+	}
+	if want := []string{"sort: raw.txt > sorted.txt", "wc -l: sorted.txt > n.txt"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Every program in a loop that reads a file receives it; a large one is named without its hash then, which must not
+// make the step forget the version it read.
+func TestALoopsProgramsDoNotHideAChangedInput(t *testing.T) {
+	again := func(ms int) string { return ev(ms, 11, 10, "open", "r", "/p/a", "inherited=1;unhashed=large") }
+	got := stepsOfLogs(t, map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash run.sh"), ev(1, 10, 1, "open", "r", "/p/a", "sha256=aa"), again(2),
+		ev(3, 10, 1, "open", "r", "/p/a", "sha256=bb"), again(4), ev(5, 10, 1, "closew", "w", "/p/b", "sha256=cc")}})
+	if want := []string{"bash run.sh: a > b mixed a"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A log that names the checkout only as the folder a program was started from is read.
+func TestALogThatNamesTheCheckoutInASpawnLineIsRead(t *testing.T) {
+	r, _ := shimWorld(t, map[string]string{"a.md": "a\n"})
+	real, err := filepath.EvalSymlinks(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := traceCache()
+	text := "#ktontrace v3\thash=/q\n" + ev(0, 10, 1, "exec", "q", "/home", "bash") + "\n" + ev(1, 11, 10, "spawn", "q", "/bin/pandoc", "cwd="+real+";argv=pandoc a.md") + "\n"
+	if err := os.WriteFile(filepath.Join(d, "kton-cockpit", "trace", "terminal-10.tsv"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := readSharedTrace(r.Root); len(s) != 1 || len(s[0].quiet) != 1 {
+		t.Errorf("got %+v", s)
+	}
+}
