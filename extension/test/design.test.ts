@@ -558,3 +558,22 @@ test("design: every marked column's marker is visible at every width: one leadin
   assert.match(css, /^\.wb-mark-l2\.wb-mark-l2-always \{ display: inline; \}$/m, "wide: the line-2 column's copy shows");
   assert.match(css, /^\.l2i\.wb-mark-l2-always \+ \.l2i::before \{ content: "· "; \}$/m, "and the next copy or item has its separator");
 });
+
+test("design: the section nav links no section that is inside tabs (it would be a second tab bar)", async () => {
+  const { navSections } = await media("design/nav.js");
+  /** a section as the frame draws it: inside a layout or not, with its own blocks or a layout of cells */
+  const section = (id: string, o: { banner?: boolean; inTabs?: boolean; blocks?: boolean; layout?: "tabs" | "columns"; cells?: unknown[] } = {}) => ({
+    id,
+    classList: { contains: (c: string) => c === "wb-banner-part" && o.banner === true },
+    closest: (sel: string) => (sel === ".kton-layout-tabs" && o.inTabs ? {} : null),
+    querySelector: (sel: string) => {
+      if (sel === ":scope > .kton-block") return o.blocks ? {} : null;
+      return sel === ":scope > .kton-layout:not(.kton-layout-tabs)" && o.layout && o.layout !== "tabs" ? { querySelectorAll: () => o.cells ?? [] } : null;
+    },
+  });
+  const ids = (top: unknown[]) => navSections(top).map((p: { id: string }) => p.id);
+  const plain = ["a", "b", "c", "d"].map((id) => section(id, { blocks: true }));
+  assert.deepEqual(ids([section("banner", { banner: true, blocks: true }), ...plain]), ["a", "b", "c", "d"], "a stacked view: every section but the banner's");
+  assert.deepEqual(ids(["a", "b", "c", "d"].map((id) => section(id, { blocks: true, inTabs: true }))), [], "the view's own layout is tabs: no nav");
+  assert.deepEqual(ids([section("pair", { layout: "columns", cells: [section("left"), section("right")] }), section("tabbed", { layout: "tabs" })]), ["left", "right", "tabbed"], "a group side by side stands for its sections, one of tabs for itself");
+});

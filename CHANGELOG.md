@@ -13,6 +13,15 @@
 
 ### Fixed
 
+- **A view whose own layout is tabs shows one tab bar** (v0.5.46, real use): once four of its tabs had been opened, the
+  workbench drew its section bar above them, a second bar with the same names. A section inside tabs is no longer in
+  the section bar, and the bar goes when a wide layout turns into tabs.
+- **Two packages with a query of the same name can both show it** (v0.5.46, real use): in a folder where no package
+  brings workflows, `cockpit workflow list` is refused, and the window dropped the templates and queries it had read with
+  it. It then asked the bare name, which the cockpit refuses ("neither is offered under that name"), and the tables could not
+  be read. Such a folder now has no workflows and keeps the rest. The name is asked as `<package>/<name>` also when the
+  listing could not be read but both packages were. The architecture view lists that folder's templates and queries again,
+  without those of a package the window refuses.
 - **The recorder sees what `sed -i` wrote.** The shim did not log a file made with `mkstemp` and its kin, the temporary
   file `sed -i` and other tools rename onto the real one: the change was in no story. Folders recorded before keep
   their gap; the shim of a new install records it.

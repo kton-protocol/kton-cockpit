@@ -790,8 +790,7 @@ export class PackagesArea {
     // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit
     // listed, so there is nothing to ask
     if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
-    const owners = this.queryOwners.get(name);
-    const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
+    const q = this.queryNameFor(pkg, name);
     const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", limit: BLOCK_ROW_LIMIT, timeoutSeconds: timeoutS }, supersede !== undefined || background ? { ...(supersede !== undefined ? { supersede } : {}), ...(background ? { background: true } : {}) } : undefined);
     // a use whose narrowing was refused, or answered wide, stays wide: asked wide at once, never narrowed-then-wide each time
     const tryNarrow = narrow !== undefined && !narrow.isWide();

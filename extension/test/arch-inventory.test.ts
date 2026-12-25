@@ -89,6 +89,32 @@ test("inventory: not admitted and refused packages are rows with their state and
   assert.ok(![...inv.compositions, ...inv.blocks].some((x) => x.package === "gamma" || x.package === "hostile"));
 });
 
+test("inventory: the cockpit's listed templates and queries of a package this window refuses, or that is not admitted, are left out", () => {
+  const f = fixture();
+  const beta = f.listing.packages.find((p) => p.name === "beta") as UiPackage;
+  const loaded: Loaded = { ...f.loaded, packages: { alpha: f.loaded.packages["alpha"] as MirrorPackage }, refusals: [{ package: "beta", revision: beta.revision, dir: beta.dir, atLoad: true, file: "ui/blocks/card.json", code: "viewer.pin", reason: "pin does not match" }] };
+  const extra = {
+    templates: [{ name: "beta/approves", package: "beta", fields: {} }, { name: "gamma/notes", fields: {} }, { name: "loose", package: "templates-only", fields: {} }],
+    queries: [{ name: "rows", package: "beta", parameters: [] }, { name: "gamma/rows", parameters: [] }, { name: "templates-only/rows", parameters: [] }],
+  };
+  const input = { ...f, loaded, templates: [...f.templates, ...extra.templates], queries: [...f.queries, ...extra.queries] };
+  const inv = deriveInventory(input);
+  const names = [...inv.templates, ...inv.queries].map((x) => x.name);
+  for (const n of ["beta/approves", "gamma/notes", "rows", "gamma/rows", "beta/other"]) assert.ok(!names.includes(n), n);
+  for (const n of ["loose", "templates-only/rows", "items"]) assert.ok(names.includes(n), `${n}: nothing refused its package`);
+  assert.equal(inv.tiles.templates, inv.templates.length);
+  assert.ok(deriveInventory({ ...input, loaded: f.loaded }).templates.some((t) => t.name === "beta/approves"), "the same package, loaded: listed");
+});
+
+test("inventory: an older revision that is not admitted, beside the one in use, hides nothing of the package", () => {
+  const f = fixture();
+  const old = row("beta", { revision: H("e"), dir: ".kton/packages/beta@0", allowed: false });
+  const input = { ...f, listing: { ...f.listing, packages: [old, ...f.listing.packages] } as UiListing, templates: [...f.templates, { name: "beta/approves", package: "beta", fields: {} }] };
+  const inv = deriveInventory(input);
+  assert.ok(inv.templates.some((t) => t.name === "beta/approves"));
+  assert.ok(inv.queries.some((q) => q.name === "beta/other"));
+});
+
 test("inventory: a package refused at load shows its load reasons and stays out of the counts", () => {
   const f = fixture();
   const loaded: Loaded = { ...f.loaded, packages: { alpha: f.loaded.packages["alpha"] as MirrorPackage }, refusals: [{ package: "beta", revision: f.listing.packages.find((p) => p.name === "beta")?.revision ?? "", dir: f.listing.packages.find((p) => p.name === "beta")?.dir ?? "", atLoad: true, file: "ui/blocks/card.json", code: "viewer.pin", reason: "pin does not match" }] };

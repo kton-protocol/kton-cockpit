@@ -13,7 +13,7 @@
 //   - a signature of this view is confirmed at once in the sticky bar: "Signed: <what> (claim <short id>)".
 // It reads the plan from the host's kton:set (the same message the frame renders) and re-runs after each change.
 import { chipFor, sectionStamps, fullHash } from "./stamps.js";
-import { shownSection, navCount, stickyHeight } from "./nav.js";
+import { shownSection, navCount, navSections, stickyHeight } from "./nav.js";
 import { failureStore, routeFailure, showFailed } from "./failed.js";
 import { answerStore, indexBannerText, PREV_STRIP, signedText, staleText, updatingText } from "./refresh.js";
 
@@ -281,11 +281,7 @@ function decorate() {
     const idx = document.getElementById("wb-index");
     if (idx) placeIndex(idx);
     if (banner) banner.closest("section.kton-part")?.classList.add("wb-banner-part");
-    const navParts = top.flatMap((p) => {
-      if (p.classList.contains("wb-banner-part")) return [];
-      const group = !p.querySelector(":scope > .kton-block") && p.querySelector(":scope > .kton-layout:not(.kton-layout-tabs)");
-      return group ? [...p.querySelector(":scope > .kton-layout").querySelectorAll(":scope > .kton-cell > section.kton-part")] : [p];
-    });
+    const navParts = navSections(top);
     if (navParts.length >= 4) {
       let nav = bar.querySelector("nav.wb-nav");
       if (!nav) {
@@ -317,7 +313,7 @@ function decorate() {
           badge.textContent = n;
         } else badge?.remove();
       }
-    }
+    } else bar.querySelector("nav.wb-nav")?.remove(); // drawn for a wide layout that is tabs now
     showSigned();
     showWarning();
     showReads();

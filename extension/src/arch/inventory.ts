@@ -369,12 +369,28 @@ export function deriveInventory(input: InventoryInput): Inventory {
   }
   blocks.sort((a, b) => a.key.localeCompare(b.key));
 
+  // ---- each installed package's state, and what the cockpit lists of the visible ones ----
+  // another allowed version of the name is the one in use: this row is installed, not loaded (its content is not the loaded package's)
+  const unused = new Set((loaded.versions ?? []).flatMap((v) => v.others.map((r) => `${v.name}\0${r}`)));
+  const stateOf = (p: UiPackage): { readonly state: PackageState; readonly refused: PackageRow["refused"] } => {
+    // another revision of the name is the one loaded: this install is a version, not a refusal (even when the cockpit refused it as package.unusable)
+    if (unused.has(`${p.name}\0${p.revision}`)) return { state: "installed, not loaded", refused: [] };
+    const refused = [...p.refused, ...(refusedAtLoad.get(rowKey(p.revision, p.dir)) ?? [])];
+    return { state: refused.length ? "refused" : !p.allowed ? "not admitted" : "admitted", refused };
+  };
+  // the cockpit lists the templates and queries of every package it allows, also of one this window refuses at load: the
+  // visibility rule leaves those out (a package `ui list` does not name at all stays: nothing refused it)
+  const admittedNames = new Set(listing.packages.filter((p) => stateOf(p).state === "admitted").map((p) => p.name));
+  const hidden = new Set(listing.packages.map((p) => p.name).filter((n) => n && !admittedNames.has(n)));
+  const visible = (x: { readonly name: string; readonly package?: string }): boolean => !hidden.has(x.package ?? (x.name.includes("/") ? x.name.slice(0, x.name.indexOf("/")) : ""));
+  const listed = { templates: input.templates.filter(visible), queries: input.queries.filter(visible) };
+
   // ---- templates: the cockpit's listing, joined to controls and acts by the control's template name ----
   // plus the templates the admitted packages declare and the cockpit does not list, so the tab, the head and a package's
   // contents count the same things
   const declaredTemplates: TemplateInfo[] = pkgs.flatMap((p) =>
     Object.entries(p.templates)
-      .filter(([n]) => !input.templates.some((t) => (t.package === p.name || t.package === undefined) && (t.name === n || t.name.endsWith(`/${n}`))))
+      .filter(([n]) => !listed.templates.some((t) => (t.package === p.name || t.package === undefined) && (t.name === n || t.name.endsWith(`/${n}`))))
       .map(([n, { decl }]): TemplateInfo => {
         const fields = isObj(decl["fields"]) ? decl["fields"] : {};
         return {
@@ -386,8 +402,8 @@ export function deriveInventory(input: InventoryInput): Inventory {
         };
       }),
   );
-  const listedNames = new Set(input.templates.map((t) => t));
-  const templates: TemplateRow[] = [...input.templates, ...declaredTemplates].map((t) => {
+  const listedNames = new Set(listed.templates.map((t) => t));
+  const templates: TemplateRow[] = [...listed.templates, ...declaredTemplates].map((t) => {
     const named = (c: Control): boolean => t.name === c.template || t.name === `${c.package}/${c.template}` || (t.package === c.package && t.name.endsWith(`/${c.template}`));
     const controls = [...loaded.controls.values()].filter(named);
     return {
@@ -414,8 +430,8 @@ export function deriveInventory(input: InventoryInput): Inventory {
     const base = slash < 0 ? q.name : q.name.slice(slash + 1);
     return { name: q.name, ...(pkg !== undefined ? { package: pkg } : {}), parameters: q.parameters, usedBy: pkg !== undefined ? sites.queries.get(`${pkg}/${base}`) ?? [] : [], listed };
   };
-  const listedQueries = input.queries.map((q) => queryRow(q, true));
-  const declaredQueries = pkgs.flatMap((p) => Object.keys(p.queries).filter((n) => !input.queries.some((q) => (q.package === p.name || q.name.startsWith(`${p.name}/`)) && (q.name === n || q.name.endsWith(`/${n}`)))).map((n) => queryRow({ name: n, parameters: [], package: p.name }, false)));
+  const listedQueries = listed.queries.map((q) => queryRow(q, true));
+  const declaredQueries = pkgs.flatMap((p) => Object.keys(p.queries).filter((n) => !listed.queries.some((q) => (q.package === p.name || q.name.startsWith(`${p.name}/`)) && (q.name === n || q.name.endsWith(`/${n}`)))).map((n) => queryRow({ name: n, parameters: [], package: p.name }, false)));
   const queries: QueryRow[] = [...listedQueries, ...declaredQueries];
   queries.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -425,18 +441,12 @@ export function deriveInventory(input: InventoryInput): Inventory {
   const uses = new Map<string, Set<string>>();
   const usedBy = new Map<string, Set<string>>();
   const link = (m: Map<string, Set<string>>, a: string, b: string): void => void m.set(a, new Set([...(m.get(a) ?? []), b]));
-  // another allowed version of the name is the one in use: this row is installed, not loaded (its content is not the loaded package's)
-  const unused = new Set((loaded.versions ?? []).flatMap((v) => v.others.map((r) => `${v.name}\0${r}`)));
   const usedOf = new Map((loaded.versions ?? []).map((v) => [v.name, v.used]));
   // the day the revision in use was sealed, as the versions record it (display only)
   const usedSealed = new Map((loaded.versions ?? []).map((v) => [v.name, v.sealed?.[v.used] ?? ""]));
   const packages: PackageRow[] = listing.packages.map((p: UiPackage) => {
     const who = p.name || p.dir;
-    // another revision of the name is the one loaded: this install is a version, not a refusal (even when the cockpit refused it as package.unusable)
-    const other = unused.has(`${p.name}\0${p.revision}`);
-    const loadRefused = other ? [] : refusedAtLoad.get(rowKey(p.revision, p.dir)) ?? [];
-    const refused = other ? [] : [...p.refused, ...loadRefused];
-    const state: PackageState = other ? "installed, not loaded" : refused.length ? "refused" : !p.allowed ? "not admitted" : "admitted";
+    const { state, refused } = stateOf(p);
     const shown = state === "admitted";
     const mine = shown ? loaded.packages[p.name] : undefined;
     if (shown) {
