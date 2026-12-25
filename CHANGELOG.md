@@ -22,6 +22,22 @@
   be read. Such a folder now has no workflows and keeps the rest. The name is asked as `<package>/<name>` also when the
   listing could not be read but both packages were. The architecture view lists that folder's templates and queries again,
   without those of a package the window refuses.
+- **The recorder sees what `sed -i` wrote.** The shim did not log a file made with `mkstemp` and its kin, the temporary
+  file `sed -i` and other tools rename onto the real one: the change was in no story. Folders recorded before keep
+  their gap; the shim of a new install records it.
+- **Check-in no longer advises a rerun that would overwrite a correction without saying so.** When a step's result was
+  changed after it ran, the refusal names the recorded command that changed it, or says that none here did, and how to
+  keep the change. Checked by `TestCheckInSaysWhatChangedAResultAndThatARerunOverwritesIt`.
+- **lane@1 revision 6: an answer no longer hides messages the lane has not seen** (SPEC §8.11; found in real use). Anything
+  a lane said on a thread made every earlier message there handled in `new-for`, so a message that arrived while the
+  lane was working was lost to it. Now a message is handled when the lane cites it (`say posts … cites=<c>`), says something
+  about it, or marks it read (`cockpit say read <c>`, a new template); a root also by any word on its thread. A lane takes
+  this up with its first `read`; until then, and for older messages, the old rule holds. The wake line on the lanes page
+  says so (`session config look`). After installing revision 6
+  (`sha256:71099db8ed57d8c9faa9d08da8e84dcda8c040dc0e78b6cef2103591ae4ea7e7`), first let every lane sign one `read` in
+  its own folder, about its own lane claim (`cockpit say read <the c of the query lane>`, lanes page 2.14), then change
+  your wake line: a lane that only cites and never signed a `read` still loses messages.
+  Checked by `TestNeutralPackages_LaneNewForOneAnswerHidesOneMessage`.
 - **A recorder command honours a flag or refuses it, before it does anything.** `recorder checkout --remove`,
   `select`, `restore` and `base-on` took `--dry-run` and wrote anyway, and `select`, `base-on`, `open`,
   `checkout --remove` and a single `checkout` took `--json` and answered text. Each command now has the list of flags
@@ -37,6 +53,9 @@
   based on, the rerun names the version brought before that restore.
   Checked by `TestARerunIsBasedOnTheStepBaseOnWasGivenAlsoAfterASelect`,
   `TestWhatWasBroughtLastIsTheBaseInEveryOrder` and `TestInputsBroughtAfterACheckOutAreTheBase`.
+- **`recorder restore` takes the backend's name of a step** (improve's `ST-n`), as `select`, `base-on` and `checkout`
+  do. It took the name for a missing file's, said "nothing to restore" and exited 0. A lookup that fails is now an
+  error. Checked by `TestRestoreTakesTheBackendsNameOfAStep`.
 - **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
   on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
   reason showed only in the window that was now behind it. On the desktop the window now opens once the module

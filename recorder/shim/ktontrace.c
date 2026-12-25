@@ -628,6 +628,22 @@ FILE *freopen64(const char *path, const char *m, FILE *s) {
     REAL(freopen64); FOPEN_BODY(real_freopen64(path, m, s));
 }
 
+/* the file a tool creates under a name of its own and then renames onto the real one (sed -i, many editors and
+ * writers): without its open its close is not hashed, and the rename says nothing of the content */
+#define MKSTEMP_BODY(callexpr) \
+    int fd = callexpr, saved = errno; \
+    if (fd >= 0 && !in_hook) { in_hook = 1; emit_fd("open", "rw", fd, 1, 0); in_hook = 0; } \
+    errno = saved; return fd;
+
+int mkstemp(char *t) { REAL(mkstemp); MKSTEMP_BODY(real_mkstemp(t)); }
+int mkstemp64(char *t) { REAL(mkstemp64); MKSTEMP_BODY(real_mkstemp64(t)); }
+int mkostemp(char *t, int fl) { REAL(mkostemp); MKSTEMP_BODY(real_mkostemp(t, fl)); }
+int mkostemp64(char *t, int fl) { REAL(mkostemp64); MKSTEMP_BODY(real_mkostemp64(t, fl)); }
+int mkstemps(char *t, int n) { REAL(mkstemps); MKSTEMP_BODY(real_mkstemps(t, n)); }
+int mkstemps64(char *t, int n) { REAL(mkstemps64); MKSTEMP_BODY(real_mkstemps64(t, n)); }
+int mkostemps(char *t, int n, int fl) { REAL(mkostemps); MKSTEMP_BODY(real_mkostemps(t, n, fl)); }
+int mkostemps64(char *t, int n, int fl) { REAL(mkostemps64); MKSTEMP_BODY(real_mkostemps64(t, n, fl)); }
+
 static int do_rename(const char *a, const char *b, int rc) {
     if (rc == 0 && !in_hook && log_fd >= 0) {
         in_hook = 1;

@@ -354,7 +354,7 @@ cockpit session adopt lane-b ~/lane-work/lane-b 22222222-2222-4222-8222-22222222
 cockpit session config tmux kton-session
 cockpit session config lanes ~/lanes
 cockpit session config lanesTier self
-cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked: the 16 hex digits after the last / of the s column>, then git push'
+cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=<your lane name, the name of this folder: lane-a or lane-b> --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer cites=<its c>, or mark one that needs no answer with cockpit say read <its c>, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked: the 16 hex digits after the last / of the s column>, mark it read, then git push'
 cockpit session config
 cockpit session lanes
 ```
@@ -363,11 +363,30 @@ time; the sessions are adopt's. `look` is typed as written into every woken sess
 it has to say where to run the query and how a session finds its own lane name, or a session looks in its own
 folder and finds nothing, and how to answer and how to propose, or a session reads its message and stops (or
 answers a request for a decision with a post). Only a `posts` with
-`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). `new-for` lists messages only: `lane@1` leaves out the listener's own
-`listen-ran` rows. It lists what is in the lane's areas, what names the lane's key in `to`, and, from lane@1
+`kind=answer` counts as an answer to the request (Home's "Answers to your requests", `threads/answers-since`). From lane@1 revision 6 `cites` says which
+message the answer is for: another one that arrived meanwhile stays in `new-for` until it is cited or marked with
+`cockpit say read`. That starts with the lane's first `read`, which each lane signs once, below. `new-for` lists messages only: `lane@1` leaves out the
+listener's own `listen-ran` rows. It lists what is in the lane's areas, what names the lane's key in `to`, and, from lane@1
 revision 4, answers by another key on threads the lane opened (`via` `opened`), so a lane woken by its answer rule
 finds the answer there. From lane@1 revision 5 each row carries the message's `title` before its `text`, so a question
 asked only in an `opens`'s title is in the row. `session lanes` shows both sessions with `"from": "claim"` and `problems` `[]`.
+
+**Each lane takes up the message-by-message rule once**, by marking its own lane claim read. It needs no message yet.
+Without it a lane that only answers with `cites` keeps the older rule, and an answer still hides what arrived
+meanwhile. The claim's id is the column `c` of the query `lane`, asked in `~/lanes`; the lane signs in its own folder:
+```sh
+cd ~/lanes
+cockpit ask sparql --name lane --bind SESSION=lane-a --bind TIER=self
+cockpit ask sparql --name lane --bind SESSION=lane-b --bind TIER=self
+cd ~/lane-work/lane-a
+cockpit say read <the c of lane-a>
+git push
+cd ~/lane-work/lane-b
+cockpit say read <the c of lane-b>
+git push
+```
+Lanes that ran before revision 6 do the same once it is installed, before their wake line stops telling them to read
+whole threads.
 
 ### 2.15 Start the sessions and the listener
 ```sh
@@ -1076,11 +1095,13 @@ cockpit session adopt lane-c ~/lane-work/lane-c 33333333-3333-4333-8333-33333333
 cockpit session config tmux kton-session
 cockpit session config lanes ~/lanes
 cockpit session config lanesTier self
-cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=lane-c --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked: the 16 hex digits after the last / of the s column>, then git push'
+cockpit session config look 'new messages for your lane: in ~/lanes run cockpit ask sparql --name new-for --bind SESSION=lane-c --bind TIER=self; answer each in this folder with cockpit say posts <its thread> "text=<your answer>" kind=answer cites=<its c>, or mark one that needs no answer with cockpit say read <its c>, then git push; when a message asks you for a decision, propose it instead with cockpit say proposes <its thread> "title=…" "text=…" "why=…" options=<a JSON array of {id, label, consequence}> recommended=<an option id> decider=<the key id of the one who asked: the 16 hex digits after the last / of the s column>, mark it read, then git push'
 cockpit session lanes
 cockpit session start lane-c
 tmux -L services new-session -d -s services -n listener -c ~/lanes "cockpit listen run --since now --interval 5s --pull-every 5s --as lanes-listener-2 >> ~/listen.log 2>> ~/listen.err"
 ```
+lane-c takes up the message-by-message rule once, as in 2.14: the `c` from `cockpit ask sparql --name lane --bind
+SESSION=lane-c --bind TIER=self` in `~/lanes`, then in `~/lane-work/lane-c` `cockpit say read <that c>` and `git push`.
 `trust list` shows `lane-c.pub` and `lane-c-claims.pub` in tier `lanes`; `listen rules` says "4 rule(s) in force"
 (lane-c's, from `lanes-2`); `session lanes` shows lane-c with `"from":
 "claim"` and `problems` `[]`. `--since now` starts the listener at the feed's end as its first pull leaves it: its

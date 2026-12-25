@@ -1,0 +1,60 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX ln:   <https://kton.dev/v/lane/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# What is new for one lane, newest first: bind $SESSION or $KEY (plain --bind) as for the query lane; $TIER
+# (optional) narrows the lane claims read to one tier's signers. The lane is its current, open claim; its key is
+# the claim's key. A message is a thread's root (a claim with an area), a claim about the root, or a claim naming
+# it in a field thread. It is the lane's when the thread's area is one of the lane's areas as a whole name
+# (?via "area"), or when its field to names the lane's key, by its key id or by the label the reader's trust
+# configuration gives that key (?via "to"), or when the lane's key signed the thread's root and the message is on
+# it: an answer on a thread the lane opened, in any area, with or without to (?via "opened", revision 4). The lane's own
+# messages are never new. When another's message stops being new (revision 6): once the lane marked it read (the template
+# read, about the message), or signed a claim that is about it or cites it (field cites), or, for a thread's root, said
+# anything on the thread. An answer to one message thus never hides another that arrived meanwhile. A message signed
+# before the lane's first read, or any message of a lane that never signed one, also stops being new once the lane
+# said anything on the thread later than it (the rule up to revision 5), so taking read up brings back no old message.
+# ?closed: a claim about the root carries an outcome.
+# ?when is the signing time: every row listed is unhandled, however old it looks. listen@1's listen-ran about a
+# root is a listener's record that it ran a rule for the message, not a message, and is never listed (revision 2);
+# nor is it the lane answering when the lane's own key signs it (revision 3). ?title is the message's title when it
+# has one (revision 5): a question asked only in an opens's title has no text.
+SELECT DISTINCT ?c ?kind ?thread ?area ?via ?to ?from ?s ?when ?closed ?title ?text ?lane ?key WHERE {
+  ?l nk:predicate ln:lane ; nk:about ?lane ; lab:session ?session ; lab:key ?key ; lab:areas ?areas ; nk:signer ?ls .
+  FILTER (BOUND(?SESSION) || BOUND(?KEY))
+  FILTER (!BOUND(?SESSION) || STR(?session) = ?SESSION)
+  FILTER (!BOUND(?KEY) || LCASE(STR(?key)) = LCASE(?KEY))
+  FILTER NOT EXISTS { ?l nk:replacedBy ?later }
+  FILTER NOT EXISTS { ?l lab:state ?st . FILTER (STR(?st) = "closed") }
+  OPTIONAL { ?ls nk:tier ?lt }
+  FILTER (!BOUND(?TIER) || ?lt = ?TIER)
+  BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?key)))) AS ?agent)
+  OPTIONAL { ?agent rdfs:label ?agentLabel }
+  BIND (CONCAT(",", REPLACE(REPLACE(STR(?areas), "^[ \t]+|[ \t]+$", ""), "[ \t]*,[ \t]*", ","), ",") AS ?list)
+  { ?thread lab:area ?area . BIND (?thread AS ?c) }
+  UNION { ?c nk:about ?thread . ?thread lab:area ?area }
+  UNION { ?c lab:thread ?thread . ?thread lab:area ?area }
+  ?c nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
+  FILTER (?s != ?agent)
+  FILTER (?kind NOT IN (<https://kton.dev/v/listen/listen-ran>, ln:read))
+  OPTIONAL { ?c lab:to ?to }
+  BIND (IF(CONTAINS(?list, CONCAT(",", STR(?area), ",")), "area",
+        IF(COALESCE(LCASE(STR(?to)) = LCASE(STR(?key)) || STR(?to) = COALESCE(STR(?agentLabel), ""), false), "to",
+        IF(EXISTS { ?thread nk:signer ?agent }, "opened", ""))) AS ?via)
+  FILTER (?via != "")
+  # handled: the lane key's latest claim on the thread other than a listen-ran, one grouped lookup per thread and signer
+  OPTIONAL { SELECT ?thread ?agent (MAX(?hw) AS ?lastByLane) WHERE {
+      { ?h nk:about ?thread } UNION { ?h lab:thread ?thread } UNION { ?thread lab:area ?a0 BIND (?thread AS ?h) }
+      ?h nk:signer ?agent ; dct:created ?hw
+      FILTER NOT EXISTS { VALUES ?no { <https://kton.dev/v/listen/listen-ran> ln:read } ?h nk:predicate ?no } } GROUP BY ?thread ?agent }
+  OPTIONAL { SELECT ?agent (MIN(?rw) AS ?firstRead) WHERE { ?r nk:predicate ln:read ; nk:signer ?agent ; dct:created ?rw } GROUP BY ?agent }
+  FILTER (!(COALESCE(?lastByLane > ?when, false) && (!BOUND(?firstRead) || ?when < ?firstRead)))
+  # handled one by one: read, cited, or the subject of the lane's claim; a root also by a claim naming it as its thread
+  FILTER NOT EXISTS { ?o nk:signer ?agent . { ?o nk:about ?c } UNION { ?o lab:cites ?c } UNION { ?o lab:thread ?c }
+    FILTER NOT EXISTS { ?o nk:predicate <https://kton.dev/v/listen/listen-ran> } }
+  OPTIONAL { ?s rdfs:label ?from }
+  OPTIONAL { ?c lab:title ?title }
+  OPTIONAL { ?c lab:text ?text }
+  BIND (EXISTS { ?x nk:about ?thread ; lab:outcome ?o } AS ?closed)
+} ORDER BY DESC(?when) ?c
