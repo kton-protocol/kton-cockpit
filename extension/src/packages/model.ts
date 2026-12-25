@@ -426,6 +426,23 @@ export function pickVersion(versions: readonly UiPackage[]): UiPackage {
   return versions.find((v) => v.usable === true) ?? (versions[versions.length - 1] as UiPackage);
 }
 
+/** The query names each package that loadPackages would load lists, by package name (its version picked by the same rule), without reading a file. */
+export function listedQueries(listing: UiListing): Map<string, Set<string>> {
+  const rows = new Map<string, UiPackage[]>();
+  for (const p of listing.packages) if (!p.refused.length && p.allowed) rows.set(p.name || p.dir, [...(rows.get(p.name || p.dir) ?? []), p]);
+  const out = new Map<string, Set<string>>();
+  for (const vs of rows.values()) {
+    const one = pickOf(vs);
+    out.set(one.name, new Set(one.members.filter((m) => m.role === "query").map((m) => m.name)));
+  }
+  return out;
+}
+
+/** The version of one name that is loaded: a row marked usable: false is not a candidate while another row is. */
+function pickOf(vs: UiPackage[]): UiPackage {
+  return pickVersion(vs.some((v) => v.usable !== false) ? vs.filter((v) => v.usable !== false) : vs);
+}
+
 /** Load every admitted package of a listing. Never throws for a package: its refusal is listed instead. */
 export async function loadPackages(listing: UiListing, read: ReadBlob, vendored: ReadonlyMap<string, ViewerTree> = new Map(), blobs: Blobs = {}): Promise<Loaded> {
   const packages: Record<string, MirrorPackage> = {};
@@ -449,9 +466,7 @@ export async function loadPackages(listing: UiListing, read: ReadBlob, vendored:
   const used = new Set<UiPackage>();
   const folded = new Set<UiPackage>(); // unusable installs that are versions of a name that loads
   for (const [name, vs] of allowedOf) {
-    // a row marked usable: false is not a candidate while another row is
-    const pool = vs.some((v) => v.usable !== false) ? vs.filter((v) => v.usable !== false) : vs;
-    const one = pickVersion(pool);
+    const one = pickOf(vs);
     used.add(one);
     // only installs of the same package (id) are its versions: another package of the name, refused as package.unusable (its revisions fork,
     // kton-review F1 on #514), stays the refusal it is

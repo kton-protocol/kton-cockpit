@@ -3,7 +3,7 @@
 // with a CompositionHost each. Pure: VS Code is behind CompositionUi.
 import type { Transport } from "../transport/port.js";
 import type { Control, LeafViewer, Loaded, LoadedViewer, MirrorPackage, SlotEntry, ViewerTree } from "../packages/model.js";
-import { BlobCache, loadPackages } from "../packages/model.js";
+import { BlobCache, listedQueries, loadPackages } from "../packages/model.js";
 import type { TreeNode } from "../ui/host.js";
 import { sparqlResultsOf } from "../ui/queries.js";
 import { supportView } from "../support/view-now.js";
@@ -226,6 +226,8 @@ export class PackagesArea {
   /** what the last failed package read threw, as thrown (a transport error keeps its kind: a cockpit that cannot be run names the setting to check) */
   failure: unknown;
   private listingText = "";
+  /** the queries each package to be loaded lists, until the packages are loaded (the first read) */
+  private listed: ReadonlyMap<string, ReadonlySet<string>> | undefined;
   /** verified member bytes by content hash, kept across polls (content-addressed: never stale) */
   private readonly blobs = new BlobCache();
   private readonly hosts = new Map<string, OpenPanel>();
@@ -263,32 +265,45 @@ export class PackagesArea {
   }
 
   /**
+   * `start`: the window's first read. `named` is told once it is known which package brings which query (queryProviders answers
+   * from then on); the tiles' numbers are left to the caller, who reads them after what the person waits for.
    * Re-read `ui list`; reload the packages only when it changed. A panel whose package left, or changed revision,
    * is closed (S5.4), but never while one of its acts is in progress. A failed poll closes nothing: the panels keep
    * the last good packages and are marked stale, as the views are.
    */
-  async refresh(): Promise<void> {
+  async refresh(start?: { readonly named: () => void }): Promise<void> {
     let failed = false;
     try {
       const out = await this.t.uiList();
       if (!out.ok) throw new Error(`the cockpit refused ui list: ${out.refusal.reason}`);
       const text = JSON.stringify(out.value);
       if (text !== this.listingText || !this.loaded) {
+        const readNames = async (): Promise<void> => {
+          const l = await Promise.resolve().then(() => this.t.list()).catch(() => undefined);
+          // a name several packages bring is offered as <package>/<name> (by design, kton-cockpit); the listing may name it
+          // that way, or plainly with its package: both are read
+          this.queryNames = new Set(l?.ok ? l.value.queries.map((q) => q.name) : []);
+          this.queryOwners = new Map();
+          for (const q of l?.ok ? l.value.queries : []) {
+            const slash = q.name.indexOf("/");
+            const base = slash < 0 ? q.name : q.name.slice(slash + 1);
+            const owner = q.package ?? (slash < 0 ? undefined : q.name.slice(0, slash));
+            if (owner) this.queryOwners.set(base, new Set([...(this.queryOwners.get(base) ?? []), owner]));
+          }
+        };
+        // the first read: which package brings which query is known from the two listings, before any package file is read,
+        // so the inbox is asked now and the files (background reads) come after its questions
+        const first = !this.loaded;
+        if (first) {
+          await readNames();
+          this.listed = listedQueries(out.value);
+          start?.named();
+        }
         const many = this.t.uiCatMany?.bind(this.t);
         this.loaded = await loadPackages(out.value, (pkg, h) => this.t.uiCat(pkg, h), this.vendored, { ...(many ? { many } : {}), cache: this.blobs });
         this.listing = out.value;
         this.listingText = text;
-        const l = await Promise.resolve().then(() => this.t.list()).catch(() => undefined);
-        // a name several packages bring is offered as <package>/<name> (by design, kton-cockpit); the listing may name it
-        // that way, or plainly with its package: both are read
-        this.queryNames = new Set(l?.ok ? l.value.queries.map((q) => q.name) : []);
-        this.queryOwners = new Map();
-        for (const q of l?.ok ? l.value.queries : []) {
-          const slash = q.name.indexOf("/");
-          const base = slash < 0 ? q.name : q.name.slice(slash + 1);
-          const owner = q.package ?? (slash < 0 ? undefined : q.name.slice(0, slash));
-          if (owner) this.queryOwners.set(base, new Set([...(this.queryOwners.get(base) ?? []), owner]));
-        }
+        if (!first) await readNames();
         const refused = new Set<string>();
         this.problems?.beginPass("package:"); // one package read: a package it refuses several times counts once
         for (const r of this.loaded.refusals) {
@@ -337,7 +352,7 @@ export class PackagesArea {
         if (why) this.retire(key, h, why);
       }
     }
-    await this.tiles();
+    if (!start) await this.tiles();
   }
 
   /** The Guard rules node was expanded: its finding asks run now (once per expand, never while views are asking). */
@@ -567,7 +582,7 @@ export class PackagesArea {
     return out;
   }
 
-  private async tiles(): Promise<void> {
+  async tiles(): Promise<void> {
     this.numbers.clear();
     this.lines.clear();
     for (const e of this.loaded?.entries ?? []) {
@@ -745,9 +760,10 @@ export class PackagesArea {
    * query listing (a package without ui entries is in it too) and the packages read through `ui list`.
    */
   queryProviders(name: string): string[] | undefined {
-    if (!this.loaded) return undefined;
+    if (!this.loaded && !this.listed) return undefined;
     const out = new Set(this.queryOwners.get(name) ?? []);
-    for (const [pkg, p] of Object.entries(this.loaded.packages)) if (p.queries[name] !== undefined) out.add(pkg);
+    if (this.loaded) for (const [pkg, p] of Object.entries(this.loaded.packages)) if (p.queries[name] !== undefined) out.add(pkg);
+    if (!this.loaded) for (const [pkg, names] of this.listed ?? []) if (names.has(name)) out.add(pkg);
     if (out.size === 0 && this.queryNames.has(name)) out.add("");
     return [...out].sort();
   }

@@ -164,7 +164,7 @@ func (d *Daemon) flushWhen(ctx context.Context, judged, floor int64, above func(
 		judge = judged
 	}
 	limit := above(l.MemoryOrDefault())
-	if !ok || (l.Container == "" && !l.process()) || judge <= limit || d.ping(ctx) != nil {
+	if !ok || !l.started() || judge <= limit || d.ping(ctx) != nil {
 		return nil
 	}
 	// Never under other queries: a restart cut their answers off and dropped their writes, whose builds were then

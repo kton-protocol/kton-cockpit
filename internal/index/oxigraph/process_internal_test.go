@@ -85,6 +85,51 @@ func TestProcessDaemon_AMissingBinaryIsRefusedNamingInstall(t *testing.T) {
 	}
 }
 
+// The idle flush takes a process daemon for a daemon of this index, as it does a container: its lock names no
+// container, and a waiter that asked for one ended with "no daemon of this index", so the log was kept.
+func TestProcessDaemon_TheIdleFlushKnowsIt(t *testing.T) {
+	defer func(n int64, w func(string, string)) { flushThreshold, idleWaiter = n, w }(flushThreshold, idleWaiter)
+	flushThreshold = 1024
+	waits := 0
+	idleWaiter = func(string, string) { waits++ }
+	for _, c := range []struct {
+		name string
+		l    lock
+		want bool
+	}{
+		{"a process", lock{URL: "http://127.0.0.1:1", Engine: processEngine, PID: 1}, true},
+		{"a container", lock{URL: "http://127.0.0.1:1", Engine: "docker", Container: "c"}, true},
+		{"neither", lock{URL: "http://127.0.0.1:1"}, false},
+	} {
+		dir := t.TempDir()
+		store := filepath.Join(dir, "store")
+		if err := os.MkdirAll(store, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wal := filepath.Join(store, "000001.log")
+		if err := os.WriteFile(wal, make([]byte, 4096), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(c.l)
+		if err := os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		waits = 0
+		(&Daemon{Dir: dir}).startIdleFlush("")
+		if (waits == 1) != c.want {
+			t.Errorf("%s: the end of a build started %d waits, want one: %v", c.name, waits, c.want)
+		}
+		if err := os.Truncate(wal, 0); err != nil { // so the waiter ends at its first look
+			t.Fatal(err)
+		}
+		_, _ = FlushWhenIdle(context.Background(), dir)
+		said, _ := os.ReadFile(filepath.Join(dir, FlushLog))
+		if strings.Contains(string(said), "no daemon of this index") == c.want {
+			t.Errorf("%s: flush.log says %q", c.name, said)
+		}
+	}
+}
+
 // A pid daemon.json names may be another process's by now (a reboot, a reused pid): it is not stopped unless its
 // command line serves this store.
 func TestProcessDaemon_AReusedPidIsNotStopped(t *testing.T) {

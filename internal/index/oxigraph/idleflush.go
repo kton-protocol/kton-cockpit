@@ -98,7 +98,7 @@ func (d *Daemon) startIdleFlush(repo string) {
 	if wal <= flushThreshold {
 		return
 	}
-	if l, ok := readLock(d.Dir); !ok || l.Container == "" || wal <= flushAbove(l.MemoryOrDefault()) {
+	if l, ok := readLock(d.Dir); !ok || !l.started() || wal <= flushAbove(l.MemoryOrDefault()) {
 		return
 	}
 	unlock, held, err := flock.TryLock(idleFlushLock(d.Dir))
@@ -165,7 +165,7 @@ func FlushWhenIdle(ctx context.Context, dir string) (*Flushed, error) {
 			return nil, nil
 		}
 		l, ok := readLock(dir)
-		if !ok || l.Container == "" {
+		if !ok || !l.started() {
 			logFlush(dir, began, nil, "no daemon of this index")
 			return nil, nil
 		}
