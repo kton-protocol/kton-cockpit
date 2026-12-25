@@ -3232,7 +3232,10 @@ if (seed.w?.proposal && selected("W")) {
         check(logLines().includes(handedBack), "closing the adopted tab hands it back after its process, then releases", [handedBack, "session release core-1"], logLines());
       } else if (after.includes(ending)) {
         check(after.includes(`session core-1: idle 1 of 2 (process ${pid}): looked at again later`), "a closed window's conversation: idle 1 of 2 first");
-        check(after.includes(`session core-1: ended a conversation left by a closed window (process ${pid}), handed back`), "then ended and handed back");
+        // the release is in the stand-in's log when it is called; the window's own line comes once it has answered
+        const ended = `session core-1: ended a conversation left by a closed window (process ${pid}), handed back`;
+        await waitFor("the window's line: ended and handed back", async () => winLog().includes(ended), PT(15000));
+        check(true, "then ended and handed back");
         const left = logLines();
         check(left.includes(handedBack) && left.includes("session release core-1"), "handed back after its process, and the take released", [handedBack, "session release core-1"], left);
       } else {
@@ -3278,7 +3281,7 @@ if (seed.w?.proposal && selected("W")) {
     await shot("x-open-by-id");
   });
 
-  await step("X", 3, "the decision page says which template a decision signs and why; conditions added there are shown in the dialog (cancelled: nothing signed)", async () => {
+  await step("X", 3, "the decision page says which template a decision signs and why; conditions added there are shown in the dialog and are kept when it is cancelled (nothing signed)", async () => {
     const f = await frameWith("A decision here signs", 30000);
     const dw = ((await f.locator('[data-testid="decides-with"]').textContent()) ?? "").replace(/\s+/g, " ");
     check(/signs w-decides: qa\.decide's review view applies to this proposal, and its decisions are counted in w-decides/.test(dw), "the package's template, and why", "… w-decides: qa.decide's review view applies …", dw);
@@ -3300,6 +3303,11 @@ if (seed.w?.proposal && selected("W")) {
     await page.waitForTimeout(1500);
     const after = (await sparql(`SELECT ?c WHERE { ?c nk:predicate <${WN}decides> }`, "repo-w")).length;
     check(after === before, "cancelled: nothing signed", before, after);
+    // the dialog hid the page, and VS Code built it again: what was added is still there
+    const again = await frameWith("A decision here signs", 15000);
+    const kept = (await again.locator("#conds li").allTextContents()).join(" | ").replace(/\s+/g, " ");
+    check(/^The rerun closes row 3 · owner lane-a · before-gate/.test(kept) && !kept.includes(" | "), "the condition is still on the page, once", "The rerun closes row 3 · owner lane-a · before-gate", kept);
+    await shot("x-conditions-kept");
     await closeEditors();
   });
 
