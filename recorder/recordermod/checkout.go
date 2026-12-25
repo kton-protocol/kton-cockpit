@@ -51,6 +51,9 @@ func cmdCheckout(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if o.json && !o.dryRun && !o.list {
+		return fmt.Errorf("recorder checkout: --json says what a check-out would do; give it with --dry-run (or --list)")
+	}
 	c, err := open(ctx)
 	if err != nil {
 		return err
@@ -604,6 +607,10 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 	if err != nil {
 		return err
 	}
+	act := 1 // one number for the whole act; a manifest that cannot be read is refused below, before it is written
+	if es, err := readManifest(root); err == nil {
+		act = nextAct(es)
+	}
 	for i, p := range plans {
 		var ps []string
 		for path, pl := range p.files {
@@ -628,11 +635,15 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 				from = pl.from
 			}
 			step, tree := stepOf(ctx, root, from.ID)
-			base := ""
+			base, baseAct := "", 0
 			if verb == "base-on" {
-				base = p.root.ID
+				base, baseAct = p.root.ID, act
 			}
-			manifest = append(manifest, entry{Path: path, Step: step, Version: from.ID, Hash: pl.file.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was[path], Base: base})
+			actOf := p.root.ID
+			if len(keeps[i]) > 0 {
+				actOf = ""
+			}
+			manifest = append(manifest, entry{Path: path, Step: step, Version: from.ID, Hash: pl.file.Hash, When: when, Tree: tree, Call: from.Cmd, FeedAt: feedAt, By: []string{p.root.ID}, Was: was[path], Base: base, Act: act, ActOf: actOf, BaseAct: baseAct})
 			fmt.Printf("%-9s %s  (%s)\n", action, path, short(pl.group.ID))
 		}
 		if i == 0 {
@@ -1084,7 +1095,7 @@ func putBack(ctx context.Context, c *cockpit.Cockpit, ids []string, leaveChanged
 			}
 			e.By = left
 			if gone[e.Base] {
-				e.Base = ""
+				e.Base, e.BaseAct = "", 0
 			}
 			stay = append(stay, e)
 		}

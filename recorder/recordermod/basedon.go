@@ -96,17 +96,28 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 		}
 		checked = lastCheckedOut(man, in, cmd)
 	}
+	if checked != nil {
+		checked = newerCheckOut(ctx, c, man, checked, cmd, append(slices.Clone(inputs), outputs...))
+	}
 	// else the step a base-on brought these inputs of, the run's command and outputs its own (a change of
 	// arguments, another output file): a new step based on that step
-	var based *entry
+	// Also when a check-out or a select brought another version of the run before the base-on: the base the person
+	// gave last counts, for a run of the base's own command or one that writes what the base wrote. Another step
+	// that only shares an input with the base stays a rerun of its own version.
+	var based, rebased *entry
 	if checked == nil {
 		if b, ok := BaseOf(root, inputs); ok {
 			based = &entry{Version: b, FeedAt: baseFeedAt(man, b)}
 		}
+	} else if b := lastBase(man, inputs, broughtAt(man, checked.Version), func(b string) bool { return sameRun(ctx, c, b, cmd, outputs) }); b != "" && b != checked.Version {
+		checked, rebased = nil, &entry{Version: b, FeedAt: baseFeedAt(man, b)}
 	}
 	at := checked
 	if at == nil {
 		at = based
+	}
+	if at == nil {
+		at = rebased
 	}
 	local, after := earlierRun(ctx, c, root, cmd, outputs, checkedAt(at))
 	switch {
@@ -114,6 +125,8 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 		add(local, "rerun", "based on "+short(local)+" (the version these outputs replace)")
 	case checked != nil:
 		add(checked.Version, "rerun", "based on "+short(checked.Version)+" (the checked-out version this reruns)")
+	case rebased != nil:
+		add(rebased.Version, "rerun", "based on "+short(rebased.Version)+" (the step base-on named, after the version checked out here before)")
 	case based != nil:
 		add(based.Version, "rerun", "based on "+short(based.Version)+" (it read, unchanged, inputs that base-on brought from that step; every such run is based on it until checkout --remove "+based.Version+")")
 	}
@@ -189,6 +202,72 @@ func baseFeedAt(man []entry, foton string) string {
 		}
 	}
 	return at
+}
+
+// lastBase is the step the newest base-on after the act since named, of those that brought one of inputs and whose
+// step is this run (same); "" when none. An input changed since counts too: changing it is what base-on is for.
+func lastBase(man []entry, inputs []string, since int, same func(foton string) bool) string {
+	foton, act := "", since
+	for _, e := range man {
+		if e.Base != "" && e.BaseAct > act && slices.Contains(inputs, e.Path) && same(e.Base) {
+			foton, act = e.Base, e.BaseAct
+		}
+	}
+	return foton
+}
+
+// broughtAt is the newest act that brought version, or a file for it: a restore or a check-out --inputs-only brings
+// only inputs, some of them made by other steps, and leaves the line of the version's output as it was.
+func broughtAt(man []entry, version string) int {
+	act := 0
+	for _, e := range man {
+		if e.Version == version || e.ActOf == version {
+			act = max(act, e.Act)
+		}
+	}
+	return act
+}
+
+// newerCheckOut is the version of cmd a check-out or a restore brought after checked, else checked: one that brings
+// only inputs leaves the output's line, and with it checked, as it was. A base-on's lines are lastBase's.
+func newerCheckOut(ctx context.Context, c *cockpit.Cockpit, man []entry, checked *entry, cmd string, paths []string) *entry {
+	since := broughtAt(man, checked.Version)
+	for _, e := range man {
+		if e.Act <= since || e.BaseAct == e.Act || !slices.Contains(paths, e.Path) {
+			continue
+		}
+		v := ""
+		if e.Call == cmd {
+			v = e.Version
+		} else if e.ActOf != "" {
+			if f, err := fotonOf(ctx, c, e.ActOf); err == nil && f.Cmd == cmd {
+				v = e.ActOf
+			}
+		}
+		if v != "" {
+			checked, since = &entry{Version: v, FeedAt: e.FeedAt, Act: e.Act}, e.Act
+		}
+	}
+	return checked
+}
+
+// sameRun: a run of cmd writing outputs is the step foton run again, changed: foton ran the same command or wrote
+// one of the outputs. A foton that cannot be read here is not judged: no.
+func sameRun(ctx context.Context, c *cockpit.Cockpit, foton, cmd string, outputs []string) bool {
+	f, err := fotonOf(ctx, c, foton)
+	if err != nil {
+		return false
+	}
+	if f.Cmd == cmd {
+		return true
+	}
+	files := filesOf(f)
+	for _, o := range outputs {
+		if x, ok := files[filepath.ToSlash(o)]; ok && x.Role == cockpit.RoleOut {
+			return true
+		}
+	}
+	return false
 }
 
 // checkedAt is where a check-out stands in the feed: its FeedAt; "" for none or a line from before FeedAt.

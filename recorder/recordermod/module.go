@@ -119,7 +119,61 @@ func parse(name string, args []string) (*opts, []string, error) {
 			args = args[1:]
 		}
 	}
+	if err := refuseIgnored(name, o, pos, fs); err != nil {
+		return nil, nil, err
+	}
 	return o, pos, nil
+}
+
+// honoured are the flags each command acts on, by command and, where its flags differ, by what it is asked to do.
+// parse knows every flag of every command, so without this a command took --dry-run and wrote anyway.
+var honoured = map[string][]string{
+	"story":              {"json"},
+	"checkout":           {"inputs-only", "keep", "take", "as-version-of", "json"}, // json: refused there, naming --dry-run
+	"checkout --dry-run": {"inputs-only", "keep", "take", "as-version-of", "json", "dry-run"},
+	"checkout --list":    {"list", "json"},
+	"checkout --remove":  {"remove"},
+	"set":                {},
+	"set add":            {"with-story"},
+	"set checkout":       {"keep", "take", "dry-run", "json"},
+	"set list":           {"json"},
+	"base-on":            {"keep", "take"},
+	"restore":            {"keep", "take", "json"},
+	"reproduce":          {"into", "sign", "json"},
+	"open":               {},
+	"record":             {"json"},
+	"doctor":             {"probe", "json"},
+	"compare":            {"json"},
+	"select":             {"keep-as-is", "with-matching", "rerun"},
+	"status":             {"json"},
+}
+
+// refuseIgnored refuses a flag the command would not act on, before it does anything: a flag is honoured or
+// refused, never ignored (a --dry-run that is ignored writes).
+func refuseIgnored(name string, o *opts, pos []string, fs *flag.FlagSet) error {
+	as := name
+	switch {
+	case name == "checkout" && o.list:
+		as = "checkout --list"
+	case name == "checkout" && len(o.remove) > 0:
+		as = "checkout --remove"
+	case name == "checkout" && o.dryRun:
+		as = "checkout --dry-run"
+	case name == "set" && len(pos) > 0:
+		if _, ok := honoured["set "+pos[0]]; ok {
+			as = "set " + pos[0]
+		}
+	}
+	var ignored []string
+	fs.Visit(func(f *flag.Flag) {
+		if !contains(honoured[as], f.Name) {
+			ignored = append(ignored, "--"+f.Name)
+		}
+	})
+	if len(ignored) == 0 {
+		return nil
+	}
+	return fmt.Errorf("recorder %s has no %s; nothing was done", as, strings.Join(ignored, ", "))
 }
 
 func open(ctx context.Context) (*cockpit.Cockpit, error) {

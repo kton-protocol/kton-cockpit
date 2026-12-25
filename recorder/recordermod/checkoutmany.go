@@ -89,9 +89,6 @@ func signer(f *cockpit.Foton) string {
 }
 
 func checkoutMany(ctx context.Context, c *cockpit.Cockpit, ids []string, o *opts) error {
-	if o.json && !o.dryRun {
-		return fmt.Errorf("recorder checkout: --json says what a check-out would do; give it with --dry-run (or --list)")
-	}
 	if o.asVersionOf != "" && (len(ids) != 1 || o.inputsOnly) {
 		return fmt.Errorf("recorder checkout: --as-version-of records one brought step, with its outputs, as a version of yours: give one step, without --inputs-only")
 	}
