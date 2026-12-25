@@ -11,7 +11,8 @@
   brings workflows, `cockpit workflow list` is refused, and the window dropped the templates and queries it had read with
   it. It then asked the bare name, which the cockpit refuses ("neither is offered under that name"), and the tables could not
   be read. Such a folder now has no workflows and keeps the rest. The name is asked as `<package>/<name>` also when the
-  listing could not be read but both packages were.
+  listing could not be read but both packages were. The architecture view lists that folder's templates and queries again,
+  without those of a package the window refuses.
 - **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
   on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
   reason showed only in the window that was now behind it. On the desktop the window now opens once the module
