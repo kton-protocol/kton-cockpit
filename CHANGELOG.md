@@ -39,6 +39,13 @@
 - **The recorder does not log reads below `/proc`.** Positron's supervisor reads there about once a second: one log grew to 918 MB in three days.
 - **A program that logs nothing itself (a static one), typed in a terminal opened elsewhere after `cd` into the project, counts as run in
   the project.**
+- **A window shows the inbox and the waiting decisions sooner after a start.** They waited until every package's files were read,
+  and behind doctor, the listing and the first pull of the sources. Now they are asked as soon as the window knows which package
+  brings their queries; then the packages, the view that opens, and the rest.
+- **A changed setting no longer lets the replaced window draw over the new one.** The workbench is built again then; the old one
+  finished its reads, and could show its own answers, or an error, in the new one's place.
+- **The output channel says where the time of a start goes**: each command the window sent, how long it waited in the window's
+  queue and how long the cockpit took, when the inbox was shown, and a sum at the end. It names queries and packages, no values.
 - **An idle index is flushed also when its daemon is a process** (v0.5.46, real use): the wait for an idle index looked for
   a container, so with the pinned Oxigraph binary it ended with "no daemon of this index". The write-ahead log grew until a
   build or a start flushed it, and every query then waited (20 to 39 s for about 0.5 GB). `cockpit index flush` works there too.

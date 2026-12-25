@@ -1,6 +1,7 @@
 // The VS Code layer's behaviour, without VS Code: the controller against a fake transport and host.
 // Test names start with the flow step of the shell flows (S1–S10) they stand for, where there is one.
 import { CachedRead } from "../src/startup-cache.js";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadBuiltin } from "../src/composition/qm-area.js";
@@ -2192,6 +2193,154 @@ test("startup: the first poll does not ask for the template list; the kept list 
   assert.deepEqual((kept.get("slot") as { value: TemplateInfo[] }).value.map((x) => x.name), ["fresh-one"], "and the kept value");
   await wb.refresh();
   assert.equal(asked, 0, "later polls do not ask for it either");
+});
+
+/** a window at its start whose package files are held back until `files()`; what else was read, in order */
+async function slowStart(t: FakeTransport = new FakeTransport()) {
+  const read: string[] = [];
+  let files!: () => void;
+  const held = new Promise<void>((go) => (files = go));
+  const cat = t.uiCat.bind(t);
+  t.uiCat = async (p, x) => { await held; return cat(p, x); };
+  t.doctor = (async () => { read.push("doctor"); return { ready: true }; }) as unknown as FakeTransport["doctor"];
+  t.federationList = (async () => { read.push("sources"); return { ok: true, value: [] }; }) as unknown as FakeTransport["federationList"];
+  const h = new FakeHost();
+  const steps: string[] = [];
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, startLog: { step: (x) => void steps.push(x), end: () => void steps.push("end") } }, new Scheduler(manualClock));
+  await wb.start();
+  const first = wb.refresh();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  return { h, wb, t, first, files, read, steps };
+}
+
+test("a start shows the inbox and the waiting decisions before the packages' files are read; doctor, the sources and the runs come after", async () => {
+  const s = await slowStart();
+  const home = () => s.h.trees["home"] ?? [];
+  assert.equal(openIn(s.h.trees["inbox"]).length, 1, "the message is there");
+  assert.equal(home().find((n) => n.id === "decisions")?.description, "2 unread decisions");
+  assert.equal(home().find((n) => n.label === "Packages")?.description, "reading…", "what is still missing says so");
+  assert.ok(!home().some((n) => n.id === "pkgs"), "not under the id of the row that has children: VS Code would keep that one closed");
+  assert.deepEqual([s.read, s.steps], [[], ["the inbox is shown"]], "nothing the inbox does not need was asked for");
+  s.files();
+  await s.first;
+  await s.wb.settled();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual(home().filter((n) => n.label === "Packages").map((n) => [n.id, n.description, (n.children ?? []).length > 0]), [["pkgs", "1 admitted", true]]);
+  assert.deepEqual([s.read, s.steps], [["doctor", "sources"], ["the inbox is shown", "the packages are read", "end"]]);
+  await s.wb.refresh();
+  assert.deepEqual(s.steps.length, 3, "a later poll is no start");
+});
+
+test("a decision signed after the inbox shows and before the packages' files are read waits for them, then signs", async () => {
+  for (const act of ["chooseOption", "decideOption"] as const) {
+    const s = await slowStart();
+    s.h.confirmAnswer = true;
+    const done = s.wb[act](P1, "a");
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+    assert.deepEqual([s.h.errors, s.h.dialogs.length, s.t.says.length], [[], 0, 0], "no refusal while the packages are read");
+    s.files();
+    assert.equal(await done, "signed");
+    assert.equal(s.t.says.length, 1);
+    await s.first;
+  }
+});
+
+test("a decision and a message opened before the packages' files are read say so, and are drawn again, where they stand, with their controls", async () => {
+  const t = new FakeTransport();
+  t.packageFixtures = [DECISIONS(), THREADS()];
+  const s = await slowStart(t);
+  s.wb.openDecision(P1);
+  s.wb.openThread(M1);
+  const page = (k: string) => s.h.panels.filter((p) => p.key === k).at(-1)?.html ?? "";
+  const reading = /The packages are still being read; one moment\./;
+  assert.match(page(`decision:${P1}`), reading);
+  assert.match(page(`thread:${M1}`), reading);
+  const n = s.h.reveals.length;
+  s.files();
+  await s.first;
+  for (const k of [`decision:${P1}`, `thread:${M1}`]) assert.doesNotMatch(page(k), reading, k);
+  assert.match(page(`thread:${M1}`), /<textarea/);
+  assert.ok(s.h.reveals.slice(n).length >= 2 && s.h.reveals.slice(n).every((r) => !r), "drawn again without taking the front");
+});
+
+test("a window built again during its start: the replaced one draws nothing, tells no error and reads no further", async () => {
+  // the packages' files come after the new one took over
+  const s = await slowStart();
+  const status = s.h.statusHistory.length;
+  s.h.trees = {};
+  s.wb.stop();
+  s.files();
+  await s.first;
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual([s.h.trees, s.h.statusHistory.length - status, s.read, s.h.errors], [{}, 0, [], []]);
+  assert.deepEqual(s.steps, ["the inbox is shown"], "and it opens nothing: its start ends there");
+  await s.wb.refresh();
+  assert.deepEqual([s.h.trees, s.read], [{}, []], "nor does a poll that was already due");
+  // its inbox questions are answered after the new one took over
+  const slow = new FakeTransport();
+  let answer!: () => void;
+  const answered = new Promise<void>((go) => (answer = go));
+  const ask = slow.ask.bind(slow);
+  slow.ask = async (r) => { await answered; return ask(r); };
+  const a = await slowStart(slow);
+  a.wb.stop();
+  a.h.trees = {};
+  answer();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual(a.h.trees, {});
+  // it is replaced while it brings back the views of a reload
+  const v = await slowStart();
+  v.h.takeRestored = () => (v.wb.stop(), []);
+  v.files();
+  await v.first;
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual([v.steps.includes("the packages are read"), v.read], [true, []]);
+  // its inbox questions fail after the new one took over
+  const t = new FakeTransport();
+  let fail!: (e: Error) => void;
+  t.ask = () => new Promise((_, no) => (fail = no));
+  const l = await slowStart(t);
+  l.wb.stop();
+  l.h.trees = {};
+  for (let i = 0; i < 9; i++) { fail(new TransportError("ask timed out", 1, "")); await new Promise((r) => setTimeout(r, 1)); }
+  l.files();
+  await Promise.race([l.first, new Promise((r) => setTimeout(r, 50))]);
+  assert.deepEqual([l.h.trees, l.h.errors, l.read], [{}, [], []]);
+});
+
+test("a start whose package is refused when its files come asks the inbox again without it", async () => {
+  const t = new FakeTransport();
+  // the packages list their queries as members, as a real one does; the query listing fails, so the names come from ui list alone
+  const withQueries = (f: ReturnType<typeof listed>, ...names: string[]) => {
+    const h = `sha256:${createHash("sha256").update("SELECT 1").digest("hex")}`;
+    return { pkg: { ...f.pkg, members: [...f.pkg.members, ...names.map((name) => ({ role: "query", name, hash: h }))] }, blobs: new Map([...f.blobs, [h, Buffer.from("SELECT 1")]]) };
+  };
+  t.packageFixtures = [withQueries(DECISIONS(), "proposals", "decides"), withQueries(THREADS(), "messages", "answers")];
+  t.list = async () => { throw new Error("no listing"); };
+  const threads = THREADS().pkg.package;
+  const cat = t.uiCat.bind(t);
+  t.uiCat = async (p, x) => (p === threads ? new Uint8Array([1]) : cat(p, x));
+  const s = await slowStart(t);
+  const inbox = () => (s.h.trees["inbox"] ?? []).map((n) => n.id);
+  assert.ok(!inbox().includes("not-read-inbox"), "asked of the listed package");
+  s.files();
+  await s.first;
+  assert.deepEqual(inbox(), ["not-read-inbox"], "the refused package answers no more");
+});
+
+test("a start that cannot read the cockpit still asks doctor and the sources, and the next poll reads as ever", async () => {
+  const t = new FakeTransport();
+  const list = t.uiList.bind(t);
+  t.uiList = async () => { throw new TransportError("the cockpit is gone", 1, ""); };
+  const s = await slowStart(t);
+  await s.first;
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual([s.read, s.steps], [["doctor", "sources"], ["end"]]);
+  assert.deepEqual((s.h.trees["inbox"] ?? []).map((n) => n.id), ["nodata-inbox"]);
+  t.uiList = list;
+  s.files();
+  await s.wb.refresh();
+  assert.equal(openIn(s.h.trees["inbox"]).length, 1);
 });
 
 /** the ids of Home's top-level nodes after a window with this architecture setting and probe has polled */
