@@ -565,14 +565,15 @@ export class CliTransport implements Transport {
     return this.outcome(["say", "--json"], parseTemplates);
   }
 
+  /** Templates, queries and workflows. A folder whose packages bring no workflows refuses `workflow list` (query.unknown): it has none, and keeps the rest. */
   async list(): Promise<Outcome<Listing>> {
     const t = await this.templates();
     if (!t.ok) return t;
     const q = await this.queries();
     if (!q.ok) return q;
     const wf = await this.workflows();
-    if (!wf.ok) return wf;
-    return { ok: true, value: { templates: t.value, queries: q.value, workflows: wf.value } };
+    if (!wf.ok && wf.refusal.code !== "query.unknown") return wf;
+    return { ok: true, value: { templates: t.value, queries: q.value, workflows: wf.ok ? wf.value : [] } };
   }
 
   /** `cockpit ask --json`: the named queries offered here. */

@@ -27,6 +27,19 @@ export function shownSection(parts, { line = 0, viewH = Infinity, atBottom = fal
 }
 
 /**
+ * The sections the nav links to, from the view's top sections (elements): a section that only groups others beside each
+ * other stands for those; the banner's is none; and a section inside tabs is none, as the tabs already lead to it (a nav
+ * above them would be a second tab bar).
+ */
+export function navSections(top) {
+  return [...top].flatMap((p) => {
+    if (p.classList.contains("wb-banner-part") || p.closest(".kton-layout-tabs")) return [];
+    const group = !p.querySelector(":scope > .kton-block") && p.querySelector(":scope > .kton-layout:not(.kton-layout-tabs)");
+    return group ? [...group.querySelectorAll(":scope > .kton-cell > section.kton-part")] : [p];
+  });
+}
+
+/**
  * The count a nav link shows for a part: the cards' count when it has cards, else the row count of the part's MAIN table,
  * else nothing. The main table is the first table of the part in document order that carries a count (`counts`: the
  * data-count of each of the part's tables, in document order; a table in the part's tabs included). Other tables of the
