@@ -1,0 +1,9 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dp:   <https://kton.dev/v/deputy/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+# Finding: a deputy decision whose own reach says outside. It sees only what the signer wrote.
+SELECT ?rule ?focus ?claim ?message WHERE {
+  BIND ("outward" AS ?rule)
+  ?claim nk:predicate dp:deputes ; nk:about ?focus ; lab:reach "outside" .
+  BIND ("a decision that reaches outside was taken as a deputy decision" AS ?message)
+} ORDER BY ?claim

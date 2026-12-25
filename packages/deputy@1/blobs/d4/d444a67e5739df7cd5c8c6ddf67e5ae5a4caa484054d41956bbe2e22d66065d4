@@ -1,0 +1,27 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dp:   <https://kton.dev/v/deputy/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+# Finding: a deputy decision that rests on no delegation in force when it was signed. $PERSON (optional, a key id of 16 hex)
+# is the person whose delegations count; unbound, any signer's do, so a key could delegate to itself: bind it in an
+# audit. One row per decision, with the first of these that holds: no such delegates in view; signed by another key than
+# $PERSON; not in force then (signed later, ended, or replaced by then); its may does not list the kind; the signer did
+# not hold the role then (no holds by the same signer, or the latest one says ended).
+SELECT ?rule ?focus ?claim ?message WHERE {
+  BIND ("undelegated" AS ?rule)
+  ?claim nk:predicate dp:deputes ; nk:about ?focus ; nk:signer ?s ; dct:created ?when ; lab:delegatedUnder ?g ; lab:kind ?kind .
+  OPTIONAL { ?g nk:predicate dp:delegates ; nk:about ?role ; nk:signer ?p ; dct:created ?gw ; lab:may ?may . OPTIONAL { ?g lab:state ?gs } }
+  BIND (CONCAT(",", REPLACE(REPLACE(STR(?may), "^[ \t]+|[ \t]+$", ""), "[ \t]*,[ \t]*", ","), ",") AS ?list)
+  BIND (IF(!BOUND(?p), "the delegates it names is not in view",
+        IF(BOUND(?PERSON) && LCASE(STR(?PERSON)) != SUBSTR(STR(?p), 24), "the person did not sign the delegation it names",
+        IF(?gw > ?when || COALESCE(STR(?gs) = "ended", false) || EXISTS { ?g nk:replacedBy ?n . ?n dct:created ?nw FILTER (?nw <= ?when) },
+           "the delegation was not in force when it was signed",
+        IF(!CONTAINS(?list, CONCAT(",", STR(?kind), ",")), "the delegation does not list its kind",
+        IF(!EXISTS { ?h nk:predicate dp:holds ; nk:about ?s ; nk:signer ?p ; lab:role ?role ; dct:created ?hw .
+             FILTER (?hw <= ?when)
+             FILTER NOT EXISTS { ?h lab:state "ended" }
+             FILTER NOT EXISTS { ?h2 nk:predicate dp:holds ; nk:about ?s ; nk:signer ?p ; lab:role ?role ; dct:created ?hw2 .
+               FILTER (?hw2 > ?hw && ?hw2 <= ?when) } },
+           "its signer did not hold the role when it was signed", "")))))  AS ?message)
+  FILTER (?message != "")
+} ORDER BY ?when ?claim

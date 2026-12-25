@@ -1,0 +1,14 @@
+{
+  "name": "item",
+  "target": "either",
+  "predicate": "https://kton.dev/v/briefing/item",
+  "note": "One item of a briefing: the subject is the briefing's IRI, claim the claim it names. An item can be text alone. under names the item it belongs under (what that item rests on); such an item is backing and does not count as naming its claim to the reader. Signed before the briefing's briefs.",
+  "fields": {
+    "claim": {"type": "ref", "required": false},
+    "section": {"type": "string", "required": true},
+    "order": {"type": "integer", "required": false},
+    "topic": {"type": "string", "required": false},
+    "text": {"type": "string", "required": false},
+    "under": {"type": "ref", "required": false}
+  }
+}

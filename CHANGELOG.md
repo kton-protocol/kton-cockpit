@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **Three packages for work a role does for a person** (SPEC §8.14), installed only where wanted, nothing built in.
+  `deputy@1`: who holds a role, what a person lets it decide, the decision, and the person's sign-off or rewind of it.
+  `briefing@1`: a briefing that names its items by claim id, a call that cannot wait for one, and the queries for what a
+  briefing left out and for a decision that reached no briefing by the end of the next day, in a named time zone.
+  `risk@1`: a review as severity, likelihood, mitigation and one verdict. Checked by `TestNeutralPackages_Deputy…`,
+  `TestNeutralPackages_Briefing…` and `TestNeutralPackages_Risk…`.
+
 ### Fixed
 
 - **A recorder command honours a flag or refuses it, before it does anything.** `recorder checkout --remove`,

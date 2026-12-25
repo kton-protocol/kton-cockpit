@@ -1,0 +1,8 @@
+{
+ "title": "Confirm",
+ "kind": "decision",
+ "say": {
+  "template": "confirms"
+ },
+ "about": "subject.claim"
+}

@@ -1,0 +1,53 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dp:   <https://kton.dev/v/deputy/>
+PREFIX br:   <https://kton.dev/v/briefing/>
+PREFIX dc:   <https://kton.dev/v/decisions/>
+PREFIX mb:   <https://kton.dev/v/member/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+# What waits for $PERSON (a key id, 16 hex) and no delivered briefing for them names, oldest first. ?kind is decision (a
+# decisions@1 proposal naming their key as decider, not withdrawn and not decided by them), sign-off (a deputy@1 decision
+# taken for them, neither confirmed nor rewound by them) or call (a calls they answered with later, not named, nor the claim it
+# is about, by a briefing delivered after that answer). An item under another item does not count. A key linked to
+# theirs by member@1 when it signed speaks for them. $KEY (optional, 16 hex) counts only that key's briefings and calls.
+SELECT ?claim ?kind ?title ?thread ?s ?when WHERE {
+  BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?PERSON)))) AS ?me)
+  BIND (IF(BOUND(?KEY), LCASE(STR(?KEY)), "") AS ?major)
+  { ?claim nk:predicate dc:proposes ; nk:about ?thread ; lab:decider ?k ; lab:title ?title ; nk:signer ?s ; dct:created ?when .
+    BIND ("decision" AS ?kind)
+    BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?k)))) AS ?person)
+    FILTER NOT EXISTS { ?w nk:predicate dc:withdraws ; nk:about ?claim ; nk:signer ?s } }
+  UNION
+  { ?claim nk:predicate dp:deputes ; nk:about ?thread ; lab:title ?title ; lab:delegatedUnder ?g ; nk:signer ?s ; dct:created ?when .
+    ?g nk:predicate dp:delegates ; nk:signer ?person .
+    BIND ("sign-off" AS ?kind) }
+  UNION
+  { ?claim nk:predicate br:calls ; nk:about ?thread ; lab:title ?title ; lab:for ?person ; nk:signer ?s ; dct:created ?when .
+    BIND ("call" AS ?kind) }
+  FILTER (?person = ?me)
+  FILTER (?kind != "call" || ?major = "" || ?major = SUBSTR(STR(?s), 24))
+  OPTIONAL { SELECT ?claim ?me (MAX(CONCAT(STR(?aw), " ", COALESCE(STR(?o), ""))) AS ?last) WHERE {
+    VALUES ?a { dc:decides dp:confirms dp:rewinds br:hears }
+    ?x nk:predicate ?a ; nk:about ?claim ; nk:signer ?ak ; dct:created ?aw .
+    { ?claim lab:decider ?dk BIND (IRI(CONCAT("https://kton.dev/agent/", LCASE(STR(?dk)))) AS ?me) }
+    UNION { ?claim lab:delegatedUnder ?dg . ?dg nk:predicate dp:delegates ; nk:signer ?me }
+    UNION { ?claim nk:predicate br:calls ; lab:for ?me }
+    OPTIONAL { ?x lab:outcome ?o }
+  FILTER (?ak = ?me || EXISTS {
+    ?laa nk:predicate mb:key ; nk:signer ?me ; nk:about ?ak ; lab:person ?naa ; dct:created ?taa .
+    ?lba nk:predicate mb:key ; nk:signer ?ak ; nk:about ?ak ; lab:person ?nba ; dct:created ?tba .
+    FILTER (?taa <= ?aw && ?tba <= ?aw && LCASE(STR(?naa)) = SUBSTR(STR(?me), 24) && LCASE(STR(?nba)) = SUBSTR(STR(?me), 24))
+    FILTER NOT EXISTS { VALUES ?za { "withdrawn" } { ?laa lab:state ?za } UNION { ?lba lab:state ?za } }
+    FILTER NOT EXISTS { { ?laa nk:replacedBy ?ra } UNION { ?lba nk:replacedBy ?ra } ?ra dct:created ?rwa FILTER (?rwa <= ?aw) }
+  }) } GROUP BY ?claim ?me }
+  # a proposal or a deputy decision waits until answered; a call waits while its latest answer (?last: time, outcome) is later
+  FILTER (IF(?kind = "call", COALESCE(STRENDS(?last, " later"), false), !BOUND(?last)))
+  BIND (xsd:dateTime(STRBEFORE(?last, " ")) AS ?later)
+  FILTER NOT EXISTS {
+      ?i nk:predicate br:item ; lab:claim ?named ; nk:about ?b ; nk:signer ?m ; dct:created ?iw .
+      FILTER (?named = ?claim || (?kind = "call" && ?named = ?thread))
+      FILTER NOT EXISTS { ?i lab:under ?above }
+      ?h nk:predicate br:briefs ; nk:about ?b ; nk:signer ?m ; lab:for ?me ; dct:created ?bw .
+      FILTER (?iw <= ?bw && (?kind != "call" || ?bw > ?later) && (?major = "" || ?major = SUBSTR(STR(?m), 24))) }
+} ORDER BY ?when ?claim
