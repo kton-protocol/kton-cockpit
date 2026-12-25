@@ -277,6 +277,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		order = append(order, s)
 	}
 	sort.SliceStable(order, func(i, j int) bool { return order[i].Start < order[j].Start })
+	order = producersFirst(order, from)
 	for _, s := range order {
 		n := newStep{ID: s.ID, Key: stepKey(s), Command: s.Command, Cwd: s.Cwd, Inputs: []stepFile{}, Outputs: []stepFile{}, step: s}
 		for _, p := range s.Mixed {
@@ -328,6 +329,35 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	a.NotPart = notPart(ctx, root, a)
 	a.Says = fmt.Sprintf("%s comes from %s: %d new, %d already checked in.", path, plural(len(a.New)+len(a.CheckedIn), "step"), len(a.New), len(a.CheckedIn))
 	return a, nil
+}
+
+// producersFirst keeps the order of steps, but puts a step after the ones that made what it read, whatever the clock
+// says: a clock can step back between two runs, and a console's command can seem to start before it was typed. from
+// names the step that made a version (path\x00hash).
+func producersFirst(steps []*traceStep, from map[string]string) []*traceStep {
+	byID := map[string]*traceStep{}
+	for _, s := range steps {
+		byID[s.ID] = s
+	}
+	out := make([]*traceStep, 0, len(steps))
+	placed := map[string]bool{}
+	var place func(s *traceStep)
+	place = func(s *traceStep) {
+		if placed[s.ID] {
+			return
+		}
+		placed[s.ID] = true
+		for _, in := range s.Reads {
+			if by := byID[from[in.Path+"\x00"+strings.TrimPrefix(in.Hash, "sha256:")]]; by != nil {
+				place(by)
+			}
+		}
+		out = append(out, s)
+	}
+	for _, s := range steps {
+		place(s)
+	}
+	return out
 }
 
 // changedBy says what left path as it is here now (hash), after step s read or wrote it otherwise: the recorded command, or

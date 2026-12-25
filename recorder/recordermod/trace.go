@@ -18,8 +18,9 @@ import (
 
 // The folder's trace: what the shim logged while the person worked here, in the folder's own .kton/local/trace*.tsv
 // (written with KTON_TRACE_LOG pointing there) and in the shared trace folder the recorder logs every recorded
-// folder to (~/.cache/kton-cockpit/trace), of which only the steps that touched this checkout's files count. A step is one command the person started: a process the log knows no
-// parent of, with every process under it. Nothing here is published; check-in decides which steps are.
+// folder to (~/.cache/kton-cockpit/trace), of which only the steps that touched this checkout's files count. A step is
+// one command the person started: a process the log knows no parent of, with every process under it, or in a console
+// one command typed there (console.go). Nothing here is published; check-in decides which steps are.
 
 // traceDir is where the folder's trace logs, the PAUSED switch and the recorder's own local state live.
 func traceDir(root string) string { return filepath.Join(root, ".kton", "local") }
@@ -79,7 +80,7 @@ func readTrace(root string) ([]*traceStep, error) {
 		if err != nil {
 			return nil, err
 		}
-		steps := parseTrace(f, root, logOwner(l))
+		steps := parseTrace(f, root, logOwner(l), originsBeside(l))
 		f.Close()
 		for _, s := range steps {
 			seen[s.ID] = true
@@ -181,7 +182,7 @@ func readSharedTrace(root string) []*traceStep {
 		}
 		if mentions(f, needles, buf) {
 			if _, err := f.Seek(0, io.SeekStart); err == nil {
-				out = append(out, parseTrace(f, root, logOwner(l.path))...)
+				out = append(out, parseTrace(f, root, logOwner(l.path), originsBeside(l.path))...)
 			}
 		}
 		f.Close()
@@ -253,6 +254,18 @@ type stepState struct {
 	now           map[string]known // each file's version as the step last met it
 	unseen        map[int]started  // the processes started that have logged no exec
 	toolWork      map[string]bool  // written by a compiler or linker under the step: the tool's own work files
+
+	// a console, read command by command (console.go)
+	events []watch.Event
+	cur    *stepState   // the command that runs
+	cmds   []*stepState // the commands that ended, one per marker
+}
+
+func newStepState(e watch.Event) *stepState {
+	return &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID,
+		ID: "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)},
+		reads: map[string]string{}, writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
+		mixed: map[string]bool{}, writers: map[writer]bool{}, now: map[string]known{}, unseen: map[int]started{}, toolWork: map[string]bool{}}
 }
 
 // writer is a process that opened a file for writing.
@@ -319,8 +332,13 @@ func (st *stepState) readChanged(p, h string) bool {
 // parseTrace cuts one log into steps. root is the checkout: files outside it, and its .git and .kton, are no
 // step's files. owner is logOwner of the log's name: when the log's first process is that pid, the log is that
 // process's own, and a process whose parent the log never names (a subshell forked without exec: `$(…)`, a
-// pipeline in a shell script) belongs to its step, not to a step of its own.
-func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
+// pipeline in a shell script) belongs to its step, not to a step of its own. origins are what Positron ran in its
+// consoles (originsBeside).
+func parseTrace(r io.ReadSeeker, root string, owner []int, origins []watch.Origin) []*traceStep {
+	marked := mentions(r, [][]byte{[]byte("\tTASK\t")}, make([]byte, 64*1024))
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return nil
+	}
 	roots := []string{root}
 	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
 		roots = append(roots, real)
@@ -347,53 +365,8 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 	var own *stepState // the log owner's step, when the log is one process's own
 	first, owned := true, false
 	execed := map[int]bool{} // the processes that logged an exec
-	for n := 1; sc.Scan(); n++ {
-		line := sc.Text()
-		if h, ok := watch.ParseHeader(line); ok {
-			escaped = h.Escaped()
-			continue
-		}
-		var e watch.Event
-		var ok bool
-		if escaped {
-			e, ok = watch.ParseEscaped(line)
-		} else {
-			e, ok = watch.Parse(line)
-		}
-		if !ok {
-			continue
-		}
-		if first {
-			first = false
-			owned = slices.Contains(owner, e.PID)
-		}
-		st, parent := stepOf[e.PID], stepOf[e.PPID]
-		if st == nil && parent == nil && own != nil {
-			st = own // forked without exec under the log's owner: the log is inherited only by its descendants
-		}
-		switch {
-		case parent != nil && parent != st:
-			st = parent // a child of a known process (also a pid used again under another step)
-		case st != nil && st != own && parent == nil && e.Op == "exec" && (st.s.rootPID != e.PID || st.s.rootPPID != e.PPID):
-			st = nil // a pid used again by a new command
-		}
-		if st == nil {
-			st = &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID}, reads: map[string]string{},
-				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}, mixed: map[string]bool{}, writers: map[writer]bool{}, now: map[string]known{}, unseen: map[int]started{}}
-			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
-			steps = append(steps, st)
-			if owned && own == nil {
-				own = st
-			}
-		}
-		stepOf[e.PID] = st
-		if _, ok := prog[e.PID]; !ok {
-			prog[e.PID] = prog[e.PPID]
-		}
-		if pp, ok := parentOf[e.PID]; !ok || pp != e.PPID {
-			parentOf[e.PID] = e.PPID
-			inTool[e.PID] = inTool[e.PPID] // a new process (or a pid used again): what its parent is
-		}
+	// apply notes what event e, line n of the log, says of st's files
+	apply := func(st *stepState, e watch.Event, n int) {
 		s := st.s
 		hash := func() string {
 			if h := e.KV("sha256"); h != "" {
@@ -426,7 +399,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		case "open":
 			p, ok := rel(e.Path)
 			if !ok || strings.Contains(e.Mode, "d") {
-				continue
+				return
 			}
 			if e.Mode == "r" {
 				if st.readChanged(p, hash()) {
@@ -450,7 +423,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		case "closew":
 			p, ok := rel(e.Path)
 			if !ok {
-				continue
+				return
 			}
 			delete(st.writers, writer{p, e.PID})
 			if !contains(st.writeN, p) { // written again after it was deleted: still one file
@@ -501,8 +474,62 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 			}
 		}
 	}
+	for n := 1; sc.Scan(); n++ {
+		line := sc.Text()
+		if h, ok := watch.ParseHeader(line); ok {
+			escaped = h.Escaped()
+			continue
+		}
+		var e watch.Event
+		var ok bool
+		if escaped {
+			e, ok = watch.ParseEscaped(line)
+		} else {
+			e, ok = watch.Parse(line)
+		}
+		if !ok {
+			continue
+		}
+		if first {
+			first = false
+			owned = slices.Contains(owner, e.PID)
+		}
+		st, parent := stepOf[e.PID], stepOf[e.PPID]
+		if st == nil && parent == nil && own != nil {
+			st = own // forked without exec under the log's owner: the log is inherited only by its descendants
+		}
+		switch {
+		case parent != nil && parent != st:
+			st = parent // a child of a known process (also a pid used again under another step)
+		case st != nil && st != own && parent == nil && e.Op == "exec" && (st.s.rootPID != e.PID || st.s.rootPPID != e.PPID):
+			st = nil // a pid used again by a new command
+		}
+		if st == nil {
+			st = newStepState(e)
+			steps = append(steps, st)
+			if owned && own == nil {
+				own = st
+			}
+		}
+		stepOf[e.PID] = st
+		if _, ok := prog[e.PID]; !ok {
+			prog[e.PID] = prog[e.PPID]
+		}
+		if pp, ok := parentOf[e.PID]; !ok || pp != e.PPID {
+			parentOf[e.PID] = e.PPID
+			inTool[e.PID] = inTool[e.PPID] // a new process (or a pid used again): what its parent is
+		}
+		apply(st, e, n)
+		if marked {
+			st.command(e, n, apply)
+		}
+	}
 	out := make([]*traceStep, 0, len(steps))
 	for _, st := range steps {
+		if len(st.cmds) > 0 && !runsScript(st.s.Command) {
+			out = append(out, st.consoleSteps(roots, rel, origins)...)
+			continue
+		}
 		// what a compiler or linker wrote under a tool that builds its own program is the tool's work (NONMEM
 		// compiles the control stream into FSUBS.o and links nonmem); a person's own build keeps its result
 		for _, p := range st.writeN {

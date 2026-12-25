@@ -102,7 +102,7 @@ func TestWhatExplainsAChangedFile(t *testing.T) {
 	ev := func(pid, op, mode, path, extra string) string {
 		return strings.Join([]string{pid, map[string]string{"10": "1", "11": "10", "13": "10"}[pid], op, mode, path, "0", "0", "0", extra}, "\t")
 	}
-	start := ev("10", "exec", "q", "/p", "run")
+	start := ev("10", "exec", "q", "/p", "Rscript run.R") // one step, with a marker per line; a console has a step per command
 	first, second := ev("10", "open", "r", "/p/a.txt", "sha256=1111"), ev("10", "open", "r", "/p/a.txt", "sha256=2222")
 	spawn, exec := ev("10", "spawn", "q", "tool", "child=11;argv=tool"), ev("11", "exec", "q", "/p", "tool")
 	task := strings.Replace(ev("10", "TASK", "ok", "1", "quarto::quarto_render()"), "10\t1", "10\t0", 1) // ktonrec writes parent 0
@@ -136,7 +136,7 @@ func TestWhatExplainsAChangedFile(t *testing.T) {
 		for i, l := range c.log {
 			log += strconv.Itoa(i+1) + "\t" + l + "\n"
 		}
-		steps := parseTrace(strings.NewReader(log), "/p", nil)
+		steps := parseTrace(strings.NewReader(log), "/p", nil, nil)
 		if len(steps) != 1 || len(steps[0].Mixed) != c.want {
 			t.Errorf("%s: %+v, want %d changed files", name, steps, c.want)
 		}
