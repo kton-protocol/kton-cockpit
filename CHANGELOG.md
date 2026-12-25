@@ -31,6 +31,9 @@
 
 ### Fixed
 
+- **An idle index is flushed also when its daemon is a process** (v0.5.46, real use): the wait for an idle index looked for
+  a container, so with the pinned Oxigraph binary it ended with "no daemon of this index". The write-ahead log grew until a
+  build or a start flushed it, and every query then waited (20 to 39 s for about 0.5 GB). `cockpit index flush` works there too.
 - **A program the recorder cannot see into excuses less**: check-in lets a changed file pass, with a note, when such a
   program (a static one: pandoc, docker) may have written it. One that was the last line of its log, or was typed into a
   recorded terminal, excused every later edit by hand, also in other recorded folders. When its end is not known it now
