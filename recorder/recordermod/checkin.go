@@ -279,13 +279,16 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	sort.SliceStable(order, func(i, j int) bool { return order[i].Start < order[j].Start })
 	for _, s := range order {
 		n := newStep{ID: s.ID, Key: stepKey(s), Command: s.Command, Cwd: s.Cwd, Inputs: []stepFile{}, Outputs: []stepFile{}, step: s}
+		for _, p := range s.Mixed {
+			n.Changed = append(n.Changed, p+" changed while it ran: it met two versions of it and a record names one")
+		}
 		for _, f := range s.Reads {
 			n.Inputs = append(n.Inputs, stepFile{Path: f.Path, Hash: f.Hash, NotCommitted: ignored[f.Path],
 				From: from[f.Path+"\x00"+strings.TrimPrefix(f.Hash, "sha256:")]})
 			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
 				n.Changed = append(n.Changed, f.Path+" is gone since this run")
 			} else if f.Hash == "" || !sameHash(now, f.Hash) {
-				n.Changed = append(n.Changed, f.Path+" changed since this run")
+				n.Changed = append(n.Changed, f.Path+" changed since this run"+changedBy(steps, s, root, f.Path, now))
 			}
 		}
 		for _, f := range s.Writes {
@@ -293,7 +296,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
 				n.Changed = append(n.Changed, f.Path+" is gone since this run")
 			} else if f.Hash == "" || !sameHash(now, f.Hash) {
-				n.Changed = append(n.Changed, f.Path+" changed since this run"+changedBy(steps, root, f.Path, now))
+				n.Changed = append(n.Changed, f.Path+" changed since this run"+changedBy(steps, s, root, f.Path, now))
 				n.overwritten = append(n.overwritten, f.Path)
 			}
 			for _, id := range producers(ctx, c, f.Hash) {
@@ -327,10 +330,16 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	return a, nil
 }
 
-// changedBy says what left path as it is here now (hash), after a step that wrote it otherwise: the recorded command,
-// or that none here did.
-func changedBy(steps []*traceStep, root, path, hash string) string {
-	if by := madeBy(steps, root, path, hash); by != nil {
+// changedBy says what left path as it is here now (hash), after step s read or wrote it otherwise: the recorded command, or
+// that none here did. One that ran before s did not: its bytes were put back.
+func changedBy(steps []*traceStep, s *traceStep, root, path, hash string) string {
+	var after []*traceStep
+	for _, o := range steps {
+		if o.Start > s.Start {
+			after = append(after, o)
+		}
+	}
+	if by := madeBy(after, root, path, hash); by != nil {
 		return ", by " + by.Command
 	}
 	return ", by nothing recorded here (an edit by hand?)"
@@ -339,6 +348,9 @@ func changedBy(steps []*traceStep, root, path, hash string) string {
 // rerunAdvice is what to do about a step whose files changed. A rerun writes its outputs again, over a correction made
 // to one since: that is said first, with the way that keeps the correction.
 func rerunAdvice(n newStep) string {
+	if n.step != nil && len(n.step.Mixed) > 0 {
+		return "run what comes after that change as a command of its own, then check in"
+	}
 	if len(n.overwritten) == 0 {
 		return "rerun it, then check in"
 	}
