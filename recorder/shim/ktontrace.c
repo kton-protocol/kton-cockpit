@@ -266,7 +266,8 @@ static int hash_fd(int fd, const struct stat *st, int use_cache, char out[65]) {
 }
 
 /* only files under these prefixes are hashed in-process ($KTON_TRACE_HASH, ':' separated) */
-static char hash_prefixes[4096];
+#define HASH_LIST 65536 /* watch.MaxFolderList in Go: ktonwatch and record on write no longer list */
+static char hash_prefixes[HASH_LIST];
 static int under_hash_prefix(const char *p) {
     if (!hash_prefixes[0]) return 0;
     const char *s = hash_prefixes;
@@ -511,13 +512,18 @@ __attribute__((constructor)) static void kton_init(void) {
             ssize_t n = syscall(SYS_read, hf, hash_prefixes, sizeof hash_prefixes - 1);
             syscall(SYS_close, hf);
             hash_prefixes[n > 0 ? n : 0] = 0;
-            for (char *q = hash_prefixes; *q; q++) if (*q == '\n' || *q == '\r') { *q = 0; break; }
+            size_t end = strcspn(hash_prefixes, "\r\n");
+            if (end == sizeof hash_prefixes - 1) { /* cut: half a name at the end would be another folder's */
+                char *last = strrchr(hash_prefixes, ':');
+                end = last ? (size_t)(last - hash_prefixes) : 0;
+            }
+            hash_prefixes[end] = 0;
         }
     } else if (hp) snprintf(hash_prefixes, sizeof hash_prefixes, "%s", hp);
     if (fstat(log_fd, &st) == 0) {
         log_dev = st.st_dev; log_ino = st.st_ino;
         if (st.st_size == 0) {
-            char hdr[4200];
+            static char hdr[HASH_LIST + 32];
             int n = snprintf(hdr, sizeof hdr, "#ktontrace v3\thash=%s\n", hash_prefixes);
             if (n > 0) raw_write(hdr, (size_t)n < sizeof hdr ? (size_t)n : sizeof hdr - 1);
         }
