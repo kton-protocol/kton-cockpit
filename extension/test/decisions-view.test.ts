@@ -276,6 +276,7 @@ test("the sign dialog shows a value of several lines as it is signed, and puts t
     assert.match(html, /\.ln\[data-field\] \.v\{white-space:pre-wrap\}/);
     assert.match(html, /\.foot\{position:sticky;[^}]*padding:10px 18px 4px;/, "the confirmation starts where the text above it starts (.dlg)");
     assert.match(html, /\.dlg\{padding:14px 18px 0\}/);
+    assert.match(html, /\.foot \.actions\{flex-wrap:wrap\} \.foot \.actions button\{overflow-wrap:normal\}/, "a button's label never breaks inside a word; Cancel goes below Sign when both do not fit");
     assert.match(html, /@media\(max-width:420px\)\{\.ln\{grid-template-columns:minmax\(0,1fr\)/);
   }
 });

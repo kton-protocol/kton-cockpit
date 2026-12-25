@@ -484,7 +484,7 @@ ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .
 .info{display:flex;gap:8px;margin:8px 0 0;padding:6px 10px;font-size:12px;border-left:3px solid var(--vscode-focusBorder);background:var(--vscode-editorWidget-background)}
 .foot{position:sticky;bottom:0;background:var(--vscode-editor-background);padding:10px 18px 4px;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
 #cancel{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)} #sign:not(:disabled){background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
-.statement,.ln[data-field] .v{white-space:pre-wrap} @media(max-width:420px){.ln{grid-template-columns:minmax(0,1fr);margin:6px 0}} #sign:disabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);opacity:.5}`;
+.statement,.ln[data-field] .v{white-space:pre-wrap} @media(max-width:420px){.ln{grid-template-columns:minmax(0,1fr);margin:6px 0}} .foot .actions{flex-wrap:wrap} .foot .actions button{overflow-wrap:normal} #sign:disabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);opacity:.5}`;
 
 /**
  * The sign dialog's structure, from the same plan the text detail is made from: the test-key banner,
