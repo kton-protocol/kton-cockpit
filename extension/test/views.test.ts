@@ -5,10 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadBuiltin } from "../src/composition/qm-area.js";
-import { isView } from "../src/composition/slots.js";
+import { isView, nameMatches, newestView } from "../src/composition/slots.js";
 import { PackagesArea, viewSubject, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import { CompositionHost, useFor } from "../src/composition/host.js";
-import type { Loaded } from "../src/packages/model.js";
+import type { Loaded, SlotEntry } from "../src/packages/model.js";
 import type { UiListing } from "../src/packages/listing.js";
 import type { Transport } from "../src/transport/port.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
@@ -16,8 +16,8 @@ import { listed, PKGS, reader } from "./pkg-helpers.js";
 const builtin = () => loadBuiltin(join(process.cwd(), "media", "workbench"));
 const ITEM = `https://kton.dev/o/${"3".repeat(64)}`;
 
-function views() {
-  const fx = [listed(join(PKGS, "views", "qa.views"), "qa.views")];
+function views(memo?: Map<string, unknown>, fx = [listed(join(PKGS, "views", "qa.views"), "qa.views")]) {
+  const logs: string[] = [];
   const shown: Array<{ key: string; title: string }> = [];
   const errors: string[] = [];
   const asked: Array<{ name: string; terms: unknown }> = [];
@@ -38,10 +38,11 @@ function views() {
     openPanels: () => [],
     info: () => undefined,
     error: (x) => errors.push(x),
-    log: () => undefined,
+    log: (l) => logs.push(l),
+    ...(memo ? { memo: { get: (k: string) => memo.get(k), set: (k: string, v: unknown) => void memo.set(k, v) } } : {}),
   };
   const path: ActPath = { act: async () => "signed", open: async () => "opened", identityName: () => "qa-decider" };
-  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, posts };
+  return { area: new PackagesArea(t, ui, path, new Map(), builtin()), shown, errors, asked, posts, logs };
 }
 
 test("views: an activity entry with a composition and no area is listed under Views, with its own place as the subject", async () => {
@@ -194,4 +195,62 @@ test("acts once: a block that draws its own act buttons gets its acts as blockAc
   assert.deepEqual(set.plan.uses[0]?.blockActs?.map((a) => a.label), ["Request rerun"], "the block draws each act once");
   assert.equal(host.plan.uses[0]?.acts?.length, 1, "the host's plan keeps the act: intents are checked against it");
   for (const v of ["cards", "figures", "rows", "requests"]) assert.equal(builtin().viewers[v]?.decl["rendersActs"], true, v);
+});
+
+test("open on start: the pattern names whole package names, only * is special", () => {
+  assert.ok(nameMatches("report-*", "report-2026-01-02") && nameMatches("*", "x") && nameMatches("a*c*", "abcd"));
+  assert.ok(!nameMatches("report-*", "my-report-1"), "from the start of the name");
+  assert.ok(!nameMatches("report", "report-1"), "to its end");
+  assert.ok(!nameMatches("qa.views", "qaxviews") && nameMatches("qa.views", "qa.views"), "a dot is a dot");
+});
+
+test("open on start: the newest is the latest seal, not the name; a tie takes the name that sorts last; no seal comes last", () => {
+  const view = (pkg: string, more: object = {}) => ({ package: pkg, revision: "r", file: "ui/v.json", label: pkg, slot: "activity", composition: "c", when: { kind: "scope" }, ...more }) as unknown as SlotEntry;
+  const pick = (names: SlotEntry[], at: Record<string, string>) => newestView(names, "r-*", (n) => at[n])?.package;
+  const three = [view("r-a"), view("r-b"), view("r-c")];
+  assert.equal(pick(three, { "r-a": "2026-01-03T00:00:00Z", "r-b": "2026-01-02T00:00:00Z", "r-c": "2026-01-01T00:00:00Z" }), "r-a");
+  assert.equal(pick(three, { "r-a": "2026-01-02T01:00:00+02:00", "r-b": "2026-01-02T00:00:00Z", "r-c": "2026-01-01T00:00:00Z" }), "r-b", "instants, not texts");
+  const same = { "r-a": "2026-01-02T00:00:00Z", "r-b": "2026-01-02T00:00:00Z" };
+  assert.equal(pick(three, same), "r-b");
+  assert.equal(pick([...three].reverse(), same), "r-b", "in any order");
+  assert.equal(pick(three, {}), "r-c", "none sealed: the name alone");
+  assert.equal(pick([view("other"), view("r-z", { area: {} })], {}), undefined, "another name, and an area, are not taken");
+  assert.equal(newestView([view("r-a", { file: "ui/1.json" }), view("r-a", { file: "ui/2.json" })], "r-*", () => undefined)?.file, "ui/1.json", "its first view");
+});
+
+test("open on start: the view opens the first time this window shows it, and not again; no match is only a log line", async () => {
+  const memo = new Map<string, unknown>();
+  const first = views(memo);
+  await first.area.refresh();
+  assert.equal(await first.area.openViewOnStart("none-*"), false);
+  assert.deepEqual([first.shown.length, first.errors.length], [0, 0]);
+  assert.match(first.logs.at(-1) ?? "", /no installed view matches none-\*/);
+  assert.equal(await first.area.openViewOnStart("qa.*"), true);
+  assert.equal(first.shown.length, 1);
+  const again = views(memo);
+  await again.area.refresh();
+  assert.equal(await again.area.openViewOnStart("qa.*"), false, "a reload leaves the editor alone");
+  assert.equal(again.shown.length, 0);
+});
+
+test("open on start: a view opened by a click counts as shown", async () => {
+  const memo = new Map<string, unknown>();
+  const w = views(memo);
+  await w.area.refresh();
+  const e = (w.area.loaded as Loaded).entries.find(isView) as SlotEntry;
+  await w.area.openSlot(`qa.views/${e.file}`, viewSubject(e));
+  const again = views(memo);
+  await again.area.refresh();
+  assert.equal(await again.area.openViewOnStart("qa.*"), false);
+});
+
+test("open on start: the seal is that of the revision in use, not of another installed one of the same name", async () => {
+  const at = (name: string, label: string, sealedAt: string, allowed: boolean) => {
+    const f = listed(join(PKGS, "views", "qa.views"), name, label);
+    return { ...f, pkg: { ...f.pkg, sealedAt, allowed } };
+  };
+  const w = views(new Map(), [at("qa.a", "2", "2026-01-09T00:00:00Z", false), at("qa.a", "1", "2026-01-01T00:00:00Z", true), at("qa.b", "1", "2026-01-05T00:00:00Z", true), at("qa.c", "1", "2026-01-03T00:00:00Z", true)]);
+  await w.area.refresh();
+  assert.equal(await w.area.openViewOnStart("qa.*"), true, w.errors.join("; "));
+  assert.match(w.shown[0]?.key ?? "", /^composition:qa\.b\//);
 });

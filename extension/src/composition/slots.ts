@@ -37,6 +37,29 @@ export function applies(e: SlotEntry, s: Subject): boolean {
  */
 export const isView = (e: SlotEntry): boolean => e.slot === "activity" && !!e.composition && !e.area && e.when?.kind === "scope";
 
+/** A package name against a pattern in which `*` stands for any characters; everything else is literal, the whole name must match. */
+export function nameMatches(pattern: string, name: string): boolean {
+  return new RegExp(`^${pattern.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(name);
+}
+
+/**
+ * The view of the newest package whose name matches (kton.home.openViewOnStart). Newest: the latest seal of the revision in use
+ * (`sealedAt` gives its signed date by package name); a package without one comes last, and of equal ones the name that sorts last wins.
+ * Of several views of that package, its first in the listing's order.
+ */
+export function newestView(entries: readonly SlotEntry[], pattern: string, sealedAt: (pkg: string) => string | undefined): SlotEntry | undefined {
+  const at = (e: SlotEntry): number => {
+    const n = Date.parse(sealedAt(e.package) ?? "");
+    return Number.isFinite(n) ? n : -Infinity;
+  };
+  let best: SlotEntry | undefined;
+  for (const e of entries) {
+    if (!isView(e) || !nameMatches(pattern, e.package)) continue;
+    if (!best || at(e) > at(best) || (at(e) === at(best) && e.package > best.package)) best = e;
+  }
+  return best;
+}
+
 /** Entries the shell renders, and the ones it only lists (unknown or not yet rendered slot names). */
 export function partition(entries: readonly SlotEntry[]): { rendered: SlotEntry[]; listed: Array<SlotEntry & { why: string }> } {
   const rendered: SlotEntry[] = [];

@@ -1262,6 +1262,7 @@ async function build(host: VsHost): Promise<void> {
     guardRules: guardRulesSetting(cfg.get<string>("home.guardRules")),
     askPending: () => gate.pending,
     openOnStart: firstBuild && (cfg.get<boolean>("home.openOnStart") ?? true),
+    openViewOnStart: firstBuild ? (cfg.get<string>("home.openViewOnStart") ?? "").trim() : "",
     cockpitLabel: executable.split(/[\\/]/).pop() ?? executable,
     // surfaces are the group nodes of the session module's control tree, read through the cockpit (a cockpit without it: none)
     surfaceSource: new TreeSurfaces(() => background, (l) => host.log(l)),

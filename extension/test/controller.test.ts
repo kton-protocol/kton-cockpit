@@ -3,6 +3,7 @@
 import { CachedRead } from "../src/startup-cache.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { loadBuiltin } from "../src/composition/qm-area.js";
 import { Workbench, DEFAULT_CONFIG, SINCE_DAYS, claimSubject, messageLabel } from "../src/ui/controller.js";
 import { listed, PKGS, reader } from "./pkg-helpers.js";
 import type { TreeNode, UiHost, StatusId, ViewId } from "../src/ui/host.js";
@@ -1550,6 +1551,22 @@ test("first screen 2: on start, exactly one waiting decision with a review view 
   assert.equal(off.h.compositions.length, 0);
   const two = await setup({ openOnStart: true }, withTestPackage());
   assert.equal(two.h.compositions.length, 0, "two waiting decisions: nothing opens by itself");
+});
+
+test("first screen 2b: kton.home.openViewOnStart without a match leaves the one waiting decision's view to open, once", async () => {
+  const { h, wb } = await setup({ openOnStart: true, openViewOnStart: "none-*" }, oneProposal(withTestPackage()));
+  assert.equal(h.compositions.length, 1);
+  assert.equal(h.compositions[0]?.key, `composition:${REVIEW_KEY}`);
+  await wb.refresh();
+  assert.equal(h.logs.filter((l) => /no installed view matches/.test(l)).length, 1, "once per start, not per poll");
+  const only = await setup({ openOnStart: false, openViewOnStart: "none-*" }, oneProposal(withTestPackage()));
+  assert.equal(only.h.compositions.length, 0, "kton.home.openOnStart is off: its view stays closed");
+  const both = withTestPackage();
+  both.fixtures.push(listed(join(PKGS, "views", "qa.views"), "qa.views"));
+  const one = await setup({ openOnStart: true, openViewOnStart: "qa.*", builtinPackage: loadBuiltin(join(process.cwd(), "media", "workbench")) }, oneProposal(both));
+  assert.deepEqual(one.h.compositions.map((c) => c.key.split("/")[0]), ["composition:qa.views"], "one view opens by itself, not two");
+  const off = await setup({ openOnStart: false, openViewOnStart: "" }, oneProposal(withTestPackage()));
+  assert.ok(!off.h.logs.some((l) => /openViewOnStart/.test(l)), "off: not a word");
 });
 
 test("first screen 3: the decisions item says 1 decision waiting (singular) and is not part of the inbox count", async () => {
