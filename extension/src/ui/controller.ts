@@ -1345,6 +1345,12 @@ export class Workbench {
    */
   /** the window's first read is still to come: what the person waits for (the inbox, then the view that opens) goes before the rest */
   private firstRead = true;
+  /** the first read's packages: the inbox shows before their files are in, and a signature given in between waits for them */
+  private packagesIn: Promise<void> = Promise.resolve();
+  private static readonly READING = "The packages are still being read; one moment.";
+  private packagesReading(): boolean {
+    return !this.packages.loaded && !this.packages.error;
+  }
 
   /** What a poll reads beside the inbox and the packages. At the start it comes after them: each would hold the inbox up. */
   private besideReads(): void {
@@ -1384,6 +1390,7 @@ export class Workbench {
       const names = new Promise<void>((go) => (named = go));
       const packages = this.packages.refresh(first ? { named } : undefined);
       void packages.then(named, named);
+      if (first) this.packagesIn = packages;
       // the inbox's queries come from the admitted packages: at the first read it is asked as soon as their names are known, not
       // after every package's files are read
       let askedOf = "";
@@ -1448,7 +1455,11 @@ export class Workbench {
     this.stale = false;
     this.goodAt = new Date();
     this.render();
-    if (first) this.cfg.startLog?.step("the packages are read");
+    if (first) {
+      this.cfg.startLog?.step("the packages are read");
+      // a decision or message opened since the inbox showed was drawn without its package's controls
+      this.renderPanels(this.host.openPanels().filter((k) => /^(decision|thread):/.test(k) && !this.reopen.includes(k)));
+    }
     // after the first view's asks, in the background lane: what the window kept from its last start is read again
     this.probeArchitecture();
     void this.templatesReady();
@@ -2030,6 +2041,7 @@ export class Workbench {
     if (pkg === undefined) return { cannot: "This message comes from no admitted package here, so there is nothing to answer it with." };
     const name = end ? "end" : "reply";
     const c = this.packages.control(pkg, name);
+    if (!c && this.packagesReading()) return { cannot: Workbench.READING };
     if (!c) return { cannot: `${pkg}, which this message comes from, declares no ${name} control, so it cannot be ${end ? "ended" : "answered"} here.` };
     const open = (f: string) => c.input?.consts[f] === undefined;
     const field = (c.input?.required ?? []).find(open) ?? (c.input?.fields ?? []).find(open);
@@ -2306,6 +2318,7 @@ export class Workbench {
    * `type` column) and the admitted packages' review views, controls and templates (ADR-035 §5).
    */
   decideControlFor(row: Row, fields: Readonly<Record<string, string>>): DecideChoice {
+    if (this.packagesReading()) return { fields: { ...fields }, cannot: Workbench.READING };
     // the row of a panel drawn before the last poll: the proposal as the feed has it now
     const fed = this.proposals.find((p) => p["msg"] !== undefined && p["msg"] === row["msg"]);
     const pkg = this.provider.get(row) ?? (fed ? this.provider.get(fed) : undefined);
@@ -2938,6 +2951,7 @@ export class Workbench {
         return "failed";
       }
       if (intent.value.kind !== "sign") return "failed";
+      await track.wait("the packages' files", this.packagesIn);
       // the control and the fields it keeps are chosen against the list the plan is made against: the start's own read of
       // the templates. The kept list (the last start's) may lack a package's decision template or list an older one, and its
       // fields would drop the choice the plan then requires.

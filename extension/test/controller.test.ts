@@ -2230,6 +2230,38 @@ test("a start shows the inbox and the waiting decisions before the packages' fil
   assert.deepEqual(s.steps.length, 3, "a later poll is no start");
 });
 
+test("a decision signed after the inbox shows and before the packages' files are read waits for them, then signs", async () => {
+  for (const act of ["chooseOption", "decideOption"] as const) {
+    const s = await slowStart();
+    s.h.confirmAnswer = true;
+    const done = s.wb[act](P1, "a");
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+    assert.deepEqual([s.h.errors, s.h.dialogs.length, s.t.says.length], [[], 0, 0], "no refusal while the packages are read");
+    s.files();
+    assert.equal(await done, "signed");
+    assert.equal(s.t.says.length, 1);
+    await s.first;
+  }
+});
+
+test("a decision and a message opened before the packages' files are read say so, and are drawn again, where they stand, with their controls", async () => {
+  const t = new FakeTransport();
+  t.packageFixtures = [DECISIONS(), THREADS()];
+  const s = await slowStart(t);
+  s.wb.openDecision(P1);
+  s.wb.openThread(M1);
+  const page = (k: string) => s.h.panels.filter((p) => p.key === k).at(-1)?.html ?? "";
+  const reading = /The packages are still being read; one moment\./;
+  assert.match(page(`decision:${P1}`), reading);
+  assert.match(page(`thread:${M1}`), reading);
+  const n = s.h.reveals.length;
+  s.files();
+  await s.first;
+  for (const k of [`decision:${P1}`, `thread:${M1}`]) assert.doesNotMatch(page(k), reading, k);
+  assert.match(page(`thread:${M1}`), /<textarea/);
+  assert.ok(s.h.reveals.slice(n).length >= 2 && s.h.reveals.slice(n).every((r) => !r), "drawn again without taking the front");
+});
+
 test("a start whose package is refused when its files come asks the inbox again without it", async () => {
   const t = new FakeTransport();
   // the packages list their queries as members, as a real one does; the query listing fails, so the names come from ui list alone
