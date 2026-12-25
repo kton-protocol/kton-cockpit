@@ -22,7 +22,7 @@ export interface TreeNode {
 }
 
 export type StatusId = "identity" | "mode" | "poll" | "jobs" | "decisions" | "surface" | "slots" | "index" | "transport" | "warning" | "problems";
-export type ViewId = "home" | "inbox" | "decisions";
+export type ViewId = "home" | "inbox" | "decisions" | "archive";
 
 import type { LeafViewer, LoadedViewer } from "../packages/model.js";
 
@@ -42,10 +42,10 @@ export interface UiHost {
   setStatus(id: StatusId, text: string, tooltip?: string, command?: string, tone?: "warning" | "error"): void;
   setTree(view: ViewId, nodes: readonly TreeNode[]): void;
   /**
-   * The count badge on the Decisions view (0: no badge), with what it counts; absent on a host without badges. Only the Decisions
-   * view has one: VS Code shows ONE badge on the workbench's container, the one set last, so every other view says its count in its description.
+   * The count badge on the Decisions view (0: no badge), with what it counts; absent on a host without badges. Only one
+   * view has one, the Decisions view, or Home in a window with an Archive (it has no Decisions view): VS Code shows ONE badge on the workbench's container, the one set last, so every other view says its count in its description.
    */
-  setBadge?(view: "decisions", count: number, tooltip: string): void;
+  setBadge?(view: "decisions" | "home", count: number, tooltip: string): void;
   /**
    * Show a panel with HTML. Messages from the page come back through `onMessage`. Pages are untrusted:
    * the controller treats every message as an intent and validates it.

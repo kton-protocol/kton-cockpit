@@ -312,3 +312,15 @@ test("open on start: opening something that is no view (a proposal's review view
   assert.ok(await w.area.openSlot("kton-web-test/ui/test-shell.json", claimSubject(`sha256:${"1".repeat(64)}`)), w.errors.join("; "));
   assert.equal(memo.has("kton.viewsShown"), false);
 });
+
+test("archive: the matching views stand newest first by their first seal; Views on Home leaves them out", async () => {
+  const at = (name: string, d: string) => {
+    const f = listed(join(PKGS, "views", "qa.views"), name);
+    return { ...f, pkg: { ...f.pkg, sealedAt: `2026-01-${d}T00:00:00Z` } };
+  };
+  const w = views(undefined, [at("r-a", "03"), at("r-b", "05"), at("r-c", "04"), at("other", "09")]);
+  await w.area.refresh();
+  assert.deepEqual(w.area.viewNodesNewestFirst("r-*").map((n) => n.description), ["r-b", "r-c", "r-a"]);
+  assert.deepEqual(w.area.viewNodes("r-*")[0]?.children?.map((n) => n.description), ["other"]);
+  assert.equal(w.area.viewNodes()[0]?.children?.length, 4, "no pattern: all");
+});

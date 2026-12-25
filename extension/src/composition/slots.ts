@@ -58,7 +58,7 @@ export interface ShownView {
   readonly package: string;
   readonly sealedAt?: string;
 }
-const newer = (a: ShownView, b: ShownView): boolean => {
+export const newer = (a: ShownView, b: ShownView): boolean => {
   const at = (v: ShownView): number => {
     const n = Date.parse(v.sealedAt ?? "");
     return Number.isFinite(n) ? n : -Infinity;

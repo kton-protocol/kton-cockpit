@@ -19,7 +19,7 @@ import { CompositionHost, LeafHost, type ActWhere, type AskEach, type Backend, t
 export type { BatchItem, BatchOutcome } from "./host.js";
 import { runStartedOf, type BoundTerm } from "../transport/port.js";
 import { CHECK_FRESH_MS, CHECK_TIMEOUT_S, checkEntriesFor, normalizeCheckRows, type CheckState } from "../ui/claim-checks.js";
-import { applies, isView, oneNumber, partition, planComposition, planEntry, statusLine, type ShownView, type Subject, viewToOpen } from "./slots.js";
+import { applies, isView, nameMatches, newer, oneNumber, partition, planComposition, planEntry, statusLine, type ShownView, type Subject, viewToOpen } from "./slots.js";
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
 import { SIGNER_QUERY } from "../identity.js";
 import { approvalMark, type ApprovalMark } from "../ui/signed.js";
@@ -1862,10 +1862,22 @@ export class PackagesArea {
    * The views: `activity` entries that name a composition and no area (isView), in their order (order, then package
    * name, as the areas). A click opens the composition with the view's own place as its subject (viewSubject).
    */
-  viewNodes(): TreeNode[] {
-    const views = (this.loaded?.entries ?? []).filter(isView);
+  viewNodes(leaveOut = ""): TreeNode[] {
+    const views = (this.loaded?.entries ?? []).filter((e) => isView(e) && !(leaveOut && nameMatches(leaveOut, e.package)));
     if (!views.length) return [];
-    return [{ id: "views", label: "Views", description: `${views.length}`, children: views.map((e) => ({ id: `view:${entryKey(e)}`, label: e.label, description: e.package, tooltip: `${e.package} (${e.file})`, command: { id: SLOT_CMD, args: [entryKey(e), viewSubject(e)] } })) }];
+    return [{ id: "views", label: "Views", description: `${views.length}`, children: views.map((e) => this.viewNode(e)) }];
+  }
+  private viewNode(e: SlotEntry): TreeNode {
+    return { id: `view:${entryKey(e)}`, label: e.label, description: e.package, tooltip: `${e.package} (${e.file})`, command: { id: SLOT_CMD, args: [entryKey(e), viewSubject(e)] } };
+  }
+  /** The views of the packages whose name matches, the newest first (as viewToOpen orders them), for the Archive. */
+  viewNodesNewestFirst(pattern: string): TreeNode[] {
+    const views = (this.loaded?.entries ?? []).filter((e) => isView(e) && nameMatches(pattern, e.package));
+    const dated = (e: SlotEntry): ShownView => {
+      const at = this.firstSealedAt(e.package);
+      return at ? { package: e.package, sealedAt: at } : { package: e.package };
+    };
+    return [...views].sort((a, b) => (newer(dated(a), dated(b)) ? -1 : newer(dated(b), dated(a)) ? 1 : 0)).map((e) => this.viewNode(e));
   }
 
   /** A panel opened (or opened again over an older one, which is replaced: its acts are refused from now on). */
