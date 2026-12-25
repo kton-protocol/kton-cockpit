@@ -107,6 +107,22 @@ func spawnCwd(e watch.Event) string {
 	return strings.TrimSuffix(cwd, ";")
 }
 
+// spawnNames says whether the command line of a program started in cwd names the folder r or something in it, also by a
+// path from cwd.
+func spawnNames(e watch.Event, cwd, r string) bool {
+	_, argv, _ := strings.Cut(e.Extra, "argv=")
+	if namesFolder(argv, r) {
+		return true
+	}
+	return cwd != "" && slices.ContainsFunc(toolcall.SplitCmdline(argv), func(a string) bool {
+		_, val, _ := strings.Cut(a, "=") // --output=trial/a.html
+		return slices.ContainsFunc([]string{a, val}, func(p string) bool {
+			p = filepath.Join(cwd, p)
+			return p == r || strings.HasPrefix(p, r+"/")
+		})
+	})
+}
+
 // logInfo is what a log's name and its folder say about it.
 type logInfo struct {
 	owner   []int                              // logOwner of its name
@@ -719,8 +735,10 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 				}
 			}
 		case "spawn":
-			if within(spawnCwd(e)) || slices.ContainsFunc(roots, func(r string) bool { return namesFolder(e.Extra[strings.Index(e.Extra, "argv=")+1:], r) }) {
+			if cwd := spawnCwd(e); within(cwd) || slices.ContainsFunc(roots, func(r string) bool { return spawnNames(e, cwd, r) }) {
 				st.here = true // the program may log nothing itself (a static one)
+			} else if cwd != "" {
+				break // started elsewhere, and it does not name the checkout: what changed here is not its work
 			}
 			if c, err := strconv.Atoi(e.KV("child")); err != nil {
 				// a process that logged its exec has its log already: what takes its place now (nice X) may log nothing
