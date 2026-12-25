@@ -369,3 +369,136 @@ func TestShellKindOf(t *testing.T) {
 		}
 	}
 }
+
+// `sort < a > b` typed in a shell that is not recorded: the step has its input, and check-in follows it.
+func TestARedirectInAShellThatIsNotRecordedNamesItsInput(t *testing.T) {
+	_, rec := shimWorld(t, map[string]string{"raw.txt": "3\n1\n2\n"})
+	d, _ := traceCache()
+	outside := func(line string) {
+		rec("SHIM=$LD_PRELOAD exec env -u LD_PRELOAD sh -c 'export LD_PRELOAD=$SHIM KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + "; " + line + "'")
+	}
+	outside("sort < raw.txt > sorted.txt")
+	outside("wc -l < sorted.txt > n.txt")
+	var got []string
+	for _, n := range checkInJSON(t, "n.txt").New {
+		names := func(fs []stepFile) string {
+			var out []string
+			for _, f := range fs {
+				out = append(out, f.Path)
+			}
+			return strings.Join(out, " ")
+		}
+		got = append(got, n.Command+": "+names(n.Inputs)+" > "+names(n.Outputs))
+	}
+	if want := []string{"sort: raw.txt > sorted.txt", "wc -l: sorted.txt > n.txt"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Every program in a loop that reads a file receives it; a large one is named without its hash then, which must not
+// make the step forget the version it read.
+func TestALoopsProgramsDoNotHideAChangedInput(t *testing.T) {
+	again := func(ms int) string { return ev(ms, 11, 10, "open", "r", "/p/a", "inherited=1;unhashed=later") }
+	got := stepsOfLogs(t, map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash run.sh"), ev(1, 10, 1, "open", "r", "/p/a", "sha256=aa"), again(2),
+		ev(3, 10, 1, "open", "r", "/p/a", "sha256=bb"), again(4), ev(5, 10, 1, "closew", "w", "/p/b", "sha256=cc")}})
+	if want := []string{"bash run.sh: a > b mixed a"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	got = stepsOfLogs(t, map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash run.sh"), ev(1, 10, 1, "open", "w", "/p/a", "new=1"), ev(1, 10, 1, "closew", "w", "/p/a", "sha256=aa"),
+		again(2), ev(3, 10, 1, "open", "r", "/p/a", "sha256=bb")}})
+	if want := []string{"bash run.sh:  > a mixed a"}; !slices.Equal(got, want) {
+		t.Errorf("a file it wrote itself: got %q, want %q", got, want)
+	}
+}
+
+// A large file redirected into a program is hashed when the log is read, as long as it is the file it was then.
+func TestALargeRedirectedFileIsHashedByTheReader(t *testing.T) {
+	big := strings.Repeat("0123456789abcde\n", 1<<17)
+	r, rec := shimWorld(t, map[string]string{"big.txt": big})
+	d, _ := traceCache()
+	rec("SHIM=$LD_PRELOAD exec env -u LD_PRELOAD sh -c 'export LD_PRELOAD=$SHIM KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + "; wc -l < big.txt > n.txt'")
+	n := checkInJSON(t, "n.txt").New
+	if len(n) != 1 || len(n[0].Inputs) != 1 || len(n[0].Changed) != 0 || n[0].Inputs[0].Path != "big.txt" {
+		t.Fatalf("got %+v", n)
+	}
+	steps, err := readTrace(r.Root)
+	want, _ := fileHash(filepath.Join(r.Root, "big.txt"))
+	if err != nil || len(steps) == 0 || len(steps[len(steps)-1].Reads) != 1 || steps[len(steps)-1].Reads[0].Hash != want {
+		t.Errorf("read as %+v (%v), want %s", steps, err, want)
+	}
+	r.Write(t, "big.txt", strings.Replace(big, "0", "1", 1)) // as long as before
+	if n := checkInJSON(t, "n.txt").New; len(n) != 1 || len(n[0].Changed) != 1 {
+		t.Errorf("edited since: %+v", n)
+	}
+}
+
+// A log that names the checkout only as the folder a program was started from is read.
+func TestALogThatNamesTheCheckoutInASpawnLineIsRead(t *testing.T) {
+	r, _ := shimWorld(t, map[string]string{"a.md": "a\n"})
+	real, err := filepath.EvalSymlinks(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := traceCache()
+	text := "#ktontrace v3\thash=/q\n" + ev(0, 10, 1, "exec", "q", "/home", "bash") + "\n" + ev(1, 11, 10, "spawn", "q", "/bin/pandoc", "cwd="+real+";argv=pandoc a.md") + "\n"
+	if err := os.WriteFile(filepath.Join(d, "kton-cockpit", "trace", "terminal-10.tsv"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := readSharedTrace(r.Root); len(s) != 1 || len(s[0].quiet) != 1 {
+		t.Errorf("got %+v", s)
+	}
+}
+
+// A large file redirected into a program and written anew since: its hash is the one another step met that version with,
+// and check-in does not take the new version for an edit by hand.
+func TestALargeRedirectedFileWrittenAnewSince(t *testing.T) {
+	big := strings.Repeat("0123456789abcde\n", 1<<17)
+	r, rec := shimWorld(t, map[string]string{"one.txt": big, "two.txt": strings.Replace(big, "0", "1", 1)})
+	d, _ := traceCache()
+	rec("cat one.txt > big.txt")
+	one, _ := fileHash(filepath.Join(r.Root, "one.txt"))
+	rec("SHIM=$LD_PRELOAD exec env -u LD_PRELOAD sh -c 'export LD_PRELOAD=$SHIM KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + "; wc -l < big.txt > n.txt'")
+	rec("cat two.txt > big.txt")
+	steps, err := readTrace(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, s := range steps {
+		if strings.HasPrefix(s.Command, "wc") {
+			got = s.Reads[0].Hash
+		}
+	}
+	if got != one {
+		t.Errorf("wc read %q, want %q", got, one)
+	}
+	for _, n := range checkInJSON(t, "n.txt").New {
+		if c := strings.Join(n.Changed, "; "); strings.HasPrefix(n.Command, "wc") && (strings.Contains(c, "by hand") || !strings.Contains(c, "changed since this run")) {
+			t.Errorf("check-in says %q", c)
+		}
+	}
+}
+
+func TestAReadWithoutAHashTakesTheOneOfItsVersion(t *testing.T) {
+	const a, b = "sha256:aa", "sha256:bb"
+	read := func(mtime int64, h string) *traceStep {
+		return &traceStep{Reads: []traceFile{{Path: "a", Hash: h, seen: mtime}}}
+	}
+	wrote := &traceStep{Writes: []traceFile{{Path: "a", Hash: a, left: fileStat{1, 7}}}}
+	for name, c := range map[string]struct {
+		others []*traceStep
+		want   string
+	}{
+		"as a step wrote it":           {[]*traceStep{wrote}, a},
+		"as another read it":           {[]*traceStep{read(7, b)}, b},
+		"another version":              {[]*traceStep{read(8, b)}, ""},
+		"two hashes for one time":      {[]*traceStep{wrote, read(7, b)}, ""},
+		"nobody else knows it, either": {[]*traceStep{read(7, "")}, ""},
+	} {
+		s := read(7, "")
+		nameUnhashedReads(append(c.others, s))
+		if s.Reads[0].Hash != c.want {
+			t.Errorf("%s: %q, want %q", name, s.Reads[0].Hash, c.want)
+		}
+	}
+}

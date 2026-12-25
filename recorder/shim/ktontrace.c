@@ -15,14 +15,18 @@
  *   op        mode      path            extra
  *   exec      q         cwd             command line              (once per process image)
  *   open      r|w|rw[d] file or dir     k=v;… (sha256, new, trunc, unhashed)
+ *   open      r         file            inherited=1;…  the file this process received as its stdin (`< f`);
+ *                                       unhashed=later: too large to be hashed by each program that receives it
  *   inherit   w|rw      file            k=v;…  a write fd this process received at exec (e.g. `> f`)
  *   openfail  r|w|rw    file            errno=N  (only under $KTON_TRACE_HASH)
  *   closew    w         file            sha256=… (content after the last write through this fd)
  *   rename    -         new path        old path
  *   unlink    -         file            -
  *   connect   net       address         class=loopback|unix|remote;rc=…;errno=…
- *   spawn     q         program         argv (execve/execv/execvp/posix_spawn; child=PID for spawn)
+ *   spawn     q         program         child=PID (posix_spawn);cwd=…;argv=… (execve/execv/execvp/posix_spawn)
  *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
+ *
+ * What a program looks up below /proc is not logged (a monitor does so every second).
  *
  * While a file PAUSED exists next to the log, nothing is logged (checked at most once a second).
  *
@@ -58,6 +62,7 @@
 static int log_fd = -1;
 static dev_t log_dev;
 static ino_t log_ino;
+static char log_path[4200];
 static __thread int in_hook = 0;
 static long long hash_max = 2147483648LL;
 /* <log dir>/PAUSED: while it exists nothing is logged (switched by the Positron extension) */
@@ -82,10 +87,27 @@ static long long now_ns(void) {
     return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+/* is_log: whether fd is the log. A program may close every handle it does not know (Python's subprocess before
+ * the exec, a daemon at its start), and the number then goes to the next file it opens: the trace must not be
+ * written there. */
+static int is_log(int fd) {
+    struct stat st;
+    return syscall(SYS_fstat, fd, &st) == 0 && st.st_dev == log_dev && st.st_ino == log_ino;
+}
+
 static void raw_write(const char *buf, size_t n) {
     if (log_fd < 0) return;
     int saved = errno;
-    syscall(SYS_write, log_fd, buf, n);
+    if (is_log(log_fd)) syscall(SYS_write, log_fd, buf, n);
+    else {
+        /* opened again for this line only: a child made with vfork shares log_fd with its parent, whose handle is
+         * still good, so the number must not change here */
+        int fd = (int)syscall(SYS_openat, AT_FDCWD, log_path, O_WRONLY | O_APPEND | O_CLOEXEC, 0);
+        if (fd >= 0) {
+            if (is_log(fd)) syscall(SYS_write, fd, buf, n);
+            syscall(SYS_close, fd);
+        }
+    }
     errno = saved;
 }
 
@@ -313,6 +335,7 @@ static void emit_fd(const char *op, const char *mode, int fd, int is_new, int tr
     if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return;  /* pipes, ttys, sockets */
     char path[4096];
     if (fd_path(fd, path, sizeof path) != 0) return;
+    if (strncmp(path, "/proc", 5) == 0 && (path[5] == '/' || !path[5])) return; /* the system's state, no file of anybody's work */
     char m[8], extra[256] = "";
     snprintf(m, sizeof m, "%s%s", mode, S_ISDIR(st.st_mode) ? "d" : "");
     if (is_new) add_kv(extra, sizeof extra, "new=1");
@@ -415,6 +438,24 @@ static const char *env(const char *name) {
     return NULL;
 }
 
+/* The file this image received as its stdin: `prog < file` in a shell that is not recorded is seen by nobody else.
+ * Only stdin: other handles may have leaked from a parent that forgot them. Every program of a script started with
+ * `< file` receives it, whether it reads it or not: above STDIN_HASH the reader of the log takes the hash, from the
+ * file with this size and mtime. A file without a name is none of anybody's (bash deletes a here-document's before
+ * it hands it over). */
+#define STDIN_HASH (1 << 20)
+static void emit_stdin(void) {
+    struct stat st;
+    long fl = syscall(SYS_fcntl, 0, F_GETFL);
+    if (log_fd == 0 || fl < 0 || (fl & O_ACCMODE) != O_RDONLY || fstat(0, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_nlink == 0) return;
+    char path[4096], extra[256] = "inherited=1";
+    if (fd_path(0, path, sizeof path) != 0 || !under_hash_prefix(path)) return;
+    if (st.st_size > STDIN_HASH && (long long)st.st_size <= hash_max) add_kv(extra, sizeof extra, "unhashed=later");
+    else add_hash(0, &st, 1, extra, sizeof extra);
+    emit_line("open", "r", path, (long long)st.st_size, mtime_of(&st), (unsigned long long)st.st_ino, extra);
+}
+
 __attribute__((constructor)) static void kton_init(void) {
     const char *p = env("KTON_TRACE_LOG");
     if (!p || !*p) return;
@@ -455,6 +496,7 @@ __attribute__((constructor)) static void kton_init(void) {
                               O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     }
     if (log_fd < 0) return;
+    snprintf(log_path, sizeof log_path, "%s", p);
     {
         const char *slash = strrchr(p, '/');
         if (slash) snprintf(pause_path, sizeof pause_path, "%.*s/PAUSED", (int)(slash - p), p);
@@ -498,6 +540,8 @@ __attribute__((constructor)) static void kton_init(void) {
      * "agent of <person>" until the person checks it in */
     const char *agent = env("KTON_AGENT");
     if (agent && *agent) emit_line("agent", "-", agent, 0, 0, 0, "-");
+
+    emit_stdin();
 
     /* Write fds this image received from its parent (a shell's `> file`): the parent closed its
      * copy before anything was written, so only this process can report the final content. */
@@ -795,6 +839,8 @@ static void emit_spawn(const char *path, char *const argv[], pid_t child) {
     char extra[2048] = "";
     size_t l = 0;
     if (child > 0) l = (size_t)snprintf(extra, sizeof extra, "child=%d;", (int)child);
+    char cwd[1024];
+    if (getcwd(cwd, sizeof cwd)) l += (size_t)snprintf(extra + l, sizeof extra - l, "cwd=%s;", cwd);
     if (argv && argv[0]) l += (size_t)snprintf(extra + l, sizeof extra - l, "argv=");
     for (int i = 0; argv && argv[i] && l + 2 < sizeof extra; i++) append_arg(extra, sizeof extra, &l, argv[i], i == 0);
     emit_line("spawn", "q", path, 0, 0, 0, extra);

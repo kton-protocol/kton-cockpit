@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`ktonwatch` no longer deletes the recording of a terminal opened at home that went into the project.** It kept a session by
+  the folder its first command ran in, and deleted the log of any other when it ended, with the project's steps in it. Now a log
+  that names a recorded folder stays, and so does one that cannot be read. A log deleted before cannot be brought back.
+- **`cockpit recorder record off` no longer costs a project its recordings.** The next start of `ktonwatch` took the project's logs for
+  those of a folder nobody records and deleted them. What was recorded until then now stays, also in a terminal still open, until `prune` deletes it by age.
+- **The recorder names a file redirected into a program** (`sort < raw.txt > sorted.txt`) also when the shell is not
+  recorded itself. The step was checked in without that input and without a word about it. Typed pipes are still missing.
+- **The recorder no longer writes into a program's own file.** After a program had closed all handles it does not know, the next
+  file it opened could get the log's number, and trace lines went into that file. For the same reason a program that Python's
+  `subprocess` starts was missing in the log.
+- **The recorder does not log reads below `/proc`.** Positron's supervisor reads there about once a second: one log grew to 918 MB in three days.
+- **A program that logs nothing itself (a static one), typed in a terminal opened elsewhere after `cd` into the project, counts as run in
+  the project.** One that names a folder whose name only begins like the project's (`trial-2`, `trial`) does not, and one started
+  elsewhere that does not name the project no longer explains a file changed there: check-in asks about an edit by hand.
+
 ## v0.5.47 — 2026-12-25
 
 From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;

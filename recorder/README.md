@@ -24,7 +24,7 @@ NONMEM 7.5 via `nmfe75`, bbi, PsN and pharmpy; Positron's Ark kernel over WSL.
 
 | Path | What it is |
 |---|---|
-| `shim/ktontrace.c` | The `LD_PRELOAD` shim. One log line per event: `open` (with `new`/`trunc`, SHA-256 of what was read), `closew` (SHA-256 after writing), `inherit` (a write fd a program got from its shell), `rename`, `unlink`, `openfail`, `connect` (loopback/unix/remote), `exec`, `spawn`. Hashes files under `$KTON_TRACE_HASH` in-process, with a per-process cache and `$KTON_TRACE_HASH_MAX`. `%p` in `$KTON_TRACE_LOG` gives one log per started session. |
+| `shim/ktontrace.c` | The `LD_PRELOAD` shim. One log line per event: `open` (with `new`/`trunc`, SHA-256 of what was read; `inherited=1` for the file a program got as its stdin; nothing below `/proc`), `closew` (SHA-256 after writing), `inherit` (a write fd a program got from its shell), `rename`, `unlink`, `openfail`, `connect` (loopback/unix/remote), `exec`, `spawn` (with the folder it was started in). Hashes files under `$KTON_TRACE_HASH` in-process, with a per-process cache and `$KTON_TRACE_HASH_MAX`. `%p` in `$KTON_TRACE_LOG` gives one log per started session. |
 | `watch/` | Go package: turns a log into tasks (`Session`), attaches Positron origins (`AttachOrigins`, Quarto chunk by code), filters (`Filter`, noise rules from the spikes), lineage, drafts for `cockpit publish` (`MakeDraft`), the follow-a-directory service and its read-only HTTP API and viewer. |
 | `ktonwatch/`, `cmd/ktonwatch/` | The watcher (package) and its program: `ktonwatch -log FILE` (one log, text report) and `ktonwatch serve` (all logs, viewer at `127.0.0.1:8378`); a released cockpit runs the same as `cockpit ktonwatch serve`. |
 | `r/ktonrec/` | R package: writes `TASK` after each top-level command (status `err` when `geterrmessage()` changed — Ark reports `ok` even after errors), `SOURCE` for `source()`/`sys.source()`, `ENV` (R home, library paths, the working directory as the project), `VARS` (global variables a command created or changed: name, class, shape). |
@@ -116,7 +116,8 @@ Put the same three variables into `terminal.integrated.env.linux` for terminals.
 the file ktonwatch writes for the recorded folders. Choose them with the status bar item (kton → Record
 this folder / Stop recording), the explorer's folder menu, or `cockpit recorder record on|off` in the project
 (the same list, written directly, so it works without ktonwatch; a running ktonwatch reads it again); a change counts from the next R session or
-terminal on, without a reload. A session that ran outside every recorded folder is not stored. Without
+terminal on, without a reload. A session that ran outside every recorded folder, and whose log names
+none of them, is not stored, and its log is deleted when it ends. Without
 a list, sessions of every folder are stored, but the shim hashes no file, and `cockpit recorder check-in`
 finds no step that made a result as it is now: `record on` in the project is what a person in a terminal
 needs. Under "Sessions" in each project, a session can be kept or
