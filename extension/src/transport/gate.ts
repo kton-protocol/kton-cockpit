@@ -6,6 +6,7 @@
 // the index cold. Only a read that started after the last write makes it warm: one that was running across a write
 // answered from before it, and the index is not rebuilt for that write yet.
 import type { Transport } from "./port.js";
+import { commandName, type Timed } from "./start-log.js";
 
 export const MAX_IN_FLIGHT = 2;
 
@@ -39,6 +40,8 @@ export class AskGate {
   private lastError: { message: string; at: number; unreachable?: boolean } | undefined;
   private readyAt: number | undefined;
   private readonly listeners: Array<(s: GateState) => void> = [];
+  /** told of each command that ended (the start's log) */
+  onTimed: ((t: Timed) => void) | undefined;
 
   constructor(
     private readonly max = MAX_IN_FLIGHT,
@@ -72,6 +75,11 @@ export class AskGate {
     }
   }
 
+  /** the gate's clock (ms) */
+  clock(): number {
+    return this.now();
+  }
+
   /** the index changed (a signature, a federation pull): the next ask runs alone */
   markCold(): void {
     this.generation++;
@@ -94,7 +102,8 @@ export class AskGate {
    * dropped (rejected with Superseded): a reader moving fast through items asks once for where it stopped, not for
    * every item it passed.
    */
-  async run<T>(fn: () => Promise<T>, supersede?: string, background = false): Promise<T> {
+  async run<T>(fn: () => Promise<T>, supersede?: string, background = false, what = "read"): Promise<T> {
+    const asked = this.now();
     if (supersede !== undefined) {
       for (let i = this.waiting.length - 1; i >= 0; i--) {
         const w = this.waiting[i];
@@ -124,6 +133,7 @@ export class AskGate {
     }
     this.peak = Math.max(this.peak, this.inFlight);
     const started = this.generation;
+    const startedAt = this.now();
     // building since the first cold ask, across asks: a slow daemon start or a build longer than one ask is still
     // "building the index…", never an error (a window once went dark while the daemon started)
     // (not again once it was found unreachable: that stays shown until an ask answers)
@@ -156,6 +166,7 @@ export class AskGate {
       }
       this.release();
       this.emit();
+      this.onTimed?.({ what, asked, started: startedAt, ended: this.now(), background, failed: !ok });
     }
   }
 
@@ -232,16 +243,21 @@ export function gated(t: Transport, gate: AskGate, allBackground = false): Trans
   for (const m of READS) {
     // uiCatMany is optional (a transport may have none) and is background work: after the views' asks
     if (typeof t[m] !== "function") continue;
-    out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined, allBackground || m === "uiCatMany" || (m === "ask" && (a[1] as { background?: boolean } | undefined)?.background === true));
+    out[m] = (...a: unknown[]) => gate.run(() => (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a), m === "ask" ? (a[1] as { supersede?: string } | undefined)?.supersede : undefined, allBackground || m === "uiCatMany" || (m === "ask" && (a[1] as { background?: boolean } | undefined)?.background === true), commandName(m, a));
   }
   for (const m of WRITES) {
     // sayBatch is optional: a transport that has none stays without one, so callers can ask whether it is offered
     if (typeof t[m] !== "function") continue;
     out[m] = async (...a: unknown[]) => {
+      const at = gate.clock();
+      let failed = true;
       try {
-        return await (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a);
+        const r = await (t[m] as (...x: unknown[]) => Promise<unknown>).apply(t, a);
+        failed = false;
+        return r;
       } finally {
         gate.markCold();
+        gate.onTimed?.({ what: commandName(m, a), asked: at, started: at, ended: gate.clock(), background: false, failed });
       }
     };
   }

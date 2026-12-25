@@ -34,6 +34,7 @@ import { lateNotice } from "./transport/late.js";
 import { SupportWriter, withProblems } from "./support/view-now.js";
 import { GUARD_MODES, type GuardMode } from "./composition/area.js";
 import { AskGate, gated, gatedBackground } from "./transport/gate.js";
+import { StartLog } from "./transport/start-log.js";
 import { CachedRead, readStartupKey, settleDoctor } from "./startup-cache.js";
 import { indexStatusText } from "./ui/index-status.js";
 import * as vscode from "vscode";
@@ -1224,6 +1225,9 @@ async function build(host: VsHost): Promise<void> {
   statusCockpit = { executable, cwd: folder };
   // one ask queue per window: at most 2 reads of the cockpit at a time, a cold index awaited by one (transport/gate.ts)
   const gate = new AskGate();
+  const startLog = new StartLog((l) => host.log(l), Date.now, firstBuild ? activatedAt : Date.now());
+  gate.onTimed = (t) => startLog.note(t);
+  startLog.step("the window reads its settings and keys");
   // change events (SPEC §12.5) on the frontend protocol only; kton.poll.events: false keeps the poll
   const pollEvents = cfg.get<boolean>("poll.events") ?? true;
   // serve pulls the federation sources itself when the cockpit can (federation.pull): the same interval setting, never under 10 s; 0 asks for none
@@ -1315,6 +1319,7 @@ async function build(host: VsHost): Promise<void> {
     testKeys: cfg.get<boolean>("identity.testKeys") ?? true,
     vendoredViewers: vendored,
     ...(builtin ? { builtinPackage: builtin } : {}),
+    startLog,
     startup: { templates: templatesKept, background, key: keyOnce, doctorSettled, superseded: () => mine !== generation },
     homeArchitecture: ((v) => (v === "on" || v === "off" ? v : "auto"))(cfg.get<string>("home.architecture")),
     // `index registries --json`: an unknown command or a nonzero exit (a refusal, a throw) means the cockpit lacks it
@@ -1337,7 +1342,6 @@ async function build(host: VsHost): Promise<void> {
   });
   firstBuild = false;
   await wb.start(host.openPanels());
-  void doctorSettled();
   // the idle backoff: a window without the focus slows its polls, then stops them (a tab left open polls for nobody)
   wb.setFocused(vscode.window.state.focused, vscode.window.state.active);
 }
@@ -1401,7 +1405,11 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string)
   );
 }
 
+/** when this window's extension began (the start's times count from it) */
+let activatedAt = Date.now();
+
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
+  activatedAt = Date.now();
   vendored = loadVendored(join(ctx.extensionUri.fsPath, "media", "kton-web"));
   builtin = loadBuiltin(join(ctx.extensionUri.fsPath, "media", "workbench"));
   const host = new VsHost(ctx);
