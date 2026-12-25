@@ -1573,6 +1573,23 @@ test("first screen 2b: kton.home.openViewOnStart without a match leaves the one 
   assert.ok(!off.h.logs.some((l) => /openViewOnStart/.test(l)), "off: not a word");
 });
 
+test("kton.sessions.notifyNewMessages: off, a lane's new message shows no notification and stays in the Inbox; not set, it is told", async () => {
+  for (const [cfg, want] of [[{ notifyNewMessages: false }, 0], [{}, 1]] as const) {
+    const t = new FakeTransport();
+    const { h, wb } = await setup(cfg, t);
+    const told: string[] = [];
+    // the lane package's routes, as if admitted: the area qa is core-1's
+    Object.assign(wb, { laneRoutes: { available: () => true, knows: () => true, want: () => undefined, routedTo: (x: string) => (x === "qa" ? ["core-1"] : undefined) } });
+    await wb.refresh();
+    (h as unknown as { toast: (text: string) => Promise<boolean> }).toast = async (text) => (told.push(text), false);
+    const before = (h.trees["inbox"] ?? []).length;
+    t.answers["N messages"] = [...(t.answers["N messages"] ?? []), { msg: `https://kton.dev/o/${"7".repeat(64)}`, kind: "https://example.org/v/requests", area: "qa", title: "New one", text: "t", from: "x", when: "x" }];
+    await wb.refresh();
+    assert.equal(told.length, want, told.join("; "));
+    assert.equal((h.trees["inbox"] ?? []).length, before + 1, "the Inbox has it either way");
+  }
+});
+
 test("first screen 3: the decisions item says 1 decision waiting (singular) and is not part of the inbox count", async () => {
   const { h } = await setup({}, oneProposal(new FakeTransport()));
   assert.equal(h.status.get("decisions"), "1 unread decision");

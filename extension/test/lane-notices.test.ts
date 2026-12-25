@@ -56,6 +56,10 @@ test("lane messages: kton.sessions.notifyNewMessages off: no toast for one, for 
   const off = h.logs.filter((l) => /no toast \(kton\.sessions\.notifyNewMessages is off\)/.test(l));
   assert.equal(off.length, 2);
   assert.match(off[0] ?? "", /1 new \(core-1: 1\)/);
+  const forwardOnly = harness(["ops-1"], false);
+  forwardOnly.n.update(new Map());
+  forwardOnly.n.update(laneMessages([msg("1", "ops-1")]));
+  assert.ok(!forwardOnly.logs.some((l) => /notifyNewMessages/.test(l)), "nothing was left untold: no line");
   const on = harness([], true);
   on.n.update(new Map());
   on.n.update(laneMessages([msg("1", "core-1")]));

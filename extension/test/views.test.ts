@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadBuiltin } from "../src/composition/qm-area.js";
 import { isView, nameMatches, viewToOpen, type ShownView } from "../src/composition/slots.js";
+import { claimSubject } from "../src/ui/controller.js";
 import { PackagesArea, viewSubject, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import { CompositionHost, useFor } from "../src/composition/host.js";
 import type { Loaded, SlotEntry } from "../src/packages/model.js";
@@ -293,4 +294,12 @@ test("open on start: what the window keeps is each view's package and first seal
   await later.area.refresh();
   await later.area.openSlot(`qa.views/${e.file}`, viewSubject(e));
   assert.equal((memo.get("kton.viewsShown") as ShownView[]).at(-1)?.sealedAt, "2026-01-22T00:00:00Z", "the first seal stays");
+});
+
+test("open on start: opening something that is no view (a proposal's review view) is not kept as shown", async () => {
+  const memo = new Map<string, unknown>();
+  const w = views(memo, [listed(join(PKGS, "kton-web-test"), "kton-web-test", "test")]);
+  await w.area.refresh();
+  assert.ok(await w.area.openSlot("kton-web-test/ui/test-shell.json", claimSubject(`sha256:${"1".repeat(64)}`)), w.errors.join("; "));
+  assert.equal(memo.has("kton.viewsShown"), false);
 });
