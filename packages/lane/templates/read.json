@@ -1,0 +1,9 @@
+{
+  "name": "read",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/lane/read",
+  "note": "The signing lane has read one message (the subject, the message's own claim id, as new-for prints it in c) and answers it no further. From the lane's first read on, new-for hides only what the lane handled itself: a message one of its claims cites or is about, or one it marked read.",
+  "fields": {
+    "note": {"type": "string", "required": false}
+  }
+}
