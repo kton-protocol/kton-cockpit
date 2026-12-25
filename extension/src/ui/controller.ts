@@ -291,6 +291,13 @@ const XSD_DATETIME = "http://www.w3.org/2001/XMLSchema#dateTime";
 
 const NO_WAITS: ClickWaits = { wait: (_what, p) => p, shown: () => undefined, end: () => undefined };
 
+/** What was signed through a dialog, and that dialog's id ("" without one). */
+interface SignedClaim {
+  readonly id: string;
+  readonly fields: Readonly<Record<string, string>>;
+  readonly dialogId: string;
+}
+
 export class Workbench {
   private proposals: Row[] = [];
   private decides: Row[] = [];
@@ -2182,7 +2189,7 @@ export class Workbench {
       return by[0] ? [{ proposal, decides: by[0] }] : [];
     });
     const rows = decisionRows(this.openDecisions().filter((d) => inSurface(d["area"])), taken);
-    this.showArchive("decisions", { title: "Decisions", intro: "The waiting ones first, then those taken.", columns: ["From", "Answer", "Age"], filter: { first: "Waiting", all: "All decisions", start: "all" }, rows, now: Date.now(), asOf: time(this.goodAt) }, (id) => this.openDecision(id));
+    this.showArchive("decisions", { title: "Decisions", intro: "The waiting ones first, then those taken.", columns: ["From", "Answer", "Age"], filter: { first: "Waiting", all: "All decisions", start: "all" }, rows, now: Date.now(), asOf: time(this.goodAt) }, (id) => this.openDecision(id, "archive:decisions"));
   }
 
   /** An Archive page. Pages are untrusted: only an id the page was drawn with opens. */
@@ -2191,10 +2198,18 @@ export class Workbench {
     this.host.showPanel(`archive:${kind}`, page.title, archivePage(page, nonce()), (m) => {
       const o = m as { kind?: unknown; id?: unknown } | null;
       if (o?.kind === "open" && typeof o.id === "string" && ids.has(o.id)) open(o.id);
-    });
+    }, !this.quiet);
   }
 
-  openDecision(msg: string): void {
+  /** the view a decision was opened from (its panel's key), by decision: in front again once it is signed */
+  private readonly openedFrom = new Map<string, string>();
+
+  /** `from`: the key of the view the click was in, if it was in one. */
+  openDecision(msg: string, from?: string): void {
+    if (!this.quiet) {
+      if (from !== undefined && from !== `decision:${msg}`) this.openedFrom.set(msg, from);
+      else this.openedFrom.delete(msg);
+    }
     const row = this.openDecisions().find((d) => d["msg"] === msg);
     if (!row) return this.openTaken(msg);
     const cannot = this.cannotSign("decision");
@@ -2229,7 +2244,7 @@ export class Workbench {
         // a calm window: the answer is given on the page
         ...(this.archived ? { answer: { ...(reading ? { reading } : {}), comment: commentFieldOf(tpl, []) !== undefined, differently: this.decisionActs(row).some((a) => a.kind === "answer"), draft: this.commentDraft(msg) } } : {}),
       }),
-      (m) => void (this.archived ? this.onDecisionAnswer(row, m) : this.onDecisionIntent(row, m)),
+      (m) => void (this.archived ? this.onDecisionAnswer(row, m) : this.onDecisionIntent(row, m, { optionClick: true })),
       !this.quiet,
     );
   }
@@ -2806,14 +2821,47 @@ export class Workbench {
       }
       done = await this.onDecisionIntent(row, intent, { title: `Sign: ${opt.label} on ${name}`, comment });
     }
-    if (done === "signed") {
-      this.keepCommentDraft(msg, "");
-      await this.settled();
-      // the page would offer to sign again: a decision that is taken now is shown as taken, where it stands
+    if (done === "signed") this.keepCommentDraft(msg, "");
+    return done;
+  }
+
+  /**
+   * A decision was signed here. Its page shows it as taken at once, from what was signed: the read that finds the claim can take
+   * long, and until then the page would offer to sign again. When the sign dialog closes, the view the decision was opened from
+   * is in front. Then the views that list proposals ask again.
+   */
+  private async decisionTaken(row: Row, s: SignedClaim): Promise<void> {
+    const msg = row["msg"] ?? "";
+    const from = this.openedFrom.get(msg);
+    if (from !== undefined) this.host.afterSigning?.(s.dialogId, from);
+    const who = await this.signer("person");
+    const key = this.identity.person.keyId;
+    // the next read replaces this row by the claim's own
+    if (!this.decides.some((d) => d["answers"] === msg && this.counts(d))) {
+      const said = { answers: msg, s: `https://kton.dev/agent/${key}`, by: who.verified ? who.name : who.hint, byTier: who.verified ? who.tier : "unverified", when: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
+      this.decides = [...this.decides, { ...said, ...Object.fromEntries((["choice", "outcome", "text"] as const).flatMap((k) => (s.fields[k] === undefined ? [] : [[k, s.fields[k]]]))) }];
+    }
+    const show = () => {
       const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d));
       if (by.length && this.host.openPanels().includes(`decision:${msg}`)) this.host.showPanel(`decision:${msg}`, row["title"] ?? "Decision", takenPage(row, by, nonce()), undefined, false);
-    }
-    return done;
+    };
+    show();
+    this.render();
+    void this.settled().then(() => {
+      if (this.stopped) return;
+      // once more from the claim as it was read: its time, and its signer as the cockpit verified it
+      show();
+      // with change events the claim's own event asks the views again
+      if (!this.live) this.packages.claimsChanged();
+      if (!this.host.openPanels().includes("archive:decisions")) return;
+      const was = this.quiet;
+      this.quiet = true;
+      try {
+        this.openArchiveDecisions();
+      } finally {
+        this.quiet = was;
+      }
+    });
   }
 
   async onDecisionIntent(row: Row, raw: unknown, o: { readonly comment?: string; readonly title?: string; readonly note?: Omit<NoteAsk, "field">; readonly optionClick?: true } = {}): Promise<SignResult> {
@@ -2852,7 +2900,8 @@ export class Workbench {
         return "failed";
       }
       // an option click from Home or the Decisions view signs the outcome its decision template gives an option (optionOutcome),
-      // chosen here, against the start's own read of the templates, never before it (a page intent carries its own)
+      // chosen here, against the start's own read of the templates, never before it (a page
+      // carries its own, but one drawn before that read has none)
       const tplNow = templateFor(picked.control, this.templates);
       const optionValue = o.optionClick && intent.value.fields[OUTCOME] === undefined ? optionOutcome(tplNow, this.packages.control(picked.control.package, picked.control.name)) : undefined;
       const choice = optionValue === undefined ? picked : { ...picked, fields: { ...picked.fields, [OUTCOME]: optionValue } };
@@ -2871,7 +2920,10 @@ export class Workbench {
         return "failed";
       }
       const fields = commentField === undefined ? choice.fields : { ...choice.fields, [commentField]: comment };
-      return await this.signThroughDialog({ ...intent.value, fields }, choice.control, o.title ?? `Sign decision: ${row["title"] ?? id}`, undefined, undefined, track, undefined, note);
+      let signed: SignedClaim | undefined;
+      const done = await this.signThroughDialog({ ...intent.value, fields }, choice.control, o.title ?? `Sign decision: ${row["title"] ?? id}`, undefined, (s) => void (signed = s), track, undefined, note);
+      if (signed) await this.decisionTaken(row, signed).catch((e: unknown) => this.host.log(`after the decision: ${describe(e)}`));
+      return done;
     } finally {
       track.end();
       this.clicking.delete(key);
@@ -2933,7 +2985,7 @@ export class Workbench {
    * status bar (S7.4); a timeout or any failure after the say was sent is "unknown whether signed", and the
    * registry decides whether a claim exists (S7.3); "Not signed" only when it never reached the cockpit.
    */
-  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: { id: string; fields: Readonly<Record<string, string>> }) => void, track: ClickWaits = NO_WAITS, wording?: SignWording, note?: NoteAsk): Promise<SignResult> {
+  private async signThroughDialog(intent: { kind: "sign"; about: string; fields: Readonly<Record<string, string>>; scope?: string; opened?: readonly string[]; checks?: SignPlan["checks"]; picked?: SignPlan["picked"] }, control: ControlInfo, title: string, expect?: ExpectRevision, onSigned?: (s: SignedClaim) => void, track: ClickWaits = NO_WAITS, wording?: SignWording, note?: NoteAsk): Promise<SignResult> {
     if (await this.startupStale()) {
       this.signRefused(`Not signed: ${Workbench.REBUILT}`);
       return "failed";
@@ -3031,7 +3083,7 @@ export class Workbench {
           const text = `Signed ${out.value.id}, stored although the cockpit then refused (${a.code}: ${a.reason})${a.waiting ? "; it is waiting for what it chains onto" : ""}; do not sign it again`;
           if (viaDialog) this.host.signOutcome(dialogId, true, text);
           this.storedRefused(text, `signed, stored, refused after (${a.code}: ${a.reason}): ${out.value.id}`);
-          onSigned?.({ id: out.value.id, fields: planned.fields });
+          onSigned?.({ id: out.value.id, fields: planned.fields, dialogId });
           break;
         }
         this.noteKept(out.value.id, out.value.kept);
@@ -3044,13 +3096,13 @@ export class Workbench {
           if (viaDialog) this.host.signOutcome(dialogId, true, text, note);
           this.showSigned(text, note);
           this.host.log(`signed, pending ${out.value.pending.code}: ${out.value.id}`);
-          onSigned?.({ id: out.value.id, fields: planned.fields });
+          onSigned?.({ id: out.value.id, fields: planned.fields, dialogId });
           break;
         }
         // a clean success: the dialog closes itself (DESIGN §6.10); a warning note stays to be read
         if (viaDialog) this.host.signOutcome(dialogId, true, `Signed ${out.value.id}`, note, note?.tone === "warning" ? undefined : { close: true });
         this.showSigned(wording?.signed ?? `Signed ${out.value.id}`, note);
-        onSigned?.({ id: out.value.id, fields: planned.fields });
+        onSigned?.({ id: out.value.id, fields: planned.fields, dialogId });
         break;
       } catch (e) {
         // "Not signed" only when the say never reached the cockpit (kton-review N2 on #196). After it was sent, a
@@ -3506,7 +3558,7 @@ export class Workbench {
     }
     const iri = /^sha256:[0-9a-f]{64}$/.test(ref) ? `https://kton.dev/o/${ref.slice(7)}` : ref;
     if (this.openDecisions().some((d) => d["msg"] === iri)) {
-      this.openDecision(iri);
+      this.openDecision(iri, this.host.activePanel?.());
       return `Opened the decision ${ref}`;
     }
     if (this.messages.some((m) => m["msg"] === iri)) {

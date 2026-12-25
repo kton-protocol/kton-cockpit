@@ -2318,6 +2318,7 @@ test("a decision click on a slow cockpit: logged and 'Preparing the sign dialogâ
   // the cockpit answers: the dialog opens (the status message and the notice are cleared) and it signs
   release();
   assert.equal(await out, "signed");
+  await wb.settled(); // this registry never lists the signed claim: the next read has the decision open again
   assert.equal(h.dialogs.length, 1, "one dialog for the two clicks");
   assert.equal(h.notices[0]?.closed, true, "the notice closed with the dialog");
   assert.deepEqual(h.statusMessages, ["Preparing the sign dialogâ€¦", ""]);
