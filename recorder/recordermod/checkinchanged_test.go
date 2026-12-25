@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
@@ -106,6 +107,263 @@ func TestAnEarlierCommandIsNotNamedForWhatWasPutBack(t *testing.T) {
 	err := cmdCheckIn(context.Background(), []string{"n.txt"})
 	if err == nil || !strings.Contains(err.Error(), "pk.txt changed since this run, by nothing recorded here") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A result that rests on a hand-edited file is refused also when the step that wrote the file is not part of its story.
+func TestAResultFromAnEditedFileIsRefused(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n2\n", "run1.ctl": "fit 1\n"})
+	rec("cat raw.txt > pk.txt")
+	r.Write(t, "pk.txt", "1\n7\n")
+	rec("wc -l pk.txt > fit.txt")
+	head := r.HeadSHA(t)
+	err := cmdCheckIn(context.Background(), []string{"fit.txt"})
+	if err == nil || !strings.Contains(err.Error(), "pk.txt was not as cat raw.txt > pk.txt wrote it, and nothing recorded here changed it") ||
+		!strings.Contains(err.Error(), "writes a new file") || strings.Contains(err.Error(), "rerun") {
+		t.Errorf("got %v", err)
+	}
+	if r.HeadSHA(t) != head {
+		t.Error("a refused check-in wrote a commit")
+	}
+	rec("sed -i s/7/8/ pk.txt") // a change on record is a step
+	rec("wc -l pk.txt > fit2.txt")
+	for _, n := range checkInJSON(t, "fit2.txt").New {
+		if n.Command == "wc -l pk.txt > fit2.txt" && len(n.Changed) > 0 {
+			t.Errorf("%s: %q", n.Command, n.Changed)
+		}
+	}
+	rec("cp run1.ctl m2.stan")
+	r.Write(t, "m2.stan", "model 2\n")
+	rec("cat m2.stan > m2.txt")
+	for _, n := range checkInJSON(t, "m2.txt").New {
+		if n.Command == "cat m2.stan > m2.txt" && (len(n.Changed) > 0 || len(n.Notes) != 1) {
+			t.Errorf("a model: changed %q, notes %q", n.Changed, n.Notes)
+		}
+	}
+	rec("wc -l raw.txt > n.txt; sleep 0.01")
+	rec("echo 3 > raw.txt") // a later step's writing says nothing about what an earlier one read
+	for _, n := range checkInJSON(t, "n.txt").New {
+		if len(n.Changed) != 1 || !strings.Contains(n.Changed[0], "raw.txt changed since this run, by echo 3 > raw.txt") {
+			t.Errorf("%s: %q", n.Command, n.Changed)
+		}
+	}
+	rec("cp run1.ctl run2.ctl") // a control stream copied, then edited, as one does
+	r.Write(t, "run2.ctl", "fit 2\n")
+	rec("cat run2.ctl > run2.lst")
+	out := capture(t, func() error { return cmdCheckIn(context.Background(), []string{"run2.lst"}) })
+	if !strings.Contains(string(out), "note: cat run2.ctl > run2.lst: run2.ctl was edited after cp run1.ctl run2.ctl wrote it") {
+		t.Errorf("said %s", out)
+	}
+	if a := checkInJSON(t, "run2.lst"); len(a.New) != 0 || len(a.CheckedIn) != 1 {
+		t.Errorf("new %q, checked in %+v", commandsOf(a.New), a.CheckedIn)
+	}
+}
+
+// A result written as a settings file is a result: an edit of it is no edit of a script.
+func TestAnEditedResultInYAMLIsRefused(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "ke: 0.08\n"})
+	rec("cat raw.txt > est.yml")
+	r.Write(t, "est.yml", "ke: 0.09\n")
+	rec("cat est.yml > sim.txt")
+	if err := cmdCheckIn(context.Background(), []string{"sim.txt"}); err == nil || !strings.Contains(err.Error(), "est.yml was not as") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A file rewritten in place on record: the version before, and the step that made it, are not in the record yet, and
+// check-in says so.
+func TestCheckInSaysThatAVersionRewrittenInPlaceIsNotInTheRecord(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n2\n"})
+	rec("cat raw.txt > pk.txt")
+	rec("sed -i s/2/7/ pk.txt")
+	rec("wc -l pk.txt > fit.txt")
+	out := capture(t, func() error { return cmdCheckIn(context.Background(), []string{"fit.txt"}) })
+	if n := strings.Count(string(out), "note: "); n != 1 || !strings.Contains(string(out),
+		"note: sed -i s/2/7/ pk.txt: it read pk.txt before it wrote it; that version, made by cat raw.txt > pk.txt, is not in this record") {
+		t.Errorf("said %s", out)
+	}
+	notes := func(file, cmd string) []string {
+		for _, n := range checkInJSON(t, file).New {
+			if n.Command == cmd {
+				return n.Notes
+			}
+		}
+		t.Fatalf("%s: no step %s", file, cmd)
+		return nil
+	}
+	rec("echo 3 > a.txt")
+	rec("echo 4 > a.txt")
+	r.Write(t, "a.txt", "3\n") // put back: the first command's version, not the latest one's
+	rec("sed -i s/3/5/ a.txt")
+	if got := notes("a.txt", "sed -i s/3/5/ a.txt"); len(got) != 1 || !strings.Contains(got[0], "made by echo 3 > a.txt") {
+		t.Errorf("notes %q", got)
+	}
+	rec("sed -i s/none/5/ a.txt") // nothing changed: nothing is missing
+	if got := notes("a.txt", "sed -i s/none/5/ a.txt"); len(got) != 0 {
+		t.Errorf("notes %q", got)
+	}
+}
+
+// startLater moves the start of a recorded command, and nothing else, an hour ahead: the clock stepped back while it ran.
+func startLater(t *testing.T, n int) {
+	t.Helper()
+	cache, err := traceCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(cache, "kton-cockpit", "trace", "run"+strconv.Itoa(n)+".tsv")
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, l := range lines {
+		if ts, rest, _ := strings.Cut(l, "\t"); !strings.HasPrefix(l, "#") {
+			ns, err := strconv.ParseInt(ts, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines[i] = strconv.FormatInt(ns+3_600_000_000_000, 10) + "\t" + rest
+			break
+		}
+	}
+	if err := os.WriteFile(log, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What came first is told by the file's own versions where the clock stepped back while a step ran.
+func TestWhatChangedAFileWhenTheClockSteppedBack(t *testing.T) {
+	r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n2\n"})
+	rec("cat raw.txt > pk.txt")       // 1
+	time.Sleep(20 * time.Millisecond) // a file's time moves in ticks of some ms; nobody edits as fast
+	r.Write(t, "pk.txt", "1\n7\n")
+	rec("wc -l pk.txt > fit.txt") // 2
+	rec("cat raw.txt > a.txt")    // 3
+	rec("sed -i s/2/5/ a.txt")    // 4
+	rec("cat raw.txt > b.txt")    // 5
+	rec("wc -l raw.txt > b.txt")  // 6
+	startLater(t, 1)
+	startLater(t, 3)
+	startLater(t, 5)
+	step := func(file, cmd string) newStep {
+		t.Helper()
+		for _, n := range checkInJSON(t, file).New {
+			if n.Command == cmd {
+				return n
+			}
+		}
+		t.Fatalf("%s: no step %s", file, cmd)
+		return newStep{}
+	}
+	if c := step("fit.txt", "wc -l pk.txt > fit.txt").Changed; len(c) != 1 || !strings.Contains(c[0], "pk.txt was not as cat raw.txt > pk.txt wrote it") {
+		t.Errorf("the hand edit: %q", c)
+	}
+	if n := step("a.txt", "sed -i s/2/5/ a.txt").Notes; len(n) != 1 || !strings.Contains(n[0], "made by cat raw.txt > a.txt") {
+		t.Errorf("rewritten in place: %q", n)
+	}
+	rec("cat b.txt > c.txt") // 7
+	if c := step("c.txt", "cat b.txt > c.txt").Changed; len(c) != 0 {
+		t.Errorf("read as the last step left it: %q", c)
+	}
+	if got := changedBy([]*traceStep{{ID: "later", Command: "later", Start: 1, Writes: []traceFile{{Path: "a", Hash: "sha256:2", left: fileStat{mtime: 6}}}}},
+		&traceStep{ID: "s", Start: 2, Writes: []traceFile{{Path: "a", Hash: "sha256:1", left: fileStat{mtime: 5}}}}, r.Root, "a", "sha256:2"); got != ", by later" {
+		t.Errorf("changed by a step that seems to start before: %q", got)
+	}
+}
+
+// A program that logs nothing (pandoc is static) may have written what a later step read: that is no edit by hand, and
+// check-in says what it does not know. An edit long after it is one.
+func TestAProgramThatLogsNothingIsNoEditByHand(t *testing.T) {
+	// in a console, what is written within 2 s of a command's end still counts as its own
+	const silent = `env -u LD_PRELOAD sh -c "echo html > rep.html"`
+	for name, c := range map[string]struct {
+		cmds    []string
+		edited  bool
+		refused bool
+	}{
+		"in the step that wrote the file":         {cmds: []string{"cat raw.txt > rep.html; " + silent}},
+		"and the step goes on":                    {cmds: []string{"cat raw.txt > rep.html; " + silent + "; cat raw.txt > z.txt"}},
+		"as a step of its own":                    {cmds: []string{"cat raw.txt > rep.html", silent}},
+		"as a console's command":                  {cmds: []string{asConsole("cat raw.txt > rep.html", "sleep 2.1", silent, "cat raw.txt > z.txt")}},
+		"the file edited long after":              {cmds: []string{"cat raw.txt > rep.html; " + silent + "; cat raw.txt > z.txt"}, edited: true, refused: true},
+		"edited long after the console's command": {cmds: []string{asConsole("cat raw.txt > rep.html", "sleep 2.1", silent, "cat raw.txt > z.txt")}, edited: true, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n"})
+			for _, l := range c.cmds {
+				rec(l)
+			}
+			if c.edited {
+				r.Write(t, "rep.html", "by hand\n")
+				late := time.Now().Add(time.Minute)
+				if err := os.Chtimes(filepath.Join(r.Root, "rep.html"), late, late); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec("wc -l rep.html > out.txt")
+			for _, n := range checkInJSON(t, "out.txt").New {
+				if n.Command != "wc -l rep.html > out.txt" {
+					continue
+				}
+				if (len(n.Changed) > 0) != c.refused {
+					t.Errorf("changed %q", n.Changed)
+				}
+				if said := len(n.Notes) == 1 && strings.Contains(n.Notes[0], "a program the recorder cannot see into"); said == c.refused {
+					t.Errorf("notes %q", n.Notes)
+				}
+			}
+		})
+	}
+}
+
+// A child that logs into a file of its own (bash hands the log's name on unexpanded) is no program that logs nothing.
+func TestAChildWithItsOwnLogIsSeen(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "terminal-10.tsv")
+	const text = "#ktontrace v3\thash=/p\n1000000000\t10\t1\texec\tq\t/p\t0\t0\t0\tR\n" +
+		"2000000000\t10\t1\topen\tr\t/p/a.csv\t0\t0\t0\tsha256=aa\n3000000000\t10\t1\tspawn\tq\t/bin/uname\t0\t0\t0\tchild=11;argv=uname\n"
+	quiet := func() []span {
+		return parseTrace(strings.NewReader(text), "/p", logInfoOf(log))[0].quiet
+	}
+	if q := quiet(); len(q) != 1 || q[0].program != "uname" {
+		t.Errorf("no log of its own: %+v", q)
+	}
+	other := filepath.Join(dir, "terminal-11.tsv")
+	if err := os.WriteFile(other, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if q := quiet(); len(q) != 0 {
+		t.Errorf("its own log is there: %+v", q)
+	}
+	before := time.Unix(0, 0).Add(-time.Hour) // an earlier process had that number
+	if err := os.Chtimes(other, before, before); err != nil {
+		t.Fatal(err)
+	}
+	if q := quiet(); len(q) != 1 {
+		t.Errorf("an old log of that number: %+v", q)
+	}
+}
+
+// Where a log has no time of a version, the start of the steps decides.
+func TestWhichVersionCameFirstWithoutItsTime(t *testing.T) {
+	early := &traceStep{ID: "early", Start: 1, Writes: []traceFile{{Path: "a", Hash: "sha256:1"}}}
+	late := &traceStep{ID: "late", Start: 3, Writes: []traceFile{{Path: "a", Hash: "sha256:1"}}}
+	s := &traceStep{ID: "s", Start: 2}
+	steps := []*traceStep{early, s, late}
+	read := func(h string, seen int64) traceFile { return traceFile{Path: "a", Hash: "sha256:" + h, seen: seen} }
+	if got := madeBefore(steps, s, read("1", 7)); got != early {
+		t.Errorf("made by %+v", got)
+	}
+	if got := wroteOtherwise(steps, s, read("2", 7)); got != early {
+		t.Errorf("written otherwise by %+v", got)
+	}
+	if got := wroteOtherwise([]*traceStep{s, late}, s, read("2", 7)); got != nil {
+		t.Errorf("a later step counts: %+v", got)
+	}
+	late.Writes[0].left.mtime = 9 // its version is the later one: also when the old bytes were put back since
+	if got := wroteOtherwise([]*traceStep{s, late}, s, read("2", 7)); got != nil {
+		t.Errorf("a later version counts: %+v", got)
 	}
 }
 

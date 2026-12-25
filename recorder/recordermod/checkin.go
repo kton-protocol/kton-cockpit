@@ -106,11 +106,15 @@ type newStep struct {
 	SameAs []string `json:"sameAs,omitempty"`
 	// Changed says which of its files differ here from the run: such a step is rerun before it is checked in.
 	Changed []string `json:"changed,omitempty"`
+	// Notes say what the record of this step does not show; they stop nothing.
+	Notes []string `json:"notes,omitempty"`
 
 	step  *traceStep
 	draft *watch.Note
 	// overwritten are the outputs that hold other bytes here now: a rerun of the step replaces them
 	overwritten []string
+	// edited are the inputs that were not as a recorded step wrote them, changed by nothing recorded
+	edited []string
 }
 
 type checkedInStep struct {
@@ -277,6 +281,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		order = append(order, s)
 	}
 	sort.SliceStable(order, func(i, j int) bool { return order[i].Start < order[j].Start })
+	order = producersFirst(order, from)
 	for _, s := range order {
 		n := newStep{ID: s.ID, Key: stepKey(s), Command: s.Command, Cwd: s.Cwd, Inputs: []stepFile{}, Outputs: []stepFile{}, step: s}
 		for _, p := range s.Mixed {
@@ -285,6 +290,16 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		for _, f := range s.Reads {
 			n.Inputs = append(n.Inputs, stepFile{Path: f.Path, Hash: f.Hash, NotCommitted: ignored[f.Path],
 				From: from[f.Path+"\x00"+strings.TrimPrefix(f.Hash, "sha256:")]})
+			if by := wroteOtherwise(steps, s, f); by == nil || n.Inputs[len(n.Inputs)-1].From != "" {
+				// from outside, or as a step left it
+			} else if personal(f.Path) {
+				n.Notes = append(n.Notes, f.Path+" was edited after "+by.Command+" wrote it; the record has it as it ran")
+			} else if q := quietWriter(steps, f.seen); q != "" {
+				n.Notes = append(n.Notes, f.Path+" was not as "+by.Command+" wrote it; "+q+", a program the recorder cannot see into, ran then and may have changed it")
+			} else {
+				n.Changed = append(n.Changed, f.Path+" was not as "+by.Command+" wrote it, and nothing recorded here changed it (an edit by hand?)")
+				n.edited = append(n.edited, f.Path)
+			}
 			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
 				n.Changed = append(n.Changed, f.Path+" is gone since this run")
 			} else if f.Hash == "" || !sameHash(now, f.Hash) {
@@ -298,6 +313,14 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			} else if f.Hash == "" || !sameHash(now, f.Hash) {
 				n.Changed = append(n.Changed, f.Path+" changed since this run"+changedBy(steps, s, root, f.Path, now))
 				n.overwritten = append(n.overwritten, f.Path)
+			}
+			for _, r := range s.Replaced {
+				if r.Path != f.Path {
+					continue
+				}
+				if by := madeBefore(steps, s, r); by != nil {
+					n.Notes = append(n.Notes, "it read "+r.Path+" before it wrote it; that version, made by "+by.Command+", is not in this record")
+				}
 			}
 			for _, id := range producers(ctx, c, f.Hash) {
 				if !contains(n.SameAs, id) {
@@ -330,12 +353,114 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	return a, nil
 }
 
+// madeBefore is the latest step before s that wrote f as s read it, nil when there is none.
+func madeBefore(steps []*traceStep, s *traceStep, f traceFile) *traceStep {
+	for _, o := range slices.Backward(steps) {
+		if o == s {
+			continue
+		}
+		if w, ok := o.write(f.Path); ok && sameHash(w.Hash, f.Hash) && (o.Start < s.Start || f.seen != 0 && f.seen == w.left.mtime) {
+			return o
+		}
+	}
+	return nil
+}
+
+// personal says whether p is a script, control stream or model by its name: a file a person writes. A settings file is
+// not among them, since a script can write its results into one.
+func personal(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".yaml", ".yml", ".toml":
+		return false
+	case ".stan", ".cpp", ".sas", ".mlxtran", ".m", ".do":
+		return true
+	}
+	return watch.IsCodeFile(p)
+}
+
+// quietWriter is the program that logs nothing and can have left a file with this mtime, "" when there is none.
+func quietWriter(steps []*traceStep, mtime int64) string {
+	if mtime == 0 {
+		return ""
+	}
+	for _, o := range steps {
+		if q := o.wroteQuietly(mtime); q != "" {
+			return q
+		}
+	}
+	return ""
+}
+
+// wroteOtherwise is the latest step before s that wrote f with other bytes than s read, nil when there is none. For a
+// script or control stream that is daily work and no reason to refuse: a person copies one and edits the copy.
+func wroteOtherwise(steps []*traceStep, s *traceStep, f traceFile) *traceStep {
+	for _, o := range slices.Backward(steps) {
+		if o == s {
+			continue
+		}
+		if w, ok := o.write(f.Path); ok && !sameHash(w.Hash, f.Hash) && (o.Start < s.Start || newer(f.seen, w.left.mtime)) {
+			return o
+		}
+	}
+	return nil
+}
+
+// producersFirst keeps the order of steps, but puts a step after the ones that made what it read, whatever the clock
+// says: a clock can step back between two runs, and a console's command can seem to start before it was typed. from
+// names the step that made a version (path\x00hash).
+func producersFirst(steps []*traceStep, from map[string]string) []*traceStep {
+	byID := map[string]*traceStep{}
+	for _, s := range steps {
+		byID[s.ID] = s
+	}
+	out := make([]*traceStep, 0, len(steps))
+	placed := map[string]bool{}
+	var place func(s *traceStep)
+	place = func(s *traceStep) {
+		if placed[s.ID] {
+			return
+		}
+		placed[s.ID] = true
+		for _, in := range s.Reads {
+			if by := byID[from[in.Path+"\x00"+strings.TrimPrefix(in.Hash, "sha256:")]]; by != nil {
+				place(by)
+			}
+		}
+		out = append(out, s)
+	}
+	for _, s := range steps {
+		place(s)
+	}
+	return out
+}
+
+// newer says whether one version of a file is later than another, by their mtimes; false when one is not known. The start
+// of a step alone does not tell which came first: under WSL the clock steps back by seconds, also while a step runs.
+func newer(a, b int64) bool { return a != 0 && b != 0 && a > b }
+
+// versionTime is the mtime of path as s left it, else as s read it; 0 when it is not known.
+func versionTime(s *traceStep, path string) int64 {
+	if w, ok := s.write(path); ok {
+		return w.left.mtime
+	}
+	for _, r := range s.Reads {
+		if r.Path == path {
+			return r.seen
+		}
+	}
+	return 0
+}
+
 // changedBy says what left path as it is here now (hash), after step s read or wrote it otherwise: the recorded command, or
 // that none here did. One that ran before s did not: its bytes were put back.
 func changedBy(steps []*traceStep, s *traceStep, root, path, hash string) string {
+	mine := versionTime(s, path)
 	var after []*traceStep
 	for _, o := range steps {
-		if o.Start > s.Start {
+		if o == s {
+			continue
+		}
+		if w, ok := o.write(path); ok && (o.Start > s.Start || newer(w.left.mtime, mine)) {
 			after = append(after, o)
 		}
 	}
@@ -350,6 +475,10 @@ func changedBy(steps []*traceStep, s *traceStep, root, path, hash string) string
 func rerunAdvice(n newStep) string {
 	if n.step != nil && len(n.step.Mixed) > 0 {
 		return "run what comes after that change as a command of its own, then check in"
+	}
+	if len(n.edited) > 0 && len(n.overwritten) == 0 {
+		f := andList(n.edited)
+		return "to keep the change, make it in a script that reads " + f + " as it was written and writes a new file, or give a file from outside a name of its own; then run this step on that file, and check in"
 	}
 	if len(n.overwritten) == 0 {
 		return "rerun it, then check in"
@@ -514,6 +643,11 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 	if len(a.New) == 0 {
 		fmt.Printf("%s: nothing new to check in; it comes from %s already checked in\n", a.File, plural(len(a.CheckedIn), "step"))
 		return nil
+	}
+	for _, n := range a.New {
+		for _, note := range n.Notes {
+			fmt.Printf("note: %s: %s\n", n.Command, note)
+		}
 	}
 	local := openCheckInState(root)
 	notes := openDrafts(root)
