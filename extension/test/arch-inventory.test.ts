@@ -106,6 +106,15 @@ test("inventory: the cockpit's listed templates and queries of a package this wi
   assert.ok(deriveInventory({ ...input, loaded: f.loaded }).templates.some((t) => t.name === "beta/approves"), "the same package, loaded: listed");
 });
 
+test("inventory: an older revision that is not admitted, beside the one in use, hides nothing of the package", () => {
+  const f = fixture();
+  const old = row("beta", { revision: H("e"), dir: ".kton/packages/beta@0", allowed: false });
+  const input = { ...f, listing: { ...f.listing, packages: [old, ...f.listing.packages] } as UiListing, templates: [...f.templates, { name: "beta/approves", package: "beta", fields: {} }] };
+  const inv = deriveInventory(input);
+  assert.ok(inv.templates.some((t) => t.name === "beta/approves"));
+  assert.ok(inv.queries.some((q) => q.name === "beta/other"));
+});
+
 test("inventory: a package refused at load shows its load reasons and stays out of the counts", () => {
   const f = fixture();
   const loaded: Loaded = { ...f.loaded, packages: { alpha: f.loaded.packages["alpha"] as MirrorPackage }, refusals: [{ package: "beta", revision: f.listing.packages.find((p) => p.name === "beta")?.revision ?? "", dir: f.listing.packages.find((p) => p.name === "beta")?.dir ?? "", atLoad: true, file: "ui/blocks/card.json", code: "viewer.pin", reason: "pin does not match" }] };
