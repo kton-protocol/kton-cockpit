@@ -247,8 +247,8 @@ type stepState struct {
 	left          map[string]fileStat // each write's file as its last close left it
 	readN, writeN []string
 	writtenHere   map[string]bool
-	mixed         map[string]bool // see Mixed; false while a close can still show that the step itself wrote it
-	writers       map[writer]bool // who has a file open for writing
+	mixed         map[string]bool  // see Mixed; false while a close can still show that the step itself wrote it
+	writers       map[writer]int64 // who has a file open for writing, and its size at the open
 	mixN          []string
 	now           map[string]known // each file's version as the step last met it
 	unseen        map[int]started  // the processes started that have logged no exec
@@ -379,7 +379,7 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 		}
 		if st == nil {
 			st = &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID}, reads: map[string]string{},
-				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}, mixed: map[string]bool{}, writers: map[writer]bool{}, now: map[string]known{}, unseen: map[int]started{}}
+				writes: map[string]string{}, left: map[string]fileStat{}, writtenHere: map[string]bool{}, toolWork: map[string]bool{}, mixed: map[string]bool{}, writers: map[writer]int64{}, now: map[string]known{}, unseen: map[int]started{}}
 			st.s.ID = "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)
 			steps = append(steps, st)
 			if owned && own == nil {
@@ -445,14 +445,21 @@ func parseTrace(r io.Reader, root string, owner []int) []*traceStep {
 					st.mixed[p] = true // written anew: the close that follows says nothing about what was read before
 				}
 				st.writtenHere[p] = true
-				st.writers[writer{p, e.PID}] = true
+				st.writers[writer{p, e.PID}] = e.Size
+			}
+		case "inherit": // a program started with the file open: `cmd > log &`, a script's child
+			if p, ok := rel(e.Path); ok && strings.Contains(e.Mode, "w") {
+				st.writers[writer{p, e.PID}] = e.Size
 			}
 		case "closew":
 			p, ok := rel(e.Path)
 			if !ok {
 				continue
 			}
-			delete(st.writers, writer{p, e.PID})
+			// closed as long as it was: a shell's redirect, which opens the file, copies the handle and closes the first
+			if size, open := st.writers[writer{p, e.PID}]; open && size != e.Size {
+				delete(st.writers, writer{p, e.PID})
+			}
 			if !contains(st.writeN, p) { // written again after it was deleted: still one file
 				st.writeN = append(st.writeN, p)
 			}
