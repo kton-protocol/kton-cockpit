@@ -693,3 +693,54 @@ func TestShim_PythonsSubprocessNamesWhatItStarts(t *testing.T) {
 		t.Errorf("%s more handles open afterwards: the log was opened again and left open", b)
 	}
 }
+
+// Every folder of a long list counts, and one that is cut ends with a whole name.
+func TestShim_ALongListOfFolders(t *testing.T) {
+	for name, c := range map[string]struct {
+		fill   int // bytes of the list before the project
+		hashed bool
+	}{
+		"5 kB":                     {5000, true},
+		"as long as allowed":       {watch.MaxFolderList, true},
+		"cut within the last name": {watch.MaxFolderList + 3, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			build(t)
+			proj, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(proj, "in.csv"), "a\n")
+			list := ""
+			for i := 0; len(list) < c.fill-len(proj)-1; i++ {
+				list += fmt.Sprintf("/a/%032d:", i)
+			}
+			if c.fill > 5000 { // to the byte: the list, its last name and the line's end
+				list = "/" + strings.Repeat("a", 200) + list
+				list = list[len(list)-(c.fill-len(proj)-1):]
+				list = "/" + strings.ReplaceAll(list[1:8], ":", "a") + list[8:]
+			}
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "watched"), list+proj+"\n")
+			logf := filepath.Join(dir, "t.tsv")
+			cmd := exec.Command(opsPath(t), "read", "in.csv")
+			cmd.Dir = proj
+			cmd.Env = append(os.Environ(), "LD_PRELOAD="+built.lib, "KTON_TRACE_LOG="+logf, "KTON_TRACE_HASH=@"+filepath.Join(dir, "watched"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			b, _ := os.ReadFile(logf)
+			head, rest, _ := strings.Cut(string(b), "\n")
+			if strings.Contains(rest, "sha256="+sum("a\n")) != c.hashed {
+				t.Errorf("hashed: %v, want %v", !c.hashed, c.hashed)
+			}
+			want := strings.TrimSuffix(list, ":")
+			if c.hashed {
+				want = list + proj
+			}
+			if _, got, _ := strings.Cut(head, "hash="); got != want {
+				t.Errorf("the header's list ends %q, want %q", got[max(0, len(got)-60):], want[max(0, len(want)-60):])
+			}
+		})
+	}
+}

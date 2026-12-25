@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -235,7 +236,11 @@ func namesFolder(line, folder []byte) bool {
 	}
 }
 
-// SetFolder adds (on) or removes a folder, makes the list rule from now on, and writes the files.
+// MaxFolderList is how long the list for the shim may be, in bytes: it reads no more (HASH_LIST in ktontrace.c).
+const MaxFolderList = 65535
+
+// SetFolder adds (on) or removes a folder, makes the list rule from now on, and writes the files. A list the shim would
+// not read to its end is refused: a folder past it would not be recorded, without a word.
 func (w *Watched) SetFolder(folder string, on bool) error {
 	folder = filepath.Clean(folder)
 	w.mu.Lock()
@@ -251,6 +256,9 @@ func (w *Watched) SetFolder(folder string, on bool) error {
 		out = append(out, folder)
 	}
 	sort.Strings(out)
+	if n := len(strings.Join(out, ":")) + 1; on && n > MaxFolderList {
+		return fmt.Errorf("the list of recorded folders is full (%d folders, %d of %d bytes): take finished projects off it with `cockpit recorder record off` there", len(out), n, MaxFolderList)
+	}
 	w.Folders, w.set = out, true
 	return w.save()
 }

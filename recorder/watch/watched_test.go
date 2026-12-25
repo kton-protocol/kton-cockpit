@@ -3,6 +3,7 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -217,5 +218,23 @@ func TestService_AFolderTakenOffTheListKeepsItsRecordings(t *testing.T) {
 				sv.Poll(time.Now())
 			}
 		})
+	}
+}
+
+// A list the shim would not read to its end is refused, and the one before stays; taking off is always possible.
+func TestWatched_AListTooLongForTheShimIsRefused(t *testing.T) {
+	hash := filepath.Join(t.TempDir(), "watched")
+	w := OpenWatched(t.TempDir(), hash)
+	if err := w.SetFolder("/"+strings.Repeat("a", MaxFolderList-4), true); err != nil { // with /b, a colon and the line's end: one too long
+		t.Fatal(err)
+	}
+	if err := w.SetFolder("/b", true); err == nil || !strings.Contains(err.Error(), "full") || w.Covers("/b") {
+		t.Errorf("one byte too long: %v, %v", err, w.Covers("/b"))
+	}
+	if err := w.SetFolder("/", true); err != nil {
+		t.Errorf("a list that just fits: %v", err)
+	}
+	if fi, err := os.Stat(hash); err != nil || fi.Size() != MaxFolderList {
+		t.Errorf("the shim's file: %v, %v", fi, err)
 	}
 }
