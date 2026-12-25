@@ -12,7 +12,7 @@ tags: [architecture, federation, cache, index, performance, listener]
 ## Status
 
 **Proposed 2026-12-25.** MH agreed on 25.12. to have this document written; whether it is built is decided after
-reading it. The open points are in section 9.
+reading it. The open points are in section 9. kton-review's design check of 8c76ef27 is worked in (sections 2 and 4 to 8).
 
 Amends ADR-027 item 9 (where a source's copy lives) and ADR-016 (the cache's folders). ADR-025 stays as it is
 (section 2).
@@ -51,13 +51,22 @@ copies. The times are single runs on a busy computer. The size of the difference
 **The copy moves out of the folder's part of the cache. The index is not changed.**
 
 ```
-<cache>/sources/<R>.git            the bare repository of one remote; R = hash of its normalised address (RemoteKey)
+<cache>/sources/<R>.git            the bare repository of one remote; R = hash of its address (below)
 <cache>/sources/<R>/<B>/clone      the detached worktree of one branch; B = hash of the branch name
-<cache>/<hash of the folder>/      stays: pulls.json and the folder's other state
+<cache>/numberings/<epoch>         the numbering of a copy that is gone (section 6)
+<cache>/<hash of the folder>/      stays: pulls.json, which sources the folder joined (section 6), its other state
 ```
 
 - Two folders share a copy when remote and branch are the same. The source's name in the configuration does not
   matter, nor does `path`, which only narrows what is read inside the copy.
+- **The same remote** is judged more strictly than `RemoteKey` does today, because the name now counts for all folders:
+  - `ssh` and `https` addresses of one repository share a copy; `http` and `git` ones have a copy of their own. So a
+    folder that names a protected address is never served what came over an unprotected one.
+  - For a relative `ssh` path the user is part of the address unless it is `git`: `alice@host:repo` and
+    `bob@host:repo` can be two repositories.
+- One folder may name the same copy twice (two names, or once by `https` and once by `ssh`). It is then read once,
+  under the first name. The feed does not handle this today: with two `dir` sources on one place it never reaches the
+  end (kton-review). That is a fault of its own and gets its own fix (section 8).
 - A source that names no branch has a copy of its own, since the remote's default branch can change.
 - The index finds the same path for every folder and so reads the records once. It needs no new rule: ADR-025 already
   keeps the path as the place a registry is read from and derives nothing else from it. An earlier estimate, given
@@ -81,12 +90,17 @@ copies. The times are single runs on a busy computer. The size of the difference
 
 - **Whether a source moved is asked per folder.** The window reads its inbox again when a pull says that a source
   moved. If another folder has already pulled, the copy no longer moves, and that window would show old messages. So
-  `pulls.json` keeps, per folder, the commit the folder last reported, and `from`, `to` and `moved` compare with that.
+  `pulls.json` gets a field `reported` per source: the commit this folder last reported. `from`, `to` and `moved`
+  compare with it, and only a pull that worked changes it. This one field decides something, unlike the rest of the
+  file; losing it means one `moved` too many, never one too few.
+- `pulls.json` gets a lock of its own, since the folder's one source lock goes away.
+- **`events/sourcePulled` after another folder's pull** has no pull of this folder to take `from` and `to` from. They are
+  then the commit this connection last knew and the one the copy is at.
 - **One fetch serves those who waited.** A pull that had to wait for another folder's fetch of the same remote uses
   its result when that fetch began after the pull was asked for; otherwise it fetches itself.
-- **Another way to the same remote.** One remote may be named as `https` in one folder and `ssh` in another. The copy
-  is fetched through the address it was made with. When that fails, the pulling folder tries its own address before
-  it reports a failure, so one folder's missing login does not stop the others.
+- **Another way to the same remote.** The copy is fetched through the address it was made with. When that fails, the
+  pulling folder tries its own address before it reports a failure, so one folder's missing login does not stop the
+  others.
 - `federation add` and `federation remove` delete the source's copy today. They must leave a shared one alone;
   `add` pulls it instead, so that it is fresh.
 
@@ -96,62 +110,112 @@ Today one lock per folder covers all its sources, and it is held while git talks
 let one slow remote stop every folder. So there are two kinds:
 
 - **The repository's lock** is held for a fetch. No reader takes it once its branch is there.
-- **The copy's lock** is held shared while a copy is read, and exclusively only while its files move to the new
-  commit. Nothing talks to the network under it.
+- **The copy's lock** is held shared while a copy is read. It is held exclusively while the files move to the new
+  commit and the new records are numbered (`.seq`), both in one hold. Nothing talks to the network under it.
 
-A reader takes the locks of its copies in the order of their paths. A pull holds one copy's lock at a time and never
-asks for a repository's lock while holding a copy's. So no two can wait for each other.
+The rules:
 
-## 6. Listeners: no message may be lost at the change
+1. A reader takes the locks of its copies in the order of their paths. A pull holds one copy's lock at a time. Nobody
+   asks for a repository's lock while holding a copy's: a reader that finds a copy missing first lets go of all it holds,
+   makes the copy, and starts again.
+2. **A waiting pull gets its turn.** The system's file locks give it none: with six steady readers a writer was still
+   waiting after 20 s (measured by kton-review). So each copy has a second lock file as a gate. A pull takes the gate,
+   then the lock. A reader takes the gate shared, then the lock shared, then lets go of the gate. New readers then
+   queue behind the pull; it got in after 0.2 to 0.3 s in the same measurement.
+3. Because of the gate no reader may take one copy's lock twice, one inside the other: it would wait for a pull that
+   waits for it. The locks a call holds travel with its context, and a second request finds them there.
+4. **The index holds a copy's lock while it reads that copy.** Today it holds none: it opens the registries after the
+   sources' lock was let go, and repairs a half-moved reading at the next question. With many folders pulling one copy
+   that is no longer rare enough. It takes the copy's lock, shared, before its own lock for that registry, one registry
+   at a time, so a long first reading holds up a pull of that one source only.
+5. Waiting for any of these locks ends with the caller's time limit, as a pull's own limit promises today.
 
-This is the part that needs the most care. A listener remembers how far it has read as a position in each copy, and
-the copy is named by its path. After the change it would meet copies it does not know. It then reads them from the
-start and, when it was itself started at a position (the usual way for a lane), **runs nothing** from them
-(SPEC §12.7), so that old messages do not run again. Messages that arrived since its last pass would be skipped with the rest, and nobody would be woken for them.
+## 6. Listeners: no message may be lost, none may run twice
 
-- The first time a folder reads a shared copy for a source it has an old copy of, the position is carried over by
-  record id: what the old copy holds up to the remembered position is read, everything else is new. The source is
-  not reported as read from its start.
-- The old copy is only read for this and is left where it is.
-- Without a readable old copy the present rule applies, and the listener's report names the source as it does today.
+This is the part that needs the most care. A listener remembers a position per registry, in a cursor. The registry is
+named by the path of its copy, and the position counts in that copy's own numbering. Another copy of the same source
+numbers the same records differently. A listener that meets a registry it does not know reads it from the start and, when
+it was itself started at a position (the usual way for a lane), **runs nothing** of it (SPEC §12.7). Without further
+rules, messages that arrived since its last pass would be lost at the change, and nobody would be woken for them.
 
-A shared copy that is damaged is made again under both locks and takes over the old numbering when that can be read.
-When it cannot, every listener on it reads it from the start and runs nothing, as today for one folder, and says so.
+**A place belongs to a source the folder joined, not to a path.** When a folder starts to read a source, it notes a
+random id for it, the *join*, beside its name and address. The cursor's entry is kept under the join, and says, as
+today, in which numbering it counts: every numbering has its own mark (`epoch`).
+
+**Another numbering is translated by record ids.** When the entry's mark is not that of the present copy, the feed
+takes the old numbering and skips exactly the records that stand in it at or before the old position. Every other record is
+new and runs. No single position in the new copy can say this, because old and new records are mixed there, so:
+
+- the entry keeps the old mark and position until the present copy was read to its end. A page may stop in the middle;
+  the next one goes on with both;
+- it holds for **each cursor by itself**, whenever it is used. A listener has two: where it stands, and where it
+  started, which it reads again from when a rule is added, perhaps weeks later;
+- the source is not reported as read from its start.
+
+**A numbering outlives its copy.** It is a list of ids and positions, about 80 bytes for each record. Whoever removes
+or remakes a copy first puts its numbering into `numberings/`. While a copy is there its own `.seq` is the numbering, and
+the join notes which copies it has had, the old per-folder one included, so the feed knows where to look. So a cursor finds its place again however old it is, and
+deleting old copies loses nobody's place. When a numbering is nowhere to be found (the cache was wiped), today's rule
+holds: read from the start, run nothing, and say so.
+
+What follows from this:
+
+| case | what a listener runs |
+|---|---|
+| the update to shared copies | exactly what came since its place. A cursor from before names the old copy's path; it is recognised by it |
+| the source's branch is changed | the records the old branch did not have, as today |
+| a damaged copy is made again | exactly what came since its place |
+| the source is removed and added again | nothing said before it was added again, as today: adding makes a new join |
+| the source's name now points to another remote | nothing of its past, as today: another address is a new join |
 
 ## 7. Old copies, and other versions
 
 - Nothing is deleted by the update. Old copies stay until the user removes them.
 - `cockpit federation clean` lists copies nobody uses: the old per-folder copies, and shared copies no existing folder
-  names. It only lists; `--delete` deletes what it listed. For this, a folder notes itself beside each copy it reads.
-- An older cockpit on the same computer keeps using its own copies. Both work side by side, and going back to the
-  older version works, at the old cost.
+  names. It only lists; `--delete` deletes what it listed, after putting each numbering into `numberings/`. For this, a
+  folder notes itself beside each copy it reads. Numberings are not cleaned: they are small, and only the owner of a
+  cursor knows whether it is still needed.
+- An older cockpit on the same computer keeps using its own copies. Both work side by side. Going back to the older
+  version works at the old cost, but a cursor written by the new version is not known to the old one: its listener reads
+  every source from the start and runs nothing of it, once. The release notes have to say so.
 
 ## 8. Building it
 
-| part | what | checked by |
+| part | what | needs |
 |---|---|---|
-| PR 1 | shared copies, the locks, `moved` per folder, positions carried over, SPEC §9.8 and SPEC §12.7 | the tests below |
-| PR 2 | `federation clean` | it lists nothing an existing folder uses, and deletes nothing without `--delete` |
+| PR 1 | the feed reads a place that is named twice only once (section 2). A fault of today, useful without the rest | nothing |
+| PR 2 | shared copies, locks, `reported`, joins and translated places, SPEC §9.8, SPEC §9.10 and SPEC §12.7 | MH's yes |
+| PR 3 | `federation clean` | PR 2 |
 
-PR 1 cannot be split: shared copies without carried positions would lose messages.
+PR 2 cannot be split further: shared copies without translated places would lose messages.
 
-Tests PR 1 must bring, each failing without its rule:
+Tests PR 2 must bring, each failing without its rule:
 
-1. Two folders with one source make one copy, one fetch and one read into the index.
+1. Two folders with one source make one copy, one fetch and one reading into the index.
 2. A folder whose configuration does not name a source gets none of its records, although the copy is there.
 3. Two folders that trust different keys read one copy, and each gets only what its keys signed.
-4. After folder A pulled, folder B's pull says `moved`, with the commit B last knew.
-5. A listener that changes from its old copy to the shared one runs exactly the messages that came since its last pass.
-6. A fetch that hangs does not stop another folder's question.
-7. Many folders pull and ask at once: no deadlock, and no half-moved copy is read.
-8. Removing a source in one folder leaves it readable in the other.
+4. After folder A pulled, folder B's pull says `moved`, with the commit B last reported; also when a pull of B failed
+   between two moves.
+5. A listener that changes from its old copy to the shared one runs exactly the messages since its last pass: with
+   records of several scopes in mixed order, and with pages so small that one stops in the middle.
+6. A rule added after the change gets its messages since the listener's start, also after another cursor of the folder
+   has read the shared copy to its end.
+7. The same after `clean --delete`, for a listener that stood still meanwhile.
+8. A changed branch runs only what the old branch did not have. A source removed and added again runs nothing old.
+9. Two names for one source give each record once, and the feed ends.
+10. `alice@host:repo` and `bob@host:repo` are two copies, `http` and `https` too; `https` and `ssh` are one.
+11. A fetch that hangs does not stop another folder's question.
+12. A pull gets in under steady readers, and a wait for a lock ends with the time limit.
+13. Many folders pull and ask at once, asking **through the index**: no deadlock, and no answer from a half-moved copy.
+14. Removing a source in one folder leaves it readable in the other.
 
 Then the measurement of section 1 is repeated with the real program, and a dry run is made on a copy of a lane's
 folder with its listener before a release.
 
 **Cost and risk.** After the update each computer reads its sources once more. The largest risk is section 6; the
 next is that more folders depend on one copy. No signed record is at risk: a folder's own records are not in the
-cache, and every copy can be fetched again.
+cache, and every copy can be fetched again. The change is larger than its idea:
+most of the work is in sections 5 and 6.
 
 ## 9. Open points for MH
 
@@ -164,6 +228,8 @@ cache, and every copy can be fetched again.
 **Q2. Old copies: who removes them?**
 - (a) **The user, with a command that lists first.** Recommended.
 - (b) The cockpit, once a copy was not used for 30 days. Less to do, but it deletes without being asked.
+
+Neither loses a listener's place, because the numberings stay (section 6).
 
 **Q3. Build it now?**
 - (a) **Yes, before someone works in several projects.** Recommended.
