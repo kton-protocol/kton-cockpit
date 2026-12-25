@@ -553,3 +553,39 @@ func TestShim_AnAgentsProcessSaysSo(t *testing.T) {
 		}
 	}
 }
+
+// sed -i writes a temporary file it makes with mkostemp and renames it onto the file: its content was in no event,
+// so nobody could tell what sed left (the file's version had no maker in any story).
+func TestShim_SedInPlaceIsHashed(t *testing.T) {
+	proj, evs := run(t, func(p string) { write(t, filepath.Join(p, "pk.txt"), "1\n2\n") }, "sed", "-i", "s/2/7/", "pk.txt")
+	r := find(evs, "rename", filepath.Join(proj, "pk.txt"))
+	if len(r) != 1 {
+		t.Fatalf("the rename onto pk.txt: %+v", evs)
+	}
+	if o := find(evs, "open", r[0].extra); len(o) != 1 || o[0].kv("new") != "1" {
+		t.Errorf("open of sed's temporary file: %+v", evs)
+	}
+	if c := find(evs, "closew", r[0].extra); len(c) != 1 || c[0].kv("sha256") != sum("1\n7\n") {
+		t.Errorf("closew of sed's temporary file: %+v", evs)
+	}
+}
+
+// The whole mkstemp family: each made, written, closed, renamed.
+func TestShim_EveryMkstempIsHashed(t *testing.T) {
+	names := []string{"mkstemp", "mkostemp", "mkstemps", "mkostemps", "mkstemp64", "mkostemp64", "mkstemps64", "mkostemps64"}
+	var args []string
+	for _, n := range names {
+		args = append(args, n, n+".out", "by "+n)
+	}
+	proj, evs := run(t, nil, append([]string{opsPath(t)}, args...)...)
+	for _, n := range names {
+		r := find(evs, "rename", filepath.Join(proj, n+".out"))
+		if len(r) != 1 {
+			t.Errorf("%s: no rename: %+v", n, evs)
+			continue
+		}
+		if c := find(evs, "closew", r[0].extra); len(c) != 1 || c[0].kv("sha256") != sum("by "+n) {
+			t.Errorf("%s: closew %+v", n, c)
+		}
+	}
+}

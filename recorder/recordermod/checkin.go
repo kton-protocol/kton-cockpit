@@ -109,6 +109,8 @@ type newStep struct {
 
 	step  *traceStep
 	draft *watch.Note
+	// overwritten are the outputs that hold other bytes here now: a rerun of the step replaces them
+	overwritten []string
 }
 
 type checkedInStep struct {
@@ -291,7 +293,8 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
 				n.Changed = append(n.Changed, f.Path+" is gone since this run")
 			} else if f.Hash == "" || !sameHash(now, f.Hash) {
-				n.Changed = append(n.Changed, f.Path+" changed since this run")
+				n.Changed = append(n.Changed, f.Path+" changed since this run"+changedBy(steps, root, f.Path, now))
+				n.overwritten = append(n.overwritten, f.Path)
 			}
 			for _, id := range producers(ctx, c, f.Hash) {
 				if !contains(n.SameAs, id) {
@@ -322,6 +325,26 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	a.NotPart = notPart(ctx, root, a)
 	a.Says = fmt.Sprintf("%s comes from %s: %d new, %d already checked in.", path, plural(len(a.New)+len(a.CheckedIn), "step"), len(a.New), len(a.CheckedIn))
 	return a, nil
+}
+
+// changedBy says what left path as it is here now (hash), after a step that wrote it otherwise: the recorded command,
+// or that none here did.
+func changedBy(steps []*traceStep, root, path, hash string) string {
+	if by := madeBy(steps, root, path, hash); by != nil {
+		return ", by " + by.Command
+	}
+	return ", by nothing recorded here (an edit by hand?)"
+}
+
+// rerunAdvice is what to do about a step whose files changed. A rerun writes its outputs again, over a correction made
+// to one since: that is said first, with the way that keeps the correction.
+func rerunAdvice(n newStep) string {
+	if len(n.overwritten) == 0 {
+		return "rerun it, then check in"
+	}
+	f := andList(n.overwritten)
+	return "a rerun overwrites that change to " + f + ". To keep the change, make it in a script that reads " + f +
+		" and writes a new file, and use that file from there on; then rerun this step and the ones after it, and check in"
 }
 
 // publishedElsewhere says whether a published step whose command is not the recorded step's, and whose inputs the
@@ -448,7 +471,7 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 	var problems []string
 	for _, n := range a.New {
 		if len(n.Changed) > 0 {
-			problems = append(problems, fmt.Sprintf("%s (%s): %s; rerun it, then check in", n.Key, n.Command, strings.Join(n.Changed, ", ")))
+			problems = append(problems, fmt.Sprintf("%s (%s): %s; %s", n.Key, n.Command, strings.Join(n.Changed, ", "), rerunAdvice(n)))
 		}
 		if n.draft != nil && !o.confirm {
 			var fields []string

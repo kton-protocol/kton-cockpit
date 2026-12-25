@@ -13,6 +13,12 @@
 
 ### Fixed
 
+- **The recorder sees what `sed -i` wrote.** The shim did not log a file made with `mkstemp` and its kin, the temporary
+  file `sed -i` and other tools rename onto the real one: the change was in no story. Folders recorded before keep
+  their gap; the shim of a new install records it.
+- **Check-in no longer advises a rerun that would overwrite a correction without saying so.** When a step's result was
+  changed after it ran, the refusal names the recorded command that changed it, or says that none here did, and how to
+  keep the change. Checked by `TestCheckInSaysWhatChangedAResultAndThatARerunOverwritesIt`.
 - **A recorder command honours a flag or refuses it, before it does anything.** `recorder checkout --remove`,
   `select`, `restore` and `base-on` took `--dry-run` and wrote anyway, and `select`, `base-on`, `open`,
   `checkout --remove` and a single `checkout` took `--json` and answered text. Each command now has the list of flags
