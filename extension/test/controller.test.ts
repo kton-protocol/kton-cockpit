@@ -2218,13 +2218,14 @@ test("a start shows the inbox and the waiting decisions before the packages' fil
   const home = () => s.h.trees["home"] ?? [];
   assert.equal(openIn(s.h.trees["inbox"]).length, 1, "the message is there");
   assert.equal(home().find((n) => n.id === "decisions")?.description, "2 unread decisions");
-  assert.equal(home().find((n) => n.id === "pkgs")?.description, "reading…", "what is still missing says so");
+  assert.equal(home().find((n) => n.label === "Packages")?.description, "reading…", "what is still missing says so");
+  assert.ok(!home().some((n) => n.id === "pkgs"), "not under the id of the row that has children: VS Code would keep that one closed");
   assert.deepEqual([s.read, s.steps], [[], ["the inbox is shown"]], "nothing the inbox does not need was asked for");
   s.files();
   await s.first;
   await s.wb.settled();
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
-  assert.match(home().find((n) => n.id === "pkgs")?.description ?? "", /^1 admitted/);
+  assert.deepEqual(home().filter((n) => n.label === "Packages").map((n) => [n.id, n.description, (n.children ?? []).length > 0]), [["pkgs", "1 admitted", true]]);
   assert.deepEqual([s.read, s.steps], [["doctor", "sources"], ["the inbox is shown", "the packages are read", "end"]]);
   await s.wb.refresh();
   assert.deepEqual(s.steps.length, 3, "a later poll is no start");
@@ -2260,6 +2261,51 @@ test("a decision and a message opened before the packages' files are read say so
   for (const k of [`decision:${P1}`, `thread:${M1}`]) assert.doesNotMatch(page(k), reading, k);
   assert.match(page(`thread:${M1}`), /<textarea/);
   assert.ok(s.h.reveals.slice(n).length >= 2 && s.h.reveals.slice(n).every((r) => !r), "drawn again without taking the front");
+});
+
+test("a window built again during its start: the replaced one draws nothing, tells no error and reads no further", async () => {
+  // the packages' files come after the new one took over
+  const s = await slowStart();
+  const status = s.h.statusHistory.length;
+  s.h.trees = {};
+  s.wb.stop();
+  s.files();
+  await s.first;
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual([s.h.trees, s.h.statusHistory.length - status, s.read, s.h.errors], [{}, 0, [], []]);
+  assert.deepEqual(s.steps, ["the inbox is shown"], "and it opens nothing: its start ends there");
+  await s.wb.refresh();
+  assert.deepEqual([s.h.trees, s.read], [{}, []], "nor does a poll that was already due");
+  // its inbox questions are answered after the new one took over
+  const slow = new FakeTransport();
+  let answer!: () => void;
+  const answered = new Promise<void>((go) => (answer = go));
+  const ask = slow.ask.bind(slow);
+  slow.ask = async (r) => { await answered; return ask(r); };
+  const a = await slowStart(slow);
+  a.wb.stop();
+  a.h.trees = {};
+  answer();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual(a.h.trees, {});
+  // it is replaced while it brings back the views of a reload
+  const v = await slowStart();
+  v.h.takeRestored = () => (v.wb.stop(), []);
+  v.files();
+  await v.first;
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual([v.steps.includes("the packages are read"), v.read], [true, []]);
+  // its inbox questions fail after the new one took over
+  const t = new FakeTransport();
+  let fail!: (e: Error) => void;
+  t.ask = () => new Promise((_, no) => (fail = no));
+  const l = await slowStart(t);
+  l.wb.stop();
+  l.h.trees = {};
+  for (let i = 0; i < 9; i++) { fail(new TransportError("ask timed out", 1, "")); await new Promise((r) => setTimeout(r, 1)); }
+  l.files();
+  await Promise.race([l.first, new Promise((r) => setTimeout(r, 50))]);
+  assert.deepEqual([l.h.trees, l.h.errors, l.read], [{}, [], []]);
 });
 
 test("a start whose package is refused when its files come asks the inbox again without it", async () => {
