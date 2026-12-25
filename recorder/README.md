@@ -116,7 +116,8 @@ Put the same three variables into `terminal.integrated.env.linux` for terminals.
 the file ktonwatch writes for the recorded folders. Choose them with the status bar item (kton → Record
 this folder / Stop recording), the explorer's folder menu, or `cockpit recorder record on|off` in the project
 (the same list, written directly, so it works without ktonwatch; a running ktonwatch reads it again); a change counts from the next R session or
-terminal on, without a reload. A session that ran outside every recorded folder is not stored. Without
+terminal on, without a reload. A session that ran outside every recorded folder, and whose log names
+none of them, is not stored, and its log is deleted when it ends. Without
 a list, sessions of every folder are stored, but the shim hashes no file, and `cockpit recorder check-in`
 finds no step that made a result as it is now: `record on` in the project is what a person in a terminal
 needs. Under "Sessions" in each project, a session can be kept or

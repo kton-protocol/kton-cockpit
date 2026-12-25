@@ -256,7 +256,7 @@ func (sv *Service) Poll(now time.Time) {
 		}
 	}
 	for id, tr := range sv.sessions {
-		if tr.dirty && !sv.Watched.Wanted(tr.s) {
+		if tr.dirty && !sv.Watched.Wanted(tr.s) && !(tr.s.Closed && sv.Watched.Names(tr.s.Log)) {
 			// ran outside every watched folder: not stored; once it has ended, its log goes too
 			tr.dirty = false
 			if tr.s.Closed {

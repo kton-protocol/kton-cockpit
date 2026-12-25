@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`ktonwatch` no longer deletes the recording of a terminal opened at home that went into the project.** It kept a session by
+  the folder its first command ran in, and deleted the log of any other when it ended, with the project's steps in it. Now a log
+  that names a recorded folder stays, and so does one that cannot be read. A log deleted before cannot be brought back.
+
 ## v0.5.47 — 2026-12-25
 
 From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;
