@@ -33,8 +33,12 @@ export const linuxProcs: ProcList = {
   },
 };
 
-/** Whether a command line resumes this conversation: `--resume <id>` or `--resume=<id>`. */
+/**
+ * Whether a command line resumes this conversation: `--resume <id>` or `--resume=<id>`. tmux never does: its server keeps the
+ * command line of the session it was started with, and so names that conversation for as long as any session runs in it.
+ */
 export function resumes(argv: readonly string[], id: string): boolean {
+  if (/(^|\/)tmux$/.test(argv[0] ?? "")) return false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--resume" && argv[i + 1] === id) return true;
     if (argv[i] === `--resume=${id}`) return true;
