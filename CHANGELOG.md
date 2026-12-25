@@ -20,12 +20,18 @@
 
 ### Fixed
 
+- **A program the recorder cannot see into excuses less**: check-in lets a changed file pass, with a note, when such a
+  program (a static one: pandoc, docker) may have written it. One that was the last line of its log, or was typed into a
+  recorded terminal, excused every later edit by hand, also in other recorded folders. When its end is not known it now
+  counts for 10 s after its start, and only where it ran; a later change is refused, and the refusal names the program.
+  Positron's own R is no longer taken for one when Positron was started from a recorded terminal.
 - **Check-in reads a shell command as one step also when its programs log into files of their own.** With a log name
   that holds `%p`, as the README has it, bash hands the name on as it is, and each program it starts writes its own log.
   `sed … > t; mv t a` under `bash -c` was several steps, one of which had written `t` empty; `nmfe75 … && Rscript gof.R`
   was two. The logs are now read together, in the order things happened, also when the clock stepped back. What is typed
   into a terminal stays one step per program, with the files the shell opened for it (`< a > b`). A script that starts
-  a console or a shell to type into is not joined with what is done there. The editor's story still shows them apart.
+  a console or a shell to type into is not joined with what is done there; a shell fed from the script's own text
+  (`bash <<X`, `echo … | sh`) looks the same in the log and stays apart too. The editor's story still shows them apart.
   A part of such a command that was checked in before does not stand for the whole.
 - **`R -e` as the last command of a `sh -c` line is one step**, not one for each line it ran.
 - **A view whose own layout is tabs shows one tab bar** (v0.5.46, real use): once four of its tabs had been opened, the

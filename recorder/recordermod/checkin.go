@@ -297,7 +297,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			} else if q := quietWriter(steps, f.seen); q != "" {
 				n.Notes = append(n.Notes, f.Path+" was not as "+by.Command+" wrote it; "+q+", a program the recorder cannot see into, ran then and may have changed it")
 			} else {
-				n.Changed = append(n.Changed, f.Path+" was not as "+by.Command+" wrote it, and nothing recorded here changed it (an edit by hand?)")
+				n.Changed = append(n.Changed, f.Path+" was not as "+by.Command+" wrote it, and nothing recorded here changed it (an edit by hand"+orQuiet(steps, f.seen)+"?)")
 				n.edited = append(n.edited, f.Path)
 			}
 			if now, err := fileHash(filepath.Join(root, f.Path)); err != nil {
@@ -389,6 +389,23 @@ func quietWriter(steps []*traceStep, mtime int64) string {
 		}
 	}
 	return ""
+}
+
+// orQuiet names the last program that logs nothing, was started before mtime and ended nobody knows when, for the
+// question what changed a file: such a program can have run for longer than quietSlack.
+func orQuiet(steps []*traceStep, mtime int64) string {
+	var last span
+	for _, o := range steps {
+		for _, q := range o.quiet {
+			if q.until == 0 && q.from > last.from && q.from < mtime {
+				last = q
+			}
+		}
+	}
+	if last.program == "" {
+		return ""
+	}
+	return ", or " + last.program + ", which the recorder cannot see into"
 }
 
 // wroteOtherwise is the latest step before s that wrote f with other bytes than s read, nil when there is none. For a
