@@ -448,3 +448,57 @@ func TestALogThatNamesTheCheckoutInASpawnLineIsRead(t *testing.T) {
 		t.Errorf("got %+v", s)
 	}
 }
+
+// A large file redirected into a program and written anew since: its hash is the one another step met that version with,
+// and check-in does not take the new version for an edit by hand.
+func TestALargeRedirectedFileWrittenAnewSince(t *testing.T) {
+	big := strings.Repeat("0123456789abcde\n", 1<<17)
+	r, rec := shimWorld(t, map[string]string{"one.txt": big, "two.txt": strings.Replace(big, "0", "1", 1)})
+	d, _ := traceCache()
+	rec("cat one.txt > big.txt")
+	one, _ := fileHash(filepath.Join(r.Root, "one.txt"))
+	rec("SHIM=$LD_PRELOAD exec env -u LD_PRELOAD sh -c 'export LD_PRELOAD=$SHIM KTON_TRACE_LOG=" + filepath.Join(d, "kton-cockpit", "trace", "terminal-%p.tsv") + "; wc -l < big.txt > n.txt'")
+	rec("cat two.txt > big.txt")
+	steps, err := readTrace(r.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, s := range steps {
+		if strings.HasPrefix(s.Command, "wc") {
+			got = s.Reads[0].Hash
+		}
+	}
+	if got != one {
+		t.Errorf("wc read %q, want %q", got, one)
+	}
+	for _, n := range checkInJSON(t, "n.txt").New {
+		if c := strings.Join(n.Changed, "; "); strings.HasPrefix(n.Command, "wc") && (strings.Contains(c, "by hand") || !strings.Contains(c, "changed since this run")) {
+			t.Errorf("check-in says %q", c)
+		}
+	}
+}
+
+func TestAReadWithoutAHashTakesTheOneOfItsVersion(t *testing.T) {
+	const a, b = "sha256:aa", "sha256:bb"
+	read := func(mtime int64, h string) *traceStep {
+		return &traceStep{Reads: []traceFile{{Path: "a", Hash: h, seen: mtime}}}
+	}
+	wrote := &traceStep{Writes: []traceFile{{Path: "a", Hash: a, left: fileStat{1, 7}}}}
+	for name, c := range map[string]struct {
+		others []*traceStep
+		want   string
+	}{
+		"as a step wrote it":           {[]*traceStep{wrote}, a},
+		"as another read it":           {[]*traceStep{read(7, b)}, b},
+		"another version":              {[]*traceStep{read(8, b)}, ""},
+		"two hashes for one time":      {[]*traceStep{wrote, read(7, b)}, ""},
+		"nobody else knows it, either": {[]*traceStep{read(7, "")}, ""},
+	} {
+		s := read(7, "")
+		nameUnhashedReads(append(c.others, s))
+		if s.Reads[0].Hash != c.want {
+			t.Errorf("%s: %q, want %q", name, s.Reads[0].Hash, c.want)
+		}
+	}
+}

@@ -666,28 +666,30 @@ func TestShim_AHereDocumentIsNoInput(t *testing.T) {
 
 func TestShim_TheLogOpenedAgainIsClosedAgain(t *testing.T) {
 	proj, _ := run(t, nil, "python3", "-c", "import os\nos.closerange(3, 256)\n"+
+		"n = lambda: len(os.listdir('/proc/self/fd'))\nbefore = n()\n"+
 		"for i in range(40): open('f%d' % i, 'w').close()\n"+
-		"n = len(os.listdir('/proc/self/fd'))\nopen('n', 'w').write(str(n))")
-	if b, _ := os.ReadFile(filepath.Join(proj, "n")); string(b) != "4" { // the standard ones and the listing's own
-		t.Errorf("%s handles open, want 4", b)
+		"after = n()\nopen('n', 'w').write(str(after - before))")
+	if b, _ := os.ReadFile(filepath.Join(proj, "n")); string(b) != "0" {
+		t.Errorf("%s more handles open, want none", b)
 	}
 }
 
 // Python's subprocess closes them in the child, between the fork and the start of the program.
 func TestShim_PythonsSubprocessNamesWhatItStarts(t *testing.T) {
 	proj, evs := run(t, nil, "python3", "-c", "import os, subprocess\n"+
+		"n = lambda: len(os.listdir('/proc/self/fd'))\nbefore = n()\n"+
 		"for i in range(3): subprocess.run(['/bin/true', 'x'])\n"+
-		"print(len(os.listdir('/proc/self/fd')), file=open('n', 'w'))")
+		"after = n()\nopen('n', 'w').write(str(after - before))")
 	var n int
 	for _, e := range find(evs, "spawn", "/bin/true") {
-		if n++; !strings.HasPrefix(e.extra, "cwd="+proj+";argv=/bin/true x") {
+		if n++; !strings.Contains(";"+e.extra, ";cwd="+proj+";argv=/bin/true x") { // child=…; first where Python takes posix_spawn
 			t.Errorf("the line says %q", e.extra)
 		}
 	}
 	if n != 3 {
 		t.Errorf("%d program starts named, want 3: %+v", n, evs)
 	}
-	if b, _ := os.ReadFile(filepath.Join(proj, "n")); strings.TrimSpace(string(b)) > "6" || len(b) != 2 {
-		t.Errorf("%s handles open afterwards: the log was opened again and left open", b)
+	if b, _ := os.ReadFile(filepath.Join(proj, "n")); strings.TrimSpace(string(b)) != "0" {
+		t.Errorf("%s more handles open afterwards: the log was opened again and left open", b)
 	}
 }

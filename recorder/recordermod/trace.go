@@ -179,7 +179,57 @@ func readTrace(root string) ([]*traceStep, error) {
 		all = append(all, s)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Start < all[j].Start })
+	nameUnhashedReads(all)
 	return all, nil
+}
+
+// nameUnhashedReads gives a read that has no hash (hashAsRead: the file is another one by now) the hash another step met
+// the same version with: the same path and mtime. None when they name two.
+func nameUnhashedReads(steps []*traceStep) {
+	type version struct {
+		path  string
+		mtime int64
+	}
+	known, two := map[version]string{}, map[version]bool{}
+	note := func(p string, mtime int64, h string) {
+		if mtime == 0 || h == "" {
+			return
+		}
+		v := version{p, mtime}
+		if k, ok := known[v]; ok && !sameHash(k, h) {
+			two[v] = true
+		}
+		known[v] = h
+	}
+	for _, s := range steps {
+		for _, f := range s.Writes {
+			note(f.Path, f.left.mtime, f.Hash)
+		}
+		for _, f := range s.Reads {
+			note(f.Path, f.seen, f.Hash)
+		}
+	}
+	for _, s := range steps {
+		for i, f := range s.Reads {
+			if v := (version{f.Path, f.seen}); f.Hash == "" && !two[v] {
+				s.Reads[i].Hash = known[v]
+			}
+		}
+	}
+}
+
+// namesFolder says whether a command line names the folder r or something in it, not one whose name only begins the same.
+func namesFolder(cmdline, r string) bool {
+	for {
+		_, after, ok := strings.Cut(cmdline, r)
+		if !ok {
+			return false
+		}
+		if after == "" || strings.ContainsRune("/ \t\n\\'\"`;:,|&<>()[]{}=", rune(after[0])) {
+			return true
+		}
+		cmdline = after
+	}
 }
 
 // The shared trace folder can hold many logs, most of them of other folders: at most maxSharedLogs of them are
@@ -563,7 +613,7 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			if e.PID == s.rootPID {
 				st.runs, st.typed = e.Extra, shellKindOf(e.Extra) == shellTyped
 			}
-			if within(e.Path) || slices.ContainsFunc(roots, func(r string) bool { return strings.Contains(e.Extra, r) }) ||
+			if within(e.Path) || slices.ContainsFunc(roots, func(r string) bool { return namesFolder(e.Extra, r) }) ||
 				st.typed && slices.ContainsFunc(l.ranIn, within) { // opened at home, then cd
 				st.here = true
 			}
@@ -669,7 +719,7 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 				}
 			}
 		case "spawn":
-			if within(spawnCwd(e)) || slices.ContainsFunc(roots, func(r string) bool { return strings.Contains(e.Extra[strings.Index(e.Extra, "argv=")+1:], r) }) {
+			if within(spawnCwd(e)) || slices.ContainsFunc(roots, func(r string) bool { return namesFolder(e.Extra[strings.Index(e.Extra, "argv=")+1:], r) }) {
 				st.here = true // the program may log nothing itself (a static one)
 			}
 			if c, err := strconv.Atoi(e.KV("child")); err != nil {

@@ -385,6 +385,12 @@ func TestHowLongASilentProgramCounts(t *testing.T) {
 			[]int{5}, []int{60}, ", or pandoc"},
 		"typed elsewhere, with a file of this one": {[]string{ev(0, 10, 1, "exec", "q", "/home", "bash"), ev(5*s, 11, 10, "spawn", "q", "/bin/pandoc", "cwd=/q;argv=pandoc /p/a.md")},
 			[]int{5}, []int{60}, ", or pandoc"},
+		"typed elsewhere, with a file of a folder whose name begins the same": {[]string{ev(0, 10, 1, "exec", "q", "/home", "bash"), ev(5*s, 11, 10, "spawn", "q", "/bin/pandoc", "cwd=/q;argv=pandoc /p-2/a.md")},
+			nil, []int{5}, ""},
+		"with a file of each": {[]string{ev(0, 10, 1, "exec", "q", "/home", "bash"), ev(5*s, 11, 10, "spawn", "q", "/bin/pandoc", "cwd=/q;argv=pandoc /p-2/a.md '/p/b 1.md'")},
+			[]int{5}, []int{60}, ", or pandoc"},
+		"in another folder, naming one whose name begins the same": {[]string{ev(0, 10, 1, "exec", "q", "/q", "nice pandoc /p-2/a"), ev(5*s, 10, 1, "spawn", "q", "/bin/pandoc", "cwd=/q;argv=pandoc /p-2/a")},
+			nil, []int{5}, ""},
 		"typed in a folder whose name begins the same": {[]string{ev(0, 10, 1, "exec", "q", "/home", "bash"), ev(5*s, 11, 10, "spawn", "q", "/bin/pandoc", "cwd=/p2;argv=pandoc a.md")},
 			nil, []int{5}, ""},
 	} {
