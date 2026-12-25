@@ -21,6 +21,10 @@
   its person has an Archive pane, closed at first, in place of the Inbox and Decisions panes. It holds the briefings (the views
   named by `kton.home.openViewOnStart`, newest first), all decisions and all messages. Closed threads and taken decisions open
   there, read only. Home and the status bar show no count of messages; the waiting decisions and their badge stay on Home.
+- **A decision is answered on its page** in a window with an Archive (`kton.briefing.key`): the options to choose from, none
+  chosen beforehand, a comment, and one Sign, off until an option is chosen. The sign dialog shows the choice and the comment
+  again. "Answer differently" signs the comment as the answer. A comment that is not signed yet is kept, also over a reload, and
+  is back when the decision is opened again; the choice is made again.
 - **An open view of a package comes back after a window reload**, in the same tab and column, without taking the keyboard. It is
   read afresh, so a place inside it (a tab, a filter) starts again. A tab whose view is no longer installed closes. Other pages of
   the workbench still close on a reload.
