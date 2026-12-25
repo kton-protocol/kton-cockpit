@@ -19,7 +19,7 @@ import { CompositionHost, LeafHost, type ActWhere, type AskEach, type Backend, t
 export type { BatchItem, BatchOutcome } from "./host.js";
 import { runStartedOf, type BoundTerm } from "../transport/port.js";
 import { CHECK_FRESH_MS, CHECK_TIMEOUT_S, checkEntriesFor, normalizeCheckRows, type CheckState } from "../ui/claim-checks.js";
-import { applies, isView, oneNumber, partition, planComposition, planEntry, statusLine, type Subject } from "./slots.js";
+import { applies, isView, newestView, oneNumber, partition, planComposition, planEntry, statusLine, type Subject } from "./slots.js";
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
 import { SIGNER_QUERY } from "../identity.js";
 import { approvalMark, type ApprovalMark } from "../ui/signed.js";
@@ -790,8 +790,7 @@ export class PackagesArea {
     // the architecture view's own tables (built-in queries of the workbench's package): built from what the cockpit
     // listed, so there is nothing to ask
     if (pkg === BUILTIN && this.synthetic.has(name)) return this.synthetic.get(name);
-    const owners = this.queryOwners.get(name);
-    const q = this.queryNames.has(`${pkg}/${name}`) || (owners !== undefined && owners.size > 1 && owners.has(pkg)) ? `${pkg}/${name}` : name;
+    const q = this.queryNameFor(pkg, name);
     const ask = (graphs?: readonly string[]) => this.t.ask({ query: "sparql", name: q, ...(Object.keys(terms).length ? { bindTerms: terms } : {}), ...(graphs?.length ? { graphs } : {}), format: "sparql-results+json", limit: BLOCK_ROW_LIMIT, timeoutSeconds: timeoutS }, supersede !== undefined || background ? { ...(supersede !== undefined ? { supersede } : {}), ...(background ? { background: true } : {}) } : undefined);
     // a use whose narrowing was refused, or answered wide, stays wide: asked wide at once, never narrowed-then-wide each time
     const tryNarrow = narrow !== undefined && !narrow.isWide();
@@ -1213,8 +1212,38 @@ export class PackagesArea {
       this.ui.log(`open ${key}: failed: ${(err as Error)?.message ?? String(err)}`);
       throw err;
     }
-    if (shown) this.ui.log(`open ${key}: shown`);
+    if (shown) {
+      this.ui.log(`open ${key}: shown`);
+      this.noteViewShown(key);
+    }
     return shown;
+  }
+
+  /** The packages whose view this window has shown, by a click or on start (kept in the window's own state, never in a registry). */
+  private viewsShown(): string[] {
+    const v = this.ui.memo?.get(VIEWS_SHOWN);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  }
+  private noteViewShown(key: string): void {
+    const e = this.loaded?.entries.find((x) => entryKey(x) === key);
+    if (!e || !isView(e)) return;
+    const had = this.viewsShown();
+    if (!had.includes(e.package)) this.ui.memo?.set(VIEWS_SHOWN, [...had, e.package].slice(-VIEWS_SHOWN_MAX));
+  }
+
+  /**
+   * kton.home.openViewOnStart: the newest matching package's view opens, once per window: a view the window has shown before
+   * stays as the person left it, open or closed. True when it opened now.
+   */
+  async openViewOnStart(pattern: string): Promise<boolean> {
+    const e = newestView(this.loaded?.entries ?? [], pattern, (name) => this.listing?.packages.find((p) => p.name === name && p.revision === this.loaded?.packages[name]?.revision)?.sealedAt);
+    if (!e) {
+      this.ui.log(`open on start: no installed view matches ${pattern} (kton.home.openViewOnStart)`);
+      return false;
+    }
+    if (this.viewsShown().includes(e.package)) return false;
+    this.ui.log(`open on start: ${entryKey(e)} (kton.home.openViewOnStart ${pattern})`);
+    return !!(await this.openSlot(entryKey(e), viewSubject(e)));
   }
 
   private async openSlotPlanned(key: string, s: Subject): Promise<CompositionHost | LeafHost | undefined> {
@@ -1981,6 +2010,10 @@ export function areaSubject(e: SlotEntry): Subject {
   const scope = e.area?.scopes?.records ?? `${e.package}/${e.file}`;
   return { kind: "scope", iri: `https://kton.dev/scope/${encodeURIComponent(scope)}`, id: scope, scope };
 }
+
+/** the window's own state: the packages whose view it has shown (the last ones are enough: an old one is never the newest again) */
+const VIEWS_SHOWN = "kton.viewsShown";
+const VIEWS_SHOWN_MAX = 200;
 
 /**
  * A view's subject: the view's own place (<package>/<file>), {kind: scope}. Its IRI is the shell's own name for the

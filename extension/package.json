@@ -274,6 +274,11 @@
           "default": true,
           "description": "When the window starts and exactly one decision is waiting that a package's review view applies to, open that review view."
         },
+        "kton.home.openViewOnStart": {
+          "type": "string",
+          "default": "",
+          "description": "When the window starts, open the view of the newest installed package whose name matches this pattern (* stands for any characters, for example report-*). It opens by itself only once; after that it stays as you left it. Empty: off."
+        },
         "kton.home.guardRules": {
           "type": "string",
           "enum": ["onOpen", "off", "always"],

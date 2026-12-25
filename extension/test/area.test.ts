@@ -265,6 +265,20 @@ test("a query name two packages bring, listed plainly with each package: the pan
   assert.deepEqual(c.state.asked, ["items"]);
 });
 
+test("a query name two packages bring is asked qualified also when the cockpit's listing could not be read", async () => {
+  const tile = (p: string, b: Buffer) => (p === "ui/review.json" ? Buffer.from(JSON.stringify({ slot: "home-tile", label: "Items", query: "items" })) : b);
+  const one = good("1", tile);
+  const two = listed(join(PKGS, "hostile", "good"), "qa.second", "1", tile);
+  const c = cockpit(one);
+  const t = Object.assign(c.t, {
+    uiList: async () => ({ ok: true, value: { packages: [one.pkg, two.pkg] } as UiListing }),
+    uiCat: async (pkg: string, h: string) => reader(pkg.includes("qa.second") ? two : one)(pkg, h),
+    list: async () => ({ ok: false, refusal: { code: "config.invalid", reason: "no listing" } }),
+  }) as unknown as Transport;
+  await new PackagesArea(t, windowUi().ui, actPath().path).refresh();
+  assert.deepEqual([...c.state.asked].sort(), ["hostile-good/items", "qa.second/items"]);
+});
+
 test("requireReviewed through the area: a review row whose approvedCommit is a 7-hex prefix keeps the act blocked; the full sha unblocks it", async () => {
   const full = "0123456789abcdef0123456789abcdef01234567";
   const reviewRows = (approved: string) => ({ ok: true, value: { results: { head: { vars: ["approvedCommit", "by"] }, results: { bindings: [{ approvedCommit: { type: "literal", value: approved }, by: { type: "literal", value: "R" } }] } } } });

@@ -155,6 +155,23 @@ test("list: templates (say --json), queries (ask --json) and workflows", async (
   assert.deepEqual(out.value.queries[1], { name: "inbox-open", parameters: ["LANE"], package: "lanes" });
 });
 
+test("list: a folder whose packages bring no workflows (workflow list refused, query.unknown) keeps its templates and queries; another refusal is one", async () => {
+  const listing = (code: string) =>
+    fakeCockpit([
+      { argv0: "say", argv1: "--json", stdout: JSON.stringify([{ name: "approves", fields: {} }]) },
+      { argv0: "ask", argv1: "--json", stdout: JSON.stringify([{ name: "one/items", package: "one" }, { name: "two/items", package: "two" }]) },
+      { argv0: "workflow", argv1: "list", exit: 2, stdout: JSON.stringify({ code, clause: "SPEC §9.9", reason: "no allowed package brings the query \"workflows\"" }) },
+    ]).transport.list();
+  const none = await listing("query.unknown");
+  assert.ok(none.ok);
+  assert.deepEqual(none.value.workflows, []);
+  assert.deepEqual(none.value.templates.map((t) => t.name), ["approves"]);
+  assert.deepEqual(none.value.queries.map((q) => q.name), ["one/items", "two/items"]);
+  const other = await listing("config.invalid");
+  assert.ok(!other.ok);
+  assert.equal(other.refusal.code, "config.invalid");
+});
+
 test("version reads version --json (cockpit, revision); non-JSON is a TransportError", async () => {
   const { transport, argvLog } = fakeCockpit([{ argv0: "version", argv1: "--json", stdout: JSON.stringify({ cockpit: "v0.5.1", revision: "e88adfba36a24a93", modified: false, go: "go1.25", kernels: [] }) }]);
   const out = await transport.version();
