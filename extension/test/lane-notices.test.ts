@@ -177,11 +177,12 @@ test("lane messages: bringForward with a lane that is not started opens nothing 
 
 // ---- the conversation notice: a lane open in this window's conversation view with new kept wakes (status conversation, pending)
 
-function conv() {
+function conv(tells?: boolean) {
   const infos: string[] = [];
-  const n = new ConversationNotices({ info: (t) => void infos.push(t), log: () => undefined });
+  const logs: string[] = [];
+  const n = new ConversationNotices({ info: (t) => void infos.push(t), ...(tells === undefined ? {} : { tells: () => tells }), log: (l) => void logs.push(l) });
   const row = (pending: number, o: Partial<ConversationRow> = {}): ConversationRow => ({ session: "lane-a", lane: "lane-a", status: "conversation", pending, here: true, ...o });
-  return { n, infos, row };
+  return { n, infos, logs, row };
 }
 
 test("conversation notice: pending 2 in this window's conversation view is one toast 'lane-a: 2 new, type check'; the same 2 again is none; 3 is one more", () => {
@@ -233,4 +234,14 @@ test("conversation notice: held (the module's word for a view in a terminal tab)
   assert.deepEqual(c.infos, ["lane-a: 1 new, type check"]);
   assert.equal(c.n.update([c.row(1, { status: "held" })]), 0, "the same count: no toast");
   assert.equal(c.n.update([c.row(2, { status: "held", session: "b", lane: "b", here: false })]), 0, "another window's take: no toast");
+});
+
+test("conversation notice: kton.sessions.notifyNewMessages off: no toast, one log line per rise; on: told", () => {
+  const c = conv(false);
+  assert.equal(c.n.update([c.row(2)]), 0);
+  c.n.update([c.row(2)]);
+  assert.equal(c.infos.length, 0);
+  assert.equal(c.logs.filter((l) => /2 new .*no toast \(kton\.sessions\.notifyNewMessages is off\)/.test(l)).length, 1);
+  const on = conv(true);
+  assert.equal(on.n.update([on.row(2)]), 1);
 });

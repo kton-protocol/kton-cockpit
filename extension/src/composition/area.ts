@@ -1229,13 +1229,18 @@ export class PackagesArea {
     if (!e || !isView(e)) return;
     const had = this.viewsShown();
     if (had.some((v) => v.package === e.package)) return;
-    const at = this.sealedAtInUse(e.package);
+    const at = this.firstSealedAt(e.package);
     this.ui.memo?.set(VIEWS_SHOWN, [...had, { package: e.package, ...(at ? { sealedAt: at } : {}) }].slice(-VIEWS_SHOWN_MAX));
   }
-  /** the seal date of a package's revision in use, as the listing gives it */
-  private sealedAtInUse(name: string): string | undefined {
-    const revision = this.loaded?.packages[name]?.revision;
-    return this.listing?.packages.find((p) => p.name === name && p.revision === revision)?.sealedAt;
+  /**
+   * When a package was first sealed: the earliest seal date of its installed revisions (the same package id as the one in use), so a
+   * correction sealed later does not make it newer. With only the corrected revision installed it is that one's.
+   */
+  private firstSealedAt(name: string): string | undefined {
+    const rows = this.listing?.packages ?? [];
+    const id = rows.find((p) => p.name === name && p.revision === this.loaded?.packages[name]?.revision)?.package;
+    const dates = rows.filter((p) => p.package === id && p.name === name).flatMap((p) => (p.sealedAt ? [p.sealedAt] : []));
+    return dates.sort((a, b) => Date.parse(a) - Date.parse(b))[0];
   }
 
   /**
@@ -1243,7 +1248,7 @@ export class PackagesArea {
    * before stays as the person left it, open or closed. True when one opened now.
    */
   async openViewOnStart(pattern: string): Promise<boolean> {
-    const { any, entry: e } = viewToOpen(this.loaded?.entries ?? [], pattern, (name) => this.sealedAtInUse(name), this.viewsShown());
+    const { any, entry: e } = viewToOpen(this.loaded?.entries ?? [], pattern, (name) => this.firstSealedAt(name), this.viewsShown());
     if (!any) this.ui.log(`open on start: no installed view matches ${pattern} (kton.home.openViewOnStart)`);
     if (!e) return false;
     this.ui.log(`open on start: ${entryKey(e)} (kton.home.openViewOnStart ${pattern})`);

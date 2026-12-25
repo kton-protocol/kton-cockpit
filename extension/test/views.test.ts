@@ -268,15 +268,24 @@ test("open on start: a view opened by a click counts as shown", async () => {
   assert.equal(await again.area.openViewOnStart("qa.*"), false);
 });
 
-test("open on start: the seal is that of the revision in use, not of another installed one of the same name", async () => {
-  const at = (name: string, label: string, sealedAt: string, allowed: boolean) => {
+test("open on start: a package counts with its first seal, over its installed revisions; another package id of the name does not", async () => {
+  const at = (name: string, label: string, day: number, more: object = {}) => {
     const f = listed(join(PKGS, "views", "qa.views"), name, label);
-    return { ...f, pkg: { ...f.pkg, sealedAt, allowed } };
+    return { ...f, pkg: { ...f.pkg, sealedAt: `2026-01-${day}T00:00:00Z`, ...more } };
   };
-  const w = views(new Map(), [at("qa.a", "2", "2026-01-09T00:00:00Z", false), at("qa.a", "1", "2026-01-01T00:00:00Z", true), at("qa.b", "1", "2026-01-05T00:00:00Z", true), at("qa.c", "1", "2026-01-03T00:00:00Z", true)]);
-  await w.area.refresh();
-  assert.equal(await w.area.openViewOnStart("qa.*"), true, w.errors.join("; "));
-  assert.match(w.shown[0]?.key ?? "", /^composition:qa\.b\//);
+  const first = async (...fx: ReturnType<typeof at>[]) => {
+    const w = views(new Map(), fx);
+    await w.area.refresh();
+    assert.equal(await w.area.openViewOnStart("qa.*"), true, w.errors.join("; "));
+    return /^composition:(qa\.[a-z])\//.exec(w.shown[0]?.key ?? "")?.[1];
+  };
+  // qa.a of the 22nd, corrected on the 24th, qa.b of the 23rd: neither shown yet, qa.b is the new one, in any order of the listing
+  const old = at("qa.a", "1", 22, { usable: false }), corrected = at("qa.a", "2", 24, { usable: true }), b = at("qa.b", "1", 23);
+  assert.equal(await first(old, corrected, b), "qa.b");
+  assert.equal(await first(corrected, old, b), "qa.b");
+  assert.equal(await first(corrected, b), "qa.a", "only the correction installed: nothing says it is older");
+  const stranger = at("qa.b", "0", 10, { package: `sha256:${"9".repeat(64)}`, allowed: false });
+  assert.equal(await first(stranger, old, b), "qa.b", "a foreign package of the same name does not date it");
 });
 
 test("open on start: what the window keeps is each view's package and first seal, the last 200, and only of views", async () => {

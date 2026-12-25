@@ -188,7 +188,7 @@ class Clk implements Clock {
 }
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void>; tabs?: SessionTabs; attach?: SessionAttach; wait?: (ms: number) => Promise<void>; scope?: SurfaceScope; openFor?: (s: string, l: string) => readonly Record<string, string>[]; here?: string; columns?: string[]; notices?: string[] } = {}) {
+function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[]; mapped?: string[]; result?: () => Promise<HostRunResult>; picks?: Array<number | undefined>; onPick?: (n: number) => void | Promise<void>; tabs?: SessionTabs; attach?: SessionAttach; wait?: (ms: number) => Promise<void>; scope?: SurfaceScope; openFor?: (s: string, l: string) => readonly Record<string, string>[]; here?: string; columns?: string[]; notices?: string[]; tells?: boolean } = {}) {
   const picked: Array<{ title: string; items: readonly PickItem[] }> = [];
   const clock = new Clk();
   const shown: Array<ReadonlyArray<SlotView | undefined>> = [];
@@ -200,7 +200,7 @@ function bar(opts: { bySurface?: string; rows?: () => unknown; acts?: TreeAct[];
   const logs: string[] = [];
   const statuses: string[] = [];
   const sb = new SideBar({
-    ...(opts.tabs ? { tabs: opts.tabs } : {}), ...(opts.attach ? { attach: opts.attach } : {}), ...(opts.wait ? { wait: opts.wait } : {}), ...(opts.scope ? { surface: () => opts.scope as SurfaceScope } : {}), ...(opts.openFor ? { openFor: opts.openFor } : {}), ...(opts.here ? { here: opts.here } : {}), ...(opts.notices ? { notice: (t: string) => void opts.notices?.push(t) } : {}), status: (x) => void statuses.push(x),
+    ...(opts.tabs ? { tabs: opts.tabs } : {}), ...(opts.attach ? { attach: opts.attach } : {}), ...(opts.wait ? { wait: opts.wait } : {}), ...(opts.scope ? { surface: () => opts.scope as SurfaceScope } : {}), ...(opts.openFor ? { openFor: opts.openFor } : {}), ...(opts.here ? { here: opts.here } : {}), ...(opts.notices ? { notice: (t: string) => void opts.notices?.push(t) } : {}), ...(opts.tells === undefined ? {} : { tells: () => opts.tells as boolean }), status: (x) => void statuses.push(x),
     source: { placedTrees: async () => [p], treeRows: async (x) => (x.source ? await sources.answer(x.source).then((a) => (a.ok && a.format === "rows" ? { ok: true as const, rows: a.rows } : { ok: false as const, why: "x" })) : { ok: false, why: "no" }) },
     port: { show: (s) => void shown.push(s), pick: async (title, items) => (picked.push({ title, items }), await opts.onPick?.(picked.length), (opts.picks ?? []).shift()) }, host, identityName: () => "me", log: (l) => logs.push(l), clock, now: () => clock.t,
   });
@@ -1307,6 +1307,11 @@ test("session rows: a lane open in this window's conversation view with new kept
   rows = rows.map((r) => (r["name"] === "lane-a" ? { ...r, pending: "3" } : r));
   await b.sb.refresh(0);
   assert.deepEqual(notices, ["lane-a: 2 new, type check", "lane-a: 3 new, type check"]);
+  const quiet: string[] = [];
+  const q = bar({ rows: () => rows, bySurface: "name", tabs: tabsOf(["lane-a"]), acts: SESSION_ACTS, mapped: MAPPED, columns: ["name", "state", "status", "pending"], notices: quiet, tells: false });
+  await q.sb.sync();
+  await tick();
+  assert.deepEqual(quiet, [], "kton.sessions.notifyNewMessages off");
   assert.equal(b.last()?.nodes[0]?.description, "● conversation · open in a tab here · 3 new");
   assert.equal(b.last()?.nodes[1]?.description, "● conversation · 4 new");
 });

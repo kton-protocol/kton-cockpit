@@ -53,7 +53,7 @@ export function nameMatches(pattern: string, name: string): boolean {
   return true;
 }
 
-/** A package whose view the window has shown, and the seal date of the revision it showed first (absent: the listing gave none). */
+/** A package whose view the window has shown, and when the package was first sealed (absent: the listing gave no date). */
 export interface ShownView {
   readonly package: string;
   readonly sealedAt?: string;
@@ -68,8 +68,8 @@ const newer = (a: ShownView, b: ShownView): boolean => {
 
 /**
  * The view that opens by itself (kton.home.openViewOnStart): of the packages whose name matches and whose view was not shown yet, the
- * newest, when it is newer than every matching one shown. So a corrected older package (sealed again) never holds a new one back, and
- * older ones not shown do not come up one per start. Newer: the later seal of the revision in use (`sealedAt` by package name); one
+ * newest, when it is newer than every matching one shown. So a corrected older package (sealed again) does not hold a new one back, and
+ * older ones not shown do not come up one per start. Newer: first sealed later (`sealedAt` by package name); one
  * without a seal date is older than any with one, and of equal ones the name that sorts last is newer. `any`: whether a view matches at all.
  */
 export function viewToOpen(entries: readonly SlotEntry[], pattern: string, sealedAt: (pkg: string) => string | undefined, shown: readonly ShownView[] = []): { readonly any: boolean; readonly entry?: SlotEntry } {

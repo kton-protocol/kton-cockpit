@@ -654,6 +654,8 @@ export interface SideBarDeps {
   here?: string;
   /** an information toast: `<lane>: N new, type check` while a lane open in this window's conversation view has kept wakes */
   notice?(text: string): void;
+  /** kton.sessions.notifyNewMessages: false: that toast is not shown; absent: it is */
+  tells?(): boolean;
   /** an error the person sees (a window on another machine that cannot be opened); absent: the status bar */
   error?(text: string): void;
   /** a window on another machine (Open conversation on a session of another machine); absent: not offered there */
@@ -730,7 +732,7 @@ export class SideBar {
   constructor(private readonly d: SideBarDeps) {
     this.clock = d.clock ?? realClock;
     this.now = d.now ?? Date.now;
-    this.conversationNotices = new ConversationNotices({ info: (t) => d.notice?.(t), log: (l) => d.log(l) });
+    this.conversationNotices = new ConversationNotices({ info: (t) => d.notice?.(t), tells: () => d.tells?.() ?? true, log: (l) => d.log(l) });
   }
 
   /** The packages changed (or the window starts): the placed compositions again, each in its slot. */

@@ -152,7 +152,7 @@ export interface ConversationRow {
 export class ConversationNotices {
   /** session → the count last told (or lowered to) */
   private readonly told = new Map<string, number>();
-  constructor(private readonly host: { info(text: string): void; log(line: string): void }) {}
+  constructor(private readonly host: { info(text: string): void; /** kton.sessions.notifyNewMessages: false: no toast, a log line; absent: told */ tells?(): boolean; log(line: string): void }) {}
 
   /** A read of the session rows: returns how many toasts were shown. */
   update(rows: readonly ConversationRow[]): number {
@@ -171,6 +171,10 @@ export class ConversationNotices {
         continue;
       }
       this.told.set(r.session, r.pending);
+      if (this.host.tells?.() === false) {
+        this.host.log(`session ${r.session}: ${r.pending} new while its conversation is open here: no toast (kton.sessions.notifyNewMessages is off)`);
+        continue;
+      }
       this.host.log(`session ${r.session}: ${r.pending} new while its conversation is open here (${last} told before): toast`);
       this.host.info(conversationNoticeText(r.lane, r.pending));
       n++;
