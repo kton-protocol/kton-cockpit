@@ -17,6 +17,10 @@
 - **A new message of a session can stay quiet** (`kton.sessions.notifyNewMessages`, on by default): switched off, a new
   message shows in the Inbox and on the session's row, without a notification, also for a conversation open in the
   window ("N new, type check"). Messages about the window itself still show.
+- **A calm window with an Archive** (`kton.briefing.key`, off by default): a window that names the key of the one who briefs
+  its person has an Archive pane, closed at first, in place of the Inbox and Decisions panes. It holds the briefings (the views
+  named by `kton.home.openViewOnStart`, newest first), all decisions and all messages. Closed threads and taken decisions open
+  there, read only. Home shows no count of messages; the waiting decisions and their badge stay on Home.
 
 ### Fixed
 

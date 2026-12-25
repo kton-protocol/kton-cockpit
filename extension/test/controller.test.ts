@@ -1590,6 +1590,105 @@ test("kton.sessions.notifyNewMessages: off, a lane's new message shows no notifi
   }
 });
 
+const BRIEFER = "00112233445566ff";
+const withBadge = () => {
+  const badges: Array<[string, number]> = [];
+  (FakeHost.prototype as unknown as { setBadge?: unknown }).setBadge = (v: string, n: number) => void badges.push([v, n]);
+  return { badges, off: () => delete (FakeHost.prototype as unknown as { setBadge?: unknown }).setBadge };
+};
+
+test("kton.briefing.key: the Archive pane, Home without the messages, the badge on Home, the status item opens the Archive's decisions; without a key, or with a wrong one, all as before", async () => {
+  const b = withBadge();
+  try {
+    const two = withTestPackage();
+    two.fixtures.push(listed(join(PKGS, "views", "qa.views"), "qa.views"));
+    const { h } = await setup({ briefingKey: BRIEFER, briefingViews: "qa.*", builtinPackage: loadBuiltin(join(process.cwd(), "media", "workbench")) }, two);
+    const home = (h.trees["home"] ?? []).map((n) => n.id);
+    assert.ok(home.includes("decisions"), "the waiting decisions stay on Home");
+    for (const id of ["inbox", "areas", "answers", "views"]) assert.ok(!home.includes(id), id);
+    assert.deepEqual((h.trees["archive"] ?? []).map((n) => [n.label, n.children?.length ?? 0]), [["Briefings", 1], ["Decisions", 0], ["Messages", 0]]);
+    assert.deepEqual(b.badges.at(-1), ["home", 2]);
+    assert.ok(b.badges.every(([v]) => v === "home"));
+    assert.equal(h.statusCommand.get("decisions"), "ktonWorkbench.archiveDecisions");
+    for (const briefingKey of ["", "a name"]) {
+      const o = await setup({ briefingKey, briefingViews: "qa.*" }, withTestPackage());
+      const ids = (o.h.trees["home"] ?? []).map((n) => n.id);
+      for (const id of ["inbox", "areas", "answers", "decisions"]) assert.ok(ids.includes(id), id);
+      assert.equal(o.h.trees["archive"], undefined);
+      assert.deepEqual(b.badges.at(-1), ["decisions", 2]);
+      assert.equal(o.h.statusCommand.get("decisions"), "ktonWorkbench.decisions.focus");
+      o.wb.openDecision("nope");
+      assert.match(o.h.errors.at(-1) ?? "", /no longer open/);
+    }
+    const other = await setup({ briefingKey: BRIEFER, briefingViews: "none-*", builtinPackage: loadBuiltin(join(process.cwd(), "media", "workbench")) }, two);
+    assert.ok((other.h.trees["home"] ?? []).some((n) => n.id === "views"), "a view that is no briefing stays on Home");
+  } finally {
+    b.off();
+  }
+});
+
+test("kton.briefing.key: the Archive's messages hold closed threads and open them; only an id of the page opens", async () => {
+  const t = new FakeTransport();
+  t.answers["N messages"] = [...(t.answers["N messages"] ?? []), { ...(t.answers["N messages"]?.[0] ?? {}), msg: iri("d"), title: "For you", to: "qa-decider" }];
+  const { h, wb } = await setup({ briefingKey: BRIEFER }, t);
+  await wb.openArchiveMessages();
+  const p = h.panels.at(-1);
+  assert.equal(p?.key, "archive:messages");
+  assert.equal((p?.html.match(/data-row=/g) ?? []).length, 3);
+  assert.match(p?.html ?? "", /Answered one<\/a><\/td><td>[^<]*<\/td><td>closed</);
+  assert.match(p?.html ?? "", /data-first="1"><td><a href="#" data-open="[^"]*">For you</);
+  assert.equal((p?.html.match(/data-first="1"/g) ?? []).length, 1);
+  const n = h.panels.length;
+  for (const m of [null, {}, { kind: "open", id: iri("e") }, { kind: "sign", id: M2 }]) p?.onMessage?.(m);
+  assert.equal(h.panels.length, n);
+  assert.deepEqual(h.errors, [], "an id the page was not drawn with is not even looked up");
+  p?.onMessage?.({ kind: "open", id: M2 });
+  assert.equal(h.panels.at(-1)?.key, `thread:${M2}`);
+  assert.match(h.panels.at(-1)?.html ?? "", /data-testid="ended"/);
+});
+
+test("kton.briefing.key: the Archive's decisions: a waiting one opens to be decided, a taken one read only; an agent's record is no decision", async () => {
+  const t = new FakeTransport();
+  t.answers["N decides"] = [...(t.answers["N decides"] ?? []), { d: iri("9"), answers: P1, outcome: "https://schema.org/AcceptAction", choice: "a", s: agentIri(PKID), by: "qa-decider-claims", byTier: "self", when: "2026-11-19T10:00:00Z" }];
+  const { h, wb } = await setup({ briefingKey: BRIEFER }, t);
+  wb.openArchiveDecisions();
+  const p = h.panels.at(-1);
+  const states = [...(p?.html ?? "").matchAll(/<\/a><\/td><td>[^<]*<\/td><td>([^<]*)</g)].map((m) => m[1]);
+  assert.equal(states.length, 2, "each decision once: an agent's record does not list P2 as taken too");
+  assert.equal(states[0], "waiting", "P2: only an agent's key said it");
+  assert.match(states[1] ?? "", /^a · /);
+  p?.onMessage?.({ kind: "open", id: P1 });
+  assert.equal(h.panels.at(-1)?.key, `taken:${P1}`);
+  assert.equal(h.panels.at(-1)?.onMessage, undefined, "nothing can be signed from it");
+  p?.onMessage?.({ kind: "open", id: P2 });
+  assert.equal(h.panels.at(-1)?.key, `decision:${P2}`);
+  // without a key a taken decision is refused as before
+  const o = await setup({}, t);
+  o.wb.openDecision(P1);
+  assert.match(o.h.errors.at(-1) ?? "", /no longer open/);
+});
+
+test("kton.briefing.key: Open Inbox on a notification opens the Archive's messages; without a key the Inbox pane", async () => {
+  for (const [cfg, panel, inbox] of [[{ briefingKey: BRIEFER }, "archive:messages", 0], [{}, undefined, 1]] as const) {
+    const { h, wb } = await setup(cfg);
+    let opened = 0;
+    (h as unknown as { openInbox: () => void }).openInbox = () => void opened++;
+    (wb as unknown as { laneNotices: { host: { openInbox(): void } } }).laneNotices.host.openInbox();
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+    assert.deepEqual([h.panels.at(-1)?.key, opened], [panel, inbox]);
+  }
+});
+
+test("kton.sessions.notifyNewMessages reaches the side bar's conversation notice", () => {
+  for (const [cfg, want] of [[{ notifyNewMessages: false }, false], [{ notifyNewMessages: true }, true], [{}, true]] as const) {
+    const h = new FakeHost();
+    (h as unknown as { sideBar: unknown }).sideBar = new Proxy({}, { get: () => () => undefined });
+    const wb = new Workbench(new FakeTransport(), h, queries, identity, { ...DEFAULT_CONFIG, ...cfg }, new Scheduler(manualClock));
+    const d = (wb as unknown as { sideBar: { d: { tells(): boolean } } }).sideBar.d;
+    assert.equal(d.tells(), want);
+  }
+});
+
 test("first screen 3: the decisions item says 1 decision waiting (singular) and is not part of the inbox count", async () => {
   const { h } = await setup({}, oneProposal(new FakeTransport()));
   assert.equal(h.status.get("decisions"), "1 unread decision");
@@ -5203,4 +5302,35 @@ test("threads/open cut at the cockpit's limit: a workbench problem says the olde
   tt.truncated.clear();
   await wb.refresh();
   assert.ok(!wb.problems.visible().some((p) => p.key === "cut:threads:open"), "a whole answer clears it");
+});
+
+test("kton.briefing.key: with a package read through its open threads, the Archive asks messages and answers when its page opens, and a closed thread opens as ended", async () => {
+  const t = openThreadsTransport();
+  t.queryList = [...t.queryList.filter((q) => q.name !== "messages" && q.name !== "answers"), { name: "messages", parameters: [], package: "threads" }, { name: "answers", parameters: [], package: "threads" }];
+  t.answers["N threads/open"] = [OPENS("a", HELPER, { title: "Still open" })];
+  t.answers["N messages"] = [OPENS("a", HELPER, { title: "Still open" }), OPENS("c", HELPER, { title: "Closed long ago", when: ago(90 * H) }), OPENS("e", HELPER, { title: "Taken back", type: `${TH}withdraws` })];
+  t.answers["N answers"] = [{ d: iri("4"), answers: iri("c"), outcome: "it is done", s: agentIri(HELPER), by: "helper", byTier: "self", when: ago(80 * H) }];
+  const { h, wb } = await setup({ briefingKey: "00112233445566ff" }, t);
+  const names = () => t.asked.map((q) => q.name);
+  assert.ok(!names().includes("messages"), "not asked on the poll");
+  wb.openThread(iri("c"));
+  assert.match(h.errors.at(-1) ?? "", /no longer in the feed/, "not known before the page is open");
+  await wb.openArchiveMessages();
+  assert.ok(names().includes("messages") && names().includes("answers"));
+  const p = h.panels.at(-1);
+  assert.deepEqual([...(p?.html ?? "").matchAll(/data-open="[^"]*">([^<]*)<\/a><\/td><td>[^<]*<\/td><td>([^<]*)</g)].map((m) => [m[1], m[2]]), [["Still open", "open"], ["Closed long ago", "closed"]]);
+  assert.ok(!/only the newest/.test(p?.html ?? ""));
+  p?.onMessage?.({ kind: "open", id: iri("c") });
+  assert.match(h.panels.at(-1)?.html ?? "", /Ended · it is done/);
+  assert.ok(!/data-testid="answer-form"/.test(h.panels.at(-1)?.html ?? ""), "an ended thread takes no reply");
+  await wb.refresh();
+  assert.equal((h.trees["home"] ?? []).some((n) => n.id === "inbox"), false);
+  t.truncated.add("N messages");
+  await wb.openArchiveMessages();
+  assert.match(h.panels.at(-1)?.html ?? "", /gave only the newest 2; older ones are not listed/);
+  t.askError = new Error("no cockpit");
+  const n = h.panels.length;
+  await wb.openArchiveMessages();
+  assert.match(h.errors.at(-1) ?? "", /could not be read: .*no cockpit/);
+  assert.equal(h.panels.length, n, "no page with half a list");
 });

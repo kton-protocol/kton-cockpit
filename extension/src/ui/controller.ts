@@ -45,6 +45,7 @@ import { SIGNED_TEXT, findSigned, isText, localPath, opensBeside, sizeText, work
 import type { CheckState } from "./claim-checks.js";
 import { WRITERS_QUERY, alsoWrittenHtml, chainedAfter, placeOf, signedIntoNote, type OwnKeys } from "./writers.js";
 import { FIELDS_QUERY, FIND_QUERY, RELATED_QUERY, claimPage, claimTitle, dayMonth, distinctClaims, fileCandidates, type SignedRow, hexOfId, pickDigits, iriOfHex, pickLabel, short8, tooShortId, type FieldRow, type RelatedRow, type WithdrawalRow } from "./claim.js";
+import { archiveNodes, archivePage, decisionRows, isKeyId, messageRows, takenPage } from "./archive.js";
 import { composePage, decisionPage, parseOptions, resultsPage, signBatchDetail, signDialogDetail, signerLabel, threadPage, type SignWording } from "./pages.js";
 import type { Surface, SurfaceSource } from "./surfaces.js";
 import { CachedRead, readStartupKey } from "../startup-cache.js";
@@ -115,6 +116,10 @@ export interface WorkbenchConfig {
   readonly openOnStart?: boolean;
   /** kton.home.openViewOnStart: a package name pattern; after the first good poll the newest match's view opens, once per window */
   readonly openViewOnStart?: string;
+  /** kton.briefing.key: the key id of the one who briefs this person; set: the window has an Archive in place of the Inbox and Decisions panes */
+  readonly briefingKey?: string;
+  /** kton.home.openViewOnStart, on every build (openViewOnStart only on the window's first): which views the Archive lists as Briefings */
+  readonly briefingViews?: string;
   /**
    * kton.inbox.areas: when not empty, the window shows only messages and proposals of these areas (e.g. one role's
    * own area); it replaces the surface's area filter for the inbox, Home and the decisions waiting.
@@ -212,6 +217,8 @@ export const CMD = {
   openById: "ktonWorkbench.openById",
   focusHome: "ktonWorkbench.home.focus",
   focusDecisions: "ktonWorkbench.decisions.focus",
+  archiveMessages: "ktonWorkbench.archiveMessages",
+  archiveDecisions: "ktonWorkbench.archiveDecisions",
   decideOption: DECIDE_OPTION_CMD,
   decisionActions: DECISION_ACTIONS_CMD,
 } as const;
@@ -293,7 +300,7 @@ export class Workbench {
     canStart: (lane) => this.sideBar?.canStartLane(lane) ?? false,
     startLane: (lane) => void Promise.resolve(this.sideBar?.startLane(lane)).then((ok) => (ok ? undefined : this.host.log(`lane ${lane}: no Sessions row names it here: nothing started`)), (e) => this.host.error(`Start ${lane} failed: ${e instanceof Error ? e.message : String(e)}`)),
     info: (text) => this.host.info(text),
-    openInbox: () => this.host.openInbox?.(),
+    openInbox: () => (this.archived ? void this.openArchiveMessages() : this.host.openInbox?.()),
     bringForward: () => this.cfg.bringForward ?? [],
     tells: () => this.cfg.notifyNewMessages ?? true,
     log: (l) => this.host.log(l),
@@ -1543,7 +1550,8 @@ export class Workbench {
       this.host.setTree("home", [none]);
       this.host.setTree("inbox", [{ ...none, id: "nodata-inbox" }]);
       this.host.setTree("decisions", [{ ...none, id: "nodata-decisions" }]);
-      this.host.setBadge?.("decisions", 0, "");
+      if (this.archived) this.host.setTree("archive", [{ ...none, id: "nodata-archive" }]);
+      this.host.setBadge?.(this.archived ? "home" : "decisions", 0, "");
       return;
     }
     // the keys of this window's person (member@1's keys query), read again after its TTL: drawn again when they change
@@ -1558,6 +1566,7 @@ export class Workbench {
     // the lane of each decision's signer (Open the lane's session): lane@1's lane query by the signer's key id
     this.laneOfKey.want(decisions.map((d) => signerKeyId(d["s"]) ?? "").filter(Boolean));
     this.renderDecisionsView(decisions);
+    if (this.archived) this.host.setTree("archive", archiveNodes(this.cfg.briefingViews ? this.packages.viewNodesNewestFirst(this.cfg.briefingViews) : [], { decisions: CMD.archiveDecisions, messages: CMD.archiveMessages }));
     // the open messages by lane (their area's route: the lane package's routes query; none without it): the Sessions rows count
     // them; drawn again when that changes
     const routedTo = (area: string) => this.laneRoutes.routedTo(area);
@@ -1595,7 +1604,7 @@ export class Workbench {
     // the item goes away. Without the decisions queries Home leaves decisions out, so this item is the one place that says
     // why: muted, no count, no link.
     if (this.notReadLine("decisions")) this.host.setStatus("decisions", DECISIONS_UNAVAILABLE, DECISIONS_UNAVAILABLE_TOOLTIP);
-    else this.host.setStatus("decisions", decisionsText(decisions.length), decisions.length ? "Proposals waiting for your decision: the Decisions view" : undefined, decisions.length ? CMD.focusDecisions : undefined);
+    else this.host.setStatus("decisions", decisionsText(decisions.length), decisions.length ? `Proposals waiting for your decision: ${this.archived ? "the Archive's decisions" : "the Decisions view"}` : undefined, decisions.length ? (this.archived ? CMD.archiveDecisions : CMD.focusDecisions) : undefined);
   }
 
   private areaFilter(): (area: string | undefined) => boolean {
@@ -1799,7 +1808,8 @@ export class Workbench {
           })), ...this.packages.slotNodes(claimSubject(d["msg"] ?? "", d["type"]))],
         })),
       }]),
-      ...(noMessages ? [] : [
+      // a window with an Archive has no count of messages here: they stand there
+      ...(noMessages || this.archived ? [] : [
         this.answersNode(),
         { id: "inbox", label: "Inbox", description: open.length ? `${open.length} unread message${open.length === 1 ? "" : "s"}` : "No unread messages", command: { id: CMD.focusInbox, args: [] } },
         {
@@ -1812,7 +1822,7 @@ export class Workbench {
       { id: "recorder", label: "Recorder", tooltip: "Recorded runs: opens the kton recorder extension (it stays its own extension)", command: { id: CMD.openRecorder, args: [] } },
       ...(this.architectureShown() ? [{ id: "architecture", label: "Architecture", tooltip: "What this cockpit holds: compositions, templates, packages and data (read only)", command: { id: CMD.openArchitecture, args: [] } }] : []),
       ...this.packages.areaNodes(),
-      ...this.packages.viewNodes(),
+      ...this.packages.viewNodes(this.archived ? this.cfg.briefingViews : ""),
       ...this.packages.homeNodes(),
     ];
     if (this.stale) nodes.unshift({ id: "stale", label: "Stale: the last poll failed", description: `data from ${time(this.goodAt)}`, tooltip: this.lastError ?? "" });
@@ -1919,7 +1929,11 @@ export class Workbench {
   private closersOf(row: Row): Row[] {
     const msg = row["msg"] ?? "";
     const thread = this.threadOf(row);
-    return this.answers.filter((a) => a["answers"] !== undefined && (a["answers"] === msg || idOf(a["answers"]) === thread));
+    const ends = (a: Row): boolean => a["answers"] !== undefined && (a["answers"] === msg || idOf(a["answers"]) === thread);
+    const polled = this.answers.filter(ends);
+    // a closing only the Archive read (the poll reads no closings of a package it reads through its open threads)
+    const known = new Set(polled.map((a) => a["d"]));
+    return [...polled, ...this.archiveRead.answers.filter((a) => ends(a) && !known.has(a["d"]))];
   }
 
   /** The package a message came from (its query's provider), for a row of the feed or one drawn before the last poll. */
@@ -1969,7 +1983,7 @@ export class Workbench {
 
   openThread(msg: string, view: { draft?: string; error?: string; end?: boolean } = {}): void {
     // an answer to your request (answers-since) is one of the open messages; the row of the waiting list where it is not
-    const row = this.messages.find((m) => m["msg"] === msg) ?? (this.since.length ? this.waitingAnswers().find((w) => w.answer["msg"] === msg)?.answer : undefined);
+    const row = this.messages.find((m) => m["msg"] === msg) ?? (this.since.length ? this.waitingAnswers().find((w) => w.answer["msg"] === msg)?.answer : undefined) ?? this.archiveRead.messages.find((m) => m["msg"] === msg);
     if (!row) return this.host.error("That message is no longer in the feed.");
     const ans = this.closersOf(row);
     const cannot = this.cannotAnswer(row);
@@ -2075,9 +2089,82 @@ export class Workbench {
     return r;
   }
 
+  /** A decision that was taken opens read only; one this window does not hold, or that waits for another person, says so. */
+  private openTaken(msg: string): void {
+    const p = this.proposals.find((x) => x["msg"] === msg);
+    const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d));
+    if (!this.archived || !p || !by.length) return this.host.error("That decision is no longer open.");
+    this.host.showPanel(`taken:${msg}`, p["title"] ?? "Decision", takenPage(p, by, nonce()), undefined, !this.quiet);
+  }
+
+  /** kton.briefing.key names a key: this window has an Archive, and no Inbox and Decisions panes */
+  private get archived(): boolean {
+    return isKeyId(this.cfg.briefingKey);
+  }
+
+  /** what the Archive read beside the poll (which reads open threads only): the messages and closings of the packages read through `open` */
+  private archiveRead: { readonly messages: readonly Row[]; readonly answers: readonly Row[] } = { messages: [], answers: [] };
+
+  /**
+   * The Archive's Messages: every message of the window's areas, closed threads too, asked when the page opens (the poll reads
+   * the open threads only). A click opens the thread. A list the cockpit cut at its limit says so on the page.
+   */
+  async openArchiveMessages(): Promise<void> {
+    if (this.notReadLine("messages")) return this.host.error("The messages cannot be read here.");
+    this.host.statusMessage?.("Reading the messages…");
+    let cut = false;
+    try {
+      const openPkgs = this.threadsOpenPackages();
+      const all = async (name: string): Promise<Row[]> => {
+        const pkgs = (this.packages.queryProviders(name) ?? []).filter((p) => openPkgs.includes(p));
+        const read = await Promise.all(pkgs.map(async (pkg) => {
+          const { rows, truncated } = await this.namedAnswer(this.packages.queryNameFor(pkg, name));
+          if (truncated && name === this.cfg.queries.messages) cut = true;
+          for (const r of rows) this.provider.set(r, pkg);
+          return rows;
+        }));
+        return read.flat();
+      };
+      const [messages, answers] = await Promise.all([all(this.cfg.queries.messages), all(this.cfg.queries.answers)]);
+      this.archiveRead = { messages: withdrawnLeftOut([], messages, []).messages, answers };
+    } catch (e) {
+      return this.host.error(`The messages could not be read: ${describe(e)}`);
+    } finally {
+      this.host.statusMessage?.("");
+    }
+    const inSurface = this.areaFilter();
+    const k = this.identity;
+    const me = new Set([this.cfg.personName, k.hintName, `${k.hintName}-claims`, k.person.keyName, `${k.person.keyName}-claims`, k.person.keyId].filter((n): n is string => !!n && n !== "-claims"));
+    // the poll's row where both have one: it is the newer read
+    const byId = new Map([...this.archiveRead.messages, ...this.messages].map((m) => [m["msg"] ?? "", m]));
+    const rows = messageRows([...byId.values()].filter((m) => inSurface(m["area"])), (m) => this.closersOf(m).length > 0, (m) => me.has(m["to"] ?? ""));
+    this.showArchive("messages", { title: "Messages", intro: `Everything that was written, also in closed threads.${cut ? ` The cockpit gave only the newest ${this.archiveRead.messages.length}; older ones are not listed.` : ""}`, columns: ["From", "Thread", "Age"], filter: { first: "To me", all: "All messages", start: "all" }, rows, now: Date.now(), asOf: time(new Date()) }, (id) => this.openThread(id));
+  }
+
+  /** The Archive's Decisions: the waiting ones first, then those taken. A click opens the decision, a taken one read only. */
+  openArchiveDecisions(): void {
+    if (this.notReadLine("decisions")) return this.host.error("The decisions cannot be read here.");
+    const inSurface = this.areaFilter();
+    const taken = this.proposals.filter((p) => inSurface(p["area"])).flatMap((proposal) => {
+      const by = this.decides.filter((d) => d["answers"] === proposal["msg"] && this.counts(d)).sort((a, b) => (b["when"] ?? "").localeCompare(a["when"] ?? ""));
+      return by[0] ? [{ proposal, decides: by[0] }] : [];
+    });
+    const rows = decisionRows(this.openDecisions().filter((d) => inSurface(d["area"])), taken);
+    this.showArchive("decisions", { title: "Decisions", intro: "The waiting ones first, then those taken.", columns: ["From", "Answer", "Age"], filter: { first: "Waiting", all: "All decisions", start: "all" }, rows, now: Date.now(), asOf: time(this.goodAt) }, (id) => this.openDecision(id));
+  }
+
+  /** An Archive page. Pages are untrusted: only an id the page was drawn with opens. */
+  private showArchive(kind: "messages" | "decisions", page: Parameters<typeof archivePage>[0], open: (id: string) => void): void {
+    const ids = new Set(page.rows.map((r) => r.id));
+    this.host.showPanel(`archive:${kind}`, page.title, archivePage(page, nonce()), (m) => {
+      const o = m as { kind?: unknown; id?: unknown } | null;
+      if (o?.kind === "open" && typeof o.id === "string" && ids.has(o.id)) open(o.id);
+    });
+  }
+
   openDecision(msg: string): void {
     const row = this.openDecisions().find((d) => d["msg"] === msg);
-    if (!row) return this.host.error("That decision is no longer open.");
+    if (!row) return this.openTaken(msg);
     const cannot = this.cannotSign("decision");
     const choice = this.decideControlFor(row, {});
     const tpl = choice.control ? templateFor(choice.control, this.templates) : undefined;
@@ -2608,7 +2695,7 @@ export class Workbench {
     const notRead = this.notReadLine("decisions");
     this.host.setTree("decisions", decisionsViewNodes({ decisions, now: Date.now(), acts: (r) => this.decisionActs(r), noSession: (r) => this.decisionNoSession(r), slots: (r) => this.packages.slotNodes(claimSubject(r["msg"] ?? "", r["type"])), ...(notRead ? { notRead } : {}), ...(this.cannotSign("decision") ? { cannotSign: this.cannotSign("decision") as string } : {}) }));
     const n = notRead ? 0 : decisions.length;
-    this.host.setBadge?.("decisions", n, decisionsBadgeTooltip(n));
+    this.host.setBadge?.(this.archived ? "home" : "decisions", n, decisionsBadgeTooltip(n));
   }
 
   /**
