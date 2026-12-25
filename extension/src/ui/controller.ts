@@ -126,6 +126,8 @@ export interface WorkbenchConfig {
   readonly hostName?: string;
   /** kton.sessions.bringForward: the lane names whose terminal opens at once when they get a message (instead of a toast) */
   readonly bringForward?: readonly string[];
+  /** kton.sessions.notifyNewMessages: false: no toast for a new message of a lane; messages about the window itself stay */
+  readonly notifyNewMessages?: boolean;
   /** kton.sessions.orphanLookSeconds: how often what a closed window left is looked at again (default 60) */
   readonly orphanLookSeconds?: number;
   /** kton.sessions.leftOpenMinutes: with no window client this long, this window's idle conversation views are ended (default 3) */
@@ -293,6 +295,7 @@ export class Workbench {
     info: (text) => this.host.info(text),
     openInbox: () => this.host.openInbox?.(),
     bringForward: () => this.cfg.bringForward ?? [],
+    tells: () => this.cfg.notifyNewMessages ?? true,
     log: (l) => this.host.log(l),
   });
   /** the lane of a key (the lane package's lane query, KEY bound): a proposal signer's session */

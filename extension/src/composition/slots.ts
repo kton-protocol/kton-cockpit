@@ -39,25 +39,51 @@ export const isView = (e: SlotEntry): boolean => e.slot === "activity" && !!e.co
 
 /** A package name against a pattern in which `*` stands for any characters; everything else is literal, the whole name must match. */
 export function nameMatches(pattern: string, name: string): boolean {
-  return new RegExp(`^${pattern.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(name);
+  const [first = "", ...rest] = pattern.split("*");
+  const last = rest.pop();
+  if (last === undefined) return name === pattern;
+  const end = name.length - last.length;
+  if (end < first.length || !name.startsWith(first) || !name.endsWith(last)) return false;
+  let at = first.length;
+  for (const part of rest) {
+    const i = name.indexOf(part, at);
+    if (i < 0 || i + part.length > end) return false;
+    at = i + part.length;
+  }
+  return true;
 }
 
-/**
- * The view of the newest package whose name matches (kton.home.openViewOnStart). Newest: the latest seal of the revision in use
- * (`sealedAt` gives its signed date by package name); a package without one comes last, and of equal ones the name that sorts last wins.
- * Of several views of that package, its first in the listing's order.
- */
-export function newestView(entries: readonly SlotEntry[], pattern: string, sealedAt: (pkg: string) => string | undefined): SlotEntry | undefined {
-  const at = (e: SlotEntry): number => {
-    const n = Date.parse(sealedAt(e.package) ?? "");
+/** A package whose view the window has shown, and the seal date of the revision it showed first (absent: the listing gave none). */
+export interface ShownView {
+  readonly package: string;
+  readonly sealedAt?: string;
+}
+const newer = (a: ShownView, b: ShownView): boolean => {
+  const at = (v: ShownView): number => {
+    const n = Date.parse(v.sealedAt ?? "");
     return Number.isFinite(n) ? n : -Infinity;
   };
+  return at(a) > at(b) || (at(a) === at(b) && a.package > b.package);
+};
+
+/**
+ * The view that opens by itself (kton.home.openViewOnStart): of the packages whose name matches and whose view was not shown yet, the
+ * newest, when it is newer than every matching one shown. So a corrected older package (sealed again) never holds a new one back, and
+ * older ones not shown do not come up one per start. Newer: the later seal of the revision in use (`sealedAt` by package name); one
+ * without a seal date is older than any with one, and of equal ones the name that sorts last is newer. `any`: whether a view matches at all.
+ */
+export function viewToOpen(entries: readonly SlotEntry[], pattern: string, sealedAt: (pkg: string) => string | undefined, shown: readonly ShownView[] = []): { readonly any: boolean; readonly entry?: SlotEntry } {
+  const views = entries.filter((e) => isView(e) && nameMatches(pattern, e.package));
+  const had = new Set(shown.map((v) => v.package));
+  const dated = (e: SlotEntry): ShownView => {
+    const at = sealedAt(e.package);
+    return at ? { package: e.package, sealedAt: at } : { package: e.package };
+  };
   let best: SlotEntry | undefined;
-  for (const e of entries) {
-    if (!isView(e) || !nameMatches(pattern, e.package)) continue;
-    if (!best || at(e) > at(best) || (at(e) === at(best) && e.package > best.package)) best = e;
-  }
-  return best;
+  for (const e of views) if (!had.has(e.package) && (!best || newer(dated(e), dated(best)))) best = e;
+  if (!best) return { any: views.length > 0 };
+  const candidate = dated(best);
+  return shown.every((v) => !nameMatches(pattern, v.package) || newer(candidate, v)) ? { any: true, entry: best } : { any: true };
 }
 
 /** Entries the shell renders, and the ones it only lists (unknown or not yet rendered slot names). */

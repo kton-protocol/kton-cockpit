@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadBuiltin } from "../src/composition/qm-area.js";
-import { isView, nameMatches, newestView } from "../src/composition/slots.js";
+import { isView, nameMatches, viewToOpen, type ShownView } from "../src/composition/slots.js";
 import { PackagesArea, viewSubject, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import { CompositionHost, useFor } from "../src/composition/host.js";
 import type { Loaded, SlotEntry } from "../src/packages/model.js";
@@ -202,11 +202,34 @@ test("open on start: the pattern names whole package names, only * is special", 
   assert.ok(!nameMatches("report-*", "my-report-1"), "from the start of the name");
   assert.ok(!nameMatches("report", "report-1"), "to its end");
   assert.ok(!nameMatches("qa.views", "qaxviews") && nameMatches("qa.views", "qa.views"), "a dot is a dot");
+  assert.ok(nameMatches("a**b", "ab") && nameMatches("a**b", "axb"), "several stars are as one");
+  assert.ok(!nameMatches("ab*b", "ab") && nameMatches("ab*b", "abb"), "the end is not the start's letters again");
+  assert.ok(!nameMatches("a*bc*c", "abc") && nameMatches("a*bc*c", "abcc"), "nor a middle part's");
+  assert.ok(nameMatches("*ab*ab*", "xabyab") && !nameMatches("*ab*ab*", "xaby"), "each part once, in order");
+  const t = Date.now();
+  assert.ok(!nameMatches(`${"*a".repeat(40)}x`, "a".repeat(200)));
+  assert.ok(Date.now() - t < 200, "many stars stay quick");
+});
+
+test("open on start: of the ones not shown, the newest, and only when it is newer than every one shown", () => {
+  const view = (pkg: string) => ({ package: pkg, revision: "r", file: "ui/v.json", label: pkg, slot: "activity", composition: "c", when: { kind: "scope" } }) as unknown as SlotEntry;
+  const pick = (names: string[], at: Record<string, string>, shown: ShownView[]) => {
+    const r = viewToOpen(names.map(view), "r-*", (n) => at[n], shown);
+    return [r.any, r.entry?.package];
+  };
+  const day = (n: number) => `2026-01-${n}T00:00:00Z`;
+  assert.deepEqual(pick(["r-1", "r-2"], { "r-1": day(24), "r-2": day(23) }, [{ package: "r-1", sealedAt: day(22) }]), [true, "r-2"], "r-1 was corrected after r-2 came: r-2 opens");
+  assert.deepEqual(pick(["r-0", "r-1"], { "r-0": day(20), "r-1": day(22) }, [{ package: "r-1", sealedAt: day(22) }]), [true, undefined], "an older one not shown stays closed");
+  assert.deepEqual(pick(["r-1"], { "r-1": day(24) }, [{ package: "r-1", sealedAt: day(22) }]), [true, undefined], "a new revision of one shown stays closed");
+  assert.deepEqual(pick(["r-1"], { "r-1": day(10) }, [{ package: "other", sealedAt: day(22) }]), [true, "r-1"], "one the pattern does not name does not count");
+  assert.deepEqual(pick(["r-2"], {}, [{ package: "r-1" }]), [true, "r-2"], "without seal dates the names decide");
+  assert.deepEqual(pick(["r-1"], {}, [{ package: "r-2" }]), [true, undefined]);
+  assert.deepEqual(pick(["other"], {}, []), [false, undefined], "no match at all");
 });
 
 test("open on start: the newest is the latest seal, not the name; a tie takes the name that sorts last; no seal comes last", () => {
   const view = (pkg: string, more: object = {}) => ({ package: pkg, revision: "r", file: "ui/v.json", label: pkg, slot: "activity", composition: "c", when: { kind: "scope" }, ...more }) as unknown as SlotEntry;
-  const pick = (names: SlotEntry[], at: Record<string, string>) => newestView(names, "r-*", (n) => at[n])?.package;
+  const pick = (names: SlotEntry[], at: Record<string, string>) => viewToOpen(names, "r-*", (n) => at[n]).entry?.package;
   const three = [view("r-a"), view("r-b"), view("r-c")];
   assert.equal(pick(three, { "r-a": "2026-01-03T00:00:00Z", "r-b": "2026-01-02T00:00:00Z", "r-c": "2026-01-01T00:00:00Z" }), "r-a");
   assert.equal(pick(three, { "r-a": "2026-01-02T01:00:00+02:00", "r-b": "2026-01-02T00:00:00Z", "r-c": "2026-01-01T00:00:00Z" }), "r-b", "instants, not texts");
@@ -215,7 +238,7 @@ test("open on start: the newest is the latest seal, not the name; a tie takes th
   assert.equal(pick([...three].reverse(), same), "r-b", "in any order");
   assert.equal(pick(three, {}), "r-c", "none sealed: the name alone");
   assert.equal(pick([view("other"), view("r-z", { area: {} })], {}), undefined, "another name, and an area, are not taken");
-  assert.equal(newestView([view("r-a", { file: "ui/1.json" }), view("r-a", { file: "ui/2.json" })], "r-*", () => undefined)?.file, "ui/1.json", "its first view");
+  assert.equal(viewToOpen([view("r-a", { file: "ui/1.json" }), view("r-a", { file: "ui/2.json" })], "r-*", () => undefined).entry?.file, "ui/1.json", "its first view");
 });
 
 test("open on start: the view opens the first time this window shows it, and not again; no match is only a log line", async () => {
@@ -253,4 +276,21 @@ test("open on start: the seal is that of the revision in use, not of another ins
   await w.area.refresh();
   assert.equal(await w.area.openViewOnStart("qa.*"), true, w.errors.join("; "));
   assert.match(w.shown[0]?.key ?? "", /^composition:qa\.b\//);
+});
+
+test("open on start: what the window keeps is each view's package and first seal, the last 200, and only of views", async () => {
+  const f = listed(join(PKGS, "views", "qa.views"), "qa.views");
+  const sealed = (at: string) => [{ ...f, pkg: { ...f.pkg, sealedAt: at } }];
+  const old = Array.from({ length: 200 }, (_x, i) => ({ package: `p${i}` }));
+  const memo = new Map<string, unknown>([["kton.viewsShown", old]]);
+  const w = views(memo, sealed("2026-01-22T00:00:00Z"));
+  await w.area.refresh();
+  const e = (w.area.loaded as Loaded).entries.find(isView) as SlotEntry;
+  await w.area.openSlot(`qa.views/${e.file}`, viewSubject(e));
+  const kept = memo.get("kton.viewsShown") as ShownView[];
+  assert.deepEqual([kept.length, kept[0]?.package, kept.at(-1)], [200, "p1", { package: "qa.views", sealedAt: "2026-01-22T00:00:00Z" }], "the oldest goes");
+  const later = views(memo, sealed("2026-01-24T00:00:00Z"));
+  await later.area.refresh();
+  await later.area.openSlot(`qa.views/${e.file}`, viewSubject(e));
+  assert.equal((memo.get("kton.viewsShown") as ShownView[]).at(-1)?.sealedAt, "2026-01-22T00:00:00Z", "the first seal stays");
 });

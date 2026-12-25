@@ -11,12 +11,12 @@ function laneMessages(ms: ReadonlyArray<Record<string, string>>): Map<string, Ar
   return out;
 }
 
-function harness(forward: string[] = []) {
+function harness(forward: string[] = [], tells?: boolean) {
   const toasts: Array<{ text: string; button: string; run: () => void }> = [];
   const opened: string[] = [];
   const logs: string[] = [];
   let inbox = 0;
-  const n = new LaneNotices({ toast: (text, button, run) => void toasts.push({ text, button, run }), openLane: (l) => void opened.push(l), openInbox: () => void inbox++, bringForward: () => forward, log: (l) => void logs.push(l) });
+  const n = new LaneNotices({ toast: (text, button, run) => void toasts.push({ text, button, run }), openLane: (l) => void opened.push(l), openInbox: () => void inbox++, bringForward: () => forward, ...(tells === undefined ? {} : { tells: () => tells }), log: (l) => void logs.push(l) });
   return { n, toasts, opened, logs, inbox: () => inbox };
 }
 const msg = (id: string, to: string, extra: Record<string, string> = {}) => ({ msg: id, to, title: `t${id}`, from: "lane-x", area: "qa", ...extra });
@@ -44,6 +44,22 @@ test("lane messages: a lane in bringForward opens its terminal at once (once per
   assert.deepEqual(h.opened, ["ops-1"]);
   assert.deepEqual(h.toasts.map((t) => t.text), ["core-1: t3 (from lane-x)"]);
   assert.ok(h.logs.some((l) => /\(bringForward\)/.test(l)));
+});
+
+test("lane messages: kton.sessions.notifyNewMessages off: no toast for one, for many, only a log line; a lane brought forward still opens; on: as before", () => {
+  const h = harness(["ops-1"], false);
+  h.n.update(new Map());
+  assert.equal(h.n.update(laneMessages([msg("1", "core-1"), msg("2", "ops-1")])), 1 + 1);
+  assert.deepEqual(h.opened, ["ops-1"]);
+  h.n.update(laneMessages(Array.from({ length: BURST + 1 }, (_x, i) => msg(`n${i}`, `l${i}`))));
+  assert.equal(h.toasts.length, 0);
+  const off = h.logs.filter((l) => /no toast \(kton\.sessions\.notifyNewMessages is off\)/.test(l));
+  assert.equal(off.length, 2);
+  assert.match(off[0] ?? "", /1 new \(core-1: 1\)/);
+  const on = harness([], true);
+  on.n.update(new Map());
+  on.n.update(laneMessages([msg("1", "core-1")]));
+  assert.equal(on.toasts.length, 1);
 });
 
 test("lane messages: more than 3 new at once are one toast 'N new messages' with Open Inbox", () => {

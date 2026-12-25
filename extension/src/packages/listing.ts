@@ -104,8 +104,9 @@ export interface UiPackage {
   /** the cockpit's mark for the install of a name that is used (kton-cockpit: packages.Usable, coming to ui list): see `pickVersion` */
   readonly usable?: boolean;
   /**
-   * When the seal claim of this revision was signed (RFC 3339, as signed: kton-cockpit #543, beside `seal`). Display only: the chain orders
-   * revisions, never this date, so nothing here picks, sorts or compares by it. Absent: an older cockpit, or a seal that carries none.
+   * When the seal claim of this revision was signed (RFC 3339, as signed: kton-cockpit #543, beside `seal`). The chain orders
+   * revisions, never this date: no revision is picked or sorted by it. One place compares it between packages, to choose
+   * which view opens by itself on start (viewToOpen, kton.home.openViewOnStart); elsewhere it is display only. Absent: an older cockpit, or a seal that carries none.
    */
   readonly sealedAt?: string;
   readonly ui: readonly UiEntry[];

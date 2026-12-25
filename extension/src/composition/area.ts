@@ -19,7 +19,7 @@ import { CompositionHost, LeafHost, type ActWhere, type AskEach, type Backend, t
 export type { BatchItem, BatchOutcome } from "./host.js";
 import { runStartedOf, type BoundTerm } from "../transport/port.js";
 import { CHECK_FRESH_MS, CHECK_TIMEOUT_S, checkEntriesFor, normalizeCheckRows, type CheckState } from "../ui/claim-checks.js";
-import { applies, isView, newestView, oneNumber, partition, planComposition, planEntry, statusLine, type Subject } from "./slots.js";
+import { applies, isView, oneNumber, partition, planComposition, planEntry, statusLine, type ShownView, type Subject, viewToOpen } from "./slots.js";
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
 import { SIGNER_QUERY } from "../identity.js";
 import { approvalMark, type ApprovalMark } from "../ui/signed.js";
@@ -1220,28 +1220,32 @@ export class PackagesArea {
   }
 
   /** The packages whose view this window has shown, by a click or on start (kept in the window's own state, never in a registry). */
-  private viewsShown(): string[] {
+  private viewsShown(): ShownView[] {
     const v = this.ui.memo?.get(VIEWS_SHOWN);
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    return Array.isArray(v) ? v.filter((x): x is ShownView => typeof (x as ShownView | null)?.package === "string") : [];
   }
   private noteViewShown(key: string): void {
     const e = this.loaded?.entries.find((x) => entryKey(x) === key);
     if (!e || !isView(e)) return;
     const had = this.viewsShown();
-    if (!had.includes(e.package)) this.ui.memo?.set(VIEWS_SHOWN, [...had, e.package].slice(-VIEWS_SHOWN_MAX));
+    if (had.some((v) => v.package === e.package)) return;
+    const at = this.sealedAtInUse(e.package);
+    this.ui.memo?.set(VIEWS_SHOWN, [...had, { package: e.package, ...(at ? { sealedAt: at } : {}) }].slice(-VIEWS_SHOWN_MAX));
+  }
+  /** the seal date of a package's revision in use, as the listing gives it */
+  private sealedAtInUse(name: string): string | undefined {
+    const revision = this.loaded?.packages[name]?.revision;
+    return this.listing?.packages.find((p) => p.name === name && p.revision === revision)?.sealedAt;
   }
 
   /**
-   * kton.home.openViewOnStart: the newest matching package's view opens, once per window: a view the window has shown before
-   * stays as the person left it, open or closed. True when it opened now.
+   * kton.home.openViewOnStart: the newest matching package's view opens when this window has not shown it (viewToOpen); a view shown
+   * before stays as the person left it, open or closed. True when one opened now.
    */
   async openViewOnStart(pattern: string): Promise<boolean> {
-    const e = newestView(this.loaded?.entries ?? [], pattern, (name) => this.listing?.packages.find((p) => p.name === name && p.revision === this.loaded?.packages[name]?.revision)?.sealedAt);
-    if (!e) {
-      this.ui.log(`open on start: no installed view matches ${pattern} (kton.home.openViewOnStart)`);
-      return false;
-    }
-    if (this.viewsShown().includes(e.package)) return false;
+    const { any, entry: e } = viewToOpen(this.loaded?.entries ?? [], pattern, (name) => this.sealedAtInUse(name), this.viewsShown());
+    if (!any) this.ui.log(`open on start: no installed view matches ${pattern} (kton.home.openViewOnStart)`);
+    if (!e) return false;
     this.ui.log(`open on start: ${entryKey(e)} (kton.home.openViewOnStart ${pattern})`);
     return !!(await this.openSlot(entryKey(e), viewSubject(e)));
   }
@@ -2011,7 +2015,7 @@ export function areaSubject(e: SlotEntry): Subject {
   return { kind: "scope", iri: `https://kton.dev/scope/${encodeURIComponent(scope)}`, id: scope, scope };
 }
 
-/** the window's own state: the packages whose view it has shown (the last ones are enough: an old one is never the newest again) */
+/** the window's own state: the packages whose view it has shown (the last ones are enough: a package cut off opens again only if it is newer than all of these) */
 const VIEWS_SHOWN = "kton.viewsShown";
 const VIEWS_SHOWN_MAX = 200;
 

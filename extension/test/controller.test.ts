@@ -1559,6 +1559,10 @@ test("first screen 2b: kton.home.openViewOnStart without a match leaves the one 
   assert.equal(h.compositions[0]?.key, `composition:${REVIEW_KEY}`);
   await wb.refresh();
   assert.equal(h.logs.filter((l) => /no installed view matches/.test(l)).length, 1, "once per start, not per poll");
+  const alone = withTestPackage();
+  alone.fixtures.push(listed(join(PKGS, "views", "qa.views"), "qa.views"));
+  const self = await setup({ openOnStart: false, openViewOnStart: "qa.*", builtinPackage: loadBuiltin(join(process.cwd(), "media", "workbench")) }, oneProposal(alone));
+  assert.deepEqual(self.h.compositions.map((x) => x.key.split("/")[0]), ["composition:qa.views"], "it works with kton.home.openOnStart off");
   const only = await setup({ openOnStart: false, openViewOnStart: "none-*" }, oneProposal(withTestPackage()));
   assert.equal(only.h.compositions.length, 0, "kton.home.openOnStart is off: its view stays closed");
   const both = withTestPackage();

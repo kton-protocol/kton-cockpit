@@ -13,6 +13,9 @@
 - **The window can open the newest view by itself** (`kton.home.openViewOnStart`, off by default): a package name pattern
   such as `report-*`. On start the view of the matching package sealed last opens, only the first time this window shows it;
   a reload does not open it again. It then takes the place of the one waiting decision's view (`kton.home.openOnStart`).
+  An older package that is corrected and sealed again does not hold a new one back.
+- **A new message of a session can stay quiet** (`kton.sessions.notifyNewMessages`, on by default): switched off, a new
+  message shows in the Inbox and on the session's row, without a notification. Messages about the window itself still show.
 
 ### Fixed
 

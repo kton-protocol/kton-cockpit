@@ -431,6 +431,11 @@
           "default": [],
           "description": "Sessions (by name) whose terminal opens at once when they get a new message, instead of a toast."
         },
+        "kton.sessions.notifyNewMessages": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when a session gets a new message. Off: the message only shows in the Inbox and on the session's row; a session in kton.sessions.bringForward still opens its terminal, and messages about the window itself still show."
+        },
         "kton.sessions.orphanLookSeconds": {
           "type": "number",
           "default": 60,
