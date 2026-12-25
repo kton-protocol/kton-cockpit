@@ -6,6 +6,7 @@ import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
+import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
@@ -874,14 +875,10 @@ class VsHost implements UiHost {
   }
   /** A session opened here: a terminal in the editor area running the module's command line in the session's folder. */
   sessionTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("./sessions/open-tabs.js").OpenedTab {
-    // the program is a name resolved on the PATH of the user's login environment, as in the module's tmux (cockpit-runtime 11.12.):
-    // a login shell execs it, so the terminal's process is the program's own (for --wait-pid)
     const shell = process.env["SHELL"] || "/bin/sh";
-    // the module's env (the session home's HOME and PATH, kton-cockpit #655) is set after the login shell's profile, which may
-    // reset PATH: `env NAME=value… program args` execs the program with it, found on that PATH; the process is still the program's own
-    const vars = Object.entries(o.env ?? {}).map(([k, v]) => `${k}=${v}`);
-    const shellArgs = vars.length ? ["-lc", 'exec env "$@"', "sh", ...vars, o.program, ...o.args] : ["-lc", 'exec "$0" "$@"', o.program, ...o.args];
-    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/open-tabs.ts releaseStale)
+    const shellArgs = tabShellArgs({ pass: writePass(tmpdir()), program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/open-tabs.ts releaseStale). A restart of
+    // VS Code runs the command line anew: it then starts nothing (src/sessions/tab-shell.ts)
     const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion") });
     this.ownTerminals.add(term);
     term.show();
