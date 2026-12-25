@@ -34,6 +34,9 @@
   based on, the rerun names the version brought before that restore.
   Checked by `TestARerunIsBasedOnTheStepBaseOnWasGivenAlsoAfterASelect`,
   `TestWhatWasBroughtLastIsTheBaseInEveryOrder` and `TestInputsBroughtAfterACheckOutAreTheBase`.
+- **`recorder restore` takes the backend's name of a step** (improve's `ST-n`), as `select`, `base-on` and `checkout`
+  do. It took the name for a missing file's, said "nothing to restore" and exited 0. A lookup that fails is now an
+  error. Checked by `TestRestoreTakesTheBackendsNameOfAStep`.
 - **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
   on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
   reason showed only in the window that was now behind it. On the desktop the window now opens once the module
