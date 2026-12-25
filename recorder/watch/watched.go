@@ -176,18 +176,22 @@ func (w *Watched) Wanted(s *Session) bool {
 	return w.Covers(where)
 }
 
-// Names says whether the log at path names a watched folder or something in one, after its header (which lists them
-// all). It decides whether the log of an ended session is deleted, so one that cannot be read counts as naming one.
+// Names says whether the log at path names a watched folder or something in one, or one that was watched when the log
+// began: its header lists those (hash=), and record off since then takes nothing back. It decides whether the log of an
+// ended session is deleted, so one that cannot be read counts as naming one.
 func (w *Watched) Names(path string) bool {
 	if w == nil {
 		return true
 	}
 	var folders [][]byte
-	for _, f := range w.State().Folders {
+	add := func(f string) {
 		folders = append(folders, []byte(Escape(f)))
 		if real, err := filepath.EvalSymlinks(f); err == nil && real != f {
 			folders = append(folders, []byte(Escape(real)))
 		}
+	}
+	for _, f := range w.State().Folders {
+		add(f)
 	}
 	fh, err := os.Open(path)
 	if err != nil {
@@ -197,7 +201,14 @@ func (w *Watched) Names(path string) bool {
 	r := bufio.NewReaderSize(fh, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
-		if !bytes.HasPrefix(line, []byte("#")) && slices.ContainsFunc(folders, func(f []byte) bool { return namesFolder(line, f) }) {
+		if bytes.HasPrefix(line, []byte("#")) {
+			_, then, _ := strings.Cut(strings.TrimRight(string(line), "\r\n"), "\thash=")
+			for _, f := range strings.Split(then, ":") {
+				if filepath.IsAbs(f) {
+					add(filepath.Clean(f))
+				}
+			}
+		} else if slices.ContainsFunc(folders, func(f []byte) bool { return namesFolder(line, f) }) {
 			return true
 		}
 		if err != nil {

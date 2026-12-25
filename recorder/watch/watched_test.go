@@ -45,7 +45,7 @@ func TestService_RecordsOnlyWatchedFoldersAndKeepsOrDeletesOnRequest(t *testing.
 	sv.Watched.SetFolder("/in", true)
 	logOf := func(id, cwd string) string {
 		p := filepath.Join(dir, id+".tsv")
-		os.WriteFile(p, []byte("#ktontrace v3\thash=/in:/out\n"+
+		os.WriteFile(p, []byte("#ktontrace v3\thash=/in\n"+
 			"1\t4194305\t1\texec\t-\t"+cwd+"\t0\t0\t0\tRscript\\x20x.R\n"+
 			"2\t4194305\t1\topen\tr\t"+cwd+"/a.csv\t0\t0\t0\tsha256=aaa\n"+
 			"3\t4194305\t1\tEND\t-\t-\t0\t0\t0\t-\n"), 0o644)
@@ -147,43 +147,75 @@ func TestWatched_ALogThatCannotBeReadCountsAsNamingAFolder(t *testing.T) {
 	}
 }
 
-// record off stops recording a folder; what was recorded there stays, also when ktonwatch starts again and reads the
-// logs anew. A session that runs there afterwards is none of its own.
+// record off stops recording a folder; what was recorded there before stays, whether its session had ended, was still
+// open, or ended while ktonwatch did not run, and also when ktonwatch starts again and reads the logs anew.
 func TestService_AFolderTakenOffTheListKeepsItsRecordings(t *testing.T) {
-	dir, store := t.TempDir(), t.TempDir()
-	start := func() *Service {
-		sv := &Service{Dir: dir, Store: store, Idle: time.Minute, Logf: t.Logf, NewClassifier: func() *Classifier {
-			return &Classifier{System: DefaultSystem, Temp: DefaultTemp}
-		}}
-		if err := sv.Load(); err != nil {
-			t.Fatal(err)
-		}
-		return sv
-	}
-	log := func(id string) string {
-		p := filepath.Join(dir, id+".tsv")
-		os.WriteFile(p, []byte("#ktontrace v3\thash=/in\n1\t4194305\t1\texec\tq\t/in\t0\t0\t0\tx\n"+
-			"2\t4194305\t1\topen\tw\t/in/a.csv\t0\t0\t0\tnew=1\n3\t4194305\t1\tEND\t-\t-\t0\t0\t0\t-\n"), 0o644)
-		return p
-	}
-	sv := start()
-	sv.Watched.SetFolder("/in", true)
-	sv.Watched.SetFolder("/other", true)
-	before := log("terminal-1")
-	sv.Poll(time.Now())
-	sv.Watched.SetFolder("/in", false)
-	after := log("terminal-2")
-	for range 2 {
-		sv = start()
-		sv.Poll(time.Now())
-		if _, err := os.Stat(before); err != nil {
-			t.Fatalf("the log recorded before: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(store, "terminal-1.json")); err != nil {
-			t.Fatalf("its observations: %v", err)
-		}
-		if _, err := os.Stat(after); !os.IsNotExist(err) {
-			t.Errorf("a session after record off is kept: %v", err)
-		}
+	const ended = "3\t4194305\t1\tEND\t-\t-\t0\t0\t0\t-\n"
+	for name, c := range map[string]struct {
+		header              string // the folders watched when the log began
+		early, late         bool   // whether ktonwatch saw it before record off, open; whether it ended before
+		kept, stopsMeantime bool
+	}{
+		"ended before, and stored":                        {"/in:/other", true, false, true, false},
+		"still open at record off":                        {"/other:/in", true, true, true, false},
+		"ended while ktonwatch did not run":               {"/in:/other", false, false, true, true},
+		"begun before record on, stored, then record off": {"/other", true, false, true, false},
+		"begun after record off":                          {"/other", false, false, false, false},
+		"begun when no folder was recorded":               {"", false, false, false, false},
+		"in a folder that begins like a recorded one":     {"/i:/in-2:/other", false, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, store := t.TempDir(), t.TempDir()
+			start := func() *Service {
+				sv := &Service{Dir: dir, Store: store, Idle: time.Minute, Logf: t.Logf, NewClassifier: func() *Classifier {
+					return &Classifier{System: DefaultSystem, Temp: DefaultTemp}
+				}}
+				if err := sv.Load(); err != nil {
+					t.Fatal(err)
+				}
+				return sv
+			}
+			log := filepath.Join(dir, "terminal-1.tsv")
+			write := func(end string) {
+				os.WriteFile(log, []byte("#ktontrace v3\thash="+c.header+"\n1\t4194305\t1\texec\tq\t/in\t0\t0\t0\tx\n"+
+					"2\t4194305\t1\tspawn\tq\t/bin/ls\t0\t0\t0\targv=ls .\n2\t4194305\t1\topen\tw\t/in/a.csv\t0\t0\t0\tnew=1\n"+end), 0o644)
+			}
+			sv := start()
+			sv.Watched.SetFolder("/in", true)
+			sv.Watched.SetFolder("/other", true)
+			if c.early {
+				if c.late {
+					write("")
+				} else {
+					write(ended)
+				}
+				sv.Poll(time.Now())
+			}
+			sv.Watched.SetFolder("/in", false)
+			if !c.early {
+				write(ended)
+			}
+			if c.late {
+				f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.WriteString(ended)
+				f.Close()
+			}
+			if !c.stopsMeantime {
+				sv.Poll(time.Now())
+			}
+			for range 3 {
+				_, err := os.Stat(log)
+				if c.stopsMeantime {
+					c.stopsMeantime = false // nobody has looked yet
+				} else if (err == nil) != c.kept {
+					t.Fatalf("the log: %v, want kept: %v", err, c.kept)
+				}
+				sv = start()
+				sv.Poll(time.Now())
+			}
+		})
 	}
 }

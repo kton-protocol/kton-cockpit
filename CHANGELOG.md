@@ -8,7 +8,7 @@
   the folder its first command ran in, and deleted the log of any other when it ended, with the project's steps in it. Now a log
   that names a recorded folder stays, and so does one that cannot be read. A log deleted before cannot be brought back.
 - **`cockpit recorder record off` no longer costs a project its recordings.** The next start of `ktonwatch` took the project's logs for
-  those of a folder nobody records and deleted them. What was recorded before now stays, until `prune` deletes it by age.
+  those of a folder nobody records and deleted them. What was recorded until then now stays, also in a terminal still open, until `prune` deletes it by age.
 - **The recorder names a file redirected into a program** (`sort < raw.txt > sorted.txt`) also when the shell is not
   recorded itself. The step was checked in without that input and without a word about it. Typed pipes are still missing.
 - **The recorder no longer writes into a program's own file.** After a program had closed all handles it does not know, the next
