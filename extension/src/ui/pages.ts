@@ -426,7 +426,7 @@ const DIALOG_STYLE = `body{padding:0 0 12px;max-width:760px} .runbar{display:fle
 .dlg{padding:14px 18px 0} .eyebrow{font-size:12px;color:var(--wb-muted)} .dlg h1{margin:4px 0 4px}
 .blk{padding:12px 0;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))} .blk:first-of-type{border-top:0}
 .blk h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--wb-muted);font-weight:600;margin:0 0 6px}
-.ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;font-size:13px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ln .v{overflow-wrap:anywhere}
+.ln{display:grid;grid-template-columns:minmax(9em,max-content) minmax(0,1fr);gap:0 12px;font-size:13px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ln .v{overflow-wrap:anywhere}
 .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .big{font-size:20px;font-weight:600}
 .badge{font-size:11px;padding:1px 7px;border-radius:9px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);font-weight:400;letter-spacing:0}
@@ -434,9 +434,9 @@ const DIALOG_STYLE = `body{padding:0 0 12px;max-width:760px} .runbar{display:fle
 .ok{color:var(--vscode-testing-iconPassed,#388a34)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)}
 .chip{font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--vscode-widget-border,#ccc);color:var(--wb-muted)}
 ul.ev{list-style:none;margin:0;padding:0} ul.ev li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:6px 0;border-bottom:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
-ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .blk > .muted{font-size:12px;margin-top:4px} .foot{padding-left:18px;padding-right:18px} ul.ev .t .muted{font-weight:400} .loc{display:block;font-family:var(--vscode-editor-font-family);font-size:11px;color:var(--wb-muted);overflow-wrap:anywhere}
+ul.ev .t{font-weight:600;overflow-wrap:anywhere} ul.ev .pill{align-self:start} .blk > .muted{font-size:12px;margin-top:4px} ul.ev .t .muted{font-weight:400} .loc{display:block;font-family:var(--vscode-editor-font-family);font-size:11px;color:var(--wb-muted);overflow-wrap:anywhere}
 .info{display:flex;gap:8px;margin:8px 0 0;padding:6px 10px;font-size:12px;border-left:3px solid var(--vscode-focusBorder);background:var(--vscode-editorWidget-background)}
-.foot{position:sticky;bottom:0;background:var(--vscode-editor-background);padding:10px 0 4px;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
+.foot{position:sticky;bottom:0;background:var(--vscode-editor-background);padding:10px 18px 4px;border-top:1px solid var(--vscode-widget-border,var(--vscode-panel-border))}
 #cancel{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)} #sign:not(:disabled){background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
 .statement,.ln[data-field] .v{white-space:pre-wrap} @media(max-width:420px){.ln{grid-template-columns:minmax(0,1fr);margin:6px 0}} #sign:disabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);opacity:.5}`;
 

@@ -271,6 +271,8 @@ test("the sign dialog shows a value of several lines as it is signed, and puts t
   for (const html of [signDialogPage("t", "", "p", "n", { plan, signer }), signDialogPage("t", "", "p", "n", { batch: [plan], signer })]) {
     assert.match(html, /<div class="ln" data-field="text">.*?line one\n {2}line &lt;two&gt;<\/span>/s, "the text itself is unchanged");
     assert.match(html, /\.ln\[data-field\] \.v\{white-space:pre-wrap\}/);
+    assert.match(html, /\.foot\{position:sticky;[^}]*padding:10px 18px 4px;/, "the confirmation starts where the text above it starts (.dlg)");
+    assert.match(html, /\.dlg\{padding:14px 18px 0\}/);
     assert.match(html, /@media\(max-width:420px\)\{\.ln\{grid-template-columns:minmax\(0,1fr\)/);
   }
 });

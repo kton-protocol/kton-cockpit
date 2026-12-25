@@ -29,6 +29,7 @@
 
 - **The sign dialog shows a text of several lines with its line breaks**, as it is signed; it ran the lines together. In a narrow
   tab the labels stand above their values, so a value has the whole width.
+  The confirmation and its buttons stand in line with the text above them.
 - **A program the recorder cannot see into excuses less**: check-in lets a changed file pass, with a note, when such a
   program (a static one: pandoc, docker) may have written it. One that was the last line of its log, or was typed into a
   recorded terminal, excused every later edit by hand, also in other recorded folders. When its end is not known it now
