@@ -34,7 +34,7 @@ func recordedIn(ctx context.Context, c *cockpit.Cockpit, path, id string) (cockp
 }
 
 func cmdOpen(ctx context.Context, args []string) error {
-	_, pos, err := parse("open", args)
+	_, pos, err := parse("open", args) // no flags
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,17 @@
+{
+  "name": "assesses",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/risk/assesses",
+  "note": "A review as a risk assessment: the subject is the thread's root, ref exactly what was assessed (<repo>@<40-hex>), author the key id of who made it. severity, likelihood and mitigation are those of the highest risk that remains; risk names further ones. accept-with-conditions says its conditions and is not an accept: a later assesses of the same ref says accept once they are met.",
+  "fields": {
+    "ref": {"type": "string", "required": true},
+    "severity": {"type": "enum", "required": true, "values": ["low", "medium", "high", "critical"]},
+    "likelihood": {"type": "enum", "required": true, "values": ["low", "medium", "high"]},
+    "mitigation": {"type": "string", "required": true},
+    "verdict": {"type": "enum", "required": true, "values": ["accept", "accept-with-conditions", "reject", "escalate"]},
+    "conditions": {"type": "string", "required": false},
+    "author": {"type": "string", "required": false},
+    "text": {"type": "string", "required": false},
+    "as": {"type": "string", "required": false}
+  }
+}

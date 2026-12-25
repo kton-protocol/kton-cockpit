@@ -1,0 +1,12 @@
+{
+  "name": "briefs",
+  "target": "either",
+  "predicate": "https://kton.dev/v/briefing/briefs",
+  "note": "A briefing is delivered: the subject is its IRI (for example urn:kton:briefing:<name>), for the reader's agent IRI (https://kton.dev/agent/<keyid>). It holds the items its signer signed about the same IRI no later than it, so it is signed last. A corrected briefing has an IRI of its own and names all its items again. area is where an answer to it is routed: with it, a message about this claim is new for the lane of that area.",
+  "fields": {
+    "for": {"type": "iri", "required": true},
+    "title": {"type": "string", "required": true},
+    "text": {"type": "string", "required": false},
+    "area": {"type": "string", "required": false}
+  }
+}

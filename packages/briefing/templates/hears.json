@@ -1,0 +1,11 @@
+{
+  "name": "hears",
+  "target": "claim",
+  "answers": "calls",
+  "predicate": "https://kton.dev/v/briefing/hears",
+  "note": "The answer to a calls (the subject), by the one it is for: opened, or later, for the next briefing.",
+  "fields": {
+    "outcome": {"type": "enum", "required": true, "values": ["opened", "later"]},
+    "text": {"type": "string", "required": false}
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "rewinds",
+  "target": "claim",
+  "answers": "deputes",
+  "predicate": "https://kton.dev/v/deputy/rewinds",
+  "note": "The person takes a deputy decision (the subject) back; text says what is to be undone or done instead. thread is the thread's root and to the key id that decided, so it reaches that key as a message. Counts only from the person it was taken for.",
+  "fields": {
+    "text": {"type": "string", "required": true},
+    "thread": {"type": "ref", "required": true},
+    "to": {"type": "string", "required": true},
+    "via": {"type": "string", "required": false}
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "calls",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/briefing/calls",
+  "note": "Something cannot wait for the next briefing: the subject is the claim it is about, for the reader's agent IRI. why says why now, otherwise what happens if they do nothing. A reader shows it only when the key their own settings name signed it.",
+  "fields": {
+    "for": {"type": "iri", "required": true},
+    "title": {"type": "string", "required": true},
+    "why": {"type": "string", "required": true},
+    "otherwise": {"type": "string", "required": true}
+  }
+}

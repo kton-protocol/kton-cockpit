@@ -1,0 +1,16 @@
+{
+  "name": "deputes",
+  "target": "claim",
+  "predicate": "https://kton.dev/v/deputy/deputes",
+  "note": "A decision a role took for a person: the subject is the thread's root. delegatedUnder is the delegates it rests on, which says the role (its subject) and the person (its signer); kind is one of the names in its may. undo says how to take the decision back, reach whether it leaves the organisation, in the signer's own judgement. It says decided, not done: carries-out says done.",
+  "fields": {
+    "delegatedUnder": {"type": "ref", "required": true},
+    "kind": {"type": "string", "required": true},
+    "title": {"type": "string", "required": true},
+    "text": {"type": "string", "required": true},
+    "why": {"type": "string", "required": true},
+    "undo": {"type": "string", "required": true},
+    "reach": {"type": "enum", "required": true, "values": ["internal", "outside"]},
+    "ref": {"type": "string", "required": false}
+  }
+}

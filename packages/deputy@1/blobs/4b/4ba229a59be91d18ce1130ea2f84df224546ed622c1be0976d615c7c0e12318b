@@ -1,0 +1,8 @@
+{
+ "title": "Rewind",
+ "kind": "decision",
+ "say": {
+  "template": "rewinds"
+ },
+ "about": "subject.claim"
+}

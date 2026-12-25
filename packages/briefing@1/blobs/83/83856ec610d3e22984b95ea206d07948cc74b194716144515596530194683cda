@@ -1,0 +1,70 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dp:   <https://kton.dev/v/deputy/>
+PREFIX br:   <https://kton.dev/v/briefing/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+# Finding: a deputy decision (deputy@1) that no briefing for the person named by the end of the next day. The person is the
+# signer of the delegates it names; a decision whose delegates is not in view is deputy@1's finding undelegated, not this one.
+# An item under another item does not count. $KEY (optional, 16 hex) counts only that key's briefings. $ASOF (optional, a
+# full xsd:dateTime) is the moment the rule is asked for: with it, the same claims always give the same answer.
+# $ZONE (optional) is the person's time zone, one of the names below; unbound, days are UTC's. A name that is not below makes
+# every decision a finding, never UTC in silence. Summer time runs from the last Sunday of March to the last Sunday of
+# October, changing at 01:00 UTC (the rule of all zones below with true; the Sunday's formula holds from 1901 to 2099).
+# ?due is the first moment that is too late, ?briefed the first briefing that names the decision.
+SELECT ?rule ?focus ?claim ?when ?due ?briefed ?message WHERE {
+  BIND ("unbriefed" AS ?rule)
+  BIND (IF(BOUND(?ASOF), xsd:dateTime(STR(?ASOF)), NOW()) AS ?now)
+  BIND (IF(BOUND(?ZONE), STR(?ZONE), "UTC") AS ?zone)
+  OPTIONAL { VALUES (?zone ?offset ?summer) {
+    ("UTC" "PT0S" false)
+    ("Europe/Dublin" "PT0S" true)
+    ("Europe/Lisbon" "PT0S" true)
+    ("Europe/London" "PT0S" true)
+    ("Europe/Amsterdam" "PT1H" true)
+    ("Europe/Berlin" "PT1H" true)
+    ("Europe/Brussels" "PT1H" true)
+    ("Europe/Budapest" "PT1H" true)
+    ("Europe/Copenhagen" "PT1H" true)
+    ("Europe/Madrid" "PT1H" true)
+    ("Europe/Oslo" "PT1H" true)
+    ("Europe/Paris" "PT1H" true)
+    ("Europe/Prague" "PT1H" true)
+    ("Europe/Rome" "PT1H" true)
+    ("Europe/Stockholm" "PT1H" true)
+    ("Europe/Vienna" "PT1H" true)
+    ("Europe/Warsaw" "PT1H" true)
+    ("Europe/Zurich" "PT1H" true)
+    ("Europe/Athens" "PT2H" true)
+    ("Europe/Bucharest" "PT2H" true)
+    ("Europe/Helsinki" "PT2H" true)
+    ("Europe/Sofia" "PT2H" true)
+  } }
+  BIND (xsd:dayTimeDuration(?offset) AS ?std)
+  ?claim nk:predicate dp:deputes ; nk:about ?focus ; lab:delegatedUnder ?g ; dct:created ?when .
+  ?g nk:predicate dp:delegates ; nk:signer ?person .
+  # A time plus a duration is written as minus the negated one: the engine may swap the sides of a +, and a duration
+  # plus a time is no value.
+  # the person's day it was signed on
+  BIND (YEAR(?when) AS ?y1)
+  BIND (xsd:dateTime(CONCAT(STR(?y1), "-03-", STR(xsd:integer(31 - ((FLOOR(5 * ?y1 / 4) + 4) - 7 * FLOOR((FLOOR(5 * ?y1 / 4) + 4) / 7)))), "T01:00:00Z")) AS ?s1)
+  BIND (xsd:dateTime(CONCAT(STR(?y1), "-10-", STR(xsd:integer(31 - ((FLOOR(5 * ?y1 / 4) + 1) - 7 * FLOOR((FLOOR(5 * ?y1 / 4) + 1) / 7)))), "T01:00:00Z")) AS ?e1)
+  BIND (IF(?summer && ?when >= ?s1 && ?when < ?e1, ?std + "PT1H"^^xsd:dayTimeDuration, ?std) AS ?off1)
+  # midnight there two days later; on the day of a change, midnight still has the old time
+  BIND (xsd:dateTime(CONCAT(SUBSTR(STR(?when - ("PT0S"^^xsd:dayTimeDuration - ?off1)), 1, 10), "T00:00:00Z")) - "-P2D"^^xsd:dayTimeDuration AS ?mid)
+  BIND (YEAR(?mid) AS ?y2)
+  BIND (xsd:dateTime(CONCAT(STR(?y2), "-03-", STR(xsd:integer(31 - ((FLOOR(5 * ?y2 / 4) + 4) - 7 * FLOOR((FLOOR(5 * ?y2 / 4) + 4) / 7)))), "T00:00:00Z")) AS ?s2)
+  BIND (xsd:dateTime(CONCAT(STR(?y2), "-10-", STR(xsd:integer(31 - ((FLOOR(5 * ?y2 / 4) + 1) - 7 * FLOOR((FLOOR(5 * ?y2 / 4) + 1) / 7)))), "T00:00:00Z")) AS ?e2)
+  BIND (?mid - IF(?summer && ?mid > ?s2 && ?mid <= ?e2, ?std + "PT1H"^^xsd:dayTimeDuration, ?std) AS ?due)
+  OPTIONAL { SELECT ?claim (MIN(?bw) AS ?briefed) WHERE {
+      ?i nk:predicate br:item ; lab:claim ?claim ; nk:about ?b ; nk:signer ?m ; dct:created ?iw .
+      FILTER NOT EXISTS { ?i lab:under ?above }
+      ?h nk:predicate br:briefs ; nk:about ?b ; nk:signer ?m ; lab:for ?p ; dct:created ?bw .
+      FILTER (?iw <= ?bw)
+      ?claim lab:delegatedUnder ?cg . ?cg nk:predicate dp:delegates ; nk:signer ?p .
+      FILTER (!BOUND(?KEY) || LCASE(STR(?KEY)) = SUBSTR(STR(?m), 24))
+    } GROUP BY ?claim }
+  FILTER (?when <= ?now && (!BOUND(?due) || (?due <= ?now && (!BOUND(?briefed) || ?briefed >= ?due))))
+  BIND (IF(!BOUND(?due), CONCAT("the time zone ", ?zone, " is not known to this rule"),
+        IF(BOUND(?briefed), "the briefing that names it came too late", "no briefing names it")) AS ?message)
+} ORDER BY ?when ?claim

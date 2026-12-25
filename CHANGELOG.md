@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **Three packages for work a role does for a person** (SPEC §8.14), installed only where wanted, nothing built in.
+  `deputy@1`: who holds a role, what a person lets it decide, the decision, and the person's sign-off or rewind of it.
+  `briefing@1`: a briefing that names its items by claim id, a call that cannot wait for one, and the queries for what a
+  briefing left out and for a decision that reached no briefing by the end of the next day, in a named time zone.
+  `risk@1`: a review as severity, likelihood, mitigation and one verdict. Checked by `TestNeutralPackages_Deputy…`,
+  `TestNeutralPackages_Briefing…` and `TestNeutralPackages_Risk…`.
+
 ### Fixed
 
 - **A view whose own layout is tabs shows one tab bar** (v0.5.46, real use): once four of its tabs had been opened, the
@@ -13,6 +22,21 @@
   be read. Such a folder now has no workflows and keeps the rest. The name is asked as `<package>/<name>` also when the
   listing could not be read but both packages were. The architecture view lists that folder's templates and queries again,
   without those of a package the window refuses.
+- **A recorder command honours a flag or refuses it, before it does anything.** `recorder checkout --remove`,
+  `select`, `restore` and `base-on` took `--dry-run` and wrote anyway, and `select`, `base-on`, `open`,
+  `checkout --remove` and a single `checkout` took `--json` and answered text. Each command now has the list of flags
+  it acts on, and refuses any other by name with nothing written; a real `checkout --json` is refused for one step as
+  it was for several (`--json` goes with `--dry-run` or `--list`). Checked by
+  `TestAFlagACommandDoesNotActOnIsRefusedAndNothingIsWritten`.
+- **A rerun after `base-on` is based on the step base-on was given, also after a `select`.** With another version of
+  the same step selected before, the rerun was signed as based on the selected version, because its outputs lay in the
+  checkout. A `restore` or a `checkout --inputs-only` of another version was passed over the same way. The version
+  brought last by select, check-out, restore or base-on now counts: the check-out list
+  (`.kton/local/checkouts.json`) numbers its acts. One case is still wrong: when two versions differ only in an input
+  another step made, and after a `restore` of one of them a third step that reads the same input is checked out or
+  based on, the rerun names the version brought before that restore.
+  Checked by `TestARerunIsBasedOnTheStepBaseOnWasGivenAlsoAfterASelect`,
+  `TestWhatWasBroughtLastIsTheBaseInEveryOrder` and `TestInputsBroughtAfterACheckOutAreTheBase`.
 - **Open conversation on a working session opens no window on the desktop** (first real use of v0.5.46): the window
   on the session's folder opened before the take, got a refused hand-off and closed again after 3 s, while the
   reason showed only in the window that was now behind it. On the desktop the window now opens once the module
