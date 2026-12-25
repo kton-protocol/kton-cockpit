@@ -106,8 +106,8 @@ asks for a repository's lock while holding a copy's. So no two can wait for each
 
 This is the part that needs the most care. A listener remembers how far it has read as a position in each copy, and
 the copy is named by its path. After the change it would meet copies it does not know. It then reads them from the
-start and, by rule, **runs nothing** from them (SPEC §12.7), so that old messages do not run again. Messages that
-arrived since its last pass would be skipped with the rest, and nobody would be woken for them.
+start and, when it was itself started at a position (the usual way for a lane), **runs nothing** from them
+(SPEC §12.7), so that old messages do not run again. Messages that arrived since its last pass would be skipped with the rest, and nobody would be woken for them.
 
 - The first time a folder reads a shared copy for a source it has an old copy of, the position is carried over by
   record id: what the old copy holds up to the remembered position is read, everything else is new. The source is
@@ -130,7 +130,7 @@ When it cannot, every listener on it reads it from the start and runs nothing, a
 
 | part | what | checked by |
 |---|---|---|
-| PR 1 | shared copies, the locks, `moved` per folder, positions carried over, SPEC §9.8 and §12.7 | the tests below |
+| PR 1 | shared copies, the locks, `moved` per folder, positions carried over, SPEC §9.8 and SPEC §12.7 | the tests below |
 | PR 2 | `federation clean` | it lists nothing an existing folder uses, and deletes nothing without `--delete` |
 
 PR 1 cannot be split: shared copies without carried positions would lose messages.
