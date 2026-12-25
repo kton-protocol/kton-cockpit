@@ -896,6 +896,23 @@ test("the page with a button per option, drawn before the start has read the tem
   assert.deepEqual([c.state.says[0]?.fields?.["outcome"], c.state.says[0]?.fields?.["choice"]], [ACCEPT, "b"]);
 });
 
+test("a decision opened from a view, cancelled there, then signed by an act of the side bar: no view comes back", async () => {
+  const { h, ui, wb } = await window({ templates: realTemplates() });
+  const w = wb as unknown as { openTarget(t: object): unknown };
+  const back: string[] = [];
+  ui.activePanel = () => "view:briefing";
+  ui.afterSigning = (_dialog, key) => void back.push(key);
+  h.pickAnswer = "Reject…";
+  for (const act of [() => wb.chooseOption(P1, "a"), () => wb.decideOption(P1, "a"), () => wb.decisionActions(`dv:${P1}`)]) {
+    await wb.settled(); // this registry never lists the signed claim: the decision is open again
+    await settle();
+    w.openTarget({ uri: P1 });
+    h.answer = { note: "" };
+    assert.equal(await act(), "signed");
+  }
+  assert.deepEqual(back, []);
+});
+
 test("a signed decision: opened from the side bar no view comes back, also when a view opened it before; with change events the views are left to the event; the Archive's open list is drawn again in place", async () => {
   const { h, ui, wb } = await window({ templates: realTemplates() }, [], CALM);
   const w = wb as unknown as { openTarget(t: object): unknown; packages: { claimsChanged(): number }; live: boolean };

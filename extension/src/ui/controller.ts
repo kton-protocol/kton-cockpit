@@ -2646,6 +2646,7 @@ export class Workbench {
 
   /** S3.7: an option on the Home card: the same checked intent and the same dialog as the Decision panel. */
   async chooseOption(msg: string, option: string): Promise<SignResult> {
+    this.openedFrom.delete(msg); // an act of the side bar: no view comes back after it
     const row = this.openDecisions().find((d) => d["msg"] === msg);
     if (!row) {
       this.host.error("That decision is no longer open.");
@@ -2660,6 +2661,7 @@ export class Workbench {
    * optional note field in that same dialog. The click only opens the dialog: Sign there signs, Escape or Cancel signs nothing.
    */
   async decideOption(msg: string, option: string): Promise<SignResult> {
+    this.openedFrom.delete(msg); // an act of the side bar: no view comes back after it
     const row = this.openDecisions().find((d) => d["msg"] === msg);
     const opt = row ? parseOptions(row["options"]).find((x) => x.id === option) : undefined;
     if (!row || !opt) {
@@ -2750,6 +2752,7 @@ export class Workbench {
       this.laneNotices.open(act.lane);
       return "opened";
     }
+    this.openedFrom.delete(msg); // an act of the side bar: no view comes back after it
     return this.answerDecision(msg, act.kind);
   }
 
