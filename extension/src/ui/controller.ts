@@ -1421,7 +1421,10 @@ export class Workbench {
       await packages;
       if (this.stopped) return;
       // a package was refused at its load, or brings a query the listing did not name: the inbox is asked again of the right ones
-      if (first && askedOf && askedOf !== this.inboxProviders()) take(await this.readInbox());
+      if (first && askedOf && askedOf !== this.inboxProviders()) {
+        take(await this.readInbox());
+        if (this.stopped) return;
+      }
       if (!this.cfg.startup) this.checkTemplates();
       // push blocks read git and their reviews again on every tick (a review signed elsewhere, a fetch in a terminal)
       void this.packages.refreshPush();
