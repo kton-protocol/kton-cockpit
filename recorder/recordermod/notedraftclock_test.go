@@ -44,3 +44,13 @@ func TestANoteGoesToTheRunThatWroteTheFileWhenTheClockSteppedBack(t *testing.T) 
 		t.Fatalf("after a rewrite: %v %v, want %s", s, err, earlier.ID)
 	}
 }
+
+// A step that names the file but touched none of the checkout's is not what the draft is for.
+func TestADraftIsForAStepThatTouchedAFile(t *testing.T) {
+	made := &traceStep{ID: "trace/1-1", Command: "Rscript a.R", Reads: []traceFile{{Path: "a.R"}}, Writes: []traceFile{{Path: "out.txt"}}}
+	looked := &traceStep{ID: "trace/2-2", Command: "pandoc a.R", quiet: []span{{from: 1, program: "pandoc"}}}
+	s, err := draftTarget(t.TempDir(), []*traceStep{made, looked}, &checkInState{Steps: map[string]string{}}, "a.R")
+	if err != nil || s != made {
+		t.Errorf("got %+v, %v", s, err)
+	}
+}

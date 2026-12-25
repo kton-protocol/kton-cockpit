@@ -20,6 +20,14 @@
 
 ### Fixed
 
+- **Check-in reads a shell command as one step also when its programs log into files of their own.** With a log name
+  that holds `%p`, as the README has it, bash hands the name on as it is, and each program it starts writes its own log.
+  `sed … > t; mv t a` under `bash -c` was several steps, one of which had written `t` empty; `nmfe75 … && Rscript gof.R`
+  was two. The logs are now read together, in the order things happened, also when the clock stepped back. What is typed
+  into a terminal stays one step per program, with the files the shell opened for it (`< a > b`). A script that starts
+  a console or a shell to type into is not joined with what is done there. The editor's story still shows them apart.
+  A part of such a command that was checked in before does not stand for the whole.
+- **`R -e` as the last command of a `sh -c` line is one step**, not one for each line it ran.
 - **A view whose own layout is tabs shows one tab bar** (v0.5.46, real use): once four of its tabs had been opened, the
   workbench drew its section bar above them, a second bar with the same names. A section inside tabs is no longer in
   the section bar, and the bar goes when a wide layout turns into tabs.
