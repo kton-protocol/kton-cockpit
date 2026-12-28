@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { parseOpenClaim } from "../src/transport/cli.js";
 import { cockpitHasOpenRequest, OPEN_REQUEST_UNAVAILABLE, OPEN_REQUEST_WORD, type OpenClaim, type Outcome } from "../src/transport/port.js";
 import { claimAtStart, openClaimed, type ClaimCalls } from "../src/sessions/open-request.js";
-import { workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
+import { quietWindow, refusedWindow, workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
 
 const CLAIM: OpenClaim = { session: "s-a", dir: "/srv/lane-a", at: "2026-12-22T09:00:00Z" };
 
@@ -64,11 +64,39 @@ test("a claimed request: the window is quiet as a conversation window and opens 
   await openClaimed(CLAIM, {
     quiet: (s) => void seen.push(`quiet ${s}`),
     log: (l) => void seen.push(`log ${l}`),
-    openTab: async (session, lane, dir, surface, heldAs, opts) => void seen.push(`open ${session} ${lane} ${dir} ${surface ?? "-"} ${heldAs ?? "-"} here=${opts?.here === true}`),
+    tabs: () => ({
+      openTab: async (session, lane, dir, surface, heldAs, opts) => void seen.push(`open ${session} ${lane} ${dir} ${surface ?? "-"} ${heldAs ?? "-"} here=${opts?.here === true}`),
+      isOpen: () => true,
+    }),
+    warn: (x) => void seen.push(`warn ${x}`),
+    refused: (x, why) => void seen.push(`refused ${x} ${why}`),
   });
   assert.deepEqual(seen, ["quiet s-a", "log opened by Open conversation on another machine for session s-a: this window opens its conversation here and stays quiet", "open s-a s-a /srv/lane-a - - here=true"]);
   assert.deepEqual(workbenchAtWaitEnd({ quietBy: "request", awaiting: false, result: "none" }), { start: false });
   assert.deepEqual(workbenchAtWaitEnd({ quietBy: "opening", awaiting: false, result: "none" }).start, true, "an opening marker alone still starts it (unchanged)");
+});
+
+test("a claimed request whose conversation does not open: the person reads why, and the window no longer names a conversation to hand back", async () => {
+  const run = async (open: (warn: (x: string) => void) => Promise<void>, isOpen: boolean): Promise<string[]> => {
+    const seen: string[] = [];
+    await openClaimed(CLAIM, {
+      quiet: () => undefined,
+      log: () => undefined,
+      tabs: (warn) => ({ openTab: () => open(warn), isOpen: () => isOpen }),
+      warn: (x) => void seen.push(`warn ${x}`),
+      refused: (x, why) => void seen.push(`refused ${x}: ${why}`),
+    });
+    return seen;
+  };
+  const why = "Can't open s-a now: someone has it open in a terminal";
+  assert.deepEqual(await run(async (warn) => warn(why), false), [`warn ${why}`, `refused s-a: ${why}`]);
+  assert.deepEqual(await run(async () => Promise.reject(new Error("no route")), false), ["warn Can't open s-a now: no route", "refused s-a: Can't open s-a now: no route"], "a failure is said too");
+  assert.deepEqual(await run(async () => undefined, false), ["refused s-a: Can't open s-a now"], "nothing opened and nothing said: still no conversation named");
+  assert.deepEqual(await run(async (warn) => warn("the chat ended early"), true), ["warn the chat ended early"], "opened: a warning is shown, the window stays a conversation window");
+  assert.match(quietWindow("s-a").statusText, /close this tab to hand it back/);
+  const r = refusedWindow("s-a", why);
+  assert.equal(r.statusText, "s-a conversation did not open");
+  assert.ok(r.viewLine.startsWith(`${why}. `) && !/hand it back/.test(r.statusText + r.statusTooltip + r.viewLine), r.viewLine);
 });
 
 test("the claim at a window's start runs with the folder's session home (where the request was recorded)", async () => {
