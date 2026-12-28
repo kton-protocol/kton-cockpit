@@ -47,10 +47,10 @@ links `~/.local/bin/ktonwatch` to the cockpit (started under that name it runs `
 and then runs a small program under the shim. It prints one line per file (`placed`, `replaced`, `unchanged`, `kept`) and
 ends with `L1 works: …` only when that program's read was recorded. Running it again changes nothing.
 
-**After every update of the cockpit**, download the new shim as well and run the same command with it. Replacing the
-cockpit alone leaves the old shim in place. The line for `libktontrace.so` must say `placed` or `replaced`; `unchanged`
-means that this same shim was there already. Programs that are running keep the old shim: open new terminals and
-restart the consoles.
+**After every update of the cockpit**, download the new shim as well and run the same command with it: replacing the
+cockpit alone leaves the old shim and hooks in place (`cockpit recorder doctor` says so). The line for `libktontrace.so`
+then says `placed`, or `unchanged` when this same shim was there already. Programs that are running keep the old shim:
+open new terminals and restart the consoles.
 
 Without `--shim` it takes `libktontrace-linux-<arch>.so` from beside the binary, else builds the shim with
 the C compiler if there is one. To record:

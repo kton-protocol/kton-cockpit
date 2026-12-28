@@ -8,6 +8,12 @@
   the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
   `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
 
+### Fixed
+
+- **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It said `unchanged` and
+  `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the cockpit, or builds it; when it can do
+  neither, it keeps the old one, says so and fails. `doctor` and `record on` name a shim or hook of another version, and the command.
+
 ## v0.5.47 — 2026-12-25
 
 From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;

@@ -59,6 +59,11 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
+ * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
+ * TestShimSourceID gives the value to put here after a change. */
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:6e94b711be135cc9c320b5052372b691c5085da6ad4680d5d0071fcffb6b01b9";
+
 static int log_fd = -1;
 static dev_t log_dev;
 static ino_t log_ino;

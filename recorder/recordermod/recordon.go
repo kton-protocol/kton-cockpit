@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -99,6 +100,8 @@ type recordOnAnswer struct {
 	// there: the shim hashes file accesses only under those folders (KTON_TRACE_HASH=@<cache>/kton-cockpit/watched)
 	Watched string `json:"watched"`
 	Says    string `json:"says"`
+	// Note: the installed shim or hooks are not this cockpit's own, and what to do
+	Note string `json:"note,omitempty"`
 }
 
 // watchedRecorded is what record on says once the project is in the watched folders.
@@ -254,10 +257,16 @@ func cmdRecord(ctx context.Context, args []string) error {
 		a.Watched = "added"
 	}
 	a.Says += "; " + watchedRecorded
+	if says, fix := notOwnSays(os.ReadFile, installPrefix(), runtime.GOARCH); says != "" && runtime.GOOS == "linux" {
+		a.Note = says + ". To put it right: " + fix + "; then open new terminals and restart the consoles"
+	}
 	if o.json {
 		return printJSON(a)
 	}
 	fmt.Println(a.Says)
+	if a.Note != "" {
+		fmt.Println("note: " + a.Note)
+	}
 	return nil
 }
 
