@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **ktonpkg at 1a1895a** (ADR-041): its package format knows where each capability and slot works (web or an editor only),
+- **ktonpkg v0.12.2** (ADR-041): its package format knows where each capability and slot works (web or an editor only),
   the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
   `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
 
