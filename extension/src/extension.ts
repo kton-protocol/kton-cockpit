@@ -3,12 +3,14 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
+import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
+import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
-import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
+import { awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
+import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
  * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
@@ -24,9 +26,16 @@ const windowSettings = new WindowSettings((section) => settingsReader(vscode.wor
 function chatHandoffs(ctx: vscode.ExtensionContext): import("./sessions/chat-handoff.js").HandoffFiles {
   return handoffFiles(join(ctx.globalStorageUri.fsPath, "chat-handoff"));
 }
-/** A tab of that extension's chat (a webview tab whose view type has the setting's text). */
-function isChatTab(t: vscode.Tab, viewType: string): boolean {
-  return t.input instanceof vscode.TabInputWebview && t.input.viewType.includes(viewType);
+/** The view types of that extension's chat tabs: as set, else as the extension declares them. */
+function chatTypes(cs: { readonly extension: string; readonly viewType: string } | undefined): string[] {
+  if (!cs) return [];
+  const manifest = cs.extension ? (vscode.extensions.getExtension(cs.extension)?.packageJSON as { activationEvents?: unknown } | undefined) : undefined;
+  return chatViewTypes(cs.viewType, manifest?.activationEvents);
+}
+/** A tab of that extension's chat (a webview tab whose view type has one of the texts). */
+function isChatTab(t: vscode.Tab, types: readonly string[]): boolean {
+  const input = t.input;
+  return input instanceof vscode.TabInputWebview && types.some((x) => input.viewType.includes(x));
 }
 // what the person opened lives as long as the extension: a rebuild of the workbench (a settings change) gets it again; never written to disk
 const openedRefs = new OpenedRefs();
@@ -398,6 +407,24 @@ class VsHost implements UiHost {
     for (const p of [...this.panels.values()]) p.dispose();
     this.applyQuiet();
   }
+  /** the conversation this window was opened for did not open: quiet still, and it says so */
+  quietRefused(session: string, why: string): void {
+    this.quietAs = refusedWindow(session, why);
+    this.applyQuiet();
+    const types = chatTypes(chatSettings());
+    if (types.length)
+      void closeRestoredChats<vscode.Tab>(session, {
+        tabs: () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => isChatTab(t, types))),
+        close: (tabs) => vscode.window.tabGroups.close(tabs),
+        wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+        log: (l) => this.log(l),
+      });
+    else this.log(`session ${session}: the type of a conversation tab is not known (kton.sessions.chat.extension, .openCommand or .viewType), so one VS Code restored here stays open`);
+  }
+  /** a warning of the conversation's own tabs: shown in a quiet window too */
+  quietWarning(text: string): void {
+    void vscode.window.showWarningMessage(text);
+  }
   /** an opening marker with no hand-off after it: the window is a workbench after all */
   endQuiet(): void {
     this.quietAs = undefined;
@@ -468,7 +495,7 @@ class VsHost implements UiHost {
     if (reveal) p.reveal(undefined, column === vscode.ViewColumn.Beside);
   }
   private viewerStore(): vscode.Uri {
-    return vscode.Uri.joinPath(this.ctx.globalStorageUri, "viewers");
+    return viewerStoreOf(vscode.Uri, this.ctx.globalStorageUri);
   }
   private viewRoots(): vscode.Uri[] {
     return [vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web"), this.viewerStore(), vscode.Uri.joinPath(this.ctx.extensionUri, "media", "workbench", "design")];
@@ -874,14 +901,10 @@ class VsHost implements UiHost {
   }
   /** A session opened here: a terminal in the editor area running the module's command line in the session's folder. */
   sessionTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): import("./sessions/open-tabs.js").OpenedTab {
-    // the program is a name resolved on the PATH of the user's login environment, as in the module's tmux (cockpit-runtime 11.12.):
-    // a login shell execs it, so the terminal's process is the program's own (for --wait-pid)
     const shell = process.env["SHELL"] || "/bin/sh";
-    // the module's env (the session home's HOME and PATH, kton-cockpit #655) is set after the login shell's profile, which may
-    // reset PATH: `env NAME=value… program args` execs the program with it, found on that PATH; the process is still the program's own
-    const vars = Object.entries(o.env ?? {}).map(([k, v]) => `${k}=${v}`);
-    const shellArgs = vars.length ? ["-lc", 'exec env "$@"', "sh", ...vars, o.program, ...o.args] : ["-lc", 'exec "$0" "$@"', o.program, ...o.args];
-    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/open-tabs.ts releaseStale)
+    const shellArgs = tabShellArgs({ pass: writePass(tmpdir()), program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    // not transient: a reload reconnects it, and the next activation adopts it (src/sessions/open-tabs.ts releaseStale). A restart of
+    // VS Code runs the command line anew: it then starts nothing (src/sessions/tab-shell.ts)
     const term = vscode.window.createTerminal({ name: o.title, cwd: o.cwd, shellPath: shell, shellArgs, location: vscode.TerminalLocation.Editor, iconPath: new vscode.ThemeIcon("comment-discussion") });
     this.ownTerminals.add(term);
     term.show();
@@ -1056,7 +1079,7 @@ class VsHost implements UiHost {
   /** A chat that ran on over a reload: watched again while its process (same start time) still resumes the conversation. */
   adoptChat(id: string, pid: number, start?: string): import("./sessions/open-tabs.js").OpenedTab | undefined {
     if (start !== undefined && startOf(pid) !== start) return undefined;
-    if (!resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
+    if (processState(pid, id, undefined, start) !== "runs" || !resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
     return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id, undefined, start) });
   }
   /** At the window's start: a hand-off for its first folder (waited for while a chat is set) opens the agent extension's chat on that conversation. */
@@ -1092,7 +1115,8 @@ class VsHost implements UiHost {
               say: (text) => this.notice(text),
               timings: { settleMs: typeof settle === "number" && settle > 0 ? settle : 0 },
             });
-            if (cs.viewType) this.log(vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, cs.viewType))) ? "chat hand-off: the chat tab is open" : "chat hand-off: no chat tab is open yet");
+            const types = chatTypes(cs);
+            if (types.length) this.log(vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, types))) ? "chat hand-off: the chat tab is open" : "chat hand-off: no chat tab is open yet");
           }
         : undefined,
       say: (text) => this.notice(text),
@@ -1378,12 +1402,12 @@ function folderSessionHome(folder: string): Record<string, string> {
 }
 
 /** The local Open conversation of a window that claimed an open request: the session's tabs over this window's cockpit, opened here. */
-function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string): OpenTabs {
+function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string, warn: (text: string) => void): OpenTabs {
   return new OpenTabs(
     () => t,
     {
       openTab: (o) => host.sessionTab(o),
-      warn: (x) => host.warning(x),
+      warn,
       status: (x) => host.statusMessage(x),
       info: (x) => host.info(x),
       log: (l) => {
@@ -1452,7 +1476,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       chatOnly = true;
       quietBy = "request";
       const who = (await readIdentityHint(first))?.sessionId ?? "";
-      void openClaimed(claim, { quiet: (session) => host.beQuiet(session), log: (l) => host.log(l), openTab: (...a) => claimedTabs(host, t, first, who).openTab(...a) }).catch((e: unknown) => host.log(`session ${claim.session}: its conversation did not open here: ${e instanceof Error ? e.message : String(e)}`));
+      void openClaimed(claim, {
+        quiet: (session) => host.beQuiet(session),
+        log: (l) => host.log(l),
+        tabs: (warn) => claimedTabs(host, t, first, who, warn),
+        warn: (x) => host.quietWarning(x),
+        refused: (session, why) => host.quietRefused(session, why),
+      }).catch((e: unknown) => host.log(`session ${claim.session}: its conversation did not open here: ${e instanceof Error ? e.message : String(e)}`));
     }
   }
   let activated = false;

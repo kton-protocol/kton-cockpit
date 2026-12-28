@@ -481,7 +481,7 @@
         "kton.sessions.chat.viewType": {
           "type": "string",
           "default": "",
-          "description": "A text in the view type of that extension's chat tabs: the second window logs whether the chat tab opened. Empty: not checked."
+          "description": "A text in the view type of that extension's chat tabs: the second window logs whether the chat tab opened, and a window opened from another machine whose conversation was refused closes such a tab when VS Code restored it. Empty: the tab types the extension in kton.sessions.chat.extension declares it restores."
         },
         "kton.sessions.chat.settleMs": {
           "type": [

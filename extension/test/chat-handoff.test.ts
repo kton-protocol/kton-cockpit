@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatWindow, resolveSettings, settingsReader, WindowSettings, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatViewTypes, chatWindow, resolveSettings, settingsReader, WindowSettings, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
 import type { Ticks } from "../src/sessions/chat-tab.js";
 
 /** a window that carries no settings */
@@ -480,4 +480,12 @@ test("the opening window writes its settings into the marker for the new window"
   const cw = chatWindow({ files: f, settings: { carry: () => settings }, openFolder: async () => void (atOpen = m.get(openingName("/work/one"))), kill: () => undefined, log: () => undefined, now: () => 5000 });
   await cw.openWindow("/work/one", "s-q");
   assert.deepEqual(JSON.parse(atOpen ?? "null"), { v: 1, session: "s-q", dir: "/work/one", at: 5000, settings });
+});
+
+test("the chat's tab types: the setting first, else what the agent extension declares it restores", () => {
+  const events = ["onStartupFinished", "onWebviewPanel:xChatPanel", "onWebviewPanel:", 7, "onView:side", "onWebviewPanel:xSecond"];
+  assert.deepEqual(chatViewTypes("own", events), ["own"]);
+  assert.deepEqual(chatViewTypes("", events), ["xChatPanel", "xSecond"], "an empty type would fit every tab");
+  assert.deepEqual(chatViewTypes("", undefined), []);
+  assert.deepEqual(chatViewTypes("", "onWebviewPanel:x"), []);
 });

@@ -488,7 +488,7 @@ func (s *Session) open(c *taskState, e Event) {
 	if class == ClassProject || class == ClassOutside {
 		if strings.HasPrefix(mode, "r") && !fresh {
 			o := FileOp{PID: e.PID, Op: "r", Path: e.Path, SHA256: e.KV("sha256"), Outside: class == ClassOutside}
-			if o.Outside && o.SHA256 == "" && e.KV("unhashed") == "" && stillAsRead(e) {
+			if o.Outside && o.SHA256 == "" && e.KV("unhashed") != "large" && stillAsRead(e) {
 				o.SHA256, _ = s.Hash(e.Path) // the shim hashes the project only; a reuse checks this one too
 			}
 			c.op(o)

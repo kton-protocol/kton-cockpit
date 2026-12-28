@@ -94,6 +94,8 @@
 //   mono      columns (a list) whose values are drawn in the mono font and wrap anywhere, in the cells and in the details
 //   chunk     a number: draw the first n rows, then a ghost button "Show n more" for the next n
 //   openAct   a column naming what a row opens: each row with a value there has an "Open" act (read-only, through open@1)
+//             The value is a claim (its IRI or sha256:…), or view:<package> for a view of another installed package, which opens in a
+//             tab of its own (view:<package>/<the entry's file, e.g. ui/view.json> when that package has several views)
 //   openLabel the openAct's label: a column of the answer (each row says its own; an empty value says "Open"), or, when
 //             no such column exists, the text itself for every row ("Decide…"). Default "Open".
 //   openArtifact  rows are run artifacts: a list "part=column" naming the columns that make the open intent's target, each part

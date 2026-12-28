@@ -3,6 +3,7 @@
  *   rename A B | unlink F | openfail F | connect PORT | dupwrite F TEXT
  *   mkstemp F TEXT  (and its seven kin): a temporary file, written and renamed to F
  *   rewritekeep F TEXT   overwrite F in place from offset 0 and put its old mtime back (touch -r)
+ *   closeall   close every handle but the standard ones, without the C library knowing
  * Runs them in order; exits 0 even if an operation fails (the test reads the log). */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -13,6 +14,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
@@ -55,6 +57,8 @@ int main(int argc, char **argv) {
             if (fd >= 0) { if (write(fd, t, strlen(t)) < 0) {} close(fd); rename(p, f); }
         } else if (!strcmp(op, "rename")) {
             const char *a = argv[++i], *b = argv[++i]; rename(a, b);
+        } else if (!strcmp(op, "closeall")) {
+            for (int fd = 3; fd < 256; fd++) syscall(SYS_close, fd);
         } else if (!strcmp(op, "unlink")) {
             unlink(argv[++i]);
         } else if (!strcmp(op, "openfail")) {

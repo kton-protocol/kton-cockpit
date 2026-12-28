@@ -124,6 +124,6 @@ test("the block is carried like the others (a tree-checked viewer, options typed
   assert.deepEqual(b.blocks["mermaid"]?.decl["requires"], []);
   assert.equal(
     compositionCsp("N", "https://w", "http://127.0.0.1:9"),
-    "default-src 'none'; script-src 'nonce-N' https://w 'wasm-unsafe-eval'; style-src https://w; img-src https://w data: blob:; frame-src blob: http://127.0.0.1:9; font-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'nonce-N' https://w 'wasm-unsafe-eval'; style-src https://w; img-src https://w data: blob:; media-src https://w; frame-src blob: http://127.0.0.1:9; font-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'",
   );
 });

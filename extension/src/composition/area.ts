@@ -19,7 +19,7 @@ import { CompositionHost, LeafHost, type ActWhere, type AskEach, type Backend, t
 export type { BatchItem, BatchOutcome } from "./host.js";
 import { runStartedOf, type BoundTerm } from "../transport/port.js";
 import { CHECK_FRESH_MS, CHECK_TIMEOUT_S, checkEntriesFor, normalizeCheckRows, type CheckState } from "../ui/claim-checks.js";
-import { applies, isView, nameMatches, newer, oneNumber, partition, planComposition, planEntry, statusLine, type ShownView, type Subject, viewToOpen } from "./slots.js";
+import { applies, isView, nameMatches, newer, oneNumber, partition, planComposition, planEntry, statusLine, type ShownView, type Subject, viewOf, viewToOpen } from "./slots.js";
 import { approvalCounts, areaComposition, BUILTIN, recordComposition, recordTerms, signerKeyId, withBuiltin } from "./qm-area.js";
 import { SIGNER_QUERY } from "../identity.js";
 import { approvalMark, type ApprovalMark } from "../ui/signed.js";
@@ -1233,6 +1233,15 @@ export class PackagesArea {
       this.noteViewShown(key);
     }
     return shown;
+  }
+
+  /** open@1 for a view of an admitted package (viewOf): in its own tab, as from the list of views. undefined: not such a target. */
+  async openViewTarget(uri: unknown): Promise<string | undefined> {
+    if (typeof uri === "string" && uri.startsWith("view:") && !this.loaded) return "not opened: the packages are not read yet";
+    const e = viewOf(uri, this.loaded?.entries ?? []);
+    if (e === undefined) return undefined;
+    if (typeof e === "string") return `not opened: ${e}`;
+    return (await this.openSlot(entryKey(e), viewSubject(e))) ? `Opened ${e.label}` : `not opened: ${e.label} (the message says why)`;
   }
 
   /** The packages whose view this window has shown, by a click or on start (kept in the window's own state, never in a registry). */

@@ -229,6 +229,14 @@ test("CSP (C1.5 v3): a leaf may fetch its pinned files (wasm) from its own resou
   assert.match(compositionCsp("n", src, "http://127.0.0.1:4242"), /(^|; )frame-src blob: http:\/\/127\.0\.0\.1:4242(;|$)/, "the Mermaid frame is named in frame-src");
 });
 
+test("CSP: a view may play sound from the extension's own resource origin (the files its package brought), and from nowhere else", async () => {
+  const { compositionCsp, leafCsp } = await import("../src/composition/page.js");
+  const src = "https://webview.example";
+  for (const c of [compositionCsp("n", src), compositionCsp("n", src, "http://127.0.0.1:4242"), leafCsp("n", src)]) {
+    assert.deepEqual(c.split("; ").filter((d) => d.startsWith("media-src")), [`media-src ${src}`], "exactly the webview origin: no data:, no blob:, no other host");
+  }
+});
+
 test("the Mermaid frame server (H13): 127.0.0.1 only, exactly the frame's three pinned files, 404 for anything else", async () => {
   const { startMermaidServer } = await import("../src/composition/mermaid-server.js");
   const m = await startMermaidServer(KIT);

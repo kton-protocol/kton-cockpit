@@ -72,6 +72,9 @@ func TestRecordOnAddsTheProjectToTheWatchedFoldersAndOffTakesItOut(t *testing.T)
 			t.Fatalf("record on #%d: the root %d times in %v", i+1, n, f)
 		}
 	}
+	if fi, err := os.Stat(filepath.Join(cache, "kton-cockpit", "trace")); err != nil || !fi.IsDir() {
+		t.Errorf("the folder for the recordings: %v", err) // the shim makes none
+	}
 	hash, _ := os.ReadFile(filepath.Join(cache, "kton-cockpit", "watched"))
 	if !slices.Contains(strings.Split(strings.TrimSpace(string(hash)), ":"), root) {
 		t.Fatalf("the shim's file: %q", hash)

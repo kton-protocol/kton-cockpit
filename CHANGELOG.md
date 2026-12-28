@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Changed
+
+- **ktonpkg v0.12.2** (ADR-041): its package format knows where each capability and slot works (web or an editor only),
+  the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
+  `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
+
+### Fixed
+
+- **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It said `unchanged` and
+  `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the cockpit, or builds it; when it can do
+  neither, it keeps the old one, says so and fails. `doctor` and `record on` name a shim or hook of another version, and the command.
+
+## v0.5.47 — 2026-12-25
+
+From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;
+a window can be calm, with the briefings, decisions and messages in an Archive, and a decision is answered on its page.
+Three packages bring words for work a role does for a person, and lane@1 revision 6 no longer hides messages a lane has
+not seen. The recorder reads consoles and shell commands as the steps they were, and refuses results that rest on files
+changed by hand. An idle index is flushed also when it runs as a plain process. It carries kernel v0.5.7 (kton, plankton
+and nekton) and ktonpkg at a217d9a, as v0.5.46 did.
+
+**After updating the cockpit, replace the recorder's shim too** (Linux and WSL): replacing the cockpit alone leaves the
+installed one in place, and part of the fixes below is in it. Download the new `libktontrace-linux-<arch>.so` and run
+`cockpit recorder install --shim ./libktontrace-linux-<arch>.so`. The line for `libktontrace.so` must say `placed` or
+`replaced`; `unchanged` means that this same shim was there already. Programs that are running keep the old shim: open
+new terminals and restart the consoles.
+
 ### Added
 
 - **Three packages for work a role does for a person** (SPEC §8.14), installed only where wanted, nothing built in.
@@ -10,55 +37,85 @@
   briefing left out and for a decision that reached no briefing by the end of the next day, in a named time zone.
   `risk@1`: a review as severity, likelihood, mitigation and one verdict. Checked by `TestNeutralPackages_Deputy…`,
   `TestNeutralPackages_Briefing…` and `TestNeutralPackages_Risk…`.
-- **The window can open the newest view by itself** (`kton.home.openViewOnStart`, off by default): a package name pattern
-  such as `report-*`. On start the view of the newest matching package (first sealed last) opens, only the first time this window shows it;
-  a reload does not open it again. It then takes the place of the one waiting decision's view (`kton.home.openOnStart`).
-  An older package that is corrected and sealed again does not count as new.
+- **The window can open the newest view by itself** (`kton.home.openViewOnStart`, off by default): a package name
+  pattern such as `report-*`. On start the view of the newest matching package (first sealed last) opens, only the first
+  time this window shows it; a reload does not open it again. It then takes the place of the one waiting decision's view
+  (`kton.home.openOnStart`). An older package that is corrected and sealed again does not count as new.
 - **A new message of a session can stay quiet** (`kton.sessions.notifyNewMessages`, on by default): switched off, a new
   message shows in the Inbox and on the session's row, without a notification, also for a conversation open in the
   window ("N new, type check"). Messages about the window itself still show.
-- **A calm window with an Archive** (`kton.briefing.key`, off by default): a window that names the key of the one who briefs
-  its person has an Archive pane, closed at first, in place of the Inbox and Decisions panes. It holds the briefings (the views
-  named by `kton.home.openViewOnStart`, newest first), all decisions and all messages. Closed threads and taken decisions open
-  there, read only. Home and the status bar show no count of messages; the waiting decisions and their badge stay on Home.
-- **A decision is answered on its page** in a window with an Archive (`kton.briefing.key`): the options to choose from, none
-  chosen beforehand, a comment, and one Sign, off until an option is chosen. The sign dialog shows the choice and the comment
-  again. "Answer differently" signs the comment as the answer. A comment that is not signed yet is kept, also over a reload, and
-  is back when the decision is opened again; the choice is made again.
-- **An open view of a package comes back after a window reload**, in the same tab and column, without taking the keyboard. It is
-  read afresh, so a place inside it (a tab, a filter) starts again. A tab whose view is no longer installed closes. Other pages of
-  the workbench still close on a reload.
+- **A calm window with an Archive** (`kton.briefing.key`, off by default): a window that names the key of the one who
+  briefs its person has an Archive pane, closed at first, in place of the Inbox and Decisions panes. It holds the
+  briefings (the views named by `kton.home.openViewOnStart`, newest first), all decisions and all messages. Closed
+  threads and taken decisions open there, read only. Home and the status bar show no count of messages; the waiting
+  decisions and their badge stay on Home.
+- **A decision is answered on its page** in a window with an Archive (`kton.briefing.key`): the options to choose from,
+  none chosen beforehand, a comment, and one Sign, off until an option is chosen. The sign dialog shows the choice and
+  the comment again. "Answer differently" signs the comment as the answer. A comment that is not signed yet is kept,
+  also over a reload, and is back when the decision is opened again; the choice is made again.
+- **An open view of a package comes back after a window reload**, in the same tab and column, without taking the
+  keyboard. It is read afresh, so a place inside it (a tab, a filter) starts again. A tab whose view is no longer
+  installed closes. Other pages of the workbench still close on a reload.
 
 ### Fixed
 
-- **A window shows the inbox and the waiting decisions sooner after a start.** They waited until every package's files were read,
-  and behind doctor, the listing and the first pull of the sources. Now they are asked as soon as the window knows which package
-  brings their queries; then the packages, the view that opens, and the rest.
-- **A changed setting no longer lets the replaced window draw over the new one.** The workbench is built again then; the old one
-  finished its reads, and could show its own answers, or an error, in the new one's place.
-- **The output channel says where the time of a start goes**: each command the window sent, how long it waited in the window's
-  queue and how long the cockpit took, when the inbox was shown, and a sum at the end. It names queries and packages, no values.
-- **An idle index is flushed also when its daemon is a process** (v0.5.46, real use): the wait for an idle index looked for
-  a container, so with the pinned Oxigraph binary it ended with "no daemon of this index". The write-ahead log grew until a
-  build or a start flushed it, and every query then waited (20 to 39 s for about 0.5 GB). `cockpit index flush` works there too.
-- **After a decision is signed the window shows it.** The decision's page still offered its options, and closing the sign dialog
-  led back to it. Now, in every window, the page shows the decision (option, signer, time) as soon as it is signed; when the
-  dialog closes, the view the decision was opened from is in front; and in a window that polls, the open views ask again.
+- **A view of a package shows its tables also in a desktop window that runs its extensions on the same computer.** Every
+  block was empty there ("1 block hidden: no viewer rows"): VS Code names the extension's storage by an address of its own
+  kind in such a window, and refused the page the viewers written there. Windows over SSH or WSL and in the browser were
+  not affected. Checked by `extension/test/viewer-store.test.ts`.
+- **Open conversation opens the lane's own chat, also with several lanes running** (v0.5.47-rc1): the tmux server keeps the
+  command line of the first lane started in it, and the window took it for that lane's chat. The conversation did not open, or
+  its row stayed "open in a tab here". The server, and what runs below it, is never taken for a chat now, and the clean-up of
+  conversations a closed window left never ends it.
+- **A remote that does not answer no longer blocks a folder without end** (v0.5.47-rc1, SPEC §9.8): one hanging git call of
+  `cockpit federation pull` held every read of the folder for more than two minutes. A fetch into a copy that is there now ends
+  after 60 s, the question for the default branch after 20 s, and a repository that failed is not asked again in the same
+  pull. A person pulling at a terminal is still asked for a password, without a limit. A fetch that really needs longer
+  is refused with the command to run by hand. Checked by `TestGit_ARemoteThatDoesNotAnswerIsBounded` and
+  `TestGit_ABoundedGitNeverPrompts`.
+- **`ktonwatch` no longer deletes the recording of a terminal opened at home that went into the project.** It kept a session by
+  the folder its first command ran in, and deleted the log of any other when it ended, with the project's steps in it. Now a log
+  that names a recorded folder stays, and so does one that cannot be read. A log deleted before cannot be brought back.
+- **`cockpit recorder record off` no longer costs a project its recordings.** The next start of `ktonwatch` took the project's logs for
+  those of a folder nobody records and deleted them. What was recorded until then now stays, also in a terminal still open, until `prune` deletes it by age.
+- **`cockpit recorder record on` is enough for the first recording.** The folder the recordings go to was made only by `recorder env`,
+  `exec` and `r`; a shell or editor started with the recorder's variables alone recorded nothing, without a word.
+- **More than about 80 recorded folders.** The recorder read only the first 4 kB of their list, so projects late in the alphabet were not
+  recorded although `record on` said so. It reads 64 kB now, and a folder that does not fit any more is refused.
+- **The recorder names a file redirected into a program** (`sort < raw.txt > sorted.txt`) also when the shell is not
+  recorded itself. The step was checked in without that input and without a word about it. Typed pipes are still missing.
+- **The recorder no longer writes into a program's own file.** After a program had closed all handles it does not know, the next
+  file it opened could get the log's number, and trace lines went into that file. For the same reason a program that Python's
+  `subprocess` starts was missing in the log.
+- **The recorder does not log reads below `/proc`.** Positron's supervisor reads there about once a second: one log grew to 918 MB in three days.
+- **A program that logs nothing itself (a static one), typed in a terminal opened elsewhere after `cd` into the project, counts as run in
+  the project.** One that names a folder whose name only begins like the project's (`trial-2`, `trial`) does not, and one started
+  elsewhere that does not name the project no longer explains a file changed there: check-in asks about an edit by hand.
+- **A window shows the inbox and the waiting decisions sooner after a start.** They waited until every package's files
+  were read, and behind doctor, the listing and the first pull of the sources. Now they are asked as soon as the window
+  knows which package brings their queries; then the packages, the view that opens, and the rest.
+- **A changed setting no longer lets the replaced window draw over the new one.** The workbench is built again then; the
+  old one finished its reads, and could show its own answers, or an error, in the new one's place.
+- **The output channel says where the time of a start goes**: each command the window sent, how long it waited in the
+  window's queue and how long the cockpit took, when the inbox was shown, and a sum at the end. It names queries and
+  packages, no values.
+- **An idle index is flushed also when its daemon is a process** (v0.5.46, real use): the wait for an idle index looked
+  for a container, so with the pinned Oxigraph binary it ended with "no daemon of this index". The write-ahead log grew
+  until a build or a start flushed it, and every query then waited (20 to 39 s for about 0.5 GB). `cockpit index flush`
+  works there too.
+- **After a decision is signed the window shows it.** The decision's page still offered its options, and closing the
+  sign dialog led back to it. Now, in every window, the page shows the decision (option, signer, time) as soon as it is
+  signed; when the dialog closes, the view the decision was opened from is in front; and in a window that polls, the
+  open views ask again.
 - **An option clicked on a decision's page in the first moment after a start is no longer refused** ("outcome is required").
-- **The Archive's lists keep their filter, "Show all" and the place on the page** when their tab was hidden or is drawn again.
-- **Conditions typed on a decision's page stay when its tab was hidden.** The sign dialog hides it, so after Cancel they were
-  gone, and the next choice was prepared without them.
-- **The sign dialog shows a text of several lines with its line breaks**, as it is signed; it ran the lines together. In a narrow
-  tab the labels stand above their values, so a value has the whole width.
-  The confirmation and its buttons stand in line with the text above them, and a
-  button's label never breaks inside a word.
+- **The sign dialog shows a text of several lines with its line breaks**, as it is signed; it ran the lines together. In
+  a narrow tab the labels stand above their values, so a value has the whole width. The confirmation and its buttons
+  stand in line with the text above them, and a button's label never breaks inside a word.
 - **A program the recorder cannot see into excuses less**: check-in lets a changed file pass, with a note, when such a
   program (a static one: pandoc, docker) may have written it. One that was the last line of its log, or was typed into a
   recorded terminal, excused every later edit by hand, also in other recorded folders. When its end is not known it now
   counts for 10 s after its start, and only where it ran; a later change is refused, and the refusal names the program.
   Positron's own R is no longer taken for one when Positron was started from a recorded terminal.
-- **A command whose process changed its log's name is read again** (since the joined logs, never released): it was in no
-  step at all.
 - **Check-in reads a shell command as one step also when its programs log into files of their own.** With a log name
   that holds `%p`, as the README has it, bash hands the name on as it is, and each program it starts writes its own log.
   `sed … > t; mv t a` under `bash -c` was several steps, one of which had written `t` empty; `nmfe75 … && Rscript gof.R`

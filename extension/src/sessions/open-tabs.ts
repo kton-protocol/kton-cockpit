@@ -433,7 +433,18 @@ export class OpenTabs {
       }
     }
     const title = web ? `${surface ?? lane} conversation` : lane;
-    const tab = this.host.openTab({ title, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    let tab: OpenedTab;
+    try {
+      tab = this.host.openTab({ title, tooltip: `${lane} · ${o.program} · ${o.dir}`, cwd: o.dir, program: o.program, args: o.args, ...(o.env ? { env: o.env } : {}) });
+    } catch (e) {
+      // the module ended the program in tmux for this tab: with no tab it goes back there, and the take ends as after a close
+      const why = e instanceof Error ? e.message : String(e);
+      this.host.log(`session ${session}: the tab did not open: ${why}`);
+      await this.handover(session, undefined);
+      await this.release(session);
+      this.changed();
+      return this.host.warn(`Can't open ${lane} in a tab: ${why}`);
+    }
     this.host.log(`session ${session}: open in a tab here (${o.program} in ${o.dir})`);
     this.watch(session, lane, tab, o.id, false);
   }
