@@ -351,6 +351,21 @@ test("design: muted text is the theme's descriptionForeground, mixed toward the 
   assert.doesNotMatch(MUTED_STYLE, /opacity/);
 });
 
+test("design: every field of the shell has the theme's colours, with the panel's border where the theme gives a field none; radio buttons and check boxes keep their own", async () => {
+  const { pageShell } = await import("../src/ui/pages.js");
+  const { archivePage } = await import("../src/ui/archive.js");
+  const archive = archivePage({ title: "Decisions", intro: "", columns: ["From", "Answer", "Age"], filter: { first: "Waiting", all: "All", start: "all" }, rows: [], now: 0, asOf: "now" }, "n");
+  for (const h of [pageShell("T", "", "n"), archive]) {
+    const rule = (selector: string): string => h.split("\n").find((l) => l.startsWith(`${selector}{`)) ?? "";
+    const text = rule("input:not([type=radio],[type=checkbox]),textarea");
+    for (const x of ["background:var(--vscode-input-background)", "color:var(--vscode-input-foreground)", "border:1px solid var(--vscode-input-border,var(--vscode-panel-border))", "::placeholder{color:var(--vscode-input-placeholderForeground);opacity:1}"]) assert.ok(text.includes(x), x);
+    assert.equal(rule("button.secondary"), "button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}");
+    const list = rule("select");
+    for (const x of ["background:var(--vscode-dropdown-background)", "color:var(--vscode-dropdown-foreground)", "border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))"]) assert.ok(list.includes(x), x);
+  }
+  assert.ok(!/\.arch select\{[^}]*(?:color|background|border)/.test(archive), "one rule for every list");
+});
+
 test("design: an approval cell carries the 'file changed since' marker after the approval, in the warning class, with its tooltip; the count line counts only the rows drawn; a click opens the claim page", async () => {
   const m = await media("viewers/rows/rows.js");
   const A = (c: string) => `https://kton.dev/o/${c.repeat(64)}`;

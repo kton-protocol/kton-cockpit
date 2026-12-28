@@ -36,9 +36,11 @@ h1{font-size:18px;margin:0 0 8px} h2{font-size:15px} .muted{color:var(--wb-muted
 button{font:inherit;max-width:100%;text-align:left;padding:4px 12px;border-radius:4px;border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}
 button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}
 button:disabled{opacity:.5;cursor:default}
-#conds li{margin:4px 0}
+input:not([type=radio],[type=checkbox]),textarea{font:inherit;padding:4px 6px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,var(--vscode-panel-border))} ::placeholder{color:var(--vscode-input-placeholderForeground);opacity:1}
+select{font:inherit;padding:4px 6px;background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground);border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))}
+#conds li{margin:4px 0} .cond-new{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .cond-new > *{max-width:100%;box-sizing:border-box}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
-label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{font:inherit;width:100%;max-width:640px;box-sizing:border-box}
+label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{width:100%;max-width:640px;box-sizing:border-box}
 .error{color:var(--vscode-errorForeground)} .confirm{display:flex;gap:8px;align-items:center;margin:12px 0} .actions{display:flex;gap:8px}
 img.art-img{max-width:100%;border:1px solid var(--vscode-panel-border)} .para{white-space:pre-line} h2.said{margin:14px 0 2px} .para + label.field{margin-top:14px} @media(max-width:520px){.opt{flex-direction:column-reverse;gap:4px;margin:12px 0}} details{margin:12px 0} summary{cursor:pointer} pre.box{white-space:pre-wrap;font-family:var(--vscode-editor-font-family)} .outcome{margin-top:10px;font-weight:600}
 .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} .nw{white-space:nowrap}`;
