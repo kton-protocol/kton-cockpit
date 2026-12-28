@@ -26,6 +26,9 @@
 - **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It said `unchanged` and
   `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the cockpit, or builds it; when it can do
   neither, it keeps the old one, says so and fails. `doctor` and `record on` name a shim or hook of another version, and the command.
+- **A query the index engine had no resources for is asked once more.** Oxigraph can answer a right query with 500
+  `Resource temporarily unavailable` when the machine is short for a moment (seen once, in CI). The cockpit now waits
+  half a second and asks again; a second such answer is shown as before, and a write is never sent again for it.
 
 ## v0.5.47 — 2026-12-25
 

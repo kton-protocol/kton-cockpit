@@ -1317,7 +1317,54 @@ func (d *Daemon) load(ctx context.Context, mediaType, data string) error {
 //
 // A free query's timeout (a budget, budget.go) runs only while the request is with the daemon: the wait for
 // busy.lock and for a restart are not counted, and a wait for busy.lock longer than the timeout is ErrBusy.
+//
+// A query the engine could not begin for want of a thread or the like (errShort) is asked once more after a short
+// pause (askAgain).
 func (d *Daemon) do(req *http.Request) ([]byte, error) {
+	body, err := d.doOnce(req)
+	if errors.Is(err, errShort) {
+		if again := askAgain(req); again != nil {
+			return d.doOnce(again)
+		}
+	}
+	return body, err
+}
+
+// errShort is the engine's answer that the machine had nothing left for it at that moment: 500 with the system's
+// EAGAIN. Seen once, in CI, on a query that was right (28.12.2026).
+var errShort = errors.New("the index engine was short of a resource")
+
+const shortText = "Resource temporarily unavailable"
+
+// againAfter is the pause before a query answered errShort is asked again; a variable so a test can lower it.
+var againAfter = 500 * time.Millisecond
+
+// askAgain is req to send once more after againAfter, or nil: only a query, which changes nothing in the store, and
+// only while its caller still waits.
+func askAgain(req *http.Request) *http.Request {
+	if req.URL.Path != "/query" || req.GetBody == nil {
+		return nil
+	}
+	select {
+	case <-time.After(againAfter):
+	case <-req.Context().Done():
+		return nil
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return nil
+	}
+	again := req.Clone(req.Context())
+	again.Body = body
+	return again
+}
+
+// shortAnswer keeps the message of an answer it wraps and makes it errShort.
+type shortAnswer struct{ error }
+
+func (shortAnswer) Is(target error) bool { return target == errShort }
+
+func (d *Daemon) doOnce(req *http.Request) ([]byte, error) {
 	// In flight until its answer is read: an idle flush waits for it, and it waits for an idle flush's restart
 	// (idleflush.go).
 	b := budgetOf(req.Context())
@@ -1357,7 +1404,11 @@ func (d *Daemon) do(req *http.Request) ([]byte, error) {
 		return nil, err
 	}
 	if status.code >= 300 {
-		return nil, fmt.Errorf("%s %s: %s: %s", req.Method, req.URL.Path, status.text, strings.TrimSpace(string(body)))
+		err := fmt.Errorf("%s %s: %s: %s", req.Method, req.URL.Path, status.text, strings.TrimSpace(string(body)))
+		if status.code == http.StatusInternalServerError && strings.Contains(string(body), shortText) {
+			return nil, shortAnswer{err}
+		}
+		return nil, err
 	}
 	return body, nil
 }
