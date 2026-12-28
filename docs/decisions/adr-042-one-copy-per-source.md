@@ -3,7 +3,7 @@ title: "One copy per source and computer, shared by every folder that reads it"
 type: "decision"
 project: "kton-cockpit"
 date: 2026-12-25
-status: "proposed"
+status: "accepted"
 tags: [architecture, federation, cache, index, performance, listener]
 ---
 
@@ -11,9 +11,14 @@ tags: [architecture, federation, cache, index, performance, listener]
 
 ## Status
 
-**Proposed 2026-12-25.** MH agreed on 25.12. to have this document written; whether it is built is decided after
-reading it. The open points are in section 9. kton-review's design checks of 8c76ef27 and 13d66128 are
-worked in (sections 2 and 4 to 8).
+**Accepted by MH (2026-12-25)**, with these answers to the three questions of section 9:
+
+- **Q1: yes, all folders follow the one copy.** When one folder pulls, the others see the new records too.
+- **Q2: the user removes old copies**, with a command that lists first and deletes only when told to.
+- **Q3: build it**, after the release of v0.5.47.
+
+Proposed 2026-12-25. Nothing of it is built yet; section 8 has the order. kton-review's design checks of 8c76ef27 and
+13d66128 are worked in (sections 2 and 4 to 8).
 
 Amends ADR-027 item 9 (where a source's copy lives) and ADR-016 (the cache's folders). ADR-025 stays as it is
 (section 2).
@@ -227,7 +232,7 @@ What follows from this:
 | part | what | needs |
 |---|---|---|
 | PR 1 | the feed reads a place that is named twice only once (section 2). A fault of today, useful without the rest | nothing |
-| PR 2 | shared copies, locks, `reported`, joins and translated places, SPEC §9.8, SPEC §9.10 and SPEC §12.7 | MH's yes |
+| PR 2 | shared copies, locks, `reported`, joins and translated places, SPEC §9.8, SPEC §9.10 and SPEC §12.7 | MH's yes (given 25.12.) |
 | PR 3 | `federation clean` | PR 2 |
 
 PR 2 cannot be split further: shared copies without translated places would lose messages.
@@ -266,7 +271,9 @@ next is that more folders depend on one copy. No signed record is at risk: a fol
 cache, and every copy can be fetched again. The change is larger than its idea:
 most of the work is in sections 5 and 6.
 
-## 9. Open points for MH
+## 9. The questions MH answered
+
+The answer to each was (a); see Status.
 
 **Q1. Another folder pulls: do you see its new records too?**
 - (a) **Yes, all folders follow the one copy.** Recommended. It is what makes one copy possible, and new records
