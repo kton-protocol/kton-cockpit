@@ -74,7 +74,7 @@ export function refusedWindow(session: string, why: string): QuietWindow {
   return {
     statusText: `${name} conversation did not open`,
     statusTooltip: why,
-    viewLine: `${why}. No conversation is open here; you can close this window.`,
+    viewLine: `${why.replace(/[.\s]+$/, "")}. You can close this window. To try again, use Open conversation in your first window.`,
   };
 }
 

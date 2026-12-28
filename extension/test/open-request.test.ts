@@ -96,7 +96,9 @@ test("a claimed request whose conversation does not open: the person reads why, 
   assert.match(quietWindow("s-a").statusText, /close this tab to hand it back/);
   const r = refusedWindow("s-a", why);
   assert.equal(r.statusText, "s-a conversation did not open");
-  assert.ok(r.viewLine.startsWith(`${why}. `) && !/hand it back/.test(r.statusText + r.statusTooltip + r.viewLine), r.viewLine);
+  assert.equal(r.statusTooltip, why);
+  assert.equal(r.viewLine, `${why}. You can close this window. To try again, use Open conversation in your first window.`);
+  assert.equal(refusedWindow("s-a", `${why}.`).viewLine, r.viewLine, "a reason that ends with a full stop gets no second one");
 });
 
 test("the claim at a window's start runs with the folder's session home (where the request was recorded)", async () => {
