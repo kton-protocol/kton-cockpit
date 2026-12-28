@@ -2545,7 +2545,10 @@ reaches no record outside that dataset, so it is under the same ceiling as every
   MUST be refused `query.timeout`; one that waited for the index longer than its timeout before it could be
   sent MUST be refused `index.busy`, not `query.timeout`, and is not sent: a frontend can say the index is
   restarting rather than that the query ran too long. The caller's own context still ends either wait. A query
-  `cockpit index rebuild` emptied the store under is refused `index.busy` too (§12.4).
+  `cockpit index rebuild` emptied the store under is refused `index.busy` too (§12.4). A query the engine answers with
+  500 and `Resource temporarily unavailable` SHOULD be asked once more after a short pause, which is not counted
+  either; a second such answer MUST be given as it is, and a write MUST NOT be sent again for it (checked by
+  `TestQuery_AnEngineShortOfAResourceIsAskedOnceMore`).
   One index daemon MUST be sent at most 4 queries (`/query`) at once by every cockpit on the machine together: a
   query holds one of 4 lock slots in the index directory (`query-slot-<i>`) while it is with the daemon, and one that
   finds every slot held waits for one. That wait is a wait for the index too: not counted in the timeout, bounded
