@@ -2,12 +2,40 @@
 
 ## Unreleased
 
+## v0.5.48 — 2026-12-28
+
+For lanes and for presentations from a briefing. A listen rule can follow the threads of an area, so a lane is woken
+for every post others write there. A view can play sound that its package brought, and a table can open the view of
+another installed package. A window reads the index far less while nothing happens. A conversation tab no longer
+starts a second program after VS Code was restarted, and installing the recorder no longer keeps an old shim. It
+carries kernel v0.5.7 (kton, plankton and nekton), as v0.5.47 did, and ktonpkg v0.12.2.
+
+**After the update:**
+
+- **Replace the recorder's shim too, once more by hand** (Linux and WSL): download the new
+  `libktontrace-linux-<arch>.so` and run `cockpit recorder install --shim ./libktontrace-linux-<arch>.so`. The line
+  for `libktontrace.so` says `placed`, or `unchanged` when this same shim was there already; `kept` means that the old
+  one could not be replaced, and the command then fails. Open new terminals and restart the consoles: programs that
+  are running keep the old shim. From this version on, `cockpit recorder doctor` and `record on` say when the shim is
+  not the cockpit's.
+- **Close open conversation tabs once and open them again:** a tab opened by an older version still starts a second
+  program at every restart of VS Code.
+- **On a machine reached over SSH, install the extension in the terminal of the window over SSH**, and in the VS Code
+  profile that window uses. Installed elsewhere, the old version keeps running and nothing says so. The first line of
+  **Output**, channel **kton cockpit workbench**, names the version and folder that run.
+- **Update every listener before you sign a rule with `on-about-field` or `not-signer`** (below).
+
 ### Added
 
 - **A listen rule can follow the threads of an area** (listen@1 revision 4, SPEC §12.7): `on-about-field=area=X` matches
   a post on a thread that was opened in area X, although the post does not repeat the area, and `not-signer=KEY` leaves
   out what a key signed itself. With both, a lane is woken for every post others write on a thread of its area. Update
   every listener before you sign such a rule: an older cockpit does not know the two fields and wakes on every post.
+- **A view of a package can play sound** from files that installed packages brought, such as an mp3 beside the view's
+  script, and from no other place. It needs a click first; after it, a view can go on to the next file by itself.
+  Checked by `extension/test/composition.test.ts`.
+- **A table in a package's view can open a view of another installed package:** the row names `view:<package>`, and it
+  opens in a tab of its own. An unknown name opens nothing and says why in the row.
 
 ### Changed
 
@@ -20,12 +48,27 @@
 
 ### Fixed
 
+- **A conversation's tab no longer starts a second program after VS Code was restarted.** The tab came back and ran
+  its command line again, so two programs worked on one conversation, one in tmux and one in the tab.
+- **A window whose connection to the cockpit was up before it listened counts as live.** It still counted as polling:
+  every new claim asked all open views again, and every timed tick read the inbox. Now a new claim asks only the views
+  it concerns, and a quiet window sends no queries at the usual tick; it reads the inbox again every two minutes for
+  safety.
+- **A window opened from another machine for a conversation that is refused shows the reason** and no longer names a
+  conversation to hand back. A conversation tab that VS Code brought back there is closed, so that nobody types into a
+  conversation that runs elsewhere.
+- **The Archive's lists keep their filter, Show all and the place on the page** when their tab was hidden or is drawn
+  again. A decision signed from the side bar brings no view to the front, and the open list shows it as taken at once.
+- **On a decision's page whose package takes conditions**, a condition typed but not added goes with the choice (it
+  was left out without a word), and conditions stay when the sign dialog is cancelled. The package decisions@1 takes
+  none.
 - **The feed ends when two sources name the same place** (SPEC §9.10). With more records than one page holds, the second
   name put the cursor back to where the page had begun, so `ask feed` and a listener got the same page again without
   end; with fewer, every record came twice. The place is now read once, under the first name.
-- **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It said `unchanged` and
-  `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the cockpit, or builds it; when it can do
-  neither, it keeps the old one, says so and fails. `doctor` and `record on` name a shim or hook of another version, and the command.
+- **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It
+  said `unchanged` and `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the
+  cockpit, or builds it; when it can do neither, it keeps the old one, says so and fails. `doctor` and `record on`
+  name a shim or hook of another version, and the command.
 - **A query the index engine had no resources for is asked once more.** Oxigraph can answer a right query with 500
   `Resource temporarily unavailable` when the machine is short for a moment (seen once, in CI). The cockpit now waits
   half a second and asks again; a second such answer is shown as before, and a write is never sent again for it.
