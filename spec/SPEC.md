@@ -2720,6 +2720,8 @@ without reading the registry's files.
   limit (default 1000, at most 10000) MUST be left to the next page, and the answer MUST say so
   (`more`); across pages a record of a registry MUST come once, and a registry's records MUST come in the
   order of their positions, whatever order the kernel holds them in.
+- A registry that the configuration names more than once, as two sources at one place, MUST be read once, under the
+  first name.
 - A registry read from its start although the cursor was not the beginning MUST be named in the answer
   (`reread`: `own`, or the source's name), on every page until it has been read to its end, so a follower
   can tell that its records after the cursor include old ones: one whose numbering changed since the cursor,
@@ -2736,7 +2738,8 @@ without reading the registry's files.
 > **Checked by:** `TestFeed_ReadsPastASourceItCannotReadAndKeepsItsPlace`, `TestFeed_ReadsPastASourceItCannotReadAndSaysIt`,
 > `TestFeed_TheRecordsAfterACursorWithTheirSigner`, `TestFeed_RefusesWhatItDoesNotTake`,
 > `TestSignersOf_EveryTrustedKeyThatVerifiesARecord`, `TestFeed_ARenumberedRegistryIsNamedReread`,
-> `TestFeed_ASourceThatJoinedIsNamedReread`, `TestFeed_PagesGiveEveryRecordOnceAcrossScopes`.
+> `TestFeed_ASourceThatJoinedIsNamedReread`, `TestFeed_PagesGiveEveryRecordOnceAcrossScopes`,
+> `TestFeed_APlaceNamedTwiceIsReadOnceAndEnds`.
 
 ### 9.11 The query view's vocabulary
 
