@@ -102,8 +102,13 @@ about the session it wakes:
 
   Two things to do in this order. First update the cockpit of every listener that follows these rules to v0.5.48 or
   later: an older one does not know the two fields and takes the rule for `on=posts` alone, so it wakes the lane on
-  every post. Then expect wakes for older posts: a new rule applies to every claim since the listener's start, so start
-  the listener again with `--since now` once the rules are there, unless they should.
+  every post, the lane's own too. Safer still, sign these rules into a scope of their own (say `rules-area`) and name
+  that scope in `listen.rules` only on machines that are updated: an older listener then never reads them. Then expect
+  wakes for older posts: a new rule applies to every claim since the listener's start, so start the listener again
+  with `--since now` once the rules are there, unless they should.
+
+  A post that a listener reads before the thread's `opens` has arrived (a source fetched late) matches nothing and
+  wakes nobody, not later either. The lane sees it in `new-for` at its next wake.
 
 `on-field` compares the claim's own field: only the thread's root carries `area`, so `on-field=area=` wakes on a new
 thread, not on the posts on it, and `to=` matches only the exact string the sender signed there, a key label or a key id
