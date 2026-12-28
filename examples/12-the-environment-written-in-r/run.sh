@@ -93,8 +93,15 @@ let pkgs = import (fetchTarball { url = "$RIXPKGS"; }) {};
 in pkgs.rWrapper.override { packages = [ pkgs.rPackages.rix ]; }
 NIX
 echo "  running R/env.R (this is the only environment file a person wrote)"
-nix-shell nix/rix-runner.nix --run "Rscript R/env.R" >/dev/null 2>&1 \
-  || { echo "  rix could not generate the expression" >&2; exit 1; }
+# Its output is long and says nothing when it works, so it goes to a file; when it fails, the end of it is the reason
+# (a download that did not come through looks the same as a fault in env.R without it).
+generate() {
+  nix-shell nix/rix-runner.nix --run "Rscript R/env.R" >"$WORK/rix.log" 2>&1 && return
+  echo "  rix could not generate the expression; the last lines of its output:" >&2
+  tail -n 40 "$WORK/rix.log" | sed 's/^/    /' >&2
+  exit 1
+}
+generate
 require "rix generated nix/default.nix" test -s nix/default.nix
 # rix writes an .Rprofile beside it, to keep a system R's library off the path. Not an input to
 # anything here, and not pretended to be.
@@ -110,7 +117,7 @@ require "nix produced an OCI image" test -s "$TARBALL"
 # The claim worth checking, and the reason a GENERATED file is safe to record as an input: run the
 # R file again and you get the same environment. Not "a similar one" — the same store path, which
 # is nix's name for the same bytes.
-nix-shell nix/rix-runner.nix --run "Rscript R/env.R" >/dev/null 2>&1
+generate
 rm -f nix/.Rprofile
 AGAIN=$(nix-build nix/image.nix --no-out-link)
 require "regenerating from R/env.R rebuilds the same image" test "$TARBALL" = "$AGAIN"
