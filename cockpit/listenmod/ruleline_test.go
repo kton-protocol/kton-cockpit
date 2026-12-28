@@ -20,4 +20,8 @@ func TestRuleLine_NamesTheActionOrTheWorkflow(t *testing.T) {
 	if !strings.Contains(answers, "on posts about what lane-a-claims signed, by another key: call session.wake") {
 		t.Errorf("an on-about-signer rule reads %q", answers)
 	}
+	area := ruleLine(Rule{ID: "sha256:dddd", On: "posts", OnAboutField: "area=area-a", NotSigner: "lane-a-claims", Action: "session.wake", Hole: "lane-a", Value: "id"})
+	if !strings.Contains(area, "on posts about a claim where area=area-a not signed by lane-a-claims: call session.wake") {
+		t.Errorf("an on-about-field rule reads %q", area)
+	}
 }
