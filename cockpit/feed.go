@@ -116,6 +116,7 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 	for k, v := range cur {
 		next[k] = v
 	}
+	read := map[string]bool{} // the registries met so far: one named twice is read once, under its first name
 	for _, input := range inputs {
 		name := "own"
 		if input.Name != binaries.Own {
@@ -123,6 +124,10 @@ func askFeed(ctx context.Context, cfg *config.Config, in AskRequest) (*AskResult
 		}
 		for _, layer := range []struct{ kind, dir string }{{"foton", input.PlanktonDir}, {"claim", input.NektonDir}} {
 			key := feedKey(layer.kind, layer.dir)
+			if read[key] {
+				continue // read again from cur, it would put the cursor back to where this page began
+			}
+			read[key] = true
 			pos, err := binaries.ReadStat(layer.dir) // the numbering and a stat of the files: nothing parsed
 			if err != nil || !binaries.HasStore(layer.dir) {
 				continue // no registry

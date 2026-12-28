@@ -8,6 +8,12 @@
   the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
   `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
 
+### Fixed
+
+- **The feed ends when two sources name the same place** (SPEC §9.10). With more records than one page holds, the second
+  name put the cursor back to where the page had begun, so `ask feed` and a listener got the same page again without
+  end; with fewer, every record came twice. The place is now read once, under the first name.
+
 ## v0.5.47 — 2026-12-25
 
 From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;
