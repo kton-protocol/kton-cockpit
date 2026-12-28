@@ -8,6 +8,13 @@
   the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
   `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
 
+### Added
+
+- **A listen rule can follow the threads of an area** (listen@1 revision 4, SPEC §12.7): `on-about-field=area=X` matches
+  a post on a thread that was opened in area X, although the post does not repeat the area, and `not-signer=KEY` leaves
+  out what a key signed itself. With both, a lane is woken for every post others write on a thread of its area. Update
+  every listener before you sign such a rule: an older cockpit does not know the two fields and wakes on every post.
+
 ### Fixed
 
 - **The feed ends when two sources name the same place** (SPEC §9.10). With more records than one page holds, the second

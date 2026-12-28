@@ -4355,8 +4355,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   this repository's templates offer, which an installed package brings (`claims.allowedPackages`), under the
   predicate that package gives it; it MUST declare `on` and `value` (`id` | `about` | `claim` | `field:NAME` |
   `range:FROM..TO` | `range:@remote..@head`), and with them `workflow` and `hole`, or `action` (amendment A1
-  below), or all three; it MAY declare `on-field` (NAME=VALUE), `on-signer`, `on-about-signer`, `state` and
-  `replaces`. Where no
+  below), or all three; it MAY declare `on-field` (NAME=VALUE), `on-signer`, `on-about-signer`,
+  `on-about-field` (NAME=VALUE), `not-signer`, `state` and `replaces`. Where no
   such template is offered, or it lacks `on` or `value`, or lacks `action` and one of `workflow` and `hole`, there
   MUST be no rules, and `listen rules`, the Go function `Rules` and every pass MUST say why (`note`) rather than
   refuse (checked by `TestListen_ARuleTemplateWithoutTheFieldsGivesNoRules`). Where rules count but no template
@@ -4396,7 +4396,14 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
   verifies or that is not held here. It names the key by keyid or by name, and with `on-signer` both must hold
   (checked by `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
   `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`, `TestListen_OnAboutSignerByKeyIDAndWithOnSigner` and
-  `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`).
+  `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`). With `on-about-field` a claim MUST match only
+  when a claim it is about, named either way as above, is held here, verified by a key of the trust tiers, and
+  signed with that value in that field: a post on a thread whose `opens` names the area matches `area=<area>`,
+  although the post does not repeat it. With `on-about-signer` too, both MUST hold of the same claim. With
+  `not-signer` (a keyid or name, compared as `on-signer` is) a claim that key verifies MUST NOT match. An
+  `on-field` or `on-about-field` that is not NAME=VALUE makes a rule that does not read (checked by
+  `TestListen_OnAboutFieldMatchesPostsOnTheThreadsOfAnArea`, `TestListen_OnAboutFieldNeedsATrustedClaimItIsAbout`
+  and `TestListen_OnAboutFieldWithOnAboutSignerAndNotSignerAlone`).
 - A match MUST run the workflow as `workflow run` does, the hole bound to the value (the claim's id, its first
   subject, or the field as signed), in `<runs.dir>/<workflow>/<claim12>-<rule12>`. A run that recorded a step
   MUST end with one claim of the template `listen-ran` about its last step, naming the rule, the claim, the
@@ -4575,6 +4582,8 @@ templates, fields, workflows and holes, and no consumer's vocabulary.
 > `TestListen_OnFieldAndOnSignerNarrowTheMatch`, `TestListen_OnAboutSignerMatchesAnswersOnWhatTheKeySaid`,
 > `TestListen_OnAboutSignerNeedsATrustedClaimItIsAbout`,
 > `TestListen_OnAboutSignerByKeyIDAndWithOnSigner`, `TestListen_OnAboutSignerTakesTheThreadAsTheProjectionNamesIt`,
+> `TestListen_OnAboutFieldMatchesPostsOnTheThreadsOfAnArea`, `TestListen_OnAboutFieldNeedsATrustedClaimItIsAbout`,
+> `TestListen_OnAboutFieldWithOnAboutSignerAndNotSignerAlone`,
 > `TestListen_AnUntrustedRuleDoesNothing`,
 > `TestListen_ReplacedOffAndUnreadableRules`, `TestListen_AFailedRunIsReportedAndNotRetried`,
 > `TestListen_ARenumberedRegistryRunsNothing`, `TestListen_ItsOwnLinksRunNothing`,

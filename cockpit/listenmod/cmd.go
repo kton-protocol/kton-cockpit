@@ -135,6 +135,12 @@ func ruleLine(r Rule) string {
 	if r.OnAboutSigner != "" {
 		fmt.Fprintf(&b, " about what %s signed, by another key", g(r.OnAboutSigner))
 	}
+	if r.OnAboutField != "" {
+		fmt.Fprintf(&b, " about a claim where %s", g(r.OnAboutField))
+	}
+	if r.NotSigner != "" {
+		fmt.Fprintf(&b, " not signed by %s", g(r.NotSigner))
+	}
 	if r.Action != "" {
 		fmt.Fprintf(&b, ": call %s", g(r.Action))
 	} else {
