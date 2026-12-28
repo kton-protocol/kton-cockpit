@@ -38,6 +38,7 @@ button.secondary{background:var(--vscode-button-secondaryBackground);color:var(-
 button:disabled{opacity:.5;cursor:default}
 input:not([type=radio],[type=checkbox]),textarea{font:inherit;padding:4px 6px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,var(--vscode-panel-border))} ::placeholder{color:var(--vscode-input-placeholderForeground);opacity:1}
 select{font:inherit;padding:4px 6px;background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground);border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))}
+a:focus,input:focus,textarea:focus,select:focus{outline-color:var(--vscode-focusBorder)}
 #conds li{margin:4px 0} .cond-new{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .cond-new > *{max-width:100%;box-sizing:border-box}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
 label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{width:100%;max-width:640px;box-sizing:border-box}

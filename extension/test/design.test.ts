@@ -360,6 +360,8 @@ test("design: every field of the shell has the theme's colours, with the panel's
     const text = rule("input:not([type=radio],[type=checkbox]),textarea");
     for (const x of ["background:var(--vscode-input-background)", "color:var(--vscode-input-foreground)", "border:1px solid var(--vscode-input-border,var(--vscode-panel-border))", "::placeholder{color:var(--vscode-input-placeholderForeground);opacity:1}"]) assert.ok(text.includes(x), x);
     assert.equal(rule("button.secondary"), "button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}");
+    // VS Code draws the focus of these in a near black: not to be seen on a dark page, and over the field's own border
+    assert.equal(rule("a:focus,input:focus,textarea:focus,select:focus"), "a:focus,input:focus,textarea:focus,select:focus{outline-color:var(--vscode-focusBorder)}");
     const list = rule("select");
     for (const x of ["background:var(--vscode-dropdown-background)", "color:var(--vscode-dropdown-foreground)", "border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))"]) assert.ok(list.includes(x), x);
   }
