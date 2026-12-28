@@ -3,6 +3,7 @@
 // extension (its own `kton.` commands and `kton` view container) can run beside it.
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
+import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
@@ -468,7 +469,7 @@ class VsHost implements UiHost {
     if (reveal) p.reveal(undefined, column === vscode.ViewColumn.Beside);
   }
   private viewerStore(): vscode.Uri {
-    return vscode.Uri.joinPath(this.ctx.globalStorageUri, "viewers");
+    return viewerStoreOf(vscode.Uri, this.ctx.globalStorageUri);
   }
   private viewRoots(): vscode.Uri[] {
     return [vscode.Uri.joinPath(this.ctx.extensionUri, "media", "kton-web"), this.viewerStore(), vscode.Uri.joinPath(this.ctx.extensionUri, "media", "workbench", "design")];
@@ -1056,7 +1057,7 @@ class VsHost implements UiHost {
   /** A chat that ran on over a reload: watched again while its process (same start time) still resumes the conversation. */
   adoptChat(id: string, pid: number, start?: string): import("./sessions/open-tabs.js").OpenedTab | undefined {
     if (start !== undefined && startOf(pid) !== start) return undefined;
-    if (!resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
+    if (processState(pid, id, undefined, start) !== "runs" || !resumes(linuxProcs.argv(pid) ?? [], id)) return undefined;
     return watchChat({ id, adopt: pid, tabGone: () => false, closeTab: () => false, kill: (p) => void endIfMarked(p, id, undefined, start) });
   }
   /** At the window's start: a hand-off for its first folder (waited for while a chat is set) opens the agent extension's chat on that conversation. */

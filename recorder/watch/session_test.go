@@ -452,10 +452,11 @@ func TestSession_CallsSeeOutsideHashesAndMissingFiles(t *testing.T) {
 	}
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(share, old, old)
+	extra := "-"
 	read := func(size, mtime int64) []FileOp {
 		l := &logb{ts: time.Now().UnixNano()}
 		l.ev(100, "exec", "-", "/p", "/opt/nm/run/nmfe75 run1.mod run1.lst")
-		l.lines = append(l.lines, fmt.Sprintf("%d\t100\t1\topen\tr\t%s\t%d\t%d\t0\t-", l.ts+1, share, size, mtime))
+		l.lines = append(l.lines, fmt.Sprintf("%d\t100\t1\topen\tr\t%s\t%d\t%d\t0\t%s", l.ts+1, share, size, mtime, extra))
 		l.ts++
 		l.ev(100, "openfail", "r", "/p/b.txt", "errno=2").task(1, "ok", "system('nmfe75 run1.mod run1.lst')")
 		return task(t, sess(t, l, map[string]string{share: "hpk"}), "1").Ops
@@ -472,6 +473,15 @@ func TestSession_CallsSeeOutsideHashesAndMissingFiles(t *testing.T) {
 	for _, o := range append(read(3, old.UnixNano()), read(2, old.UnixNano()-1)...) {
 		if o.Op == "r" && o.SHA256 != "" {
 			t.Fatalf("the file is not the one the log read (other size or mtime), yet hashed: %+v", o)
+		}
+	}
+	// a large one the program got as its stdin: the shim leaves the hash to the watcher; one above its limit gets none
+	for x, want := range map[string]string{"inherited=1;unhashed=later": "hpk", "unhashed=large": ""} {
+		extra = x
+		for _, o := range read(2, old.UnixNano()) {
+			if o.Op == "r" && o.SHA256 != want {
+				t.Errorf("%s: hash %q, want %q", x, o.SHA256, want)
+			}
 		}
 	}
 }

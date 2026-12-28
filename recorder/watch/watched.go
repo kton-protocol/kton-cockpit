@@ -3,8 +3,9 @@ package watch
 // Watched (MH 18.11.: "we need more control over what is watched and which sessions to keep"): the
 // folders the recorder records, and the sessions kept whatever their age.
 //
-//   - Folders: a session is stored only when the directory its first command ran in (or, for an R
-//     console, its project) lies in one of them. Without the file, everything is recorded, as before.
+//   - Folders: a session is stored when the directory its first command ran in (or, for an R
+//     console, its project) lies in one of them, or when its log names one of them: a terminal opened
+//     at home that went into the project. Without the file, everything is recorded, as before.
 //   - The same folders go to HashFile, colon-separated: the shim reads them from there when
 //     KTON_TRACE_HASH is "@<HashFile>", so a folder added or removed counts for the next process,
 //     without changing any editor setting.
@@ -14,9 +15,14 @@ package watch
 // It lives in <store>/watched/watched.json: not *.json beside the sessions, those are read as sessions.
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -171,7 +177,70 @@ func (w *Watched) Wanted(s *Session) bool {
 	return w.Covers(where)
 }
 
-// SetFolder adds (on) or removes a folder, makes the list rule from now on, and writes the files.
+// Names says whether the log at path names a watched folder or something in one, or one that was watched when the log
+// began: its header lists those (hash=), and record off since then takes nothing back. It decides whether the log of an
+// ended session is deleted, so one that cannot be read counts as naming one.
+func (w *Watched) Names(path string) bool {
+	if w == nil {
+		return true
+	}
+	var folders [][]byte
+	add := func(f string) {
+		folders = append(folders, []byte(Escape(f)))
+		if real, err := filepath.EvalSymlinks(f); err == nil && real != f {
+			folders = append(folders, []byte(Escape(real)))
+		}
+	}
+	for _, f := range w.State().Folders {
+		add(f)
+	}
+	fh, err := os.Open(path)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	defer fh.Close()
+	r := bufio.NewReaderSize(fh, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		if bytes.HasPrefix(line, []byte("#")) {
+			_, then, _ := strings.Cut(strings.TrimRight(string(line), "\r\n"), "\thash=")
+			for _, f := range strings.Split(then, ":") {
+				if filepath.IsAbs(f) {
+					add(filepath.Clean(f))
+				}
+			}
+		} else if slices.ContainsFunc(folders, func(f []byte) bool { return namesFolder(line, f) }) {
+			return true
+		}
+		if err != nil {
+			return err != io.EOF
+		}
+	}
+}
+
+// namesFolder says whether line names folder, not only one whose name begins the same (trial-2, trial).
+func namesFolder(line, folder []byte) bool {
+	for {
+		_, after, ok := bytes.Cut(line, folder)
+		if !ok {
+			return false
+		}
+		if len(after) == 0 {
+			return true
+		}
+		c := after[0]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c >= 0x80) {
+			return true
+		}
+		line = after
+	}
+}
+
+// MaxFolderList is how long the list for the shim may be, in bytes: it reads no more (HASH_LIST in ktontrace.c).
+const MaxFolderList = 65535
+
+// SetFolder adds (on) or removes a folder, makes the list rule from now on, and writes the files. A list the shim would
+// not read to its end is refused: a folder past it would not be recorded, without a word.
 func (w *Watched) SetFolder(folder string, on bool) error {
 	folder = filepath.Clean(folder)
 	w.mu.Lock()
@@ -187,6 +256,9 @@ func (w *Watched) SetFolder(folder string, on bool) error {
 		out = append(out, folder)
 	}
 	sort.Strings(out)
+	if n := len(strings.Join(out, ":")) + 1; on && n > MaxFolderList {
+		return fmt.Errorf("the list of recorded folders is full (%d folders, %d of %d bytes): take finished projects off it with `cockpit recorder record off` there", len(out), n, MaxFolderList)
+	}
 	w.Folders, w.set = out, true
 	return w.save()
 }

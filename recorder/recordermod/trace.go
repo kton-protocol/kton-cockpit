@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
@@ -96,6 +97,32 @@ func (s *traceStep) wroteQuietly(mtime int64) string {
 	return ""
 }
 
+// spawnCwd is the folder a spawn line says the program was started in; "" in a log of an older shim.
+func spawnCwd(e watch.Event) string {
+	before, _, _ := strings.Cut(e.Extra, "argv=")
+	_, cwd, ok := strings.Cut(before, "cwd=")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSuffix(cwd, ";")
+}
+
+// spawnNames says whether the command line of a program started in cwd names the folder r or something in it, also by a
+// path from cwd.
+func spawnNames(e watch.Event, cwd, r string) bool {
+	_, argv, _ := strings.Cut(e.Extra, "argv=")
+	if namesFolder(argv, r) {
+		return true
+	}
+	return cwd != "" && slices.ContainsFunc(toolcall.SplitCmdline(argv), func(a string) bool {
+		_, val, _ := strings.Cut(a, "=") // --output=trial/a.html
+		return slices.ContainsFunc([]string{a, val}, func(p string) bool {
+			p = filepath.Join(cwd, p)
+			return p == r || strings.HasPrefix(p, r+"/")
+		})
+	})
+}
+
 // logInfo is what a log's name and its folder say about it.
 type logInfo struct {
 	owner   []int                              // logOwner of its name
@@ -168,7 +195,57 @@ func readTrace(root string) ([]*traceStep, error) {
 		all = append(all, s)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Start < all[j].Start })
+	nameUnhashedReads(all)
 	return all, nil
+}
+
+// nameUnhashedReads gives a read that has no hash (hashAsRead: the file is another one by now) the hash another step met
+// the same version with: the same path and mtime. None when they name two.
+func nameUnhashedReads(steps []*traceStep) {
+	type version struct {
+		path  string
+		mtime int64
+	}
+	known, two := map[version]string{}, map[version]bool{}
+	note := func(p string, mtime int64, h string) {
+		if mtime == 0 || h == "" {
+			return
+		}
+		v := version{p, mtime}
+		if k, ok := known[v]; ok && !sameHash(k, h) {
+			two[v] = true
+		}
+		known[v] = h
+	}
+	for _, s := range steps {
+		for _, f := range s.Writes {
+			note(f.Path, f.left.mtime, f.Hash)
+		}
+		for _, f := range s.Reads {
+			note(f.Path, f.seen, f.Hash)
+		}
+	}
+	for _, s := range steps {
+		for i, f := range s.Reads {
+			if v := (version{f.Path, f.seen}); f.Hash == "" && !two[v] {
+				s.Reads[i].Hash = known[v]
+			}
+		}
+	}
+}
+
+// namesFolder says whether a command line names the folder r or something in it, not one whose name only begins the same.
+func namesFolder(cmdline, r string) bool {
+	for {
+		_, after, ok := strings.Cut(cmdline, r)
+		if !ok {
+			return false
+		}
+		if after == "" || strings.ContainsRune("/ \t\n\\'\"`;:,|&<>()[]{}=", rune(after[0])) {
+			return true
+		}
+		cmdline = after
+	}
 }
 
 // The shared trace folder can hold many logs, most of them of other folders: at most maxSharedLogs of them are
@@ -238,9 +315,14 @@ func readSharedTrace(root string) []*traceStep {
 	if len(logs) > maxSharedLogs {
 		logs = logs[:maxSharedLogs]
 	}
-	needles := [][]byte{[]byte(watch.Escape(root) + "/"), []byte("\t" + watch.Escape(root) + "\t")} // a file in it, or a command started there
+	var needles [][]byte
+	needle := func(r string) { // a file in it, a command started there, a program started from there
+		r = watch.Escape(r)
+		needles = append(needles, []byte(r+"/"), []byte("\t"+r+"\t"), []byte("cwd="+r+";"))
+	}
+	needle(root)
 	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
-		needles = append(needles, []byte(watch.Escape(real)+"/"), []byte("\t"+watch.Escape(real)+"\t"))
+		needle(real)
 	}
 	buf := make([]byte, 256*1024)
 	var paths []string
@@ -320,8 +402,9 @@ type stepState struct {
 	joined        bool   // files of it come from a log joined to its own
 	runs          string // what its first process runs now: a shell's last command takes the shell's place
 	reads, writes map[string]string
-	seen          map[string]int64    // each read's mtime
-	left          map[string]fileStat // each write's file as its last close left it
+	seen          map[string]int64       // each read's mtime
+	left          map[string]fileStat    // each write's file as its last close left it
+	later         map[string]watch.Event // the reads whose hash the shim left to the reader of the log
 	readN, writeN []string
 	writtenHere   map[string]bool
 	mixed         map[string]bool  // see Mixed; false while a close can still show that the step itself wrote it
@@ -341,7 +424,7 @@ type stepState struct {
 func newStepState(e watch.Event) *stepState {
 	return &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID,
 		ID: "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)},
-		reads: map[string]string{}, writes: map[string]string{}, seen: map[string]int64{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
+		reads: map[string]string{}, writes: map[string]string{}, seen: map[string]int64{}, later: map[string]watch.Event{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
 		mixed: map[string]bool{}, writers: map[writer]int64{}, now: map[string]known{}, unseen: map[int]started{}, toolWork: map[string]bool{}}
 }
 
@@ -426,6 +509,34 @@ func (st *stepState) replaced(writes []traceFile) (out []traceFile) {
 	return out
 }
 
+// asRead are the hashes hashAsRead took, by path, size and mtime: a large file is hashed once, not for every step.
+var asRead sync.Map
+
+// hashAsRead is the hash of the file that e, a read the shim did not hash, names; "" when it is not as it was then.
+func hashAsRead(e watch.Event) string {
+	type version struct {
+		path        string
+		size, mtime int64
+	}
+	v := version{e.Path, e.Size, e.Mtime}
+	same := func() bool {
+		fi, err := os.Stat(e.Path)
+		return err == nil && fi.Size() == v.size && fi.ModTime().UnixNano() == v.mtime
+	}
+	if !same() {
+		return ""
+	}
+	if h, ok := asRead.Load(v); ok {
+		return h.(string)
+	}
+	h, err := fileHash(e.Path)
+	if err != nil || !same() {
+		return ""
+	}
+	asRead.Store(v, h)
+	return h
+}
+
 // readChanged says whether p, read with hash h, is another version than the step last met, and nothing the step did
 // can have made it: no program that logs nothing (a static one: pandoc) was started since, by the console command that
 // is still running or in a session that says nothing of its commands.
@@ -498,6 +609,9 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 	var own *stepState        // the log owner's step, when the log is one process's own
 	first, owned := true, false
 	execed := map[int]bool{} // the processes that logged an exec
+	within := func(p string) bool {
+		return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
+	}
 	// apply notes what event e, the log's nth, says of st's files
 	apply := func(st *stepState, e watch.Event, n int) {
 		defer st.noteQuiet(e, n)
@@ -515,10 +629,7 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 			if e.PID == s.rootPID {
 				st.runs, st.typed = e.Extra, shellKindOf(e.Extra) == shellTyped
 			}
-			within := func(p string) bool {
-				return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
-			}
-			if within(e.Path) || slices.ContainsFunc(roots, func(r string) bool { return strings.Contains(e.Extra, r) }) ||
+			if within(e.Path) || slices.ContainsFunc(roots, func(r string) bool { return namesFolder(e.Extra, r) }) ||
 				st.typed && slices.ContainsFunc(l.ranIn, within) { // opened at home, then cd
 				st.here = true
 			}
@@ -546,6 +657,12 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 				return
 			}
 			if e.Mode == "r" {
+				if _, had := st.reads[p]; hash() == "" && e.KV("inherited") != "" && (had || st.writtenHere[p]) {
+					return // a loop's program got the file the loop reads: nothing new, and its version is not known
+				}
+				if e.KV("unhashed") == "later" {
+					st.later[p] = e
+				}
 				if st.readChanged(p, hash()) {
 					if _, noted := st.mixed[p]; !noted {
 						st.mixN = append(st.mixN, p)
@@ -618,6 +735,11 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 				}
 			}
 		case "spawn":
+			if cwd := spawnCwd(e); within(cwd) || slices.ContainsFunc(roots, func(r string) bool { return spawnNames(e, cwd, r) }) {
+				st.here = true // the program may log nothing itself (a static one)
+			} else if cwd != "" {
+				break // started elsewhere, and it does not name the checkout: what changed here is not its work
+			}
 			if c, err := strconv.Atoi(e.KV("child")); err != nil {
 				// a process that logged its exec has its log already: what takes its place now (nice X) may log nothing
 				if l.logged != nil && !execed[e.PID] && !slices.Contains(l.owner, e.PID) && l.logged(e.PID, e.PPID, e.TS) {
@@ -680,6 +802,9 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 		if len(st.cmds) > 0 && !runsScript(st.s.Command) && !runsScript(st.runs) {
 			out = append(out, st.consoleSteps(roots, rel, l.origins)...)
 			continue
+		}
+		for p, e := range st.later {
+			st.reads[p] = hashAsRead(e)
 		}
 		// what a compiler or linker wrote under a tool that builds its own program is the tool's work (NONMEM
 		// compiles the control stream into FSUBS.o and links nonmem); a person's own build keeps its result
