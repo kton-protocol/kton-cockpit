@@ -3301,7 +3301,7 @@ if (seed.w?.proposal && selected("W")) {
     const cond = ((await d.locator("[data-conditions] li").first().textContent()) ?? "").replace(/\s+/g, " ");
     check(/The rerun closes row 3 · owner lane-a · before-gate/.test(cond), "the condition is shown with what is signed", "The rerun closes row 3 · owner lane-a · before-gate", cond);
     const all = (await d.locator("[data-conditions] li").allTextContents()).join(" | ").replace(/\s+/g, " ");
-    check(all.split(" | ").length === 2 && all.includes("Row 4 stays open"), "the condition that was only typed is there too", "two conditions, one of them: Row 4 stays open", all);
+    check(all.split(" | ").length === 2 && /Row 4 stays open · before-gate/.test(all), "the condition that was only typed is there too, without the owner of the one before", "two conditions, one of them: Row 4 stays open · before-gate", all);
     await shot("x-dialog-conditions");
     await d.locator('[data-testid="sign-cancel"]').click();
     await page.waitForTimeout(1500);
