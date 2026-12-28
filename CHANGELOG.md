@@ -7,9 +7,15 @@
 - **ktonpkg v0.12.2** (ADR-041): its package format knows where each capability and slot works (web or an editor only),
   the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
   `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
+- **The lanes page after its run on v0.5.47:** what `problems` names on a second machine (6.6), a second wake that comes
+  as `context` (5.5), installing a package on a second machine with `--as` (6.6), and how to see which workbench a
+  window over SSH runs (5.6.4).
 
 ### Fixed
 
+- **The feed ends when two sources name the same place** (SPEC §9.10). With more records than one page holds, the second
+  name put the cursor back to where the page had begun, so `ask feed` and a listener got the same page again without
+  end; with fewer, every record came twice. The place is now read once, under the first name.
 - **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It said `unchanged` and
   `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the cockpit, or builds it; when it can do
   neither, it keeps the old one, says so and fails. `doctor` and `record on` name a shim or hook of another version, and the command.

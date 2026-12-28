@@ -163,6 +163,53 @@ func TestFeed_ASourceThatJoinedIsNamedReread(t *testing.T) {
 	}
 }
 
+// Two sources that name one place are one registry: its records come once, under the first name, and paging
+// ends. Read a second time, it put the cursor back to where the page had begun, and the page came again for ever.
+func TestFeed_APlaceNamedTwiceIsReadOnceAndEnds(t *testing.T) {
+	theirs := describesRepo(t)
+	want := []string{publishOne(t, theirs).FotonID}
+	for _, v := range []string{"a", "b", "c"} {
+		want = append(want, sayValue(t, want[0], "describes", v))
+	}
+	ours := describesRepo(t)
+	feedSourceTheirs(t, ours, theirs)
+	raw := ours.Config(t).Raw
+	b, _ := json.Marshal(map[string]string{"name": "again", "kind": "dir", "path": theirs.Root})
+	var spec source.Spec
+	noErr(t, json.Unmarshal(b, &spec))
+	raw.Federation.Sources = append(raw.Federation.Sources, spec)
+	ours.WriteConfig(t, raw)
+
+	for _, limit := range []int{1, 2, 0} { // 0: the default, all on one page
+		seen := map[string]int{}
+		cursor := ""
+		for pages := 0; ; pages++ {
+			pg := feedAsk(t, AskRequest{Cursor: cursor, Limit: limit})
+			for _, rec := range pg.Records {
+				seen[rec.ID]++
+				if rec.Registry != "theirs" {
+					t.Errorf("limit %d: want the first name, theirs, not %s", limit, rec.Registry)
+				}
+			}
+			cursor = pg.Cursor
+			if !pg.More {
+				break
+			}
+			if pages > 10 {
+				t.Fatalf("limit %d: paging does not end: %v", limit, seen)
+			}
+		}
+		if len(seen) != len(want) {
+			t.Errorf("limit %d: want %d records, got %v", limit, len(want), seen)
+		}
+		for _, id := range want {
+			if seen[id] != 1 {
+				t.Errorf("limit %d: %s came %d times, want once", limit, id, seen[id])
+			}
+		}
+	}
+}
+
 // feedPast is ask feed's answer whole: the page and the sources it could not read.
 func feedPast(t *testing.T, cursor string) (*FeedPage, []binaries.UnreadSource) {
 	t.Helper()
