@@ -1361,7 +1361,8 @@ export class Workbench {
     void this.packages.refreshJobs();
     // no events on the command line: the poll tick reads the feed for what came from the federation sources
     if (!this.live) void this.packages.incoming.refresh();
-    if (this.transportDue || (!this.live && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
+    // a shown pull failure is read again even with events: a later good pull that brings nothing new sends none
+    if (this.transportDue || ((!this.live || this.transport.fails().length > 0) && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
   }
 
   async refresh(): Promise<void> {
@@ -1491,6 +1492,8 @@ export class Workbench {
   private startRest(): void {
     if (this.stopped) return;
     this.besideReads();
+    // the feed's first read only fixes the present: with events live from the start no tick does it, and the first claims a source brings would count as old
+    if (this.live) void this.packages.incoming.refresh();
     void this.packages.tiles().then(() => this.render(), () => undefined);
     const over = (): void => this.cfg.startLog?.end();
     void (this.cfg.startup?.doctorSettled?.() ?? Promise.resolve()).then(over, over);

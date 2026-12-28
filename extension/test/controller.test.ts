@@ -5555,3 +5555,33 @@ test("after a reload: a view's tab waits for the first good poll, is filled once
   await bad.wb.restoreViews();
   assert.equal(bad.h.restored.length, 1, "no good poll yet: the tab waits");
 });
+
+test("events: with events live from the start, the first claims a source brings are listed as incoming", async () => {
+  const t = new FakeTransport();
+  const ask = t.ask.bind(t);
+  const held = [{ kind: "claim", id: "sha256:" + "1".repeat(64), registry: "team" }];
+  t.ask = (async (req: { query?: string; cursor?: string }) =>
+    req.query === "feed" ? { ok: true, value: { query: "feed", ref: "", raw: "", feed: { records: held.slice(Number(req.cursor || 0)), cursor: String(held.length) } } } : ask(req as never)) as typeof t.ask;
+  const { wb, ev } = await withEvents(true, t);
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  held.push({ kind: "claim", id: "sha256:" + "2".repeat(64), registry: "team" });
+  ev.pulled("team");
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(wb.packages.incoming.entries.map((e) => e.id), ["sha256:" + "2".repeat(64)]);
+  wb.stop();
+});
+
+test("events: with events live from the start, a pull failure from before the start goes once a later pull was good (no event says so)", async () => {
+  const t = new FakeTransport();
+  let pull: Record<string, unknown> = { ok: false, at: "2026-12-10T08:00:00Z", error: "no route to host" };
+  (t as unknown as { federationList: () => Promise<unknown> }).federationList = async () => ({ ok: true, value: [{ name: "team", kind: "git", pull }] });
+  (t as unknown as { federationServed: () => Promise<boolean> }).federationServed = async () => true;
+  const { h, wb, rc } = await withEvents(true, t);
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.match(h.status.get("transport") ?? "", /./, "the failure is shown");
+  pull = { ok: true, at: "2026-12-10T08:00:05Z" };
+  (wb as unknown as { transportAt: number }).transportAt = 0; // more than two minutes later
+  await tick(rc);
+  assert.equal(h.status.get("transport") ?? "", "", "the failure is over");
+  wb.stop();
+});
