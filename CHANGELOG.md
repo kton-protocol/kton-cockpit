@@ -7,6 +7,9 @@
 - **ktonpkg v0.12.2** (ADR-041): its package format knows where each capability and slot works (web or an editor only),
   the capability `identity@1`, a file as the subject of an entry, and five slots for files and setup: `explorer-item`,
   `editor-action`, `panel-view`, `setup-step` and `drop-target`. The workbench does not show entries of these slots yet.
+- **The lanes page after its run on v0.5.47:** what `problems` names on a second machine (6.6), a second wake that comes
+  as `context` (5.5), installing a package on a second machine with `--as` (6.6), and how to see which workbench a
+  window over SSH runs (5.6.4).
 
 ### Fixed
 
