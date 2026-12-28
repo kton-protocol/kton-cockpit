@@ -2464,7 +2464,7 @@ if (seed.w?.proposal && selected("W")) {
       await closeEditors();
       return;
     }
-    // the probe: say a claim in the view's own scope and read what the first change event for it names (the shell logs "the index moved (<N graphs | everything>)")
+    // the probe: say a claim in the view's own scope and read what the first change event for it names (the shell logs "the index moved (<N graphs | no graphs named | everything>)")
     const sayOwn = (id) => cockpit(["say", "w-note", `${WN}note/${id}`, "element=item-9#e1", "who=Probe", "at=2026-12-01T10:00:00Z", "verdict=covered", "text=narrow probe", "--as", "qa-lane", "--scope", "w.data", "--json"], undefined, { repo: "repo-w" });
     const sayOther = (id) => cockpit(["say", "w-unit", `${WN}unit/run-9/${id}`, "element=item-9#e1", "test=suite/z.spec.ts#T-9 probe", "run=run-9", "result=passed", "--as", "qa-lane", "--scope", "w.runs", "--json"], undefined, { repo: "repo-w" });
     const movedLines = () => {
@@ -2472,7 +2472,7 @@ if (seed.w?.proposal && selected("W")) {
       const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
       walk(`${WORK}/cs/data/logs`);
       const newest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-      return newest ? [...readFileSync(newest, "utf8").matchAll(/the index moved \((everything|(\d+) graphs)\)/g)].map((m) => m[1]) : [];
+      return newest ? [...readFileSync(newest, "utf8").matchAll(/the index moved \((everything|no graphs named|(\d+) graphs)\)/g)].map((m) => m[1]) : [];
     };
     const seen0 = movedLines().length;
     const first0 = asked().length;
@@ -3281,7 +3281,7 @@ if (seed.w?.proposal && selected("W")) {
     await shot("x-open-by-id");
   });
 
-  await step("X", 3, "the decision page says which template a decision signs and why; conditions added there are shown in the dialog and are kept when it is cancelled (nothing signed)", async () => {
+  await step("X", 3, "the decision page says which template a decision signs and why; conditions added there, and one typed but not added, are shown in the dialog and are kept when it is cancelled (nothing signed)", async () => {
     const f = await frameWithSel('[data-testid="conditions"]', 30000);
     const dw = ((await f.locator('[data-testid="decides-with"]').textContent()) ?? "").replace(/\s+/g, " ");
     check(/signs w-decides: qa\.decide's review view applies to this proposal, and its decisions are counted in w-decides/.test(dw), "the package's template, and why", "… w-decides: qa.decide's review view applies …", dw);
@@ -3290,6 +3290,8 @@ if (seed.w?.proposal && selected("W")) {
     await f.locator('[data-testid="condition-when"]').selectOption("before-gate");
     await f.locator('[data-testid="condition-add"]').click();
     check((await f.locator("#conds li").count()) === 1, "one condition listed", 1, await f.locator("#conds li").count());
+    // typed only, Add condition not pressed: the choice takes it along
+    await f.locator('[data-testid="condition-text"]').fill("Row 4 stays open");
     const before = (await sparql(`SELECT ?c WHERE { ?c nk:predicate <${WN}decides> }`, "repo-w")).length;
     await f.locator('[data-testid="choose-a"]').click();
     const d = await dialog();
@@ -3298,6 +3300,8 @@ if (seed.w?.proposal && selected("W")) {
     check(/qa\.decide's review view applies/.test((await d.locator('[data-testid="signs-why"]').textContent()) ?? ""), "and why that template");
     const cond = ((await d.locator("[data-conditions] li").first().textContent()) ?? "").replace(/\s+/g, " ");
     check(/The rerun closes row 3 · owner lane-a · before-gate/.test(cond), "the condition is shown with what is signed", "The rerun closes row 3 · owner lane-a · before-gate", cond);
+    const all = (await d.locator("[data-conditions] li").allTextContents()).join(" | ").replace(/\s+/g, " ");
+    check(all.split(" | ").length === 2 && all.includes("Row 4 stays open"), "the condition that was only typed is there too", "two conditions, one of them: Row 4 stays open", all);
     await shot("x-dialog-conditions");
     await d.locator('[data-testid="sign-cancel"]').click();
     await page.waitForTimeout(1500);
@@ -3306,7 +3310,7 @@ if (seed.w?.proposal && selected("W")) {
     // the dialog hid the page, and VS Code built it again: what was added is still there
     const again = await frameWithSel('[data-testid="conditions"]', 15000);
     const kept = (await again.locator("#conds li").allTextContents()).join(" | ").replace(/\s+/g, " ");
-    check(/^The rerun closes row 3 · owner lane-a · before-gate/.test(kept) && !kept.includes(" | "), "the condition is still on the page, once", "The rerun closes row 3 · owner lane-a · before-gate", kept);
+    check(/^The rerun closes row 3 · owner lane-a · before-gate/.test(kept) && kept.split(" | ").length === 2 && kept.includes("Row 4 stays open"), "both conditions are still on the page, once each", "The rerun closes row 3 · owner lane-a · before-gate | Row 4 stays open", kept);
     await shot("x-conditions-kept");
     await closeEditors();
   });
@@ -3317,7 +3321,7 @@ if (seed.w?.proposal && selected("W")) {
     const b = f.locator('[data-use$="#notes"]');
     await b.locator("[data-area-table]").first().waitFor({ timeout: 120000 });
     // text, cites, citesNote and differs are the 5th column on: behind the row's disclosure (its details row follows the row)
-    const rows = await b.locator("tbody tr[data-row]").evaluateAll((trs) => trs.map((tr) => Object.fromEntries([...tr.querySelectorAll("td[data-col]"), ...(tr.parentElement.querySelector(`tr[data-det="${tr.dataset.row}"]`)?.querySelectorAll("[data-col]") ?? [])].map((c) => [c.dataset.col, (c.textContent ?? "").trim()]))));
+    const rows = await b.locator("tbody tr[data-row]").evaluateAll((trs) => trs.map((tr) => Object.fromEntries([...tr.querySelectorAll("td[data-col]"), ...(tr.parentElement.querySelector(`tr[data-det="${tr.dataset.row}"]`)?.querySelectorAll("[data-col]") ?? [])].map((c) => [c.dataset.col, (c.textContent ?? "").trim()]))).filter((r) => !Object.values(r).some((v) => v.includes("narrow probe")))); // W.16 may have said its probe here
     check(rows.length === 3, "three decisions", 3, rows.length);
     const disc = b.locator('tbody tr[data-row="0"] button.disc');
     check((await disc.getAttribute("aria-expanded")) === "false" && !(await b.locator('tr[data-det="0"]').isVisible()), "the details are closed at first", "closed", await disc.getAttribute("aria-expanded"));

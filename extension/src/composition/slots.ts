@@ -37,6 +37,22 @@ export function applies(e: SlotEntry, s: Subject): boolean {
  */
 export const isView = (e: SlotEntry): boolean => e.slot === "activity" && !!e.composition && !e.area && e.when?.kind === "scope";
 
+/**
+ * open@1 `view:<package>` or `view:<package>/<its entry's file>` (a row of one package opens another package's view): the view of an
+ * admitted package it names, or why there is none (a string); undefined: no such target, the shell goes on. A name is only looked
+ * up among the views listed, never read as a path. A package with several views must say which.
+ */
+export function viewOf(uri: unknown, entries: readonly SlotEntry[]): SlotEntry | string | undefined {
+  if (typeof uri !== "string" || !uri.startsWith("view:")) return undefined;
+  const name = uri.slice("view:".length);
+  const views = entries.filter(isView);
+  const exact = views.find((e) => `${e.package}/${e.file}` === name);
+  if (exact) return exact;
+  const of = views.filter((e) => e.package === name);
+  if (of.length > 1) return `${name} has ${of.length} views: name one of ${of.map((e) => `view:${e.package}/${e.file}`).join(", ")}`;
+  return of[0] ?? `no installed and accepted package has the view ${name || "(no name)"}`;
+}
+
 /** A package name against a pattern in which `*` stands for any characters; everything else is literal, the whole name must match. */
 export function nameMatches(pattern: string, name: string): boolean {
   const [first = "", ...rest] = pattern.split("*");

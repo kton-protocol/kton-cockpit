@@ -141,6 +141,16 @@ export function settingsReader(c: SettingsSection): SettingsReader {
   };
 }
 
+/**
+ * How to tell the agent extension's chat tabs: the text set in kton.sessions.chat.viewType, else the webview types that extension
+ * itself declares it restores after a restart (its activation events "onWebviewPanel:<type>"). Empty: no way to tell.
+ */
+export function chatViewTypes(set: string, activationEvents: unknown): string[] {
+  if (set) return [set];
+  const on = "onWebviewPanel:";
+  return (Array.isArray(activationEvents) ? activationEvents : []).filter((x): x is string => typeof x === "string" && x.startsWith(on) && x.length > on.length).map((x) => x.slice(on.length));
+}
+
 /** The chat settings a window runs with (kton.sessions.chat.*). */
 export interface ChatValues {
   readonly extension: string;

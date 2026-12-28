@@ -60,7 +60,7 @@ test("archive: a taken decision is read only: the choice marked, who and when, n
 test("archive: the filter, Show all and the place on the page are kept when the tab was hidden or is drawn again; a new tab starts afresh", () => {
   const now = Date.parse(day(9));
   const row = (i: number) => ({ id: `r${i}`, title: `t${i}`, from: "x", state: "s", first: i % 2 === 0, when: day(1) });
-  const page = (n: number) => archivePage({ title: "Decisions", intro: "", columns: ["From", "Answer", "Age"], filter: { first: "Waiting", all: "All", start: "all" }, rows: Array.from({ length: n }, (_x, i) => row(i)), now, asOf: "now" }, "n");
+  const page = (n: number, start: "first" | "all" = "all") => archivePage({ title: "Decisions", intro: "", columns: ["From", "Answer", "Age"], filter: { first: "Waiting", all: "All", start }, rows: Array.from({ length: n }, (_x, i) => row(i)), now, asOf: "now" }, "n");
   const open = (html: string, kept: { state?: unknown }) => {
     const script = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
     const on: Record<string, () => void> = {};
@@ -89,4 +89,12 @@ test("archive: the filter, Show all and the place on the page are kept when the 
   assert.deepEqual([b.filter.value, b.shown(), b.more.hidden, b.window.scrollY], ["first", PAGE_ROWS + 11, true, 700]);
   assert.deepEqual([open(page(n), {}).filter.value, open(page(n), {}).shown()], ["all", PAGE_ROWS]);
   assert.equal(open(page(n), { state: { filter: "x", top: "y" } }).filter.value, "all", "a state it does not know is left");
+  // a list that starts with its first filter, where the person chose all
+  const mine: { state?: unknown } = {};
+  const c = open(page(4, "first"), mine);
+  assert.deepEqual([c.filter.value, c.shown()], ["first", 2]);
+  c.filter.value = "all";
+  c.on["filter.change"]?.();
+  const back = open(page(4, "first"), mine);
+  assert.deepEqual([back.filter.value, back.shown()], ["all", 4]);
 });

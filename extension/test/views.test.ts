@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadBuiltin } from "../src/composition/qm-area.js";
-import { isView, nameMatches, viewToOpen, type ShownView } from "../src/composition/slots.js";
+import { isView, nameMatches, viewOf, viewToOpen, type ShownView } from "../src/composition/slots.js";
 import { claimSubject } from "../src/ui/controller.js";
 import { PackagesArea, viewSubject, type ActPath, type CompositionUi } from "../src/composition/area.js";
 import { CompositionHost, useFor } from "../src/composition/host.js";
@@ -352,4 +352,39 @@ test("after a reload: a view's tab is filled with its view, and one whose view i
     assert.match(w.logs.at(-1) ?? "", /is no installed view any more: its tab is closed/);
   }
   assert.deepEqual([w.shown.length, w.errors], [1, []], "no error to the person");
+});
+
+test("open@1 view:<package>: only a view of a listed package is found; several views must be told apart; other targets are not taken", () => {
+  const view = (pkg: string, more: object = {}) => ({ package: pkg, revision: "r", file: "ui/v.json", label: pkg, slot: "activity", composition: "c", when: { kind: "scope" }, ...more }) as unknown as SlotEntry;
+  const one = view("p-one");
+  const two = [view("p-two", { file: "ui/a.json" }), view("p-two", { file: "ui/b.json" })];
+  const area = view("p-area", { area: {} });
+  const all = [one, ...two, area];
+  assert.equal(viewOf("view:p-one", all), one);
+  assert.equal(viewOf("view:p-one/ui/v.json", all), one);
+  assert.equal(viewOf("view:p-two/ui/b.json", all), two[1]);
+  assert.match(String(viewOf("view:p-two", all)), /^p-two has 2 views: name one of view:p-two\/ui\/a\.json, view:p-two\/ui\/b\.json$/);
+  for (const u of ["view:", "view:p-", "view:p-one/../p-two/ui/a.json", "view:p-area", "view:none"]) assert.match(String(viewOf(u, all)), /^no installed and accepted package has the view /, u);
+  for (const u of [undefined, 5, "https://kton.dev/o/x", "arch:package/p-one", "p-one"]) assert.equal(viewOf(u, all), undefined, String(u));
+});
+
+test("open@1 view:<package>: the view opens in its own tab with its own place as the subject; an unknown one opens nothing", async () => {
+  const w = views();
+  assert.equal(await w.area.openViewTarget("view:qa.views"), "not opened: the packages are not read yet");
+  await w.area.refresh();
+  const e = (w.area.loaded as Loaded).entries.find(isView) as SlotEntry;
+  assert.equal(await w.area.openViewTarget("view:qa.views"), "Opened Items (a view)");
+  assert.deepEqual(w.shown, [{ key: `composition:${e.package}/${e.file}`, title: "Items (a view)" }]);
+  assert.equal(await w.area.openViewTarget("view:qa.none"), "not opened: no installed and accepted package has the view qa.none");
+  assert.equal(await w.area.openViewTarget("https://kton.dev/o/x"), undefined);
+  assert.equal(w.shown.length, 1);
+  assert.deepEqual(w.errors, []);
+});
+
+test("open@1 view:<package>: a view that cannot be shown is not reported as opened", async () => {
+  const w = views();
+  await w.area.refresh();
+  (w.area as unknown as { ui: CompositionUi }).ui.showComposition = () => { throw new Error("no panel"); };
+  assert.equal(await w.area.openViewTarget("view:qa.views"), "not opened: Items (a view) (the message says why)");
+  assert.deepEqual(w.errors, ["Items (a view) cannot be shown: no panel"]);
 });

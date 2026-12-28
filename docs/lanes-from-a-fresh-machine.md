@@ -1,10 +1,10 @@
 # Lanes from a fresh machine
 
-**This page is for release v0.5.46.** Every command on it is a released command of v0.5.46.
+**This page is for release v0.5.47.** Every command on it is a released command of v0.5.47.
 
 This page sets up the lane system from nothing: a lead, two lanes with their own Claude Code sessions, two
 persona users, the listener that wakes the sessions, and a VS Code window over all of them. The commands run
-in this order in a clean `ubuntu:24.04` container with release v0.5.46. A counting run names the commit of this
+in this order in a clean `ubuntu:24.04` container with release v0.5.47. A counting run names the commit of this
 page it ran from. Section 5 adds a person on a machine of their own, in their own VS Code, connected to the
 lanes only through the git remote.
 
@@ -57,7 +57,7 @@ MH's test of v0.5.45 on his Windows PC (23.12.) stopped at 5.2, the first time s
   cockpit command refused the checkout ("repo/remote mismatch"). Fixed in 5.2, which now says what such a person
   does.
 
-They stay listed until MH's test passes 5.2 on Windows with v0.5.46 and 6.7 passes on two machines.
+They stay listed until MH's test passes 5.2 on Windows with v0.5.46 or later and 6.7 passes on two machines.
 
 ## 1 The machine
 
@@ -70,14 +70,14 @@ apt-get install -y ca-certificates curl git openssh-client tmux
 useradd -m -s /bin/bash tester
 mkdir -p /root/dl
 cd /root/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
 install -m 0755 cockpit-lanes-linux-amd64 /usr/local/bin/cockpit
 cockpit version
 ```
-`cockpit version` says `v0.5.46` and the preset `lanes`.
+`cockpit version` says `v0.5.47` and the preset `lanes`.
 
 `tester` is the lead: it runs the index, the session module, the listener and the window. As `tester`
 (`su - tester`), install Claude Code with its installer (it puts `claude` in `~/.local/bin`), and download
@@ -86,7 +86,7 @@ the release's package tarballs and the workbench extension, checked against the 
 curl -fsSL https://claude.ai/install.sh | bash
 mkdir -p ~/dl
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/package-lane-1.tar.gz
 curl -fsSLO $B/package-threads-1.tar.gz
@@ -179,7 +179,7 @@ binary as a process; install it once per machine:
 ```sh
 cockpit index install
 ```
-It downloads the v0.5.46 release's asset `oxigraph-0.5.11-linux-amd64` itself (else upstream's binary), checks
+It downloads the v0.5.47 release's asset `oxigraph-0.5.11-linux-amd64` itself (else upstream's binary), checks
 it against the sha256 compiled into the cockpit, and places it in `~/.cache/kton-cockpit/oxigraph/0.5.11/`.
 Bytes that are not the pinned ones are refused. Offline, give it the same asset, downloaded and checked
 against `SHA256SUMS` as in section 1: `cockpit index install --from oxigraph-0.5.11-linux-amd64`.
@@ -234,7 +234,7 @@ released cockpit:
 ```sh
 mkdir -p ~/dl ~/.local/bin
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
@@ -553,7 +553,7 @@ the folder as `cockpit`, the Oxigraph binary into the cockpit's cache.
 ```sh
 mkdir -p ~/kton-test
 cd ~/kton-test
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 curl -fsSLO $B/kton-workbench.vsix
@@ -565,7 +565,7 @@ install -m 0755 cockpit-lanes-linux-amd64 cockpit
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\kton-test" | Out-Null
 cd "$HOME\kton-test"
-$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46"
+$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47"
 curl.exe -fsSLO "$B/SHA256SUMS"
 curl.exe -fsSLO "$B/cockpit-lanes-windows-amd64.exe"
 curl.exe -fsSLO "$B/kton-workbench.vsix"
@@ -577,7 +577,7 @@ Copy-Item cockpit-lanes-windows-amd64.exe cockpit.exe
 .\cockpit.exe version
 .\cockpit.exe index install
 ```
-The check says `OK` for each file. `cockpit version` says `v0.5.46` and the preset `lanes`. `index install`
+The check says `OK` for each file. `cockpit version` says `v0.5.47` and the preset `lanes`. `index install`
 places Oxigraph 0.5.11 as 2.3 says.
 
 ### 5.2 The person's checkout, keys and branch (person's machine)
@@ -773,7 +773,7 @@ after its machine, and opens, stops and starts them there over ssh. The person's
 module: its cockpit asks the lead's cockpit over ssh. Its list of other machines is kept in a session home inside
 the folder, `~/kton-test/session`; no user setting, shell profile or ssh configuration changes.
 
-5.6 needs **v0.5.46** on both machines: its cockpit has the feature words `session.machines`
+5.6 needs **v0.5.47** on both machines: its cockpit has the feature words `session.machines`
 and `session.open-request` (kton-cockpit #965), and its `kton-workbench.vsix` the Sessions pane over machines (#964).
 The lead's cockpit takes the open request of 5.6.5 and starts lanes asked over ssh.
 
@@ -783,12 +783,12 @@ a passphrase needs the ssh agent, and the first connection's host key question i
 The same name is the host of the Remote - SSH windows in 5.6.4 and 5.6.5. Windows: `ssh.exe`, the OpenSSH client of
 Windows 10 and later, on PATH. The lead's machine runs a POSIX shell.
 
-#### 5.6.1 The cockpit and the extension of v0.5.46
+#### 5.6.1 The cockpit and the extension of v0.5.47
 
-**Lead's machine**, as root, as section 1 installed v0.5.46:
+**Lead's machine**, as root, as section 1 installed v0.5.47:
 ```sh
 cd /root/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 sha256sum --check --ignore-missing SHA256SUMS
@@ -798,7 +798,7 @@ cockpit version
 Then as `tester`, the extension for the windows over SSH:
 ```sh
 cd ~/dl
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/kton-workbench.vsix
 sha256sum --check --ignore-missing SHA256SUMS
@@ -808,7 +808,7 @@ The running lanes and the listener keep running; the next command of each uses t
 **Person's machine.** Close the person's window first. Then:
 ```sh
 cd ~/kton-test
-B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46
+B=https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47
 curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/cockpit-lanes-linux-amd64
 curl -fsSLO $B/kton-workbench.vsix
@@ -820,7 +820,7 @@ code --profile kton-test --install-extension ms-vscode-remote.remote-ssh
 ```
 ```powershell
 cd "$HOME\kton-test"
-$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.46"
+$B = "https://github.com/kton-protocol/kton-cockpit/releases/download/v0.5.47"
 curl.exe -fsSLO "$B/SHA256SUMS"
 curl.exe -fsSLO "$B/cockpit-lanes-windows-amd64.exe"
 curl.exe -fsSLO "$B/kton-workbench.vsix"
@@ -833,7 +833,7 @@ Copy-Item -Force cockpit-lanes-windows-amd64.exe cockpit.exe
 code --profile kton-test --install-extension kton-workbench.vsix --force
 code --profile kton-test --install-extension ms-vscode-remote.remote-ssh
 ```
-On both machines `cockpit version` says `v0.5.46`, the preset `lanes`, and lists `session.machines` and
+On both machines `cockpit version` says `v0.5.47`, the preset `lanes`, and lists `session.machines` and
 `session.open-request` among its features. On the person's machine both extensions go into the profile `kton-test`
 only; Remote - SSH (`ms-vscode-remote.remote-ssh`) opens the windows on the lead's machine.
 
@@ -844,7 +844,7 @@ The same in a POSIX shell and in PowerShell:
 ssh <lead> cockpit version
 ssh <lead> cockpit session list --json
 ```
-The first says `cockpit v0.5.46`. The second prints a JSON list with `lane-a` and `lane-b`, each with its `dir` on
+The first says `cockpit v0.5.47`. The second prints a JSON list with `lane-a` and `lane-b`, each with its `dir` on
 the lead's machine (`/home/tester/lane-work/lane-a`, …). Answer the first connection's question about the host key
 with `yes`; after that ssh asks nothing. If ssh asks for a password, `<lead>` has no key the person's ssh uses: fix
 that in the person's own ssh setup first.
