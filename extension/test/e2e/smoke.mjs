@@ -3281,7 +3281,7 @@ if (seed.w?.proposal && selected("W")) {
     await shot("x-open-by-id");
   });
 
-  await step("X", 3, "the decision page says which template a decision signs and why; conditions added there are shown in the dialog and are kept when it is cancelled (nothing signed)", async () => {
+  await step("X", 3, "the decision page says which template a decision signs and why; conditions added there, and one typed but not added, are shown in the dialog and are kept when it is cancelled (nothing signed)", async () => {
     const f = await frameWith("A decision here signs", 30000);
     const dw = ((await f.locator('[data-testid="decides-with"]').textContent()) ?? "").replace(/\s+/g, " ");
     check(/signs w-decides: qa\.decide's review view applies to this proposal, and its decisions are counted in w-decides/.test(dw), "the package's template, and why", "… w-decides: qa.decide's review view applies …", dw);
@@ -3290,6 +3290,8 @@ if (seed.w?.proposal && selected("W")) {
     await f.locator('[data-testid="condition-when"]').selectOption("before-gate");
     await f.locator('[data-testid="condition-add"]').click();
     check((await f.locator("#conds li").count()) === 1, "one condition listed", 1, await f.locator("#conds li").count());
+    // typed only, Add condition not pressed: the choice takes it along
+    await f.locator('[data-testid="condition-text"]').fill("Row 4 stays open");
     const before = (await sparql(`SELECT ?c WHERE { ?c nk:predicate <${WN}decides> }`, "repo-w")).length;
     await f.locator('[data-testid="choose-a"]').click();
     const d = await dialog();
@@ -3298,6 +3300,8 @@ if (seed.w?.proposal && selected("W")) {
     check(/qa\.decide's review view applies/.test((await d.locator('[data-testid="signs-why"]').textContent()) ?? ""), "and why that template");
     const cond = ((await d.locator("[data-conditions] li").first().textContent()) ?? "").replace(/\s+/g, " ");
     check(/The rerun closes row 3 · owner lane-a · before-gate/.test(cond), "the condition is shown with what is signed", "The rerun closes row 3 · owner lane-a · before-gate", cond);
+    const all = (await d.locator("[data-conditions] li").allTextContents()).join(" | ").replace(/\s+/g, " ");
+    check(all.split(" | ").length === 2 && all.includes("Row 4 stays open"), "the condition that was only typed is there too", "two conditions, one of them: Row 4 stays open", all);
     await shot("x-dialog-conditions");
     await d.locator('[data-testid="sign-cancel"]').click();
     await page.waitForTimeout(1500);
@@ -3306,7 +3310,7 @@ if (seed.w?.proposal && selected("W")) {
     // the dialog hid the page, and VS Code built it again: what was added is still there
     const again = await frameWith("A decision here signs", 15000);
     const kept = (await again.locator("#conds li").allTextContents()).join(" | ").replace(/\s+/g, " ");
-    check(/^The rerun closes row 3 · owner lane-a · before-gate/.test(kept) && !kept.includes(" | "), "the condition is still on the page, once", "The rerun closes row 3 · owner lane-a · before-gate", kept);
+    check(/^The rerun closes row 3 · owner lane-a · before-gate/.test(kept) && kept.split(" | ").length === 2 && kept.includes("Row 4 stays open"), "both conditions are still on the page, once each", "The rerun closes row 3 · owner lane-a · before-gate | Row 4 stays open", kept);
     await shot("x-conditions-kept");
     await closeEditors();
   });

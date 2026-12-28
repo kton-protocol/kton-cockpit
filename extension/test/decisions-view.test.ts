@@ -765,16 +765,26 @@ function pageOf(html: string, kept: { state?: unknown } = {}) {
     ...(has("differently-stop") ? { "differently-stop": el({ hidden: true }) } : {}),
     ...(has("conds") ? { conds: el({ append: () => undefined }), "cond-add": el(), "cond-text": el({ value: "" }), "cond-owner": el({ value: "" }), "cond-when": el({ value: "" }) } : {}),
   };
+  const made: Array<{ dataset: { testid?: string }; fire(t: string): void }> = [];
   const document = {
     addEventListener: () => undefined,
     getElementById: (id: string) => ids[id] ?? null,
-    createElement: () => el({ append: () => undefined }),
+    createElement: () => {
+      const x = el({ append: () => undefined, dataset: {} });
+      made.push(x);
+      return x;
+    },
     querySelector: (q: string) => (q === "input[name=choice]:checked" ? (radios.find((r) => (r as unknown as { checked: boolean }).checked) ?? null) : null),
     querySelectorAll: (q: string) => (q === "input[name=choice]" ? radios : q === "button[data-choice]" ? buttons : []),
   };
   new Function("acquireVsCodeApi", "document", script)(() => ({ postMessage: (m: Msg) => sent.push(m), getState: () => kept.state, setState: (x: unknown) => void (kept.state = JSON.parse(JSON.stringify(x))) }), document);
   const get = (id: string) => ids[id] as { disabled: boolean; hidden: boolean; value: string; removed: boolean; fire(t: string): void };
-  return { sent, get, press: (v: string) => (buttons as unknown as Array<{ dataset: { choice: string }; fire(t: string): void }>).find((b) => b.dataset.choice === v)?.fire("click"), choose: (v: string) => { for (const r of radios as unknown as Array<{ value: string; checked: boolean; fire(t: string): void }>) { r.checked = r.value === v; if (r.checked) r.fire("change"); } } };
+  /** Remove at the n-th of the conditions now listed (count of them), with its click going on to the list */
+  const removeCondition = (n: number, count: number) => {
+    made.filter((x) => x.dataset.testid === "condition-remove").slice(-count)[n]?.fire("click");
+    get("conds").fire("click");
+  };
+  return { sent, get, removeCondition, press: (v: string) => (buttons as unknown as Array<{ dataset: { choice: string }; fire(t: string): void }>).find((b) => b.dataset.choice === v)?.fire("click"), choose: (v: string) => { for (const r of radios as unknown as Array<{ value: string; checked: boolean; fire(t: string): void }>) { r.checked = r.value === v; if (r.checked) r.fire("change"); } } };
 }
 
 test("the answer on the page: nothing is chosen, Sign is off until an option is; choice and comment go to the one sign dialog and are signed together", async () => {
@@ -1011,6 +1021,53 @@ test("the decision page with a button per option keeps typed conditions when it 
   assert.equal(signed(pageOf(decisionPage(row, "n2", view), kept)), undefined, "a page drawn anew starts empty");
   // a decision that cannot be signed has no conditions, and its script runs
   assert.doesNotThrow(() => pageOf(decisionPage(row, "n1", { ...view, cannotSign: "no key" }), kept));
+});
+
+test("a condition typed but not added goes with the choice, on both pages, and is kept; Answer differently stops at it; a number is given once", () => {
+  const row = { ...PROPOSALS[0] } as Record<string, string>;
+  type C = { id: string; text: string; owner?: string };
+  const last = (p: ReturnType<typeof pageOf>): C[] => JSON.parse((p.sent.at(-1) as { fields: Record<string, string> }).fields["conditions"] ?? "[]") as C[];
+  const add = (p: ReturnType<typeof pageOf>, text: string, press = true) => {
+    p.get("cond-text").value = text;
+    if (press) p.get("cond-add").fire("click");
+  };
+  const pages: Array<[string, (p: ReturnType<typeof pageOf>) => void]> = [
+    [decisionPage(row, "n1", { conditions: { when: ["w"] } }), (p) => p.press("a")],
+    [decisionPage(row, "n1", { answer: { comment: true, differently: true }, conditions: { when: ["w"] } }), (p) => { p.choose("a"); p.get("sign").fire("click"); }],
+  ];
+  for (const [html, sign] of pages) {
+    const kept: { state?: unknown } = {};
+    const p = pageOf(html, kept);
+    add(p, "   ", false);
+    sign(p);
+    assert.deepEqual(last(p), [], "an empty field is no condition");
+    p.get("cond-owner").value = "lane-a";
+    add(p, "until May", false);
+    sign(p);
+    assert.deepEqual(last(p).map((c) => [c.id, c.text, c.owner]), [["c1", "until May", "lane-a"]]);
+    assert.equal(p.get("cond-text").value, "", "it stands in the list now");
+    sign(p);
+    assert.equal(last(p).length, 1, "once");
+    // the sign dialog hid the page and was cancelled: it is still there
+    const again = pageOf(html, kept);
+    sign(again);
+    assert.deepEqual(last(again).map((c) => c.text), ["until May"]);
+    // two, the first and then the last removed, another added: no number twice, also after the page was built again
+    add(again, "second");
+    again.removeCondition(0, 2);
+    add(again, "third");
+    sign(again);
+    assert.deepEqual(last(again).map((c) => [c.id, c.text]), [["c2", "second"], ["c3", "third"]]);
+    again.removeCondition(1, 2);
+    const later = pageOf(html, kept);
+    add(later, "fourth");
+    sign(later);
+    assert.deepEqual(last(later).map((c) => [c.id, c.text]), [["c2", "second"], ["c4", "fourth"]]);
+  }
+  const d = pageOf(pages[1]?.[0] ?? "");
+  add(d, "until May", false);
+  d.get("differently").fire("click");
+  assert.deepEqual([d.get("differently-stop").hidden, d.sent], [false, []]);
 });
 
 test("the answer on the page: a page built again from the same html (its tab was hidden) has what was typed since; one drawn anew has the window's", () => {

@@ -176,8 +176,9 @@ ${view.answer ? "" : info}${view.conditions && !cannot ? `<div class="box" data-
 ${choice || `<div class="box"><b>Options</b>${list || '<div class="muted">This proposal has no options.</div>'}</div>`}
 ${records}
 ${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` : `<div class="muted">${view.answer ? "Sign…" : "Choosing"} opens the sign dialog. Nothing is signed before you confirm there and press Sign.</div>`}${view.answer ? `\n${info}` : ""}`;
+  // a condition typed but not added yet goes with the choice too: the person believes it is in (extra() adds it). A number is given once.
   const conds = view.conditions && !cannot
-    ? `const conds=[];const ol=document.getElementById('conds');const draw=()=>{ol.textContent='';conds.forEach((c,i)=>{const li=document.createElement('li');li.dataset.condition=String(i);li.textContent=c.text+(c.owner?' · owner '+c.owner:'')+(c.when?' · '+c.when:'');const x=document.createElement('button');x.textContent='Remove';x.dataset.testid='condition-remove';x.addEventListener('click',()=>{conds.splice(i,1);draw();});li.append(' ',x);ol.append(li);});};document.getElementById('cond-add').addEventListener('click',()=>{const t=document.getElementById('cond-text');const text=t.value.trim();if(!text)return;const owner=document.getElementById('cond-owner').value.trim();const when=document.getElementById('cond-when').value;conds.push(Object.assign({id:'c'+(conds.length+1),text},owner?{owner}:{},when?{when}:{}));t.value='';draw();});const extra=()=>conds.length?{conditions:JSON.stringify(conds)}:{};`
+    ? `const conds=[];let given=0;let saved=()=>{};const ol=document.getElementById('conds');const draw=()=>{ol.textContent='';conds.forEach((c,i)=>{const li=document.createElement('li');li.dataset.condition=String(i);li.textContent=c.text+(c.owner?' · owner '+c.owner:'')+(c.when?' · '+c.when:'');const x=document.createElement('button');x.textContent='Remove';x.dataset.testid='condition-remove';x.addEventListener('click',()=>{conds.splice(i,1);draw();});li.append(' ',x);ol.append(li);});};const addTyped=()=>{const t=document.getElementById('cond-text');const text=t.value.trim();if(!text)return;const owner=document.getElementById('cond-owner').value.trim();const when=document.getElementById('cond-when').value;conds.push(Object.assign({id:'c'+(++given),text},owner?{owner}:{},when?{when}:{}));t.value='';draw();saved();};document.getElementById('cond-add').addEventListener('click',addTyped);const extra=()=>{addTyped();return conds.length?{conditions:JSON.stringify(conds)}:{};};`
     : "const extra=()=>({});";
   const script = `const vscode=acquireVsCodeApi();${COPY_JS}${conds}const intent=(choice)=>({kind:'sign',about:${JSON.stringify(id)},fields:Object.assign({answers:${JSON.stringify(id)}${view.optionOutcome !== undefined ? `,outcome:${JSON.stringify(view.optionOutcome).replace(/</g, "\\u003c")}` : ""},choice},extra())});${view.answer ? (cannot ? "" : answerJs(nonce, !!view.conditions)) : "for(const b of document.querySelectorAll('button[data-choice]')){b.addEventListener('click',()=>vscode.postMessage(intent(b.dataset.choice)));}" + (view.conditions && !cannot ? conditionsKeptJs(nonce) : "")}`;
   return page(row["title"] ?? "Decision", body, nonce, script, HASH_STYLE + (view.answer ? ANSWER_STYLE : ""));
@@ -204,17 +205,17 @@ ${reading}${a.comment ? `<label class="field"><span>Comment (optional)</span><te
  */
 const answerJs = (nonce: string, conditions: boolean): string => `const chosen=()=>document.querySelector('input[name=choice]:checked');const sign=document.getElementById('sign');const comment=document.getElementById('comment');const said=()=>comment?comment.value:'';const stop=document.getElementById('differently-stop');
 const typed=()=>{const k=document.getElementById('kept');if(k)k.remove();};
-const keep=()=>{if(stop)stop.hidden=true;vscode.setState({drawn:${JSON.stringify(nonce)},comment:said()${conditions ? ",conds" : ""}});};
-const was=vscode.getState();if(was&&was.drawn===${JSON.stringify(nonce)}){if(comment&&comment.value!==was.comment){comment.value=was.comment;typed();}${conditions ? "conds.push(...was.conds);draw();" : ""}}
-${conditions ? "for(const id of ['conds','cond-add'])document.getElementById(id).addEventListener('click',keep);" : ""}
+const keep=()=>{if(stop)stop.hidden=true;vscode.setState({drawn:${JSON.stringify(nonce)},comment:said()${conditions ? ",conds,given" : ""}});};
+const was=vscode.getState();if(was&&was.drawn===${JSON.stringify(nonce)}){if(comment&&comment.value!==was.comment){comment.value=was.comment;typed();}${conditions ? "conds.push(...was.conds);given=was.given;draw();" : ""}}
+${conditions ? "saved=keep;document.getElementById('conds').addEventListener('click',keep);" : ""}
 for(const r of document.querySelectorAll('input[name=choice]')){r.checked=false;r.addEventListener('change',()=>{if(stop)stop.hidden=true;if(sign)sign.disabled=!chosen();});}
 if(comment)comment.addEventListener('input',()=>{typed();keep();vscode.postMessage({kind:'draft',comment:said()});});
 if(sign)sign.addEventListener('click',()=>{const c=chosen();if(c)vscode.postMessage(Object.assign(intent(c.value),{comment:said()}));});
 const other=document.getElementById('differently');if(other)other.addEventListener('click',()=>{if(stop&&extra().conditions){stop.hidden=false;return;}vscode.postMessage({kind:'differently',comment:said()});});`;
 
 /** The page with a button per option: its conditions are kept as the page's state in the same way, for this html only. */
-const conditionsKeptJs = (nonce: string): string => `const was=vscode.getState();if(was&&was.drawn===${JSON.stringify(nonce)}){conds.push(...was.conds);draw();}
-for(const id of ['conds','cond-add'])document.getElementById(id).addEventListener('click',()=>vscode.setState({drawn:${JSON.stringify(nonce)},conds}));`;
+const conditionsKeptJs = (nonce: string): string => `const was=vscode.getState();if(was&&was.drawn===${JSON.stringify(nonce)}){conds.push(...was.conds);given=was.given;draw();}
+saved=()=>vscode.setState({drawn:${JSON.stringify(nonce)},conds,given});document.getElementById('conds').addEventListener('click',saved);`;
 
 export interface ThreadView {
   readonly cannotSign?: string;
