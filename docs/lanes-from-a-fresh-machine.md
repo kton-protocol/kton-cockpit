@@ -752,7 +752,8 @@ commit it produced:
    says), or first says that it asks lane-b. Within `kton.federation.pullSeconds` the window shows it in the
    Inbox; an answer is counted under Home's "Answers to your requests".
 3. **Lane asks lane:** lane-a opens a thread to `area-b` (or posts to lane-b); lane-b is woken and answers on it;
-   the answer wakes lane-a (`cockpit session wakes` on the lead's machine: lane-a "typed" again). The person's
+   the answer wakes lane-a (`cockpit session wakes` on the lead's machine: lane-a "typed" again, or "context" when it
+   was still working and waited for the answer; both are right). The person's
    Inbox shows lane-a's thread and lane-b's answer, signed by `lane-a-claims` and `lane-b-claims` in tier `lanes`.
 4. **The asker answers the person:** lane-a posts lane-b's answer on the person's thread, `kind=answer`. Home
    counts it under "Answers to your requests".
@@ -918,6 +919,11 @@ Then Command Palette, **Preferences: Open Remote Settings (JSON) (SSH: `<lead>`)
 `kton.cockpit.path` `/usr/local/bin/cockpit`, `kton.sessions.chat.extension` `anthropic.claude-code`
 and `kton.sessions.chat.openCommand` `claude-vscode.editor.open`. They are the settings of every window on the lead's
 machine, not the person's workspace file. Claude Code there uses `tester`'s sign-in from section 1.
+
+To see which workbench this window runs, here and after every update: **Output**, channel **kton cockpit workbench**.
+Its first line names the version and the folder the extension runs from. An update is installed the same way, in the
+terminal of the window over SSH. Installed outside the VS Code profile the window uses, it changes nothing there: the
+old version keeps running, and nothing says so.
 Close the window.
 
 #### 5.6.5 The window over both machines (person's machine)
@@ -1103,10 +1109,13 @@ tmux -L services new-session -d -s services -n listener -c ~/lanes "cockpit list
 lane-c takes up the message-by-message rule once, as in 2.14: the `c` from `cockpit ask sparql --name lane --bind
 SESSION=lane-c --bind TIER=self` in `~/lanes`, then in `~/lane-work/lane-c` `cockpit say read <that c>` and `git push`.
 `trust list` shows `lane-c.pub` and `lane-c-claims.pub` in tier `lanes`; `listen rules` says "4 rule(s) in force"
-(lane-c's, from `lanes-2`); `session lanes` shows lane-c with `"from":
-"claim"` and `problems` `[]`. `--since now` starts the listener at the feed's end as its first pull leaves it: its
-jobs journal is new on this machine, and from the beginning it would wake lane-c, and sign a `listen-ran`, for every
-matching claim said before. The first line of `~/listen.log` names a cursor and `"ran":[]`.
+(lane-c's, from `lanes-2`); `session lanes` shows lane-c with `"from": "claim"`, and `problems` names only the lanes
+of other machines (lane-a, lane-b): nothing runs them here. `--since now` starts the listener at the feed's end as its
+first pull leaves it: its jobs journal is new on this machine, and from the beginning it would wake lane-c, and sign a
+`listen-ran`, for every matching claim said before. The first line of `~/listen.log` names a cursor and `"ran":[]`.
+
+To install a package in `~/lanes` on this machine later, or a newer revision of one, name the listener's key, since this
+checkout has no identity to sign with: `cockpit install <package> --allow --as lanes-listener-2`.
 
 ### 6.7 The workflow to check
 With the lanes of section 2 running on the lead's machine and 6.1 to 6.6 done:
