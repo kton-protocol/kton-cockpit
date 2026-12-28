@@ -909,6 +909,23 @@ test("the page with a button per option, drawn before the start has read the tem
   assert.deepEqual([c.state.says[0]?.fields?.["outcome"], c.state.says[0]?.fields?.["choice"]], [ACCEPT, "b"]);
 });
 
+test("a decision opened from a view, cancelled there, then signed by an act of the side bar: no view comes back", async () => {
+  const { h, ui, wb } = await window({ templates: realTemplates() });
+  const w = wb as unknown as { openTarget(t: object): unknown };
+  const back: string[] = [];
+  ui.activePanel = () => "view:briefing";
+  ui.afterSigning = (_dialog, key) => void back.push(key);
+  h.pickAnswer = "Reject…";
+  for (const act of [() => wb.chooseOption(P1, "a"), () => wb.decideOption(P1, "a"), () => wb.decisionActions(`dv:${P1}`)]) {
+    await wb.settled(); // this registry never lists the signed claim: the decision is open again
+    await settle();
+    w.openTarget({ uri: P1 });
+    h.answer = { note: "" };
+    assert.equal(await act(), "signed");
+  }
+  assert.deepEqual(back, []);
+});
+
 test("a signed decision: opened from the side bar no view comes back, also when a view opened it before; with change events the views are left to the event; the Archive's open list is drawn again in place", async () => {
   const { h, ui, wb } = await window({ templates: realTemplates() }, [], CALM);
   const w = wb as unknown as { openTarget(t: object): unknown; packages: { claimsChanged(): number }; live: boolean };
@@ -931,10 +948,12 @@ test("a signed decision: opened from the side bar no view comes back, also when 
   list?.onMessage?.({ kind: "open", id: P2 });
   assert.equal(await sign(1, "Build 40"), "signed");
   assert.deepEqual(back, ["archive:decisions"]);
+  const row = (html = "") => new RegExp(`data-open="${P2}">[^<]*</a></td><td>[^<]*</td><td>([^<]*)<`).exec(html)?.[1];
+  assert.deepEqual([row(list?.html), row(h.panels.filter((p) => p.key === "archive:decisions").at(-1)?.html)], ["waiting", "Modified"], "the list has it as taken at once");
   await wb.settled();
   await settle();
   const again = h.panels.filter((p) => p.key === "archive:decisions");
-  assert.deepEqual([again.length, again.at(-1)?.reveal], [2, false]);
+  assert.deepEqual([again.length, again[1]?.reveal, again[2]?.reveal], [3, false, false]);
 });
 
 test("the answer on the page: only in a window with the key; without one a button per option, as before", async () => {
@@ -968,6 +987,30 @@ test("the answer on the page: opened before the start has read the templates, th
   const n = h.panels.length;
   await settle();
   assert.equal(h.panels.length, n, "drawn again once, also when the list could not be read");
+});
+
+test("the decision page with a button per option keeps typed conditions when it is built again from the same html (its tab was hidden), not when it is drawn anew", () => {
+  const row = { ...PROPOSALS[0] } as Record<string, string>;
+  const view = { conditions: { when: ["w"] } };
+  const signed = (p: ReturnType<typeof pageOf>) => { p.press("a"); return (p.sent.at(-1) as { fields: Record<string, string> }).fields["conditions"]; };
+  const html = decisionPage(row, "n1", view);
+  const kept: { state?: unknown } = {};
+  const p = pageOf(html, kept);
+  assert.equal(signed(p), undefined);
+  for (const text of ["until May", "only here"]) {
+    p.get("cond-text").value = text;
+    p.get("cond-add").fire("click");
+  }
+  const typed = signed(p);
+  assert.match(typed ?? "", /until May.*only here/);
+  assert.equal(signed(pageOf(html, kept)), typed, "the same conditions, in their order");
+  // the list changed (Remove is a click inside it): what is there now is what is kept
+  kept.state = undefined;
+  p.get("conds").fire("click");
+  assert.equal(signed(pageOf(html, kept)), typed);
+  assert.equal(signed(pageOf(decisionPage(row, "n2", view), kept)), undefined, "a page drawn anew starts empty");
+  // a decision that cannot be signed has no conditions, and its script runs
+  assert.doesNotThrow(() => pageOf(decisionPage(row, "n1", { ...view, cannotSign: "no key" }), kept));
 });
 
 test("the answer on the page: a page built again from the same html (its tab was hidden) has what was typed since; one drawn anew has the window's", () => {

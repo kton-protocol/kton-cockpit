@@ -1430,7 +1430,10 @@ export class Workbench {
       await packages;
       if (this.stopped) return;
       // a package was refused at its load, or brings a query the listing did not name: the inbox is asked again of the right ones
-      if (first && askedOf && askedOf !== this.inboxProviders()) take(await this.readInbox());
+      if (first && askedOf && askedOf !== this.inboxProviders()) {
+        take(await this.readInbox());
+        if (this.stopped) return;
+      }
       if (!this.cfg.startup) this.checkTemplates();
       // push blocks read git and their reviews again on every tick (a review signed elsewhere, a fetch in a terminal)
       void this.packages.refreshPush();
@@ -2728,6 +2731,7 @@ export class Workbench {
 
   /** S3.7: an option on the Home card: the same checked intent and the same dialog as the Decision panel. */
   async chooseOption(msg: string, option: string): Promise<SignResult> {
+    this.openedFrom.delete(msg); // an act of the side bar: no view comes back after it
     const row = this.openDecisions().find((d) => d["msg"] === msg);
     if (!row) {
       this.host.error("That decision is no longer open.");
@@ -2742,6 +2746,7 @@ export class Workbench {
    * optional note field in that same dialog. The click only opens the dialog: Sign there signs, Escape or Cancel signs nothing.
    */
   async decideOption(msg: string, option: string): Promise<SignResult> {
+    this.openedFrom.delete(msg); // an act of the side bar: no view comes back after it
     const row = this.openDecisions().find((d) => d["msg"] === msg);
     const opt = row ? parseOptions(row["options"]).find((x) => x.id === option) : undefined;
     if (!row || !opt) {
@@ -2832,6 +2837,7 @@ export class Workbench {
       this.laneNotices.open(act.lane);
       return "opened";
     }
+    this.openedFrom.delete(msg); // an act of the side bar: no view comes back after it
     return this.answerDecision(msg, act.kind);
   }
 
@@ -2926,6 +2932,14 @@ export class Workbench {
     const show = () => {
       const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d));
       if (by.length && this.host.openPanels().includes(`decision:${msg}`)) this.host.showPanel(`decision:${msg}`, row["title"] ?? "Decision", takenPage(row, by, nonce()), undefined, false);
+      if (!this.host.openPanels().includes("archive:decisions")) return;
+      const was = this.quiet;
+      this.quiet = true;
+      try {
+        this.openArchiveDecisions();
+      } finally {
+        this.quiet = was;
+      }
     };
     show();
     this.render();
@@ -2935,14 +2949,6 @@ export class Workbench {
       show();
       // with change events the claim's own event asks the views again
       if (!this.live) this.packages.claimsChanged();
-      if (!this.host.openPanels().includes("archive:decisions")) return;
-      const was = this.quiet;
-      this.quiet = true;
-      try {
-        this.openArchiveDecisions();
-      } finally {
-        this.quiet = was;
-      }
     });
   }
 

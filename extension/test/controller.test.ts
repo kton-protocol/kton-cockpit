@@ -1650,7 +1650,7 @@ test("kton.briefing.key: the Archive's messages hold closed threads and open the
   assert.equal(p?.key, "archive:messages");
   assert.equal((p?.html.match(/data-row=/g) ?? []).length, 3);
   assert.match(p?.html ?? "", /Answered one<\/a><\/td><td>[^<]*<\/td><td>closed</);
-  assert.match(p?.html ?? "", /data-first="1"><td><a href="#" data-open="[^"]*">For you</);
+  assert.match(p?.html ?? "", /data-first="1"><td><a href="#open" data-open="[^"]*">For you</);
   assert.equal((p?.html.match(/data-first="1"/g) ?? []).length, 1);
   const n = h.panels.length;
   for (const m of [null, {}, { kind: "open", id: iri("e") }, { kind: "sign", id: M2 }]) p?.onMessage?.(m);
@@ -2316,7 +2316,8 @@ test("a window built again during its start: the replaced one draws nothing, tel
   assert.deepEqual([l.h.trees, l.h.errors, l.read], [{}, [], []]);
 });
 
-test("a start whose package is refused when its files come asks the inbox again without it", async () => {
+/** A start whose threads package is listed and then refused at its load: the inbox is asked a second time. */
+async function refusedAtLoad() {
   const t = new FakeTransport();
   // the packages list their queries as members, as a real one does; the query listing fails, so the names come from ui list alone
   const withQueries = (f: ReturnType<typeof listed>, ...names: string[]) => {
@@ -2328,7 +2329,29 @@ test("a start whose package is refused when its files come asks the inbox again 
   const threads = THREADS().pkg.package;
   const cat = t.uiCat.bind(t);
   t.uiCat = async (p, x) => (p === threads ? new Uint8Array([1]) : cat(p, x));
-  const s = await slowStart(t);
+  return { t, s: await slowStart(t) };
+}
+
+test("a window built again while a start asks the inbox a second time: the replaced one sets no status and goes no further", async () => {
+  const { t, s } = await refusedAtLoad();
+  const ask = t.ask.bind(t);
+  let go!: () => void;
+  const held = new Promise<void>((r) => (go = r));
+  let asked = 0;
+  t.ask = async (r) => { asked++; await held; return ask(r); };
+  s.files();
+  for (let i = 0; i < 50 && !asked; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.ok(asked > 0, "the inbox is asked again");
+  s.wb.stop();
+  const status = s.h.statusHistory.length;
+  go();
+  await s.first;
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.deepEqual([s.h.statusHistory.slice(status), s.steps], [[], ["the inbox is shown"]]);
+});
+
+test("a start whose package is refused when its files come asks the inbox again without it", async () => {
+  const { s } = await refusedAtLoad();
   const inbox = () => (s.h.trees["inbox"] ?? []).map((n) => n.id);
   assert.ok(!inbox().includes("not-read-inbox"), "asked of the listed package");
   s.files();
@@ -5533,7 +5556,7 @@ test("kton.briefing.key: To me holds the answers to this window's own requests t
   t.answers["N answers"] = [{ d: iri("4"), answers: iri("d"), outcome: "done", s: agentIri(HELPER), by: "helper", byTier: "self" }, { d: iri("8"), answers: iri("5"), outcome: "done", s: agentIri(HELPER), by: "helper", byTier: "self" }];
   const { h, wb } = await setup({ briefingKey: "00112233445566ff", inboxAreas: ["qa"] }, t, PERSON_ONLY);
   await wb.openArchiveMessages();
-  const rows = [...(h.panels.at(-1)?.html ?? "").matchAll(/data-first="(.)"><td><a href="#" data-open="([^"]*)">[^<]*<\/a><\/td><td>[^<]*<\/td><td>([^<]*)</g)].map((m) => [m[2], m[1], m[3]]);
+  const rows = [...(h.panels.at(-1)?.html ?? "").matchAll(/data-first="(.)"><td><a href="#open" data-open="([^"]*)">[^<]*<\/a><\/td><td>[^<]*<\/td><td>([^<]*)</g)].map((m) => [m[2], m[1], m[3]]);
   assert.deepEqual(rows.sort(), [["5", "0", "closed"], ["6", "1", "open"], ["a", "0", "open"], ["b", "1", "open"], ["d", "0", "closed"], ["e", "0", "closed"]].map(([n, ...r]) => [iri(n as string), ...r]).sort());
   // the same closing from the poll and from the Archive's read
   (wb as unknown as { answers: unknown[] }).answers = [...(t.answers["N answers"] ?? [])];
