@@ -32,6 +32,16 @@ test("the process of a conversation: the lowest pid resuming it, leaving out the
   assert.equal(processOf("other", p), undefined);
 });
 
+test("tmux is never the chat: its server keeps the command line of the first session started in it", () => {
+  const server = ["-L", "kton-session", "new-session", "-d", "-s", "lane-b", "claude", "--resume", ID];
+  for (const tmux of ["tmux", "/usr/bin/tmux"]) {
+    const only: ProcList = { pids: () => [10], argv: () => [tmux, ...server] };
+    assert.equal(processOf(ID, only), undefined, `${tmux}: no chat is open`);
+    const both: ProcList = { pids: () => [10, 20], argv: (pid) => (pid === 10 ? [tmux, ...server] : ["claude", "--resume", ID]) };
+    assert.equal(processOf(ID, both), 20, `${tmux}: the chat's own process, not the lower pid`);
+  }
+});
+
 test("a chat: its process is found once it starts; it is open while that process runs, and closed by the process when it ends", async () => {
   const ps = procs();
   const tk = ticks();

@@ -446,6 +446,9 @@ export class Workbench {
           } else this.host.error(r);
           return r;
         }
+        // a view of an admitted package, named by the row: opens in its own tab
+        const view = await this.packages.openViewTarget(target["uri"]);
+        if (view !== undefined) return view;
         // the architecture view's rows: a declaration of an admitted package, read-only
         const arch = archTargetOf(target);
         if (typeof arch === "string") return `not opened: ${arch}`;
@@ -757,7 +760,7 @@ export class Workbench {
    */
   private async listen(src: EventsSource): Promise<void> {
     try {
-      await src.events({ run: (ev) => { this.runEvents = true; this.runs.apply(ev); this.showJobsStatus(); }, moved: (ev) => this.moved(ev), pulled: (ev) => {
+      const live = await src.events({ run: (ev) => { this.runEvents = true; this.runs.apply(ev); this.showJobsStatus(); }, moved: (ev) => this.moved(ev), pulled: (ev) => {
           void this.packages.incoming.refresh();
           this.transportDue = true;
           // serve pulled: the inbox is read again for what came, and the source is good (a failure of it is over)
@@ -771,6 +774,8 @@ export class Workbench {
           this.transport.pullFailed(ev);
           if (this.servePulls) this.servedFailed(ev);
         }, state: (live) => this.setLive(live) });
+      // the connection may be up already (another request started it): its state(true) went out before this listener was there
+      if (live) this.setLive(true);
     } catch {
       // the connection did not start: the poll goes on, and the window's own requests report why
     }
@@ -797,7 +802,10 @@ export class Workbench {
     const legacy = eventKind(ev) === "legacy";
     // an event that names no graph cannot say which view it concerns: the query trees read again (the poll compares the
     // answers for the webview views)
-    if (legacy) this.sideBar?.reread();
+    if (legacy) {
+      this.sideBar?.reread();
+      this.host.log("the index moved (no graphs named): the inbox is read again, and the open views if its answers changed");
+    }
     if (!legacy) {
       const n = this.packages.claimsMoved(ev, this.learned) + (this.sideBar?.moved(ev, this.learned) ?? 0);
       this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
@@ -1359,7 +1367,8 @@ export class Workbench {
     void this.packages.refreshJobs();
     // no events on the command line: the poll tick reads the feed for what came from the federation sources
     if (!this.live) void this.packages.incoming.refresh();
-    if (this.transportDue || (!this.live && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
+    // a shown pull failure is read again even with events: a later good pull that brings nothing new sends none
+    if (this.transportDue || ((!this.live || this.transport.fails().length > 0) && Date.now() - this.transportAt > 120_000)) void this.refreshTransport();
   }
 
   async refresh(): Promise<void> {
@@ -1489,6 +1498,8 @@ export class Workbench {
   private startRest(): void {
     if (this.stopped) return;
     this.besideReads();
+    // the feed's first read only fixes the present: with events live from the start no tick does it, and the first claims a source brings would count as old
+    if (this.live) void this.packages.incoming.refresh();
     void this.packages.tiles().then(() => this.render(), () => undefined);
     const over = (): void => this.cfg.startLog?.end();
     void (this.cfg.startup?.doctorSettled?.() ?? Promise.resolve()).then(over, over);

@@ -2464,7 +2464,7 @@ if (seed.w?.proposal && selected("W")) {
       await closeEditors();
       return;
     }
-    // the probe: say a claim in the view's own scope and read what the first change event for it names (the shell logs "the index moved (<N graphs | everything>)")
+    // the probe: say a claim in the view's own scope and read what the first change event for it names (the shell logs "the index moved (<N graphs | no graphs named | everything>)")
     const sayOwn = (id) => cockpit(["say", "w-note", `${WN}note/${id}`, "element=item-9#e1", "who=Probe", "at=2026-12-01T10:00:00Z", "verdict=covered", "text=narrow probe", "--as", "qa-lane", "--scope", "w.data", "--json"], undefined, { repo: "repo-w" });
     const sayOther = (id) => cockpit(["say", "w-unit", `${WN}unit/run-9/${id}`, "element=item-9#e1", "test=suite/z.spec.ts#T-9 probe", "run=run-9", "result=passed", "--as", "qa-lane", "--scope", "w.runs", "--json"], undefined, { repo: "repo-w" });
     const movedLines = () => {
@@ -2472,7 +2472,7 @@ if (seed.w?.proposal && selected("W")) {
       const walk = (d) => { for (const f of (existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [])) f.isDirectory() ? walk(`${d}/${f.name}`) : /kton cockpit workbench\.log$/.test(f.name) && files.push(`${d}/${f.name}`); };
       walk(`${WORK}/cs/data/logs`);
       const newest = files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-      return newest ? [...readFileSync(newest, "utf8").matchAll(/the index moved \((everything|(\d+) graphs)\)/g)].map((m) => m[1]) : [];
+      return newest ? [...readFileSync(newest, "utf8").matchAll(/the index moved \((everything|no graphs named|(\d+) graphs)\)/g)].map((m) => m[1]) : [];
     };
     const seen0 = movedLines().length;
     const first0 = asked().length;
@@ -3309,7 +3309,7 @@ if (seed.w?.proposal && selected("W")) {
     const b = f.locator('[data-use$="#notes"]');
     await b.locator("[data-area-table]").first().waitFor({ timeout: 120000 });
     // text, cites, citesNote and differs are the 5th column on: behind the row's disclosure (its details row follows the row)
-    const rows = await b.locator("tbody tr[data-row]").evaluateAll((trs) => trs.map((tr) => Object.fromEntries([...tr.querySelectorAll("td[data-col]"), ...(tr.parentElement.querySelector(`tr[data-det="${tr.dataset.row}"]`)?.querySelectorAll("[data-col]") ?? [])].map((c) => [c.dataset.col, (c.textContent ?? "").trim()]))));
+    const rows = await b.locator("tbody tr[data-row]").evaluateAll((trs) => trs.map((tr) => Object.fromEntries([...tr.querySelectorAll("td[data-col]"), ...(tr.parentElement.querySelector(`tr[data-det="${tr.dataset.row}"]`)?.querySelectorAll("[data-col]") ?? [])].map((c) => [c.dataset.col, (c.textContent ?? "").trim()]))).filter((r) => !Object.values(r).some((v) => v.includes("narrow probe")))); // W.16 may have said its probe here
     check(rows.length === 3, "three decisions", 3, rows.length);
     const disc = b.locator('tbody tr[data-row="0"] button.disc');
     check((await disc.getAttribute("aria-expanded")) === "false" && !(await b.locator('tr[data-det="0"]').isVisible()), "the details are closed at first", "closed", await disc.getAttribute("aria-expanded"));
