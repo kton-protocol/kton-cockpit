@@ -2576,7 +2576,7 @@ test("events: one key is heard once; an event of all asks every view", async () 
 });
 
 test("events: an event with no graphs is the old meaning: the poll compares the answers and re-asks the views", async () => {
-  const { t, ev, wb, asked } = await withEvents(true);
+  const { t, h, ev, wb, asked } = await withEvents(true);
   ev.live(true);
   addDecide(t, "7");
   ev.moved({ key: "k3", scopes: [{ seed: "x", label: "study" }] });
@@ -2584,6 +2584,7 @@ test("events: an event with no graphs is the old meaning: the poll compares the 
   await wb.scheduler.runNow("inbox");
   assert.deepEqual(asked.moved, [], "no graph to match");
   assert.equal(asked.changed, 1, "the poll saw the answers change");
+  assert.equal(h.logs.filter((l) => /^the index moved \(no graphs named\)/.test(l)).length, 1, "the log says an event came");
 });
 
 test("events: the connection ending brings the inbox's queries back to every tick; the next start takes them off again", async () => {

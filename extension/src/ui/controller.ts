@@ -799,7 +799,10 @@ export class Workbench {
     const legacy = eventKind(ev) === "legacy";
     // an event that names no graph cannot say which view it concerns: the query trees read again (the poll compares the
     // answers for the webview views)
-    if (legacy) this.sideBar?.reread();
+    if (legacy) {
+      this.sideBar?.reread();
+      this.host.log("the index moved (no graphs named): the inbox is read again, and the open views if its answers changed");
+    }
     if (!legacy) {
       const n = this.packages.claimsMoved(ev, this.learned) + (this.sideBar?.moved(ev, this.learned) ?? 0);
       this.host.log(`the index moved (${ev.all ? "everything" : `${(ev.graphs?.length ?? 0) + (ev.removed?.length ?? 0)} graphs`}): ${n} open view${n === 1 ? "" : "s"} ask again`);
