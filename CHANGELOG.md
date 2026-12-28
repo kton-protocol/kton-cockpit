@@ -14,10 +14,10 @@ carries kernel v0.5.7 (kton, plankton and nekton), as v0.5.47 did, and ktonpkg v
 
 - **Replace the recorder's shim too, once more by hand** (Linux and WSL): download the new
   `libktontrace-linux-<arch>.so` and run `cockpit recorder install --shim ./libktontrace-linux-<arch>.so`. The line
-  for `libktontrace.so` says `placed`, or `unchanged` when this same shim was there already; `kept` means that the old
-  one could not be replaced, and the command then fails. Open new terminals and restart the consoles: programs that
-  are running keep the old shim. From this version on, `cockpit recorder doctor` and `record on` say when the shim is
-  not the cockpit's.
+  for `libktontrace.so` says `placed`, or `unchanged` when this same shim was there already. If it also says that the
+  shim does not belong to this cockpit, the file is from another release: download it again. Open new terminals and
+  restart the consoles: programs that are running keep the old shim. From this version on, `cockpit recorder doctor`
+  and `record on` say when the shim is not the cockpit's.
 - **Close open conversation tabs once and open them again:** a tab opened by an older version still starts a second
   program at every restart of VS Code.
 - **On a machine reached over SSH, install the extension in the terminal of the window over SSH**, and in the VS Code
