@@ -2521,6 +2521,8 @@ async function withEvents(offer: boolean, t = new FakeTransport()) {
   }
   await new Promise((r) => setImmediate(r));
   await wb.refresh();
+  // a start's own ticks count as quiet ones when events are live from the start: every test counts from a fresh read
+  (wb as unknown as { quietTicks: number }).quietTicks = 0;
   const asked = { moved: [] as string[], changed: 0 };
   wb.packages.claimsMoved = (e) => (asked.moved.push(e.key ?? "?"), 1);
   wb.packages.claimsChanged = () => ++asked.changed;
@@ -2540,7 +2542,7 @@ async function tick(rc: ReturnType<typeof recordingClock>): Promise<void> {
 test("events: with events live the timed tick reads what is not in the index and not the inbox's queries; an event reads those and asks the views that read what it names", async () => {
   const { t, h, wb, rc, ev, asked } = await withEvents(true);
   assert.ok(ev.listening, "the window asked for the events");
-  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/, "polling until the connection says it delivers");
+  assert.match(h.status.get("poll") ?? "", /^events/, "events() answered that it delivers");
   assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000), "the poll's timer runs");
   ev.live(true);
   assert.match(h.status.get("poll") ?? "", /^events · 1 open$/);
@@ -2582,7 +2584,7 @@ test("events: one key is heard once; an event of all asks every view", async () 
 });
 
 test("events: an event with no graphs is the old meaning: the poll compares the answers and re-asks the views", async () => {
-  const { t, ev, wb, asked } = await withEvents(true);
+  const { t, h, ev, wb, asked } = await withEvents(true);
   ev.live(true);
   addDecide(t, "7");
   ev.moved({ key: "k3", scopes: [{ seed: "x", label: "study" }] });
@@ -2590,6 +2592,7 @@ test("events: an event with no graphs is the old meaning: the poll compares the 
   await wb.scheduler.runNow("inbox");
   assert.deepEqual(asked.moved, [], "no graph to match");
   assert.equal(asked.changed, 1, "the poll saw the answers change");
+  assert.equal(h.logs.filter((l) => /^the index moved \(no graphs named\)/.test(l)).length, 1, "the log says an event came");
 });
 
 test("events: the connection ending brings the inbox's queries back to every tick; the next start takes them off again", async () => {
@@ -2627,6 +2630,24 @@ test("events: a cockpit without events (events() says false, or a window without
   })();
   assert.ok([...rc2.timers.values()].some((x) => x.ms === 30_000));
   plain.stop();
+});
+
+test("events: a connection that was up before the window listens is live by the answer alone (its state(true) went out earlier): no poll of the inbox, and a named event asks only the views it names", async () => {
+  const { t, h, wb, rc, asked, ev } = await withEvents(true); // state(true) is never called
+  assert.match(h.status.get("poll") ?? "", /^events/);
+  const before = t.asked.length;
+  await tick(rc);
+  assert.equal(t.asked.length, before, "the timed tick reads no inbox query");
+  addDecide(t, "7");
+  ev.moved({ key: "k1", graphs: ["urn:kton:view:s1:rest"] });
+  await wb.settled();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked.moved, ["k1"]);
+  assert.equal(asked.changed, 0, "the digest does not ask every view again");
+  // and the end of that connection still brings the poll back
+  ev.live(false);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
+  wb.stop();
 });
 
 test("events: a source that fails to start leaves the poll", async () => {
@@ -2850,7 +2871,7 @@ test("query trees (a): a serve change event is matched against the tree's read s
 });
 
 test("query trees (b): every timed tick without live events reads them again, as the inbox is read; with live events the quiet tick does not", async () => {
-  const { rc, ev, wb } = await withEvents(true);
+  const { rc, ev, wb } = await withEvents(false);
   const tree = treeSpy(wb);
   // events not delivering (the CLI transport, or stdio without events): every tick
   await tick(rc);
@@ -5542,4 +5563,34 @@ test("after a reload: a view's tab waits for the first good poll, is filled once
   bad.h.restored = ["composition:a/ui/v.json"];
   await bad.wb.restoreViews();
   assert.equal(bad.h.restored.length, 1, "no good poll yet: the tab waits");
+});
+
+test("events: with events live from the start, the first claims a source brings are listed as incoming", async () => {
+  const t = new FakeTransport();
+  const ask = t.ask.bind(t);
+  const held = [{ kind: "claim", id: "sha256:" + "1".repeat(64), registry: "team" }];
+  t.ask = (async (req: { query?: string; cursor?: string }) =>
+    req.query === "feed" ? { ok: true, value: { query: "feed", ref: "", raw: "", feed: { records: held.slice(Number(req.cursor || 0)), cursor: String(held.length) } } } : ask(req as never)) as typeof t.ask;
+  const { wb, ev } = await withEvents(true, t);
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  held.push({ kind: "claim", id: "sha256:" + "2".repeat(64), registry: "team" });
+  ev.pulled("team");
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(wb.packages.incoming.entries.map((e) => e.id), ["sha256:" + "2".repeat(64)]);
+  wb.stop();
+});
+
+test("events: with events live from the start, a pull failure from before the start goes once a later pull was good (no event says so)", async () => {
+  const t = new FakeTransport();
+  let pull: Record<string, unknown> = { ok: false, at: "2026-12-10T08:00:00Z", error: "no route to host" };
+  (t as unknown as { federationList: () => Promise<unknown> }).federationList = async () => ({ ok: true, value: [{ name: "team", kind: "git", pull }] });
+  (t as unknown as { federationServed: () => Promise<boolean> }).federationServed = async () => true;
+  const { h, wb, rc } = await withEvents(true, t);
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.match(h.status.get("transport") ?? "", /./, "the failure is shown");
+  pull = { ok: true, at: "2026-12-10T08:00:05Z" };
+  (wb as unknown as { transportAt: number }).transportAt = 0; // more than two minutes later
+  await tick(rc);
+  assert.equal(h.status.get("transport") ?? "", "", "the failure is over");
+  wb.stop();
 });

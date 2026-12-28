@@ -57,6 +57,19 @@ test("events: initialize asks for them (events: true); indexMoved reaches the li
   }
 });
 
+test("events: a listener that comes after a request started the connection hears no state, but events() answers true", async () => {
+  const { t, inits } = transport({ FAKE_SERVE_EVENTS: JSON.stringify([]) }, true);
+  const h = listener();
+  try {
+    assert.ok((await t.templates()).ok);
+    assert.equal(await t.events(h.l), true);
+    assert.deepEqual(h.states, []);
+    assert.equal(inits().length, 1, "one connection");
+  } finally {
+    t.dispose();
+  }
+});
+
 test("events: an interval is asked as {intervalMs}, never under 500 ms", async () => {
   const { t, inits } = transport({}, { intervalMs: 100 });
   try {
