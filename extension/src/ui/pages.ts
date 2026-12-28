@@ -35,7 +35,7 @@ h1{font-size:18px;margin:0 0 8px} h2{font-size:15px} .muted{color:var(--wb-muted
 .opt{display:flex;gap:10px;align-items:flex-start;margin:6px 0} .opt > *{min-width:0} .rec{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
 button{font:inherit;max-width:100%;text-align:left;padding:4px 12px;border-radius:4px;border:1px solid var(--vscode-button-border,transparent);background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}
 button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}
-button:disabled{opacity:.5;cursor:default}
+button:disabled,textarea:disabled,input:not([type=radio],[type=checkbox]):disabled,select:disabled{opacity:.5;cursor:default}
 input:not([type=radio],[type=checkbox]),textarea{font:inherit;padding:4px 6px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,var(--vscode-panel-border))} ::placeholder{color:var(--vscode-input-placeholderForeground);opacity:1}
 select{font:inherit;padding:4px 6px;background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground);border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))}
 a:focus,input:focus,textarea:focus,select:focus{outline-color:var(--vscode-focusBorder)}

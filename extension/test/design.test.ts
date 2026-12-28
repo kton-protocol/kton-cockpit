@@ -362,6 +362,9 @@ test("design: every field of the shell has the theme's colours, with the panel's
     assert.equal(rule("button.secondary"), "button.secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}");
     // VS Code draws the focus of these in a near black: not to be seen on a dark page, and over the field's own border
     assert.equal(rule("a:focus,input:focus,textarea:focus,select:focus"), "a:focus,input:focus,textarea:focus,select:focus{outline-color:var(--vscode-focusBorder)}");
+    // a field with colours of its own is no longer paled by the browser when it is switched off: it is dimmed as the buttons are
+    const off = "button:disabled,textarea:disabled,input:not([type=radio],[type=checkbox]):disabled,select:disabled";
+    assert.equal(rule(off), `${off}{opacity:.5;cursor:default}`);
     const list = rule("select");
     for (const x of ["background:var(--vscode-dropdown-background)", "color:var(--vscode-dropdown-foreground)", "border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))"]) assert.ok(list.includes(x), x);
   }
