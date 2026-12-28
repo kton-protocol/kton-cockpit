@@ -2513,6 +2513,8 @@ async function withEvents(offer: boolean, t = new FakeTransport()) {
   }
   await new Promise((r) => setImmediate(r));
   await wb.refresh();
+  // a start's own ticks count as quiet ones when events are live from the start: every test counts from a fresh read
+  (wb as unknown as { quietTicks: number }).quietTicks = 0;
   const asked = { moved: [] as string[], changed: 0 };
   wb.packages.claimsMoved = (e) => (asked.moved.push(e.key ?? "?"), 1);
   wb.packages.claimsChanged = () => ++asked.changed;
@@ -2532,7 +2534,7 @@ async function tick(rc: ReturnType<typeof recordingClock>): Promise<void> {
 test("events: with events live the timed tick reads what is not in the index and not the inbox's queries; an event reads those and asks the views that read what it names", async () => {
   const { t, h, wb, rc, ev, asked } = await withEvents(true);
   assert.ok(ev.listening, "the window asked for the events");
-  assert.match(h.status.get("poll") ?? "", /^poll 30 s · 1 open$/, "polling until the connection says it delivers");
+  assert.match(h.status.get("poll") ?? "", /^events/, "events() answered that it delivers");
   assert.ok([...rc.timers.values()].some((x) => x.ms === 30_000), "the poll's timer runs");
   ev.live(true);
   assert.match(h.status.get("poll") ?? "", /^events · 1 open$/);
@@ -2619,6 +2621,24 @@ test("events: a cockpit without events (events() says false, or a window without
   })();
   assert.ok([...rc2.timers.values()].some((x) => x.ms === 30_000));
   plain.stop();
+});
+
+test("events: a connection that was up before the window listens is live by the answer alone (its state(true) went out earlier): no poll of the inbox, and a named event asks only the views it names", async () => {
+  const { t, h, wb, rc, asked, ev } = await withEvents(true); // state(true) is never called
+  assert.match(h.status.get("poll") ?? "", /^events/);
+  const before = t.asked.length;
+  await tick(rc);
+  assert.equal(t.asked.length, before, "the timed tick reads no inbox query");
+  addDecide(t, "7");
+  ev.moved({ key: "k1", graphs: ["urn:kton:view:s1:rest"] });
+  await wb.settled();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked.moved, ["k1"]);
+  assert.equal(asked.changed, 0, "the digest does not ask every view again");
+  // and the end of that connection still brings the poll back
+  ev.live(false);
+  assert.match(h.status.get("poll") ?? "", /^poll 30 s/);
+  wb.stop();
 });
 
 test("events: a source that fails to start leaves the poll", async () => {
@@ -2842,7 +2862,7 @@ test("query trees (a): a serve change event is matched against the tree's read s
 });
 
 test("query trees (b): every timed tick without live events reads them again, as the inbox is read; with live events the quiet tick does not", async () => {
-  const { rc, ev, wb } = await withEvents(true);
+  const { rc, ev, wb } = await withEvents(false);
   const tree = treeSpy(wb);
   // events not delivering (the CLI transport, or stdio without events): every tick
   await tick(rc);

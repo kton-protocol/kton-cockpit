@@ -757,7 +757,7 @@ export class Workbench {
    */
   private async listen(src: EventsSource): Promise<void> {
     try {
-      await src.events({ run: (ev) => { this.runEvents = true; this.runs.apply(ev); this.showJobsStatus(); }, moved: (ev) => this.moved(ev), pulled: (ev) => {
+      const live = await src.events({ run: (ev) => { this.runEvents = true; this.runs.apply(ev); this.showJobsStatus(); }, moved: (ev) => this.moved(ev), pulled: (ev) => {
           void this.packages.incoming.refresh();
           this.transportDue = true;
           // serve pulled: the inbox is read again for what came, and the source is good (a failure of it is over)
@@ -771,6 +771,8 @@ export class Workbench {
           this.transport.pullFailed(ev);
           if (this.servePulls) this.servedFailed(ev);
         }, state: (live) => this.setLive(live) });
+      // the connection may be up already (another request started it): its state(true) went out before this listener was there
+      if (live) this.setLive(true);
     } catch {
       // the connection did not start: the poll goes on, and the window's own requests report why
     }
