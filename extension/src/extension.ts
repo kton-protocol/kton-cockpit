@@ -10,7 +10,7 @@ import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
-import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
+import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
  * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
@@ -399,6 +399,15 @@ class VsHost implements UiHost {
     for (const t of Object.values(this.trees)) t.set([]);
     for (const p of [...this.panels.values()]) p.dispose();
     this.applyQuiet();
+  }
+  /** the conversation this window was opened for did not open: quiet still, and it says so */
+  quietRefused(session: string, why: string): void {
+    this.quietAs = refusedWindow(session, why);
+    this.applyQuiet();
+  }
+  /** a warning of the conversation's own tabs: shown in a quiet window too */
+  quietWarning(text: string): void {
+    void vscode.window.showWarningMessage(text);
   }
   /** an opening marker with no hand-off after it: the window is a workbench after all */
   endQuiet(): void {
@@ -1376,12 +1385,12 @@ function folderSessionHome(folder: string): Record<string, string> {
 }
 
 /** The local Open conversation of a window that claimed an open request: the session's tabs over this window's cockpit, opened here. */
-function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string): OpenTabs {
+function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string, warn: (text: string) => void): OpenTabs {
   return new OpenTabs(
     () => t,
     {
       openTab: (o) => host.sessionTab(o),
-      warn: (x) => host.warning(x),
+      warn,
       status: (x) => host.statusMessage(x),
       info: (x) => host.info(x),
       log: (l) => {
@@ -1450,7 +1459,13 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       chatOnly = true;
       quietBy = "request";
       const who = (await readIdentityHint(first))?.sessionId ?? "";
-      void openClaimed(claim, { quiet: (session) => host.beQuiet(session), log: (l) => host.log(l), openTab: (...a) => claimedTabs(host, t, first, who).openTab(...a) }).catch((e: unknown) => host.log(`session ${claim.session}: its conversation did not open here: ${e instanceof Error ? e.message : String(e)}`));
+      void openClaimed(claim, {
+        quiet: (session) => host.beQuiet(session),
+        log: (l) => host.log(l),
+        tabs: (warn) => claimedTabs(host, t, first, who, warn),
+        warn: (x) => host.quietWarning(x),
+        refused: (session, why) => host.quietRefused(session, why),
+      }).catch((e: unknown) => host.log(`session ${claim.session}: its conversation did not open here: ${e instanceof Error ? e.message : String(e)}`));
     }
   }
   let activated = false;

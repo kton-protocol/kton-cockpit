@@ -380,3 +380,11 @@ test("open@1 view:<package>: the view opens in its own tab with its own place as
   assert.equal(w.shown.length, 1);
   assert.deepEqual(w.errors, []);
 });
+
+test("open@1 view:<package>: a view that cannot be shown is not reported as opened", async () => {
+  const w = views();
+  await w.area.refresh();
+  (w.area as unknown as { ui: CompositionUi }).ui.showComposition = () => { throw new Error("no panel"); };
+  assert.equal(await w.area.openViewTarget("view:qa.views"), "not opened: Items (a view) (the message says why)");
+  assert.deepEqual(w.errors, ["Items (a view) cannot be shown: no panel"]);
+});

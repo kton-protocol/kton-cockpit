@@ -68,6 +68,16 @@ export function quietWindow(session: string): QuietWindow {
   };
 }
 
+/** A conversation window whose conversation did not open: it says so, and why, instead of naming a conversation it does not have. */
+export function refusedWindow(session: string, why: string): QuietWindow {
+  const name = session.trim() || "This";
+  return {
+    statusText: `${name} conversation did not open`,
+    statusTooltip: why,
+    viewLine: `${why.replace(/[.\s]+$/, "")}. You can close this window. To try again, use Open conversation in your first window.`,
+  };
+}
+
 export const OPENING_NO_HANDOFF_LOG = "an opening marker but no hand-off within the wait: this is not a conversation window, the workbench starts";
 export const NO_HANDOFF_LOG = "no chat hand-off came: the workbench starts";
 

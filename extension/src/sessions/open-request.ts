@@ -41,13 +41,37 @@ export async function claimAtStart(calls: ClaimCalls, folder: string | undefined
 /** What a claimed window needs: to be quiet, and the local Open conversation in this window. */
 export interface ClaimedWindow {
   quiet(session: string): void;
-  openTab(session: string, lane: string, dir?: string, surface?: string, heldAs?: string, opts?: { readonly here?: boolean }): Promise<void>;
+  /** the tabs of this window; `warn` gets what they tell the person */
+  tabs(warn: (text: string) => void): {
+    openTab(session: string, lane: string, dir?: string, surface?: string, heldAs?: string, opts?: { readonly here?: boolean }): Promise<void>;
+    isOpen(session: string): boolean;
+  };
+  /** shown to the person in a quiet window too: the window that asked is on another machine and cannot say it */
+  warn(text: string): void;
+  /** the conversation did not open: the window says so from now on */
+  refused(session: string, why: string): void;
   log(line: string): void;
 }
 
-/** A claimed window: quiet now as a conversation window, then the conversation opened here (its view in this window, its hand back on close). */
+/**
+ * A claimed window: quiet now as a conversation window, then the conversation opened here (its view in this window, its hand back
+ * on close). Not opened (the module refuses while somebody has it open in a terminal, say): the person reads why, and the window
+ * no longer names a conversation to hand back.
+ */
 export async function openClaimed(c: OpenClaim, w: ClaimedWindow): Promise<void> {
   w.quiet(c.session);
   w.log(claimedLog(c));
-  await w.openTab(c.session, c.session, c.dir, undefined, undefined, { here: true });
+  let said: string | undefined;
+  const tabs = w.tabs((text) => {
+    said = text;
+    w.warn(text);
+  });
+  try {
+    await tabs.openTab(c.session, c.session, c.dir, undefined, undefined, { here: true });
+  } catch (e) {
+    said = `Can't open ${c.session} now: ${e instanceof Error ? e.message : String(e)}`;
+    w.log(`session ${c.session}: its conversation did not open here: ${e instanceof Error ? e.message : String(e)}`);
+    w.warn(said);
+  }
+  if (!tabs.isOpen(c.session)) w.refused(c.session, said ?? `Can't open ${c.session} now`);
 }
