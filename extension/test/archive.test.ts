@@ -51,6 +51,7 @@ test("archive: the page escapes what others wrote, carries the shell's CSP, mark
 
 test("archive: a taken decision is read only: the choice marked, who and when, no button and no script", () => {
   const h = takenPage(P, [{ choice: "b", by: "me", byTier: "self", when: day(4), text: "because" }], "N");
+  assert.ok(takenPage(P, [{ choice: "b", by: "me", when: day(4), text: "one\ntwo" }], "N").includes('<div class="para" data-testid="taken-text">one\ntwo</div>'), "a comment keeps its lines");
   assert.ok(h.includes("&lt;b&gt;text&lt;/b&gt;") && !h.includes("<button") && !h.includes("<script"));
   assert.match(h, /data-testid="option-b"><div><b>b · The second<\/b><span class="rec" data-testid="chosen">/);
   assert.ok(!/data-testid="option-a"><div><b>a · The first<\/b><span/.test(h));

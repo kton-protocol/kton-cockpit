@@ -105,7 +105,7 @@ export function takenPage(proposal: Row, decides: readonly Row[], nonce: string)
     .map((o) => `<div class="opt" data-testid="option-${esc(o.id)}"><div><b>${esc(o.id)} · ${esc(o.label)}</b>${picks.has(o.id) ? '<span class="rec" data-testid="chosen">chosen</span>' : ""}<div class="muted">${esc(o.consequence ?? "")}</div></div></div>`)
     .join("");
   const taken = decides
-    .map((d) => `<div class="box" data-testid="taken"><b>${esc(chosen(proposal, d))}</b> · ${esc(signerLabel(d["by"], d["byTier"]))} · ${esc(d["when"] ?? "")}${d["text"] ? `<div>${esc(d["text"])}</div>` : ""}</div>`)
+    .map((d) => `<div class="box" data-testid="taken"><b>${esc(chosen(proposal, d))}</b> · ${esc(signerLabel(d["by"], d["byTier"]))} · ${esc(d["when"] ?? "")}${d["text"] ? `<div class="para" data-testid="taken-text">${esc(d["text"])}</div>` : ""}</div>`)
     .join("");
   return pageShell(
     proposal["title"] ?? "Decision",
