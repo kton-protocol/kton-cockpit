@@ -78,6 +78,31 @@ export function refusedWindow(session: string, why: string): QuietWindow {
   };
 }
 
+/** When a refused window looks for conversation tabs VS Code restored: at the refusal, and again (it may bring one back a moment later). */
+export const RESTORED_LOOKS_MS: readonly number[] = [0, 1000, 3000];
+
+/**
+ * A window whose conversation did not open closes the conversation tabs VS Code brought back from its last time: a person could type
+ * into one while the session runs elsewhere. A tab tells its type, not its conversation, so every one goes; the window was opened for
+ * this one conversation. Nothing is released, handed back or ended: this window never took the session. After the last look a
+ * conversation tab is the person's own and stays.
+ */
+export async function closeRestoredChats<T>(session: string, o: { tabs(): readonly T[]; close(tabs: readonly T[]): PromiseLike<unknown>; wait(ms: number): Promise<void>; log(line: string): void }): Promise<void> {
+  let at = 0;
+  for (const ms of RESTORED_LOOKS_MS) {
+    if (ms > at) await o.wait(ms - at);
+    at = ms;
+    const tabs = o.tabs();
+    if (!tabs.length) continue;
+    try {
+      await o.close(tabs);
+      o.log(`session ${session}: not opened here, so ${tabs.length} conversation tab${tabs.length === 1 ? "" : "s"} VS Code restored in this window closed`);
+    } catch (e) {
+      o.log(`session ${session}: a restored conversation tab did not close: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
 export const OPENING_NO_HANDOFF_LOG = "an opening marker but no hand-off within the wait: this is not a conversation window, the workbench starts";
 export const NO_HANDOFF_LOG = "no chat hand-off came: the workbench starts";
 

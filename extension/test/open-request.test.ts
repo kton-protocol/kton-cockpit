@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { parseOpenClaim } from "../src/transport/cli.js";
 import { cockpitHasOpenRequest, OPEN_REQUEST_UNAVAILABLE, OPEN_REQUEST_WORD, type OpenClaim, type Outcome } from "../src/transport/port.js";
 import { claimAtStart, openClaimed, type ClaimCalls } from "../src/sessions/open-request.js";
-import { quietWindow, refusedWindow, workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
+import { RESTORED_LOOKS_MS, closeRestoredChats, quietWindow, refusedWindow, workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
 
 const CLAIM: OpenClaim = { session: "s-a", dir: "/srv/lane-a", at: "2026-12-22T09:00:00Z" };
 
@@ -99,6 +99,42 @@ test("a claimed request whose conversation does not open: the person reads why, 
   assert.equal(r.statusTooltip, why);
   assert.equal(r.viewLine, `${why}. You can close this window. To try again, use Open conversation in your first window.`);
   assert.equal(refusedWindow("s-a", `${why}.`).viewLine, r.viewLine, "a reason that ends with a full stop gets no second one");
+});
+
+test("a refused window closes the conversation tabs VS Code restored: at the refusal and shortly after, then never again", async () => {
+  let now = 0;
+  let there: string[] = ["old"];
+  const closed: string[][] = [];
+  const logs: string[] = [];
+  const o = {
+    tabs: () => there,
+    close: async (t: readonly string[]) => {
+      closed.push([...t]);
+      there = [];
+    },
+    wait: async (ms: number) => {
+      now += ms;
+      if (now === 1000) there = ["back", "second"]; // brought back a moment later
+    },
+    log: (l: string) => void logs.push(l),
+  };
+  await closeRestoredChats("s-a", o);
+  assert.deepEqual(closed, [["old"], ["back", "second"]]);
+  assert.equal(now, RESTORED_LOOKS_MS.at(-1), "the last look");
+  assert.equal(now, 3000);
+  assert.deepEqual(logs, ["session s-a: not opened here, so 1 conversation tab VS Code restored in this window closed", "session s-a: not opened here, so 2 conversation tabs VS Code restored in this window closed"]);
+  // one that does not close is logged and tried again
+  there = ["stuck"];
+  now = 5000;
+  let tries = 0;
+  logs.length = 0;
+  await closeRestoredChats("s-a", { ...o, close: async () => { if (++tries === 1) throw new Error("busy"); there = []; } });
+  assert.equal(tries, 2);
+  assert.match(logs[0] ?? "", /did not close: busy$/);
+  // nothing restored: nothing closed, nothing said
+  logs.length = 0;
+  await closeRestoredChats("s-a", { ...o, tabs: () => [], close: async () => assert.fail("nothing to close") });
+  assert.deepEqual(logs, []);
 });
 
 test("the claim at a window's start runs with the folder's session home (where the request was recorded)", async () => {

@@ -10,7 +10,7 @@ import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
 import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
-import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
+import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
  * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
@@ -404,6 +404,14 @@ class VsHost implements UiHost {
   quietRefused(session: string, why: string): void {
     this.quietAs = refusedWindow(session, why);
     this.applyQuiet();
+    const viewType = chatSettings()?.viewType;
+    if (viewType)
+      void closeRestoredChats<vscode.Tab>(session, {
+        tabs: () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => isChatTab(t, viewType))),
+        close: (tabs) => vscode.window.tabGroups.close(tabs),
+        wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+        log: (l) => this.log(l),
+      });
   }
   /** a warning of the conversation's own tabs: shown in a quiet window too */
   quietWarning(text: string): void {
