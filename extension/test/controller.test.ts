@@ -1514,6 +1514,14 @@ test("open@1 evidence: a shown source or artifact is reported to the panel's loo
   assert.deepEqual(shown, ["kton-src:/app/a/B.java?fa218aa8#L127", `run-artifact:p2/x.png@${h64}`]);
 });
 
+test("open@1 view:<package> goes to the packages' views; a claim still goes to the window's own open", async () => {
+  const { h, wb } = await setup();
+  const open = (wb.packages as unknown as { path: { open: (t: Record<string, unknown>) => Promise<string> } }).path.open;
+  assert.equal(await open({ uri: "view:no-such-package" }), "not opened: no installed and accepted package has the view no-such-package");
+  assert.equal(h.infos.some((x) => x.includes("not a claim in this window")), false);
+  assert.match(await open({ uri: iri("0") }), /^Named /);
+});
+
 // ---- the first screen
 const oneProposal = (t: FakeTransport) => {
   t.answers["N proposals"] = (t.answers["N proposals"] ?? []).filter((p) => p["msg"] === P1);

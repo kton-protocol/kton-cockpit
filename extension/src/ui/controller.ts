@@ -446,6 +446,9 @@ export class Workbench {
           } else this.host.error(r);
           return r;
         }
+        // a view of an admitted package, named by the row: opens in its own tab
+        const view = await this.packages.openViewTarget(target["uri"]);
+        if (view !== undefined) return view;
         // the architecture view's rows: a declaration of an admitted package, read-only
         const arch = archTargetOf(target);
         if (typeof arch === "string") return `not opened: ${arch}`;
