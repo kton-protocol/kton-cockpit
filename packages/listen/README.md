@@ -14,8 +14,11 @@ Package `sha256:09d72a545103e3958182a1e9024136f9dc7e23dd660bc232bf2d1e8bc15cc9de
 head `sha256:940a86aaad0ac594b75a030c54827fe112c4ebca3f173b4187645b0564472f73`; revision `3`
 (`sha256:4bf0dff0b696b2fff86f8e63e712a9ecb3976ef2c9879a923c746bd396d53fd3`, `listen-rule` gains `on-about-signer`),
 sealed by `sha256:87da65ddad72a33a0fd6df91117318b528edc51d918b3453ea9b00a98b7267de` at head
-`sha256:0616e0d351588f6751d4990d1702bde59342824cfde774dd11fd35f05e0006f5`. Installing `packages/listen@1`
-installs revision 3.
+`sha256:0616e0d351588f6751d4990d1702bde59342824cfde774dd11fd35f05e0006f5`; revision `4`
+(`sha256:a1b4f7b64747be4baf83633322dd6a293d688fbbcb0643c3aad1d40b6014291d`, `listen-rule` gains `on-about-field` and
+`not-signer`), sealed by `sha256:7e7e19464bfd87badaf5c99b57edf2cc4ddb825967ef52984f944a400cc1e5e2` at head
+`sha256:610589e58f5cecdc78899b691a8ce9e99505d3b3a5bc902e25877d7906d2ea82`. Installing `packages/listen@1`
+installs revision 4.
 
 ```bash
 cockpit install packages/listen@1 --allow
