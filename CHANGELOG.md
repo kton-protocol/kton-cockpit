@@ -13,6 +13,9 @@
 - **The feed ends when two sources name the same place** (SPEC §9.10). With more records than one page holds, the second
   name put the cursor back to where the page had begun, so `ask feed` and a listener got the same page again without
   end; with fewer, every record came twice. The place is now read once, under the first name.
+- **After an update of the cockpit, `cockpit recorder install` no longer keeps the shim of the version before.** It said `unchanged` and
+  `L1 works`, and the fixes in the shim were missing. It now takes the shim that belongs to the cockpit, or builds it; when it can do
+  neither, it keeps the old one, says so and fails. `doctor` and `record on` name a shim or hook of another version, and the command.
 
 ## v0.5.47 — 2026-12-25
 

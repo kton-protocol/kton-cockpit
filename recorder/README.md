@@ -66,8 +66,8 @@ and so on for each tool to cache, active only with `PATH=~/.local/share/kton/stu
 checkout the flow view draws with (`KTON_WEB=…` or `ktonwatch serve -web …`).
 
 **Without a source checkout** (a released cockpit, Linux): `cockpit recorder install [--shim libktontrace-linux-<arch>.so]`
-places the shim (the release asset given or lying beside the binary, else built with `cc` from the C source the
-cockpit carries), the R and Python hooks and
+places the shim (the release asset given or lying beside the binary, when it is this cockpit's own, else built with `cc` from the C source the
+cockpit carries; run it again after every update of the cockpit), the R and Python hooks and
 `share/kton/positron-settings.json` (the variables below, with this machine's paths), and `bin/ktonwatch` as a
 link to the cockpit, which started under that name runs `cockpit ktonwatch` (the watcher is a module of the cockpit,
 package `ktonwatch/`; no script; a file there that is not an earlier install's is refused). It then runs
