@@ -9,8 +9,8 @@ import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
-import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
+import { awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
+import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
  * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
@@ -26,9 +26,16 @@ const windowSettings = new WindowSettings((section) => settingsReader(vscode.wor
 function chatHandoffs(ctx: vscode.ExtensionContext): import("./sessions/chat-handoff.js").HandoffFiles {
   return handoffFiles(join(ctx.globalStorageUri.fsPath, "chat-handoff"));
 }
-/** A tab of that extension's chat (a webview tab whose view type has the setting's text). */
-function isChatTab(t: vscode.Tab, viewType: string): boolean {
-  return t.input instanceof vscode.TabInputWebview && t.input.viewType.includes(viewType);
+/** The view types of that extension's chat tabs: as set, else as the extension declares them. */
+function chatTypes(cs: { readonly extension: string; readonly viewType: string } | undefined): string[] {
+  if (!cs) return [];
+  const manifest = cs.extension ? (vscode.extensions.getExtension(cs.extension)?.packageJSON as { activationEvents?: unknown } | undefined) : undefined;
+  return chatViewTypes(cs.viewType, manifest?.activationEvents);
+}
+/** A tab of that extension's chat (a webview tab whose view type has one of the texts). */
+function isChatTab(t: vscode.Tab, types: readonly string[]): boolean {
+  const input = t.input;
+  return input instanceof vscode.TabInputWebview && types.some((x) => input.viewType.includes(x));
 }
 // what the person opened lives as long as the extension: a rebuild of the workbench (a settings change) gets it again; never written to disk
 const openedRefs = new OpenedRefs();
@@ -404,6 +411,15 @@ class VsHost implements UiHost {
   quietRefused(session: string, why: string): void {
     this.quietAs = refusedWindow(session, why);
     this.applyQuiet();
+    const types = chatTypes(chatSettings());
+    if (types.length)
+      void closeRestoredChats<vscode.Tab>(session, {
+        tabs: () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => isChatTab(t, types))),
+        close: (tabs) => vscode.window.tabGroups.close(tabs),
+        wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+        log: (l) => this.log(l),
+      });
+    else this.log(`session ${session}: the type of a conversation tab is not known (kton.sessions.chat.extension, .openCommand or .viewType), so one VS Code restored here stays open`);
   }
   /** a warning of the conversation's own tabs: shown in a quiet window too */
   quietWarning(text: string): void {
@@ -1099,7 +1115,8 @@ class VsHost implements UiHost {
               say: (text) => this.notice(text),
               timings: { settleMs: typeof settle === "number" && settle > 0 ? settle : 0 },
             });
-            if (cs.viewType) this.log(vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, cs.viewType))) ? "chat hand-off: the chat tab is open" : "chat hand-off: no chat tab is open yet");
+            const types = chatTypes(cs);
+            if (types.length) this.log(vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, types))) ? "chat hand-off: the chat tab is open" : "chat hand-off: no chat tab is open yet");
           }
         : undefined,
       say: (text) => this.notice(text),
