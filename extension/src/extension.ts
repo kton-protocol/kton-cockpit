@@ -412,6 +412,7 @@ class VsHost implements UiHost {
         wait: (ms) => new Promise((r) => setTimeout(r, ms)),
         log: (l) => this.log(l),
       });
+    else this.log(`session ${session}: kton.sessions.chat.viewType is not set, so a conversation tab VS Code restored here cannot be told and stays open`);
   }
   /** a warning of the conversation's own tabs: shown in a quiet window too */
   quietWarning(text: string): void {

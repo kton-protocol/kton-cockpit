@@ -150,3 +150,18 @@ test("the claim at a window's start runs with the folder's session home (where t
   await claimAtStart(calls, "/srv/lane-a", () => undefined);
   assert.deepEqual(seen, [{ KTON_SESSION_HOME: "/srv/lane-a/.kton/local/sessions" }, undefined]);
 });
+
+test("a refused window with no conversation tab at the refusal still closes one VS Code brings back a moment later; one that says it stayed open is not logged as closed", async () => {
+  let there: string[] = [];
+  const logs: string[] = [];
+  let closes = 0;
+  await closeRestoredChats("s-a", {
+    tabs: () => there,
+    close: async () => { if (++closes === 1) return false; there = []; return true; },
+    wait: async () => { if (!closes) there = ["late"]; },
+    log: (l) => void logs.push(l),
+  });
+  assert.equal(closes, 2, "it stayed the first time, so it is closed at the next look");
+  assert.match(logs[0] ?? "", /did not close/);
+  assert.match(logs[1] ?? "", /1 conversation tab VS Code restored in this window closed$/);
+});
