@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A view of a package can play sound** from the files the package brought (an mp3 beside the viewer's script), and from nowhere
+  else: the page's rule names the extension's own address only. The sound starts with a click; after it, a view can go on to the
+  next file by itself.
+
 ## v0.5.47 — 2026-12-25
 
 From the first days of real use of v0.5.46. The window shows the inbox sooner after a start and logs where the time goes;

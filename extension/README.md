@@ -178,6 +178,8 @@ The admitted packages' ui declarations (C2) come from `cockpit ui list --json`:
   `base/compose/compose.js` in a panel. Both are vendored at a pinned kton-web commit in `media/kton-web/`
   (`PIN.json`; `scripts/vendor-kton-web.mjs --check`). The panel's CSP is the host's: scripts by
   nonce and from the webview origin, `connect-src 'none'`, no `'unsafe-inline'`.
+  Pictures and sound (`media-src`) load from the webview origin only, so from files the package brought. Sound
+  starts with a click: VS Code lets no page play by itself.
 - **What a block may ask.**
   - `query@1` runs the package's named query (`cockpit ask {query: sparql, name, bind}`), never
     query text.
