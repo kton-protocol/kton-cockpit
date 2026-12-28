@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **A listen rule can follow the threads of an area** (listen@1 revision 4, SPEC §12.7): `on-about-field=area=X` matches
+  a post on a thread that was opened in area X, although the post does not repeat the area, and `not-signer=KEY` leaves
+  out what a key signed itself. With both, a lane is woken for every post others write on a thread of its area. Update
+  every listener before you sign such a rule: an older cockpit does not know the two fields and wakes on every post.
+
 ### Changed
 
 - **ktonpkg v0.12.2** (ADR-041): its package format knows where each capability and slot works (web or an editor only),

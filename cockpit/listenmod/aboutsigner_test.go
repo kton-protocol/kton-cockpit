@@ -30,7 +30,7 @@ func installThreadWords(t *testing.T, c *cockpit.Cockpit) {
 	t.Helper()
 	src := t.TempDir()
 	for name, body := range map[string]string{
-		"opens.json": `{"name": "opens", "target": "either", "predicate": "` + opensPred + `", "fields": {"title": {"type": "string", "required": true}}}`,
+		"opens.json": `{"name": "opens", "target": "either", "predicate": "` + opensPred + `", "fields": {"title": {"type": "string", "required": true}, "area": {"type": "string"}}}`,
 		"posts.json": `{"name": "posts", "target": "claim", "predicate": "` + postsPred + `", "fields": {"text": {"type": "string", "required": true}}}`,
 	} {
 		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {

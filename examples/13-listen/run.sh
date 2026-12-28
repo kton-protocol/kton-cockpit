@@ -35,10 +35,10 @@ echo ""
 echo "== listen@1: the listener's two words, a package like any other =="
 INSPECT=$(bin/scope inspect "$LISTEN@1")
 echo "$INSPECT"
-# Three revisions, each sealed: 1, 2 (listen-ran's result and result-note, ADR-026 A2) and 3 (listen-rule's
-# on-about-signer).
-require "the package listen, its three revisions sealed, with no structural finding" \
-  test "$(J 'd["name"] + " " + str(len(d["seals"])) + " " + str(d["problems"])' <<<"$INSPECT")" = "listen 3 None"
+# Four revisions, each sealed: 1, 2 (listen-ran's result and result-note, ADR-026 A2), 3 (listen-rule's
+# on-about-signer) and 4 (its on-about-field and not-signer).
+require "the package listen, its four revisions sealed, with no structural finding" \
+  test "$(J 'd["name"] + " " + str(len(d["seals"])) + " " + str(d["problems"])' <<<"$INSPECT")" = "listen 4 None"
 # A template in a package is a blob named by its hash: the latest revision brings exactly the sources.
 LATEST=$(J '"\n".join(c for c in d["revisions"][-1]["claims"] if "role:template" in c)' <<<"$INSPECT")
 for t in "$LISTEN"/templates/*.json; do
