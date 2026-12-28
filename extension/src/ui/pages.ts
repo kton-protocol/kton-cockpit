@@ -163,10 +163,10 @@ export const adviceOf = (row: Row): string => {
   return `${best || why ? `<h2 class="said">${head}</h2>${why ? `<div class="para" data-testid="why">${esc(why)}</div>` : ""}` : ""}${saysUnder(RISK_HEADING, "risk", row["risk"])}`;
 };
 
-/** What a decision does not need read first, closed: the proposal's full text and what the window adds. */
+/** What a decision does not need read first, closed: the proposal's full text and what the window adds. The closed line names a full text: it is the proposer's own words. */
 export const detailsBlock = (row: Row, more = ""): string => {
   const full = (row["fullText"] ?? "").trim();
-  return full || more ? `<details data-testid="details"><summary>Details</summary>${full ? `<div class="para" data-testid="full-text">${esc(full)}</div>` : ""}${more}</details>` : "";
+  return full || more ? `<details data-testid="details"><summary>${full ? "Full text and details" : "Details"}</summary>${full ? `<div class="para" data-testid="full-text">${esc(full)}</div>` : ""}${more}</details>` : "";
 };
 
 /** Screen 3: a decision with its options. A button posts a sign intent; the shell opens the sign dialog. */

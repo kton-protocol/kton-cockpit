@@ -1131,12 +1131,13 @@ test("a decision's page helps to decide: what it is, what changes, the options, 
   for (const h of [answered, buttons, taken]) {
     assert.match(h, /class="box para" data-testid="proposal-text">First part\.\n\nSecond &lt;part&gt;\.</);
     assert.ok(h.includes(".para{white-space:pre-line}") && !/<details[^>]*open/.test(h));
+    assert.ok(h.includes("<summary>Full text and details</summary>"), "the closed line names the proposer's own words");
   }
   // a proposal without the new fields: no empty heading; the reason has a heading of its own when no option is recommended
   const old: Record<string, string> = { msg: row.msg, title: "T", text: "x", why: "It is quick.", options: row.options };
   for (const r of [old, { ...old, changes: " ", risk: "", fullText: "" }]) {
     const h = decisionPage(r, "n", w);
-    inOrder(h, 'data-testid="consequence-a"', ">Why<", "It is quick.", "<details ");
+    inOrder(h, 'data-testid="consequence-a"', ">Why<", "It is quick.", "<details ", "<summary>Details</summary>");
     inOrder(takenPage(r, [], "n"), ">Options<", ">Why<", "It is quick.");
     assert.ok(!/What changes|If the recommendation is wrong|Recommended:|full-text/.test(h));
     assert.ok(!/<details |What changes|If the recommendation is wrong/.test(takenPage(r, [], "n")));
