@@ -34,6 +34,7 @@ func corpusHook(ctx context.Context, ask module.CorpusAsk) ([]module.CorpusEntry
 		return nil, err
 	}
 	defer c.Close()
+	loadPublished(ctx, c) // a publish asks here first: no command of the recorder has read them
 	bs, err := basedOnFor(ctx, c, ask.Root, ask.Cmd, ask.Inputs, ask.Outputs)
 	if err != nil {
 		return nil, err
@@ -128,7 +129,7 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 	case rebased != nil:
 		add(rebased.Version, "rerun", "based on "+short(rebased.Version)+" (the step base-on named, after the version checked out here before)")
 	case based != nil:
-		add(based.Version, "rerun", "based on "+short(based.Version)+" (it read, unchanged, inputs that base-on brought from that step; every such run is based on it until checkout --remove "+based.Version+")")
+		add(based.Version, "rerun", "based on "+short(based.Version)+" (it read, unchanged, inputs that base-on brought from that step; every such run is based on it until checkout --remove "+shownID(based.Version)+")")
 	}
 	return out, nil
 }
@@ -138,7 +139,10 @@ func ambiguous(what string, ids []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "recorder: %d versions of %s are here; the recorder picks none. Name the one this step is based on:", len(ids), what)
 	for _, id := range ids {
-		fmt.Fprintf(&b, "\n  --corpus %s", id)
+		fmt.Fprintf(&b, "\n  --corpus %s", id) // the id that is signed; the published one beside it tells whose it is
+		if p := publisherID(id); p != id {
+			fmt.Fprintf(&b, "   published as %s", p)
+		}
 	}
 	return &cockpit.Refusal{Code: "recorder.based-on.ambiguous", Reason: b.String()}
 }

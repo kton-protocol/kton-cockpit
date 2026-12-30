@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/module"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
@@ -285,5 +288,36 @@ func TestShownJSONReplacesIDsOnly(t *testing.T) {
 		got["newerBranch"].(map[string]any)[pub] != "x" || got["publishedAs"].(map[string]any)[a] != pub || got["text"] != "about "+a ||
 		!bytes.Contains(out, []byte("12345678901234567")) {
 		t.Errorf("%s", out)
+	}
+}
+
+// cockpit publish asks the recorder what a step is based on without any recorder command before it: the words name the
+// published id, and what is signed stays the record here.
+func TestAPublishNamesItsBaseByThePublishedID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "in\n") }))
+	defer srv.Close()
+	r := testrepo.New(t)
+	r.Use(t)
+	t.Chdir(r.Root)
+	ctx := context.Background()
+	r.Write(t, "data/in.csv", "in\n")
+	r.Write(t, "out.txt", "out\n")
+	base := author(t, r, []string{"data/in.csv"}, []string{"out.txt"}, "sh eda.sh", "data/in.csv="+srv.URL+"/in")
+	os.Remove("data/in.csv")
+	os.Remove("out.txt")
+	pub := pubID("ab")
+	useRebuilt(t, rebuiltBackend{ids: map[string]string{base: pub}})
+	capture(t, func() error { return cmdBaseOn(ctx, []string{pub}) })
+	setPublished(nil) // a cockpit publish is a process of its own
+	es, err := corpusHook(ctx, module.CorpusAsk{Root: r.Root, Cmd: "sh eda.sh --more", Inputs: []string{"data/in.csv"}, Outputs: []string{"out2.txt"}})
+	if err != nil || len(es) != 1 || es[0].ID != base {
+		t.Fatalf("entries %+v, %v; want the record here", es, err)
+	}
+	if says := es[0].Says; !strings.Contains(says, "based on "+cut(pub)) || !strings.Contains(says, "--remove "+pub) || strings.Contains(says, cut(base)) {
+		t.Errorf("says %q", says)
+	}
+	// two candidates: the id to give by hand is the one that is signed, with the published one beside it
+	if msg := ambiguous("run1", []string{base, pubID("cd")}).Error(); !strings.Contains(msg, "--corpus "+base+"   published as "+pub+"\n") {
+		t.Errorf("ambiguous: %s", msg)
 	}
 }
