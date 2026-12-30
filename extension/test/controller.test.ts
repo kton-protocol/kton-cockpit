@@ -5284,25 +5284,21 @@ test("a usual window that is cut off while it has the focus: the controller hand
   assert.deepEqual([local.at.present, local.keep], [true, false]);
 });
 
-test("what windows tell each other reaches OpenTabs from the host; a browser window brings no other to the front", () => {
-  const words = (web: boolean) => {
+test("what windows tell each other reaches OpenTabs from the host", () => {
+  {
     const h = new FakeHost() as unknown as UiHost & Record<string, unknown>;
     h.sessionTab = () => ({}) as never;
-    h.isWeb = () => web;
     h.viewAway = (pid: number) => pid === 7;
     h.claimEnd = (pid: number) => pid === 8;
-    h.showWindow = () => undefined;
     const t = new FakeTransport() as unknown as Transport & Record<string, unknown>;
     t.sessionOpenAvailable = async () => true;
     t.sessionOpen = async () => ({ ok: true, value: { id: "c0ffee", dir: "/work/lane-a", program: "agent", args: [] } });
     const wb = new Workbench(t, h, queries, identity, DEFAULT_CONFIG, new Scheduler(manualClock));
-    const host = (wb as unknown as { tabs: { host: { viewAway?(p: number): boolean; claimEnd?(p: number): boolean; showWindow?: unknown } } }).tabs.host;
-    const got = [host.viewAway?.(7), host.viewAway?.(8), host.claimEnd?.(7), host.claimEnd?.(8), host.showWindow !== undefined];
+    const host = (wb as unknown as { tabs: { host: { viewAway?(p: number): boolean; claimEnd?(p: number): boolean } } }).tabs.host;
+    const got = [host.viewAway?.(7), host.viewAway?.(8), host.claimEnd?.(7), host.claimEnd?.(8)];
     wb.stop();
-    return got;
-  };
-  assert.deepEqual(words(false), [true, false, false, true, true]);
-  assert.deepEqual(words(true), [true, false, false, true, false]);
+    assert.deepEqual(got, [true, false, false, true]);
+  }
 });
 
 // kton-review on #682 (639abc10): the 30 s notice is for a dialog that is not open yet; a dialog the person keeps open for longer never gets it.

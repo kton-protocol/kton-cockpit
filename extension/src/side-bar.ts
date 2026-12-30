@@ -270,7 +270,7 @@ export function stopPick(lane: string, act: TreeAct): { title: string; items: Pi
 }
 /** What a click on a session row does, as its tooltip's last line says; a not-started row has no click (undefined). */
 export function clickLine(session: string, o: { readonly tabHere: boolean; readonly at?: OpenAt | undefined; readonly attach: boolean; readonly stopped: boolean; readonly taken?: string | undefined; readonly machine?: string | undefined }): string | undefined {
-  if (o.at === "elsewhere") return "Click: show the window of its conversation";
+  if (o.at === "elsewhere") return "Click: says that it is open in another window";
   if (o.tabHere && o.at !== "cut-off") return "Click: show its conversation tab";
   if (o.stopped) return undefined;
   if (o.at === "cut-off" && o.attach) return "Click: open in terminal (its idle conversation is ended first)";
@@ -336,8 +336,8 @@ export function stateOf(row: Row): string {
   const running = (row["running"] ?? "").trim().toLowerCase();
   return running === "false" || running === "no" || running === "0" ? "stopped" : "";
 }
-/** What a row's tooltip says while the window of its conversation has no connection. */
-export const CUT_OFF_MEANING = "The conversation still runs in a window that lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes.";
+/** What a row's tooltip says while the window of its conversation does not answer. */
+export const CUT_OFF_MEANING = "The conversation still runs in a window that was closed or lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes.";
 /** A running lane whose session a closed window's conversation still holds: the row says so beside its state. */
 export const LEFT_HELD = "held by a closed window's conversation";
 /** A conversation process an earlier window left that still runs while the module says stopped: the tooltip says so (never ended). */

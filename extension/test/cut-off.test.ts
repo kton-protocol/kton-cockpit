@@ -46,7 +46,6 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
         w.claimed.add(k);
         return true;
       },
-      showWindow: (dir) => call(`show ${dir}`),
       chat: () => ({ openWindow: async (dir) => call(`window ${dir}`), watch: () => watched(w.next++), handOff: () => undefined, released: () => undefined }),
       ...more,
     };
@@ -115,9 +114,9 @@ test("a conversation is ended only while its window is known to be cut off: not 
   assert.deepEqual(x.now.warned, ["lane-a is open in another window."]);
   assert.deepEqual(x.w.calls, []);
   assert.equal(await x.now.ct.freeCutOff("s-a", "lane-a"), true, "nothing to free");
-  // the usual case: the other window comes to the front
+  // the usual case: no window is asked for by its folder
   await x.now.ct.openTab("s-a", "lane-a");
-  assert.deepEqual(x.w.calls, ["new: show /work/lane-a"]);
+  assert.deepEqual(x.w.calls, []);
   assert.equal(x.now.ct.focus("s-a"), false, "the click says where it is");
 });
 

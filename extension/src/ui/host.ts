@@ -195,8 +195,6 @@ export interface UiHost {
   viewAway?(pid: number): boolean;
   /** Claim the end of a conversation's process: false when another window ends it and hands its session back. */
   claimEnd?(pid: number, start?: string): boolean;
-  /** Bring the window on a folder to the front (desktop VS Code). */
-  showWindow?(dir: string): void;
   /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */
   sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("../sessions/attach.js").AttachedTerminal;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */

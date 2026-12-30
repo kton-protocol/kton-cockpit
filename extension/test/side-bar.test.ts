@@ -1628,7 +1628,7 @@ test("machines: Open conversation on another machine asks that machine to open i
   assert.deepEqual(old.errors, []);
 });
 
-test("a conversation another window shows, and one whose window lost its connection: the row says which; the click shows the one, and the other opens anew here, its button first", async () => {
+test("a conversation another window shows, and one whose window lost its connection: the row says which; the click says so of the one, and the other opens anew here, its button first", async () => {
   let at: "elsewhere" | "cut-off" = "elsewhere";
   let idle = true;
   const did: string[] = [];
@@ -1638,7 +1638,7 @@ test("a conversation another window shows, and one whose window lost its connect
   const node = () => sessionTree({ attach: at_.a, tabs, rows }).nodes[0];
   assert.equal(node()?.description, "● conversation · open in another window · 1 new");
   assert.equal(node()?.contextValue, "session open-terminal stop click");
-  assert.ok(node()?.tooltip?.endsWith("Click: show the window of its conversation"));
+  assert.ok(node()?.tooltip?.endsWith("Click: says that it is open in another window"));
   const b = bar({ rows: () => rows, bySurface: "name", attach: { ...at_.a, attach: async (s) => void did.push(`attach ${s}`) }, tabs, acts: SESSION_ACTS, mapped: MAPPED, columns: ["name", "state", "status", "pending"] });
   await b.sb.sync();
   await tick();
@@ -1649,10 +1649,10 @@ test("a conversation another window shows, and one whose window lost its connect
   assert.deepEqual(b.statuses, ["a is open in another window."]);
   did.length = 0;
   at = "cut-off";
-  assert.equal(node()?.description, "● conversation · its window lost the connection · 1 new");
+  assert.equal(node()?.description, "● conversation · its window does not answer · 1 new");
   assert.equal(node()?.contextValue, "session conversation-first open-terminal stop click");
   assert.ok(node()?.accessibilityLabel?.endsWith("actions: Open conversation, Open in terminal, Stop"));
-  assert.ok(node()?.tooltip?.startsWith("The conversation still runs in a window that lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes."));
+  assert.ok(node()?.tooltip?.startsWith("The conversation still runs in a window that was closed or lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes."));
   await b.sb.button(0, id, "conversation");
   assert.deepEqual(did, ["open a"]);
   await b.sb.button(0, id, "open-terminal");

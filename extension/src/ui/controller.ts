@@ -499,7 +499,6 @@ export class Workbench {
           ...(host.endLateChat ? { endLateChat: host.endLateChat.bind(host) } : {}),
           ...(host.viewAway ? { viewAway: host.viewAway.bind(host) } : {}),
           ...(host.claimEnd ? { claimEnd: host.claimEnd.bind(host) } : {}),
-          ...(host.showWindow && !host.isWeb?.() ? { showWindow: host.showWindow.bind(host) } : {}),
           busy: (session: string) => this.sessionBusy(session),
           lookMs: () => this.orphanLookMs(),
           ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),

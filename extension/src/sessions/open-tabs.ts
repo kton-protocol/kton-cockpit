@@ -133,8 +133,6 @@ export interface TabHost {
   viewAway?(pid: number): boolean;
   /** Claim the end of a conversation's process: false when another window ends it and hands its session back. Absent: always this one. */
   claimEnd?(pid: number, start?: string): boolean;
-  /** Bring the window on `dir` to the front; absent: it cannot be done from here (a browser). */
-  showWindow?(dir: string): void;
 }
 
 /** Where a conversation this window watches is shown: here, in another window, or in one that lost its connection. */
@@ -302,9 +300,9 @@ export const AFTER_HANDBACK_MS = 1500;
 
 /** The held state on the row, in this window (ui-design): "<state> · open in a tab here". */
 export const OPEN_HERE = "open in a tab here";
-/** The same for a conversation another window shows, and for one whose window lost its connection. */
+/** The same for a conversation another window shows, and for one whose window does not answer (cut off, or closed over SSH). */
 export const OPEN_ELSEWHERE = "open in another window";
-export const WINDOW_CUT_OFF = "its window lost the connection";
+export const WINDOW_CUT_OFF = "its window does not answer";
 /** An open or an attach that waits for a turn: a closed or cut-off window's conversation works on. */
 export const finishingTurn = (lane: string): string => `${lane} is finishing a turn. Open it again when it ends.`;
 
@@ -355,15 +353,10 @@ export class OpenTabs {
 
   /**
    * Bring the session's tab to the front: false when it is not open here, or its tab cannot be shown from this window (a chat). The
-   * window of a chat another window shows is brought to the front where that can be done; the answer stays false, the click says where it is.
+   * window of a chat is never asked for by its folder: were it just closed, VS Code would open a new one and start the chat a second time.
    */
   focus(session: string): boolean {
     const t = this.open.get(session);
-    if (t && this.elsewhere.has(session)) {
-      const dir = this.chatWindows.get(session)?.dir ?? this.host.dirs?.get(session);
-      if (dir !== undefined) this.host.showWindow?.(dir);
-      return false;
-    }
     if (!t?.show) return false;
     t.show();
     return true;
