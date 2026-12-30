@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { programAsTyped } from "../src/host-actions.js";
-import { clockTime, remoteFolderUri, REMOTE_SSH_EXTENSION, type RemoteWindow, stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, sessionStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
+import { REMOTE_WAIT_MS, clockTime, remoteFolderUri, REMOTE_SSH_EXTENSION, type RemoteWindow, stateOf, sessionDir, tabCli, sessionButtons, clickLine, ROW_BUTTONS, ATTACH_CMD, ACTIONS_CMD, type SessionAttach, type SessionTabs, type SurfaceScope, hasConversation, runStateText, sessionStateText, otherHost, FOCUS_REREAD_MS, accessibilityLabel, actionPick, assignSlots, countOf, buildTree, confirmPick, offeredActs, SideBar, SLOT_COUNT, treeDeclOf, type PickItem, type PlacedTree, type Row, type SlotView, type TreeAct, type TreeRows } from "../src/side-bar.js";
 import type { HostBackend, HostConfig, HostRunResult } from "../src/host-actions.js";
 import type { Outcome } from "../src/transport/port.js";
 import { HostSources, parseMachineRows, type Clock, type MachineInfo } from "../src/host-sources.js";
@@ -1442,7 +1442,9 @@ test("machines: another machine's row has Open in terminal, Open conversation (a
 });
 
 /** A side bar over the machines list, with a window on another machine as a fake. */
-function machinesBar(o: { installed?: boolean; unknown?: boolean; list?: unknown; picks?: Array<number | undefined>; request?: Outcome<unknown> } = {}) {
+function machinesBar(o: { installed?: boolean; unknown?: boolean; list?: unknown; picks?: Array<number | undefined>; request?: Outcome<unknown> | Promise<Outcome<unknown>>; noNotice?: boolean } = {}) {
+  const clk = new Clk();
+  const notices: Array<{ text: string; closed: boolean }> = [];
   const runs: string[][] = [];
   const opened: Array<[string, string]> = [];
   const events: string[] = [];
@@ -1460,11 +1462,12 @@ function machinesBar(o: { installed?: boolean; unknown?: boolean; list?: unknown
   const sb = new SideBar({
     source: { placedTrees: async () => [p], treeRows: async () => ({ ok: true, ...flat(o.list ?? M_LIST) }) },
     port: { show: (s) => void (shown = s), pick: async () => picks.shift() },
-    host, identityName: () => "me", log: () => undefined, tabs, attach: at.a, remote, error: (t) => void errors.push(t), status: (t) => void statuses.push(t), clock: new Clk(),
-    ...(o.request ? { openRequest: async (session: string, machine: string) => (events.push(`request ${session} ${machine}`), o.request as Outcome<unknown>) } : {}),
+    host, identityName: () => "me", log: () => undefined, tabs, attach: at.a, remote, error: (t) => void errors.push(t), status: (t) => void statuses.push(t), clock: clk, now: () => clk.t,
+    ...(o.noNotice ? {} : { waitNotice: (text: string) => { const n = { text, closed: false }; notices.push(n); return { close: () => void (n.closed = true) }; } }),
+    ...(o.request ? { openRequest: async (session: string, machine: string) => (events.push(`request ${session} ${machine}`), o.request as Outcome<unknown> | Promise<Outcome<unknown>>) } : {}),
   });
   const node = (machine: string, name: string) => shown[0]?.nodes.find((n) => n.label === machine)?.children?.find((c) => c.label === name)?.id as string;
-  return { sb, runs, opened, errors, at, tabCalls, node, events, statuses };
+  return { sb, runs, opened, errors, at, tabCalls, node, events, statuses, clk, notices };
 }
 
 test("machines: acts on another machine's row pass --machine (Stop still asks first); this PC's rows pass none; a click attaches with the machine", async () => {
@@ -1543,6 +1546,66 @@ test("this PC's take and lane lookups never land on another machine's row of the
   await tick();
   assert.equal(m.sb.stateOfLane("a"), "running", "this PC's a (idle), not buildhost's (stopped), listed first");
   assert.equal(m.sb.canStartLane("a"), false, "Start is not offered for this PC's running a because buildhost's a is stopped");
+});
+
+test("machines: an open request without an answer for 2 s says what the window waits for, until the answer; a second click meanwhile asks nothing", async () => {
+  const waits = "Opening the conversation of a on buildhost in a new window. Waiting for the cockpit to answer.";
+  let answer: (r: Outcome<unknown>) => void = () => undefined;
+  const slow = () => new Promise<Outcome<unknown>>((r) => (answer = r));
+  const m = machinesBar({ request: slow() });
+  await m.sb.sync();
+  const click = m.sb.button(0, m.node("buildhost", "a"), "conversation");
+  await tick();
+  m.clk.advance(REMOTE_WAIT_MS - 1);
+  assert.deepEqual(m.notices, [], "a quick answer shows nothing");
+  await m.sb.button(0, m.node("buildhost", "a"), "conversation");
+  assert.deepEqual(m.statuses, [], "a double click shows nothing either");
+  m.clk.advance(1);
+  assert.deepEqual(m.notices, [{ text: waits, closed: false }]);
+  await m.sb.button(0, m.node("buildhost", "a"), "conversation");
+  assert.deepEqual(m.events, ["request a buildhost"], "asked once");
+  assert.deepEqual(m.statuses, [waits], "the second click is answered, also when the notice was closed by hand");
+  assert.equal(m.notices.length, 1, "no second notice");
+  answer({ ok: true, value: {} });
+  await click;
+  assert.deepEqual(m.notices, [{ text: waits, closed: true }]);
+  assert.deepEqual(m.events, ["request a buildhost", "window ssh-remote+build/srv/a"]);
+  // the next click asks again: the wait is over
+  await m.sb.button(0, m.node("buildhost", "a"), "conversation");
+  assert.equal(m.events.filter((e) => e === "request a buildhost").length, 2);
+  m.clk.advance(60_000);
+  assert.equal(m.notices.length, 1, "no notice after an answer");
+
+  // another lane of the same machine is asked for during the wait
+  const list = { machines: [M_LIST.machines[0], { machine: "buildhost", dest: "build", stale: false, sessions: [{ name: "a", state: "idle", dir: "/srv/a" }, { name: "d", state: "idle", dir: "/srv/d" }] }], problems: [] };
+  const two = machinesBar({ request: slow(), list });
+  await two.sb.sync();
+  const both = ["a", "d"].map((name) => two.sb.button(0, two.node("buildhost", name), "conversation"));
+  await tick();
+  assert.deepEqual(two.events, ["request a buildhost", "request d buildhost"]);
+  answer({ ok: true, value: {} });
+  await Promise.all(both);
+
+  // a refusal closes the notice too, and is said
+  const no = machinesBar({ request: slow() });
+  await no.sb.sync();
+  const refused = no.sb.button(0, no.node("buildhost", "a"), "conversation");
+  await tick();
+  no.clk.advance(REMOTE_WAIT_MS);
+  answer({ ok: false, refusal: { code: "session.open-request", reason: "no route" } });
+  await refused;
+  assert.deepEqual(no.notices, [{ text: waits, closed: true }]);
+  assert.deepEqual(no.errors, ["Can't open a on buildhost: no route"]);
+
+  // a host without closable notices: the status bar
+  const bar = machinesBar({ request: slow(), noNotice: true });
+  await bar.sb.sync();
+  const shown = bar.sb.button(0, bar.node("buildhost", "a"), "conversation");
+  await tick();
+  bar.clk.advance(REMOTE_WAIT_MS);
+  assert.deepEqual(bar.statuses, [waits]);
+  answer({ ok: true, value: {} });
+  await shown;
 });
 
 test("machines: Open conversation on another machine asks that machine to open it (open-request) before the window opens; a failed request opens no window and says the module's reason; without the word the window opens and the person is told to open it there by hand", async () => {
