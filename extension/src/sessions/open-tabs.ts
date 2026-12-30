@@ -117,6 +117,8 @@ export interface TabHost {
   chatHere?(id: string, session: string): Promise<OpenedTab>;
   /** Whether the window still answers this process (a window closed over SSH does not, and its process runs on). Absent: it does. */
   windowAnswers?(): Promise<boolean>;
+  /** End this window's own chats on `id` (one of a restored tab starts by itself); the pid to wait for, undefined when none runs. */
+  endOwnChat?(id: string): number | undefined;
   /** The session went back while the window did not answer: end a chat on `id` that starts here when the window is back (chat-tab.ts endLateChat), until `stop`. */
   endLateChat?(id: string, session: string, stop: () => boolean): void;
 }
@@ -437,7 +439,10 @@ export class OpenTabs {
         // the window was closed meanwhile: a terminal tab would never show nor close there, and the session would stay taken and stopped
         if (!((await this.host.windowAnswers?.()) ?? true)) {
           this.host.log(`session ${session}: the chat did not open here: ${why}; this window does not answer any more (closed?), so the session is handed back`);
-          await this.handover(session, undefined);
+          // a chat that runs here all the same (a restored tab's) shows nowhere, and the session cannot go back while it runs
+          const own = this.host.endOwnChat?.(o.id);
+          if (own !== undefined) this.host.log(`session ${session}: its chat ran on in this window (process ${own}): ended`);
+          await this.handover(session, own);
           await this.release(session);
           this.host.endLateChat?.(o.id, session, () => this.open.has(session) || this.opening.has(session));
           this.changed();

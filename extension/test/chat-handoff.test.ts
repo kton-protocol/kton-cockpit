@@ -276,6 +276,10 @@ test("opening a handed chat: a window that was closed answers nothing: each call
   const r = await go({ run: never });
   assert.deepEqual([r.got, r.runs], ["no answer", 1], "never a second run");
   assert.match(r.last, /agent\.open gave no answer/);
+  // a restored tab's chat runs already, in a window that was cut off since: no open conversation
+  let looks = 0;
+  const restored = await go({ commands: () => (++looks > 1 ? never() : Promise.resolve(["agent.open"])), procs: { pids: () => [4242], argv: () => ["agent", "--resume", "c0ffee-1234-5678"] } });
+  assert.deepEqual([restored.got, restored.runs], ["no answer", 0]);
   // a command that does not answer but did open the chat: the chat is there
   let up = false;
   const open = await go({ run: () => ((up = true), never()), procs: { pids: () => (up ? [4242] : []), argv: () => ["agent", "--resume", "c0ffee-1234-5678"] } });

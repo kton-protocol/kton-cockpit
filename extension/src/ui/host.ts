@@ -182,6 +182,8 @@ export interface UiHost {
   sessionChatHere?(id: string, session: string): Promise<import("../sessions/open-tabs.js").OpenedTab>;
   /** Whether the window still answers this process (a window closed over SSH does not). */
   windowAnswers?(): Promise<boolean>;
+  /** End this window's own chats on a conversation; the pid to wait for, undefined when none runs. */
+  endOwnChat?(id: string): number | undefined;
   /** End a chat on a conversation that starts here late, after its session was handed back, until `stop`. */
   endLateChat?(id: string, session: string, stop: () => boolean): void;
   /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */

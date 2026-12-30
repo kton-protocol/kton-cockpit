@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, endLateChat, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
+import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, endLateChat, ownChats, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { TabExit } from "../src/sessions/open-tabs.js";
 
 const ID = "0b5e1d2c-0000-4000-8000-00000000c0de";
@@ -143,4 +143,11 @@ test("a chat that starts late in a window that was cut off is ended once: only t
   assert.deepEqual(await run({ parent: 300 }), ["none", [], LATE_CHAT_MS], "the session's own process in tmux");
   assert.deepEqual(await run({ again: 4000 }), ["opened again", [], 4000], "opened here again: that chat is wanted");
   assert.deepEqual(await run({ at: LATE_CHAT_MS + 5000 }), ["none", [], LATE_CHAT_MS]);
+});
+
+test("this window's own chats on a conversation: below its process, not another window's, another conversation's or the session's own in tmux", () => {
+  const argv: Record<number, string[]> = { 100: ["node"], 200: ["node"], 300: ["tmux"], 1: ["agent", "--resume", "c0ffee"], 2: ["agent", "--resume=c0ffee"], 3: ["agent", "--resume", "c0ffee"], 4: ["agent", "--resume", "beef"], 5: ["agent", "--resume", "c0ffee"], 150: ["sh"] };
+  const parents: Record<number, number> = { 2: 150, 150: 100, 1: 100, 3: 200, 4: 100, 5: 300, 300: 100 };
+  const procs: ProcList = { self: 100, pids: () => [5, 4, 3, 2, 1, 100, 150, 200, 300], argv: (p) => argv[p], parent: (p) => parents[p] };
+  assert.deepEqual(ownChats("c0ffee", procs), [1, 2]);
 });

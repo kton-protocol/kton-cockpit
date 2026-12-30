@@ -5230,10 +5230,11 @@ test("Open in a tab in a window that stopped answering: the controller hands Ope
   h.isWeb = () => true;
   h.sessionChatHere = async () => { throw new Error("no answer"); };
   h.windowAnswers = async () => (calls.push("answers?"), false);
+  h.endOwnChat = (id: string) => (calls.push(`end own ${id}`), undefined);
   h.endLateChat = (id: string, session: string) => void calls.push(`late? ${id} ${session}`);
   const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, cockpit: { ...(DEFAULT_CONFIG as { cockpit?: object }).cockpit, cwd: "/work/lane-a" } as never }, new Scheduler(manualClock));
   await (wb as unknown as { tabs: { openTab(s: string, lane: string, dir?: string): Promise<void> } }).tabs.openTab("s-a", "lane a", "/work/lane-a");
-  assert.deepEqual(calls, ["answers?", "handover", "release", "late? c0ffee s-a"]);
+  assert.deepEqual(calls, ["answers?", "end own c0ffee", "handover", "release", "late? c0ffee s-a"]);
   wb.stop();
 });
 

@@ -8,7 +8,7 @@ import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, st
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
-import { endLateChat, linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
+import { endLateChat, linuxProcs, ownChats, resumes, watchChat } from "./sessions/chat-tab.js";
 import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
@@ -941,6 +941,12 @@ class VsHost implements UiHost {
   async windowAnswers(): Promise<boolean> {
     return (await within(vscode.commands.getCommands(true), 10_000)) !== NO_ANSWER;
   }
+  /** End this window's own chats on a conversation (a restored tab starts one by itself); the first one's pid, to wait for. */
+  endOwnChat(id: string): number | undefined {
+    const own = ownChats(id);
+    for (const pid of own) endIfMarked(pid, id);
+    return own[0];
+  }
   /** The session went back while this window did not answer: a chat that starts here when it is back is ended (src/sessions/chat-tab.ts). */
   endLateChat(id: string, session: string, stop: () => boolean): void {
     void endLateChat({ id, session, stop, back: () => vscode.commands.getCommands(true), kill: (pid) => void endIfMarked(pid, id), log: (l) => this.log(l) }).then(
@@ -1437,6 +1443,7 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string,
       folder: () => folder,
       chatHere: host.sessionChatHere.bind(host),
       windowAnswers: () => host.windowAnswers(),
+      endOwnChat: host.endOwnChat.bind(host),
       endLateChat: host.endLateChat.bind(host),
     },
     () => who,

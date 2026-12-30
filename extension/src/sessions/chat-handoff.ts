@@ -517,6 +517,8 @@ export async function openChatWhenReady(o: {
     }
     const open = processOf(o.id, procs);
     if (open !== undefined) {
+      // a restored tab's chat starts by itself, and runs on in a window that is gone: there it is no open conversation
+      if ((await within(o.commands(), tm.askMaxMs)) === NO_ANSWER) return silent("the window", tm.askMaxMs);
       o.log(`${pre}: the chat is already open here (process ${open}, a restored tab)`);
       return "already open";
     }
