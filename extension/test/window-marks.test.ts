@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, notOpenedText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, endsAtStart, notOpenedText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -157,6 +157,27 @@ test("an ended conversation that runs nowhere else any more may go on in the old
   assert.deepEqual(did, [5, 6, 8]);
 });
 
+test("a new window on the folder finds what the old one there remembers: the chat its restored tab starts is the conversation it was opened for, and is left alone", () => {
+  // the old window ran 700, which the first window ended to open the session anew; `told`: it still heard that before it was closed
+  for (const told of [false, true]) for (const opened of ["lane-a", "lane-b", undefined]) {
+    const root = folder();
+    claimEnd(root, 700, "5", { session: "lane-a", to: "window" });
+    let ran: RanHere = told ? {} : { c0ffee: { pid: 700, start: "5" } };
+    let kept: KeptEnds = told ? { c0ffee: { session: "lane-a", to: "window", at: 0 } } : {};
+    let tick = (): void => undefined;
+    const did: string[] = [];
+    const chats = new EndedChats({ chats: () => [{ pid: 900, start: "9", id: "c0ffee" }], ended: (pid, st) => endedChat(handoffFiles(root), pid, st), closes: () => 0, tell: () => assert.fail(), store: { get: () => ran, set: (v) => void (ran = v) } });
+    const guard = new EndedGuard({ own: (id) => (id === "c0ffee" ? [900] : []), elsewhere: () => true, end: (pid) => void did.push(`end ${pid}`), again: (e) => void did.push(`tell ${e.session}`), every: (f) => ((tick = f), { stop: () => undefined }), log: () => undefined, store: { get: () => kept, set: (v) => void (kept = v) }, now: () => 1000 });
+    const known = endsAtStart(chats, guard, () => chats.look(true));
+    assert.deepEqual(ran, { c0ffee: { pid: 900, start: "9" } });
+    assert.deepEqual(did, [], "the window does not know yet what it was opened for");
+    known(opened);
+    tick();
+    assert.deepEqual(did, opened === "lane-a" ? [] : ["end 900", "tell lane-a"]);
+    assert.deepEqual(Object.keys(kept), opened === "lane-a" ? [] : ["c0ffee"]);
+  }
+});
+
 test("what the message says when a chat of an ended conversation was started again and ended", async () => {
   const e = { session: "lane-a", to: "window" } as const;
   const text = "lane-a was not opened here: its conversation already runs in another window or in its terminal. Go on there, and check whether your last message arrived. Copy any text you still need, then close this tab.";
@@ -200,7 +221,7 @@ test("an old window that is loaded again still ends the chat its restored tab st
   const start = () => {
     const did: string[] = [];
     const g = new EndedGuard({ own: () => [5], elsewhere: () => true, end: (pid, id) => void did.push(`end ${pid} ${id}`), again: (e, n) => void did.push(`tell ${e.session} ${e.to} ${n}`), every: () => ({ stop: () => undefined }), log: () => undefined, store: { get: () => kept, set: (v) => void (kept = v) }, now: () => now });
-    g.restore();
+    g.restore([], undefined);
     return { g, did };
   };
   const first = start();
@@ -208,6 +229,7 @@ test("an old window that is loaded again still ends the chat its restored tab st
   first.g.watch("c0ffee", { session: "lane-a", to: "terminal" }, 3);
   now += MARKS_KEPT_MS;
   assert.deepEqual(start().did, ["end 5 c0ffee", "tell lane-a terminal -1"]);
+  first.g.restore([{ id: "c0ffee", e: { session: "lane-a", to: "terminal" } }], undefined);
   now += 1;
   assert.deepEqual(start().did, [], "a reload does not make it younger");
   assert.deepEqual(kept, {});

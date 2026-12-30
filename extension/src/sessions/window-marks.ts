@@ -147,10 +147,17 @@ export class EndedGuard {
   private judged = new Set<number>();
   private timer: { stop(): void } | undefined;
   constructor(private readonly o: { own(id: string): readonly number[]; elsewhere(id: string): boolean; end(pid: number, id: string): void; again(e: EndedChat, closes: number): void; every(f: () => void): { stop(): void }; log(line: string): void; store: { get(): KeptEnds; set(v: KeptEnds): void }; now(): number }) {}
-  /** At the window's start. Which tab was the conversation's is not known any more: the message closes none (`closes`). */
-  restore(): void {
-    for (const [id, e] of Object.entries(this.o.store.get())) if (this.o.now() - e.at <= MARKS_KEPT_MS) this.watch(id, { session: e.session, to: e.to }, -1, e.at);
-      else this.forget(id);
+  /**
+   * At the window's start: `ran`, the chats of EndedChats.restore(). Which tab was the conversation's is not known any more: the message
+   * closes none (`closes`). `opened`: the session this window was opened for. What is remembered belongs to the folder on this computer, not
+   * to the window, so a new window finds it too, and its restored tab is the conversation asked for: that session's is forgotten.
+   */
+  restore(ran: ReadonlyArray<{ id: string; e: EndedChat }>, opened: string | undefined): void {
+    for (const [id, e] of Object.entries(this.o.store.get())) {
+      if (e.session === opened || this.o.now() - e.at > MARKS_KEPT_MS) this.forget(id);
+      else this.watch(id, { session: e.session, to: e.to }, -1, e.at);
+    }
+    for (const { id, e } of ran) if (e.session !== opened && !this.ids.has(id)) this.watch(id, e, -1);
   }
   private forget(id: string): void {
     const { [id]: gone, ...rest } = this.o.store.get();
@@ -185,6 +192,16 @@ export class EndedGuard {
       }
     this.judged = running;
   }
+}
+
+/**
+ * The order at a window's start: the chats that ran here are read before the first look (`look`) writes the ones that run now; nothing is
+ * ended before the window knows what it was opened for (the answer, called with that session or undefined).
+ */
+export function endsAtStart(chats: Pick<EndedChats, "restore">, guard: Pick<EndedGuard, "restore">, look: () => void): (opened: string | undefined) => void {
+  const ran = chats.restore();
+  look();
+  return (opened) => guard.restore(ran, opened);
 }
 
 /**
