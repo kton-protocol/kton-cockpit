@@ -1339,6 +1339,10 @@ test("the window closed before its chat was up (over SSH its process runs on): t
     assert.equal(f.ct.isOpen("s-a"), false);
     assert.deepEqual(f.warned, ["lane-a's conversation did not open: its window stopped answering, so lane-a was handed back"]);
     assert.ok(f.logs.some((l) => l.includes("this window does not answer any more")));
+    // a click on Open again: the chat that starts now is wanted, from the click on
+    const again = f.ct.openTab("s-a", "lane-a", "/work/lane-a", undefined, undefined, o.opts);
+    assert.equal(f.lateStops[0]?.(), true, "while it is opening");
+    await again;
   }
   // a restored tab's chat runs on in the closed window: ended first, and the hand back waits for it
   const own = fake({ web: false, folder: "/work/lane-a", chatHere: "throws", answers: false, ownChat: 7171 });
