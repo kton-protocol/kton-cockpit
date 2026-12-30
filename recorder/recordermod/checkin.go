@@ -905,8 +905,20 @@ func ignoredPaths(ctx context.Context, c *cockpit.Cockpit, paths []string) map[s
 }
 
 // keepOut marks the inputs the person keeps out of the repository (--hash-only, relative to where they are). It refuses
-// a file that would be stored all the same: one no new step read, one a new step writes, one the repository holds.
+// a file that would be stored all the same: one no new step read, one a new step writes, one the repository holds. It
+// refuses every file where the store cannot leave one out (leavesOut).
 func keepOut(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAnswer, files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return err
+	}
+	if !leavesOut(cfg.Backend) {
+		return fmt.Errorf("recorder check-in: --hash-only %s: nothing was written: this folder's store (%s) cannot leave out a file that a step read; checked in, the file would be stored there",
+			strings.Join(files, ", "), cfg.Raw.Repo.ModeOrDefault())
+	}
 	for _, file := range files {
 		abs, err := filepath.Abs(file)
 		if err != nil {
@@ -945,6 +957,15 @@ func keepOut(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAns
 		}
 	}
 	return nil
+}
+
+// leavesOut says whether a store keeps only the files it is given, so that one left out of the list stays out. One with
+// an ignore list does (git). A store that builds a step from its record (improve) takes every input of it from the disk,
+// whatever the list says, and the record says nothing of what was kept out: only a store known to leave files out is
+// trusted with the person's word.
+func leavesOut(b backend.Backend) bool {
+	_, ok := b.(backend.Ignorer)
+	return ok
 }
 
 // notCommitted are the inputs of the steps that are known by their hash only, each once.

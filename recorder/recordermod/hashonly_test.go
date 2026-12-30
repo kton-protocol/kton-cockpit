@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend/git"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
@@ -106,5 +108,52 @@ func TestCheckInRefusesToKeepOutWhatItWouldStore(t *testing.T) {
 	}
 	if now := r.Git(t, "rev-parse", "HEAD"); now != head {
 		t.Error("a refused check-in made a commit")
+	}
+}
+
+// stepsStore stands for a store that builds its steps from the records (improve): it has no ignore list.
+type stepsStore struct{ backend.Backend }
+
+func init() { backend.Register("test-steps", stepsStore{git.Backend{}}) }
+
+// A store that takes in every file a step read cannot keep one out, so --hash-only is refused there before anything is
+// written, also with --json; the same check-in without the flag goes on.
+func TestCheckInRefusesHashOnlyWhereTheStoreTakesEveryInput(t *testing.T) {
+	r := hashOnlyRepo(t)
+	cfg := filepath.Join(r.Root, ".kton", "cockpit.config.json")
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := strings.Replace(string(b), `"repo": {`, `"repo": {"mode": "test-steps",`, 1)
+	if steps == string(b) {
+		t.Fatalf("the configuration has no repo block to change:\n%s", b)
+	}
+	r.Write(t, ".kton/cockpit.config.json", steps)
+	head := r.Git(t, "rev-parse", "HEAD")
+	for _, args := range [][]string{{"r.txt", "--hash-only", "data/x.csv"}, {"r.txt", "--hash-only", "data/x.csv", "--json"}} {
+		err := cmdCheckIn(context.Background(), args)
+		if err == nil || !strings.Contains(err.Error(), "nothing was written: this folder's store (test-steps) cannot leave out a file") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if now := r.Git(t, "rev-parse", "HEAD"); now != head {
+		t.Error("a refused check-in made a commit")
+	}
+	if a := checkInJSON(t, "r.txt"); len(a.New) != 2 {
+		t.Errorf("without the flag: %+v", a.New)
+	}
+}
+
+// The stores a cockpit brings that keep only the files they are given are known as such.
+func TestLeavesOutKnowsTheGitStores(t *testing.T) {
+	for mode, want := range map[string]bool{"git": true, "test-steps": false} {
+		b, ok := backend.Lookup(mode)
+		if !ok {
+			t.Fatalf("no backend for mode %s", mode)
+		}
+		if leavesOut(b) != want {
+			t.Errorf("leavesOut(%s) = %v", mode, !want)
+		}
 	}
 }
