@@ -3227,7 +3227,7 @@ test("open by id: a proposal for another decider is not called decided; it opens
       t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "For the lead" })];
       const { h, wb } = await setup({}, t, id);
       const said1 = await wb.openById("aaaaaaaa");
-      assert.equal(said1, `For the lead: this window knows of no decision on it yet. It is for the decider ${said}, whose key this window does not have: it opens to read only.`, who);
+      assert.equal(said1, `For the lead: this window knows of no decision on it yet. It is for ${said} to decide, and this window does not have that key. The page opens for reading only.`, who);
       assert.equal(h.infos.at(-1), said1);
       const p = h.panels.at(-1);
       assert.equal(p?.key, `claim:${HEX("a")}`, "its Claim page");

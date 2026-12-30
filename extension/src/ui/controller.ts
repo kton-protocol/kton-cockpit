@@ -2411,7 +2411,7 @@ export class Workbench {
     if (!by.length) {
       // nobody decided it: openDecisions leaves out a proposal that names a decider who is not this window's person, too
       const decider = (hit.row["decider"] ?? "").trim().replaceAll("https://kton.dev/agent/", "");
-      const open = `${hit.row["title"] ?? idOf(msg)}${copy}: this window knows of no decision on it yet. It is for the decider ${decider}, whose key this window does not have: it opens to read only.`;
+      const open = `${hit.row["title"] ?? idOf(msg)}${copy}: this window knows of no decision on it yet. It is for ${decider} to decide, and this window does not have that key. The page opens for reading only.`;
       this.host.info(open);
       await this.openClaimById(hex(msg), hex(msg).slice(0, 8));
       return open;
