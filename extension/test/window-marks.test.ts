@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, notOpenedText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -113,7 +113,7 @@ test("a chat that starts an ended conversation again in the old window is ended,
   let own: Record<string, number[]> = {};
   let tick: (() => void) | undefined;
   const did: string[] = [];
-  const g = new EndedGuard({ own: (id) => own[id] ?? [], end: (pid, id) => void did.push(`end ${pid} ${id}`), again: (x, n) => void did.push(`tell ${x.session} ${n}`), every: (f) => ((tick = f), { stop: () => void (tick = undefined) }), log: () => undefined, store: { get: () => ({}), set: () => undefined }, now: () => 0 });
+  const g = new EndedGuard({ own: (id) => own[id] ?? [], elsewhere: () => false, end: (pid, id) => void did.push(`end ${pid} ${id}`), again: (x, n) => void did.push(`tell ${x.session} ${n}`), every: (f) => ((tick = f), { stop: () => void (tick = undefined) }), log: () => undefined, store: { get: () => ({}), set: () => undefined }, now: () => 0 });
   own = { c0ffee: [5], live: [6] };
   g.watch("c0ffee", e, 3);
   assert.deepEqual(did, ["end 5 c0ffee", "tell lane-a 3"], "one that started before the message, at once; the other conversation runs on");
@@ -131,6 +131,39 @@ test("a chat that starts an ended conversation again in the old window is ended,
   assert.equal(tick, undefined, "nothing to look for");
   g.watch("c0ffee", e, 3);
   assert.ok(tick);
+});
+
+test("an ended conversation that runs nowhere else any more may go on in the old window, also when its session starts again later; one that is just being opened elsewhere may not", () => {
+  let now = 0;
+  let elsewhere = false;
+  let own = [5];
+  let tick = (): void => undefined;
+  const did: number[] = [];
+  const g = new EndedGuard({ own: () => own, elsewhere: () => elsewhere, end: (pid) => void did.push(pid), again: () => undefined, every: (f) => ((tick = f), { stop: () => undefined }), log: () => undefined, store: { get: () => ({}), set: () => undefined }, now: () => now });
+  g.watch("c0ffee", { session: "lane-a", to: "window" }, 0);
+  assert.deepEqual(did, [5], "its new window is still starting");
+  own = [6];
+  now = OPENS_ELSEWHERE_MS;
+  tick();
+  assert.deepEqual(did, [5, 6]);
+  own = [7];
+  now += 1;
+  tick();
+  elsewhere = true;
+  tick();
+  assert.deepEqual(did, [5, 6], "left alone for good: it may be at work");
+  own = [7, 8];
+  tick();
+  assert.deepEqual(did, [5, 6, 8]);
+});
+
+test("what the message says when a chat of an ended conversation was started again and ended", async () => {
+  const e = { session: "lane-a", to: "window" } as const;
+  const text = "lane-a was not opened here: its conversation already runs in another window or in its terminal. Go on there, and check whether your last message arrived. Copy any text you still need, then close this tab.";
+  assert.equal(notOpenedText(e), text);
+  const asked: string[] = [];
+  for (const chats of [["a"], ["a", "b"]]) await tellEnded(e, 0, { chats: () => chats, closes: () => 0, ask: async (t, b) => void asked.push(t, b), close: async () => assert.fail(), log: () => undefined }, notOpenedText(e));
+  assert.deepEqual(asked, [text, "Close this tab", text, "OK"]);
 });
 
 test("a window that was never told, its extensions cut off for good: loaded again, it knows which chat of its own another window ended", () => {
@@ -166,7 +199,7 @@ test("an old window that is loaded again still ends the chat its restored tab st
   let now = 1000;
   const start = () => {
     const did: string[] = [];
-    const g = new EndedGuard({ own: () => [5], end: (pid, id) => void did.push(`end ${pid} ${id}`), again: (e, n) => void did.push(`tell ${e.session} ${e.to} ${n}`), every: () => ({ stop: () => undefined }), log: () => undefined, store: { get: () => kept, set: (v) => void (kept = v) }, now: () => now });
+    const g = new EndedGuard({ own: () => [5], elsewhere: () => true, end: (pid, id) => void did.push(`end ${pid} ${id}`), again: (e, n) => void did.push(`tell ${e.session} ${e.to} ${n}`), every: () => ({ stop: () => undefined }), log: () => undefined, store: { get: () => kept, set: (v) => void (kept = v) }, now: () => now });
     g.restore();
     return { g, did };
   };

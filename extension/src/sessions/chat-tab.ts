@@ -162,6 +162,12 @@ export function ownChats(id: string | undefined, procs: ProcList = linuxProcs): 
   return procs.pids().filter((pid) => ((argv) => (id === undefined ? resumedId(argv) !== undefined : resumes(argv, id)))(procs.argv(pid) ?? []) && !sessionsOwn(pid, procs) && mine(pid)).sort((a, b) => a - b);
 }
 
+/** Whether a process that is not this window's resumes the conversation: another window's chat, or the session in its terminal. */
+export function runsElsewhere(id: string, procs: ProcList = linuxProcs): boolean {
+  const own = new Set(ownChats(id, procs));
+  return procs.pids().some((pid) => !own.has(pid) && resumes(procs.argv(pid) ?? [], id));
+}
+
 /** After a window that was cut off is back, how long a chat asked for before the cut may still start. */
 export const LATE_CHAT_MS = 120_000;
 /** After the first late chat, how long another one (a restored tab beside the one asked for) is still looked for. */

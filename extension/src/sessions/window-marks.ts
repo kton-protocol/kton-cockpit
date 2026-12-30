@@ -90,6 +90,9 @@ export function endedChat(files: Pick<HandoffFiles, "read">, pid: number, start:
 /** What the tab of an ended conversation cannot say itself. */
 export const endedText = (e: EndedChat): string =>
   `This tab of ${e.session} is no longer live: the conversation ${e.to === "window" ? "was opened in another window" : "went back to its terminal"}. What you send here does not arrive. Copy any text you still need, then close the tab.`;
+/** Said when a chat here started an ended conversation again (the chat extension's own button offers it) and was ended. */
+export const notOpenedText = (e: EndedChat): string =>
+  `${e.session} was not opened here: its conversation already runs in another window or in its terminal. Go on there, and check whether your last message arrived. Copy any text you still need, then close this tab.`;
 export const CLOSE_TAB = "Close this tab";
 
 /** The chats that run in a window, by conversation id. */
@@ -125,20 +128,25 @@ export class EndedChats {
   }
 }
 
+/** So long after its end a conversation counts as running elsewhere though no process shows: it is being opened there. */
+export const OPENS_ELSEWHERE_MS = 120_000;
+
 /** The ended conversations a window remembers over a reload, by conversation id. */
 export type KeptEnds = Readonly<Record<string, EndedChat & { readonly at: number }>>;
 
 /**
  * What makes "What you send here does not arrive" true: the chat extension starts a conversation again when a message is sent in the tab
  * of an ended one, beside the program that runs it elsewhere now. So a chat of this window that resumes an ended conversation is ended
- * (one signal each) and its person is told again, until the conversation is opened here again (`wanted`). Kept over a reload of the
+ * (one signal each) and its person is told, until the conversation is opened here again (`wanted`). Only while it runs elsewhere: a
+ * session stopped meanwhile may go on here, and a chat found so is left alone for good (it may be at work when the session starts again). Kept over a reload of the
  * window (`store`, for MARKS_KEPT_MS): its restored tab starts the conversation by itself.
  */
 export class EndedGuard {
-  private readonly ids = new Map<string, { e: EndedChat; closes: number }>();
-  private signalled = new Set<number>();
+  private readonly ids = new Map<string, { e: EndedChat; closes: number; at: number }>();
+  /** the chats looked at already: ended, or left alone */
+  private judged = new Set<number>();
   private timer: { stop(): void } | undefined;
-  constructor(private readonly o: { own(id: string): readonly number[]; end(pid: number, id: string): void; again(e: EndedChat, closes: number): void; every(f: () => void): { stop(): void }; log(line: string): void; store: { get(): KeptEnds; set(v: KeptEnds): void }; now(): number }) {}
+  constructor(private readonly o: { own(id: string): readonly number[]; elsewhere(id: string): boolean; end(pid: number, id: string): void; again(e: EndedChat, closes: number): void; every(f: () => void): { stop(): void }; log(line: string): void; store: { get(): KeptEnds; set(v: KeptEnds): void }; now(): number }) {}
   /** At the window's start. Which tab was the conversation's is not known any more: the message closes none (`closes`). */
   restore(): void {
     for (const [id, e] of Object.entries(this.o.store.get())) if (this.o.now() - e.at <= MARKS_KEPT_MS) this.watch(id, { session: e.session, to: e.to }, -1, e.at);
@@ -150,7 +158,7 @@ export class EndedGuard {
   }
   watch(id: string, e: EndedChat, closes: number, at = this.o.now()): void {
     this.o.store.set({ ...this.o.store.get(), [id]: { ...e, at } });
-    this.ids.set(id, { e, closes });
+    this.ids.set(id, { e, closes, at });
     this.timer ??= this.o.every(() => this.look());
     this.look();
   }
@@ -163,15 +171,19 @@ export class EndedGuard {
   }
   private look(): void {
     const running = new Set<number>();
-    for (const [id, { e, closes }] of this.ids)
+    for (const [id, { e, closes, at }] of this.ids)
       for (const pid of this.o.own(id)) {
         running.add(pid);
-        if (this.signalled.has(pid)) continue;
+        if (this.judged.has(pid)) continue;
+        if (this.o.now() - at > OPENS_ELSEWHERE_MS && !this.o.elsewhere(id)) {
+          this.o.log(`session ${e.session}: a chat here started its ended conversation again (process ${pid}): left alone, it runs nowhere else`);
+          continue;
+        }
         this.o.log(`session ${e.session}: a chat here started its ended conversation again (process ${pid}): ended, it runs elsewhere`);
         this.o.end(pid, id);
         this.o.again(e, closes);
       }
-    this.signalled = running;
+    this.judged = running;
   }
 }
 
@@ -188,13 +200,13 @@ export function tabToClose<T>(then: T, now: readonly T[], closedSince: boolean):
  * button stays until it is answered. The tab is closed by the person only (text still needed). A tab does not tell its conversation, and
  * another one may be live: with several chat tabs, or one closed since the ended chat was last seen running (`closes`), the button closes none.
  */
-export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; log(line: string): void }): Promise<void> {
+export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; log(line: string): void }, text = endedText(e)): Promise<void> {
   const chats = o.chats();
   const [only] = chats;
   if (only === undefined) return o.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
   o.log(`session ${e.session}: its conversation was ended by another window (${e.to}): said here`);
-  if (chats.length > 1 || o.closes() !== closes) return void (await o.ask(endedText(e), "OK"));
-  if ((await o.ask(endedText(e), CLOSE_TAB)) !== CLOSE_TAB) return;
+  if (chats.length > 1 || o.closes() !== closes) return void (await o.ask(text, "OK"));
+  if ((await o.ask(text, CLOSE_TAB)) !== CLOSE_TAB) return;
   const tab = tabToClose(only, o.chats(), o.closes() !== closes);
   if (tab === undefined) return o.log(`session ${e.session}: the tab of its ended conversation is gone: none closed`);
   await o.close(tab);

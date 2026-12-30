@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, LATE_MORE_MS, endLateChat, ownChats, resumedId, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
+import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, LATE_MORE_MS, endLateChat, ownChats, resumedId, runsElsewhere, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { TabExit } from "../src/sessions/open-tabs.js";
 
 const ID = "0b5e1d2c-0000-4000-8000-00000000c0de";
@@ -160,5 +160,9 @@ test("this window's own chats on a conversation: below its process, not another 
   const procs: ProcList = { self: 100, pids: () => [5, 4, 3, 2, 1, 100, 150, 200, 300], argv: (p) => argv[p], parent: (p) => parents[p] };
   assert.deepEqual(ownChats("c0ffee", procs), [1, 2]);
   assert.deepEqual(ownChats(undefined, procs), [1, 2, 4], "on any conversation");
+  assert.equal(runsElsewhere("c0ffee", procs), true);
+  const only = (...pids: number[]): ProcList => ({ ...procs, pids: () => pids });
+  assert.equal(runsElsewhere("c0ffee", only(1, 2, 4, 100, 150)), false, "this window's own, and another conversation");
+  assert.equal(runsElsewhere("c0ffee", only(1, 3)), true);
   assert.deepEqual([["x", "--resume", "a"], ["x", "--resume=b"], ["x"], ["x", "--resume"], ["tmux", "--resume", "a"]].map(resumedId), ["a", "b", undefined, undefined, undefined]);
 });
