@@ -21,7 +21,8 @@ import (
 //
 // That a rebuilt record stands for the published one is the step's word, not something checked here. So the files the
 // folder keeps (the manifest, the marks, what was checked in) hold the ids of the records, and so does what the core is
-// asked for.
+// asked for. What is
+// signed for others to read (a note, a description, what a new step is based on) names the published id.
 
 // PublishedLister is optional on a Resolver: a backend that rebuilds records from its steps answers, for each record
 // here that has another id than the foton it was published as, that foton: the record's id to the publisher's.

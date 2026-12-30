@@ -41,7 +41,7 @@ func corpusHook(ctx context.Context, ask module.CorpusAsk) ([]module.CorpusEntry
 	}
 	var out []module.CorpusEntry
 	for _, b := range bs {
-		out = append(out, module.CorpusEntry{ID: b.ID, Rule: b.Rule, Says: b.Says})
+		out = append(out, module.CorpusEntry{ID: signedBase(b.ID), Rule: b.Rule, Says: b.Says})
 	}
 	return out, nil
 }
@@ -134,13 +134,19 @@ func basedOnFor(ctx context.Context, c *cockpit.Cockpit, root, cmd string, input
 	return out, nil
 }
 
+// signedBase is the id a new step's corpus names a record here by: the one it was published as, which everybody can
+// follow. Where two records here stand for one foton it is the record's own: the store could not tell which of the two
+// steps the new one belongs under.
+func signedBase(id string) string { return shownID(id) }
+
 // ambiguous refuses a based-on with more than one candidate, naming them.
 func ambiguous(what string, ids []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "recorder: %d versions of %s are here; the recorder picks none. Name the one this step is based on:", len(ids), what)
 	for _, id := range ids {
-		fmt.Fprintf(&b, "\n  --corpus %s", id) // the id that is signed; the published one beside it tells whose it is
-		if p := publisherID(id); p != id {
+		signed := signedBase(id)
+		fmt.Fprintf(&b, "\n  --corpus %s", signed)
+		if p := publisherID(id); p != signed {
 			fmt.Fprintf(&b, "   published as %s", p)
 		}
 	}

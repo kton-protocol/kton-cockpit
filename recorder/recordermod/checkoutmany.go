@@ -365,7 +365,7 @@ func recordVersion(ctx context.Context, c *cockpit.Cockpit, root string, brought
 			outs = append(outs, f.Path)
 		}
 	}
-	res, err := c.Publish(ctx, cockpit.PublishRequest{Cmd: brought.Cmd, Inputs: ins, Outputs: outs, Corpus: []string{mine.ID},
+	res, err := c.Publish(ctx, cockpit.PublishRequest{Cmd: brought.Cmd, Inputs: ins, Outputs: outs, Corpus: []string{signedBase(mine.ID)},
 		Declared: "hand", Environment: brought.Environment, EnvRef: brought.EnvRef,
 		Heading: fmt.Sprintf("%s, as a version of %s", brought.Cmd, short(mine.ID))})
 	if err != nil {
