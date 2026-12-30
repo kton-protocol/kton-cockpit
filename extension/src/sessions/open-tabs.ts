@@ -203,6 +203,39 @@ export class ClientPresenceSource {
     return m !== undefined ? heartbeatPresence(m, this.now()) : this.windowState();
   }
 }
+/** A window that opened a conversation for another machine is asked this often whether it still answers. */
+export const ASK_WINDOW_MS = 30_000;
+
+/**
+ * Presence from the window's own answers, for a window over SSH: when it is cut off or closed, its process can run on for hours and
+ * the window's last state stays as it was. Asked every ASK_WINDOW_MS; away since the first question without an answer. The time is
+ * counted in questions, not by the clock: after a machine slept, the first answer says it is there.
+ */
+export class AnswerPresence {
+  private missed = 0;
+  private asking = false;
+  constructor(
+    private readonly answers: () => Promise<boolean>,
+    private readonly now: () => number = Date.now,
+    repeat: (ms: number, f: () => void) => () => void = every,
+  ) {
+    repeat(ASK_WINDOW_MS, () => void this.look());
+  }
+  async look(): Promise<void> {
+    if (this.asking) return;
+    this.asking = true;
+    try {
+      this.missed = (await this.answers()) ? 0 : this.missed + 1;
+    } catch {
+      this.missed++;
+    } finally {
+      this.asking = false;
+    }
+  }
+  presence(): ClientPresence {
+    return { present: this.missed === 0, since: this.now() - this.missed * ASK_WINDOW_MS };
+  }
+}
 /** The refusals of a refresh that say the take is gone or no longer this window's: refreshing it stops. */
 const TAKE_GONE = new Set(["session.not-held", "session.take-other"]);
 

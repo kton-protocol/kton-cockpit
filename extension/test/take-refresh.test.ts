@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { ASK_WINDOW_MS, AnswerPresence, OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, cockpitHasTakeConversation, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
@@ -684,4 +684,40 @@ test("a class transport (methods that read this, as the cockpit CLI's) is refres
   await f.tick();
   assert.deepEqual(f.refreshes(), Array(2).fill("refresh s-a --as window-a --ttl 300"));
   assert.ok(!f.logs.some((l) => /take refresh failed/.test(l)), f.logs.filter((l) => /refresh/.test(l)).join(" | "));
+});
+
+test("presence from the window's own answers: away since the first question without an answer, counted in questions (a machine that slept is not away), one question at a time, back with the next answer", async () => {
+  let t = 1_000_000;
+  let says: () => Promise<boolean> = async () => true;
+  let asked = 0;
+  const timers: Array<{ ms: number; f: () => void }> = [];
+  const p = new AnswerPresence(() => (asked++, says()), () => t, (ms, f) => (timers.push({ ms, f }), () => undefined));
+  const tick = async (after = ASK_WINDOW_MS) => {
+    t += after;
+    for (const x of timers) x.f();
+    await settle();
+  };
+  assert.deepEqual(timers.map((x) => x.ms), [30_000]);
+  assert.deepEqual(p.presence(), { present: true, since: t }, "there until it does not answer");
+  await tick();
+  assert.deepEqual(p.presence(), { present: true, since: t });
+  says = async () => false;
+  await tick();
+  await tick();
+  assert.deepEqual(p.presence(), { present: false, since: t - 60_000 });
+  // eight hours of sleep between two questions: still two and one more
+  await tick(8 * 60 * MIN);
+  assert.deepEqual(p.presence(), { present: false, since: t - 90_000 });
+  says = async () => true;
+  await tick();
+  assert.deepEqual(p.presence(), { present: true, since: t });
+  says = async () => { throw new Error("gone"); };
+  await tick();
+  assert.equal(p.presence().present, false);
+  // a question still without an answer: no second one beside it
+  says = () => new Promise(() => undefined);
+  await tick();
+  const before = asked;
+  await tick();
+  assert.equal(asked, before);
 });
