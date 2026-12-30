@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -150,8 +151,12 @@ func addUnread(name, code, reason string) {
 	unread.by[name] = unreadSource{Name: name, Code: code, Reason: reason}
 }
 
+// fotonReads counts the records read one by one, for the test that a loop over every step does not.
+var fotonReads atomic.Int64
+
 // fotonOf is c.Foton, noting the sources the read went past (Foton.UnreadSources, kton-cockpit #570).
 func fotonOf(ctx context.Context, c *cockpit.Cockpit, id string) (*cockpit.Foton, error) {
+	fotonReads.Add(1)
 	f, err := c.Foton(ctx, id)
 	if f != nil {
 		for _, u := range f.UnreadSources {

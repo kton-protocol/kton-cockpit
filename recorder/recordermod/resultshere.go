@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"kton.dev/plankton/core"
 	"kton.dev/plankton/registry"
 )
@@ -17,6 +19,37 @@ type result struct {
 	Path    string `json:"path"`
 	Step    string `json:"step"`    // the backend's step (ST-n), or the version where the step is the record
 	Version string `json:"version"` // the step's record
+
+	foton *cockpit.Foton // the record as the feed gave it (feedFoton)
+}
+
+// corpusName is how the core names the file a publish keeps its based-on in (cockpit/foton.go).
+var corpusName = regexp.MustCompile(`(^|/)corpus/[^/]+-[0-9]+\.json$`)
+
+// feedFoton is the foton in a feed's envelope: its command and files. Reading it from the registry again by its id
+// takes longer the more records there are, so a loop over every step would grow with their square. It has no
+// locators, signer or based-on ids; fotonOf has.
+func feedFoton(id string, envelope json.RawMessage) *cockpit.Foton {
+	var env core.Envelope
+	if json.Unmarshal(envelope, &env) != nil {
+		return nil
+	}
+	f, _, err := registry.ParseFotonEnvelope(env)
+	if err != nil || f == nil {
+		return nil
+	}
+	out := &cockpit.Foton{ID: id, Kind: f.Protocol.Kind}
+	out.Cmd, _ = f.Protocol.Descriptor["cmd"].(string)
+	for _, in := range f.Inputs {
+		out.Files = append(out.Files, cockpit.FotonFile{Path: in.Path, Role: cockpit.RoleIn, Hash: in.Hash})
+		if out.CorpusFile == "" && corpusName.MatchString(in.Path) {
+			out.CorpusFile = in.Path
+		}
+	}
+	for _, o := range f.Outputs {
+		out.Files = append(out.Files, cockpit.FotonFile{Path: o.Path, Role: cockpit.RoleOut, Hash: o.Hash})
+	}
+	return out
 }
 
 // resultsHere answers, for each path a step here wrote, the step whose bytes are here now. It reads the records from
@@ -33,16 +66,19 @@ func resultsHere(ctx context.Context, known *fotonsHere, root string, brought ma
 		}
 		return h
 	}
-	asRead := func(f *core.Foton) bool {
-		for _, in := range f.Inputs {
-			if h := here(in.Path); !strings.HasPrefix(in.Path, ".kton/") && (h == "" || !sameHash(h, in.Hash)) {
+	asRead := func(f *cockpit.Foton) bool {
+		for _, in := range f.Files {
+			if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
+				continue
+			}
+			if h := here(in.Path); h == "" || !sameHash(h, in.Hash) {
 				return false
 			}
 		}
 		return true
 	}
 	type found struct {
-		id     string
+		foton  *cockpit.Foton
 		asRead bool
 	}
 	by := map[string]found{}
@@ -50,17 +86,13 @@ func resultsHere(ctx context.Context, known *fotonsHere, root string, brought ma
 		if p := publisherID(id); p != id && known.env[p] != nil {
 			continue // rebuilt from a step whose own record is here too
 		}
-		var env core.Envelope
-		if json.Unmarshal(known.env[id], &env) != nil {
-			continue
-		}
-		f, _, err := registry.ParseFotonEnvelope(env)
-		if err != nil || f == nil {
+		f := feedFoton(id, known.env[id])
+		if f == nil {
 			continue
 		}
 		var paths []string
-		for _, o := range f.Outputs {
-			if o.Path == "" || brought[o.Path] || strings.HasPrefix(o.Path, ".kton/") {
+		for _, o := range f.Files {
+			if o.Role != cockpit.RoleOut || o.Path == "" || brought[o.Path] || strings.HasPrefix(o.Path, ".kton/") {
 				continue
 			}
 			if h := here(o.Path); h != "" && sameHash(h, o.Hash) {
@@ -73,22 +105,23 @@ func resultsHere(ctx context.Context, known *fotonsHere, root string, brought ma
 		ok := asRead(f)
 		for _, p := range paths {
 			if ok || !by[p].asRead {
-				by[p] = found{id, ok}
+				by[p] = found{f, ok}
 			}
 		}
 	}
 	steps := map[string]string{}
 	out := []result{}
 	for p, f := range by {
-		if _, ok := steps[f.id]; !ok {
-			steps[f.id] = f.id
+		id := f.foton.ID
+		if _, ok := steps[id]; !ok {
+			steps[id] = id
 			if r := currentResolver(); r != nil {
-				if st, _, err := r.Step(ctx, root, f.id); err == nil && st != "" {
-					steps[f.id] = st
+				if st, _, err := r.Step(ctx, root, id); err == nil && st != "" {
+					steps[id] = st
 				}
 			}
 		}
-		out = append(out, result{Path: p, Step: steps[f.id], Version: f.id})
+		out = append(out, result{Path: p, Step: steps[id], Version: id, foton: f.foton})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out

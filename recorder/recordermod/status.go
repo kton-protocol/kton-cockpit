@@ -117,10 +117,12 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 			brought[e.Path] = true
 		}
 	}
+	read := map[string]*cockpit.Foton{} // the steps the feed gave already
 	for _, r := range resultsHere(ctx, &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}, root, brought) {
 		if !seen[r.Version] {
 			seen[r.Version] = true
 			ids = append(ids, r.Version)
+			read[r.Version] = r.foton
 		}
 	}
 	sort.Strings(ids)
@@ -142,9 +144,12 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 		return f
 	}
 	for _, id := range ids {
-		f, err := fotonOf(ctx, c, id)
-		if err != nil {
-			continue // not readable here: said with the unread sources
+		f := read[id]
+		if f == nil {
+			var err error
+			if f, err = fotonOf(ctx, c, id); err != nil {
+				continue // not readable here: said with the unread sources
+			}
 		}
 		if len(marked[f.ID]) == 0 && !ranHere(root, f) {
 			continue // another version's files are here (a select): this one is not

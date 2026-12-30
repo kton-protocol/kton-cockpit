@@ -3,6 +3,7 @@ package recordermod
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -190,5 +191,49 @@ func TestARebuiltTwinIsNotASecondStep(t *testing.T) {
 		if got := statusHere(t); len(got) != 1 {
 			t.Errorf("status %s", mustJSON(t, got))
 		}
+	}
+}
+
+// The based-on file is no input the work read: a rerun signed with one is the step here also where that file is not.
+func TestABasedOnFileThatIsNotHereDoesNotMakeAnInputNewer(t *testing.T) {
+	r := ownRepo(t)
+	r.Write(t, "out.txt", "same\n")
+	r.Write(t, "in.txt", "2\n")
+	const basis = "work/corpus/s-1.json"
+	r.Write(t, basis, `{"corpus":[]}`)
+	rerun := author(t, r, []string{"in.txt", basis}, []string{"out.txt"}, "sh a.sh")
+	r.Write(t, "in.txt", "1\n")
+	author(t, r, []string{"in.txt"}, []string{"out.txt"}, "sh a.sh") // read last, so it is taken unless the other is as read
+	r.Write(t, "in.txt", "2\n")
+	if err := os.Remove(basis); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusHere(t); len(got) != 1 || got[rerun].State != "inputs as read" || len(got[rerun].Inputs) != 1 {
+		t.Errorf("status %s", mustJSON(t, got))
+	}
+}
+
+// Status takes the steps run here from the feed's answer: read one by one, some hundred steps take half a minute.
+func TestStatusTakesTheStepsHereFromTheFeed(t *testing.T) {
+	r := ownRepo(t)
+	r.Write(t, "in.txt", "1\n")
+	r.Write(t, "out.txt", "1\n")
+	id := author(t, r, []string{"in.txt"}, []string{"out.txt"}, "sh a.sh")
+	c := openHere(t, r)
+	res := resultsHere(context.Background(), &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}, r.Root, nil)
+	want, err := fotonOf(context.Background(), c, id)
+	if err != nil || len(res) != 1 || res[0].foton == nil {
+		t.Fatalf("%v %+v", err, res)
+	}
+	got := res[0].foton
+	if got.ID != want.ID || got.Cmd != want.Cmd || got.Kind != want.Kind || mustJSON(t, got.Files) != mustJSON(t, want.Files) {
+		t.Errorf("from the feed %s, by its id %s", mustJSON(t, got), mustJSON(t, want))
+	}
+	n := fotonReads.Load()
+	if _, err := status(context.Background(), c, r.Root); err != nil {
+		t.Fatal(err)
+	}
+	if n = fotonReads.Load() - n; n != 0 {
+		t.Errorf("status read %d record(s) by id", n)
 	}
 }
