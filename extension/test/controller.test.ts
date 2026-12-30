@@ -3227,13 +3227,38 @@ test("open by id: a proposal for another decider is not called decided; it opens
       t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "For the lead" })];
       const { h, wb } = await setup({}, t, id);
       const said1 = await wb.openById("aaaaaaaa");
-      assert.equal(said1, `For the lead: this window knows of no decision on it yet. It is for ${said} to decide, and this window does not have that key. The page opens for reading only.`, who);
+      assert.equal(said1, "Read only, for another to decide: For the lead", who);
       assert.equal(h.infos.at(-1), said1);
       const p = h.panels.at(-1);
       assert.equal(p?.key, `claim:${HEX("a")}`, "its Claim page");
       assert.doesNotMatch(p?.html ?? "", /data-choice|data-testid="choose-/, "no choice there");
+      assert.ok(p?.html.includes(`data-testid="for-another">This is for <span class="mono">${said}</span> to decide. When this page was opened, this window did not have that key and knew of no decision on it.</div>`), "the page says who decides, and stays");
       wb.stop();
     }
+  }
+});
+
+test("claim page: the line that a proposal is for another decider stands only on such a one, not on a decided one, the person's own or another claim", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const P = (over: Record<string, string>) => ({ msg: iri("a"), area: "qa", title: "T", text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: "2026-11-18T10:00:00Z", ...over });
+  const D = { d: iri("8"), answers: iri("a"), outcome: "https://schema.org/AcceptAction", choice: "b", s: agentIri("ffff444455556666"), by: "lead", byTier: "agent", byDecider: "true", when: "2026-11-18T11:00:00Z" };
+  for (const [what, proposal, decides, line] of [
+    ["for another", P({ decider: "ffff444455556666" }), [], true],
+    ["for another, decided", P({ decider: "ffff444455556666" }), [D], false],
+    ["for the person", P({ decider: PKID }), [], false],
+    ["for anyone", P({}), [], false],
+    ["another claim", P({ msg: iri("b"), decider: "ffff444455556666" }), [], false],
+  ] as const) {
+    const t = new FakeTransport();
+    t.answers["N proposals"] = [proposal];
+    t.answers["N decides"] = [...decides];
+    t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "T" })];
+    const { h, wb } = await setup({}, t);
+    await wb.openClaim(FIND_ROW("a", { title: "T" }));
+    const p = h.panels.at(-1);
+    assert.equal(p?.key, `claim:${HEX("a")}`, what);
+    assert.equal(/data-testid="for-another"/.test(p?.html ?? ""), line, what);
+    wb.stop();
   }
 });
 

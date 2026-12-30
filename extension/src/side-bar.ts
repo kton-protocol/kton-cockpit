@@ -1087,7 +1087,8 @@ export class SideBar {
       if (waits.shown) this.d.status?.(waits.text);
       return;
     }
-    const wait = { text: `Opening the conversation of ${label} on ${machine} in a new window. Waiting for the cockpit to answer.`, shown: false };
+    // short, the wait first: VS Code cuts a notice after about 60 characters
+    const wait = { text: `Waiting for the cockpit to open ${label} on ${machine}`, shown: false };
     this.asking.set(key, wait);
     let asked: Outcome<unknown>;
     try {

@@ -155,6 +155,8 @@ export interface ClaimView {
   readonly withdrawals?: readonly WithdrawalRow[];
   /** claims about this one whose template declares that it answers this one's (a decision on a proposal) */
   readonly answeredBy?: readonly RelatedRow[];
+  /** a proposal for another decider, with no decision known when the page was opened: whom it names */
+  readonly decider?: string;
   readonly now: number;
   /** the files the claim signed (its subject and file fields), as the controller found them */
   readonly signed?: readonly SignedRow[];
@@ -270,6 +272,8 @@ export function claimPage(v: ClaimView, nonce: string): string {
       ? `<div class="muted" data-testid="closed">Closed by ${esc(closer.from ?? "an unknown signer")}${at(closer.when)}</div>`
       : "";
   const otherLines = byOthers.map((w) => `<div class="muted" data-testid="withdrawal-other">A withdrawal by ${esc(w.from ?? "an unknown signer")}, who is not its proposer${at(w.when)}: it stays as it was</div>`).join("");
+  // withdrawn or closed is said above and says enough
+  const deciderLine = v.decider && !closedLine ? `<div class="muted" data-testid="for-another">This is for <span class="mono">${esc(v.decider)}</span> to decide. When this page was opened, this window did not have that key and knew of no decision on it.</div>` : "";
   const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
   const body = bodyName ? `<div class="box" data-testid="claim-body">${bodyName === "outcome" ? outcomeHtml(first(bodyName) ?? "", v.labels?.["outcome"]) : shortenHashes(first(bodyName) ?? "")}</div>` : "";
   // a hash that is one of the claim's signed files is a file, not an unreadable claim: it shows under Signed files only
@@ -293,7 +297,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
   const slots = (v.slots ?? []).map((s, i) => `<div class="slot"><button class="secondary" data-slot="${i}" data-testid="package-view">${esc(s.label)}</button>${s.description ? ` <span class="muted">${esc(s.description)}</span>` : ""}</div>`).join("");
   const page = `<h1 data-testid="claim-title">${esc(title)}</h1>
 <div class="muted" data-testid="claim-meta">${meta}</div>
-${closedLine}${otherLines}
+${closedLine}${deciderLine}${otherLines}
 ${checks.answer}
 ${body}
 ${about ? withChecks(aboutLine(about.o, about), "about", checks.byField) : ""}

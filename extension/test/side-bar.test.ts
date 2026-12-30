@@ -1549,7 +1549,7 @@ test("this PC's take and lane lookups never land on another machine's row of the
 });
 
 test("machines: an open request without an answer for 2 s says what the window waits for, until the answer; a second click meanwhile asks nothing", async () => {
-  const waits = "Opening the conversation of a on buildhost in a new window. Waiting for the cockpit to answer.";
+  const waits = "Waiting for the cockpit to open a on buildhost";
   let answer: (r: Outcome<unknown>) => void = () => undefined;
   const slow = () => new Promise<Outcome<unknown>>((r) => (answer = r));
   const m = machinesBar({ request: slow() });

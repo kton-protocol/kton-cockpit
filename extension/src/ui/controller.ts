@@ -2409,9 +2409,9 @@ export class Workbench {
     }
     const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d)).map((d) => `${signerLabel(d["by"], d["byTier"])}${d["when"] ? ` at ${d["when"]}` : ""}${d["choice"] ? ` (${d["choice"]})` : ""}`);
     if (!by.length) {
-      // nobody decided it: openDecisions leaves out a proposal that names a decider who is not this window's person, too
-      const decider = (hit.row["decider"] ?? "").trim().replaceAll("https://kton.dev/agent/", "");
-      const open = `${hit.row["title"] ?? idOf(msg)}${copy}: this window knows of no decision on it yet. It is for ${decider} to decide, and this window does not have that key. The page opens for reading only.`;
+      // nobody decided it: openDecisions leaves out a proposal that names a decider who is not this window's person, too.
+      // Short, what matters first: VS Code cuts a notice after about 60 characters; the page says who decides (forAnother)
+      const open = `Read only, for another to decide: ${hit.row["title"] ?? idOf(msg)}${copy}`;
       this.host.info(open);
       await this.openClaimById(hex(msg), hex(msg).slice(0, 8));
       return open;
@@ -2419,6 +2419,13 @@ export class Workbench {
     const text = `${hit.row["title"] ?? idOf(msg)}${copy}: already decided by ${by.join(", ")}.`;
     this.host.info(text);
     return text;
+  }
+
+  /** The decider a proposal of this window names, when that is not this window's person and no decision that counts is known; else undefined. */
+  private forAnother(hex: string): string | undefined {
+    const row = this.proposals.find((p) => hexOfId(p["msg"]) === hex);
+    if (!row || this.openDecisions().some((d) => d["msg"] === row["msg"]) || this.decides.some((d) => d["answers"] === row["msg"] && this.counts(d))) return undefined;
+    return (row["decider"] ?? "").trim().replaceAll("https://kton.dev/agent/", "") || undefined;
   }
 
   /** How long the search for a claim by id may take before it says so (cross-scope reads can take a minute). */
@@ -2693,7 +2700,8 @@ export class Workbench {
       const answeredBy = ownTpl === undefined ? [] : related.filter((r) => r.p.split(/[#/]/).pop() === "about" && !gone.has(r.x) && this.answersOfPredicate(r.pred) === ownTpl && this.packageOfPredicate(r.pred) === ownPkg);
       // the words for its fields' values: what the controls of its package that say its template label them (JSON Schema titles)
       const labels = ownTpl !== undefined && ownPkg !== undefined ? valueLabels(this.packages.controlsSaying(ownPkg, ownTpl)) : undefined;
-      const base = { id: `sha256:${hex}`, meta: withTitle, fields, related, closers, withdrawals, answeredBy, ...(labels ? { labels } : {}), ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      const decider = this.forAnother(hex);
+      const base = { id: `sha256:${hex}`, meta: withTitle, ...(decider ? { decider } : {}), fields, related, closers, withdrawals, answeredBy, ...(labels ? { labels } : {}), ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
       // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)
