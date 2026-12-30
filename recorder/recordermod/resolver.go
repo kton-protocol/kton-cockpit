@@ -125,7 +125,9 @@ func resolveFotonHere(ctx context.Context, c *cockpit.Cockpit, id string) (*cock
 	if local == "" || local == id {
 		return f, err
 	}
-	fmt.Fprintf(os.Stderr, "%s is here as %s\n", short(id), short(local))
+	if shownID(local) != id { // else the id given is the one shown everywhere: nothing to say
+		fmt.Fprintf(os.Stderr, "%s is here as %s\n", short(id), short(local))
+	}
 	return fotonOf(ctx, c, local)
 }
 

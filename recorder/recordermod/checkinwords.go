@@ -162,7 +162,7 @@ func wordOnCheckedIn(ctx context.Context, c *cockpit.Cockpit, root string, cands
 // here, else from its record).
 func (cs checkedInCandidate) answers(key string) bool {
 	clean := filepath.ToSlash(filepath.Clean(key))
-	if key == cs.ID || key == cs.Command || clean == cs.Path {
+	if key == cs.ID || key == publisherID(cs.ID) || key == cs.Command || clean == cs.Path {
 		return true
 	}
 	if s := cs.step; s != nil {

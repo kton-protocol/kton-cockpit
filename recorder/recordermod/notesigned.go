@@ -152,10 +152,11 @@ func versionNotes(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, ids
 			continue
 		}
 		seen[id] = true
-		v, err := fotonOf(ctx, c, id)
-		if err != nil {
+		v, err := fotonOf(ctx, c, resolveID(ctx, c, id)) // a rebuilt record names its base by the published id
+		if err != nil || v.ID != id && seen[v.ID] {
 			continue
 		}
+		seen[v.ID] = true
 		same := false
 		for _, x := range v.Files {
 			same = same || (x.Role == cockpit.RoleOut && writes[x.Path])
@@ -163,8 +164,7 @@ func versionNotes(ctx context.Context, c *cockpit.Cockpit, f *cockpit.Foton, ids
 		if !same {
 			continue
 		}
-		res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: v.ID})
-		noteUnread(res)
+		res, err := aboutRecord(ctx, c, v.ID)
 		if err != nil {
 			continue
 		}
@@ -262,8 +262,7 @@ func noteSigned(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("recorder note: %s is not a published step here: %w", pos[0], err)
 	}
-	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: f.ID})
-	noteUnread(res)
+	res, err := aboutRecord(ctx, c, f.ID)
 	if err != nil {
 		return fmt.Errorf("recorder note: reading the claims about %s: %w", short(f.ID), err)
 	}
@@ -273,16 +272,17 @@ func noteSigned(ctx context.Context, args []string) error {
 	if edit {
 		if r := sn.reviewedByOther(); r != nil {
 			return fmt.Errorf("recorder note: %s was reviewed%s: a note on it is no longer edited, only added: cockpit recorder note %s '<text>'",
-				short(f.ID), reviewedBy(*r), f.ID)
+				short(f.ID), reviewedBy(*r), shownID(f.ID))
 		}
 		cur := sn.ownCurrent()
 		if cur == nil {
-			return fmt.Errorf("recorder note: no note of yours on %s to edit; add one: cockpit recorder note %s '<text>'", short(f.ID), f.ID)
+			return fmt.Errorf("recorder note: no note of yours on %s to edit; add one: cockpit recorder note %s '<text>'", short(f.ID), shownID(f.ID))
 		}
 		fields["replaces"] = cur.ID
 		a.Replaces = cur.ID
 	}
-	said, err := c.Say(ctx, cockpit.SayRequest{Subject: f.ID, Template: "note", Fields: fields})
+	// about the foton it was published as: an id of this folder alone says nothing to anybody else
+	said, err := c.Say(ctx, cockpit.SayRequest{Subject: publisherID(f.ID), Template: "note", Fields: fields})
 	if err != nil {
 		var ref *cockpit.Refusal
 		if errors.As(err, &ref) && strings.Contains(ref.Code, "template") {

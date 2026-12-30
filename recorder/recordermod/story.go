@@ -161,7 +161,7 @@ func cmdStory(ctx context.Context, args []string) error {
 		fmt.Printf("%s  %s\n", s.Path, short(s.Hash))
 	}
 	name := func(id string) string { // a record's short id, and the foton it was published as (the step's word)
-		if p, ok := s.PublishedAs[id]; ok {
+		if p, ok := s.PublishedAs[id]; ok && shownID(id) == id {
 			return short(id) + " (published as " + short(p) + ", from the step)"
 		}
 		return short(id)
@@ -175,7 +175,9 @@ func cmdStory(ctx context.Context, args []string) error {
 		if st.SignerName != "" {
 			fmt.Printf("      signed by  %s\n", st.SignerName)
 		}
-		if st.Published != "" {
+		if shownID(st.ID) != st.ID {
+			fmt.Printf("      here as    %s  (rebuilt from the step)\n", cut(st.ID))
+		} else if st.Published != "" {
 			fmt.Printf("      published as %s  (from the step)\n", short(st.Published))
 		}
 		for _, b := range st.BasedOn {
@@ -250,8 +252,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	if rec, err := c.Ask(ctx, cockpit.AskRequest{Query: "record", Ref: f.ID}); err == nil && rec != nil {
 		st.SignerName = rec.SignerName
 	}
-	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: f.ID})
-	noteUnread(res)
+	res, err := aboutRecord(ctx, c, f.ID)
 	if err == nil && res != nil {
 		for _, cl := range res.Claims {
 			if cl.Scope != "" {
@@ -263,7 +264,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 				continue // notes, reviews and reproductions: below
 			}
 			if cl.Predicate == basedOnIRI {
-				if b := ref(cl.Object); b != "" && b != f.ID && !contains(st.BasedOn, b) && !contains(st.SaidBasedOn, b) {
+				if b := ref(cl.Object); b != "" && b != f.ID && b != publisherID(f.ID) && !names(st.BasedOn, b) && !contains(st.SaidBasedOn, b) {
 					st.SaidBasedOn = append(st.SaidBasedOn, b)
 				}
 				continue
@@ -292,7 +293,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 			}
 			st.WordsFrom = "step"
 		}
-		if w.BasedOn != "" && !contains(st.BasedOn, w.BasedOn) {
+		if w.BasedOn != "" && !names(st.BasedOn, w.BasedOn) {
 			st.StepBasedOn = w.BasedOn
 		}
 		if w.Published != "" && w.Published != f.ID {

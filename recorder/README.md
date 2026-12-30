@@ -84,6 +84,10 @@ cockpit recorder check-in gof.txt --describe 'qc.R=…' --rationale 'qc.R=…'  
 cockpit recorder story gof.txt
 ```
 
+**Ids on improve:** a folder set up from improve holds records rebuilt from the steps, each under an id of its own. The
+recorder shows the id a step was published under and takes both. In `--json` such an object has the folder's own id as
+`record`. That the two are the same step is improve's word; nothing here checked it.
+
 
 **R in a terminal:** `cockpit recorder r` in the project directory (`-- <args>` for R's own; `KTON_R=radian` for
 radian). It starts R with the shim and R's profile and becomes R; a variable already set is kept. R hashes under

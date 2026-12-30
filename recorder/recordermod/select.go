@@ -88,7 +88,7 @@ func selectStep(ctx context.Context, c *cockpit.Cockpit, root, id string, o *opt
 	done[f.ID] = true
 	p := &plan{root: f, fotons: map[string]*cockpit.Foton{f.ID: f}, order: []string{f.ID}, files: map[string]*planned{}, carry: true,
 		doneAs:    "selected",
-		commitMsg: fmt.Sprintf("select: foton %s (%s), its inputs and outputs as it recorded them", f.ID, f.Cmd)}
+		commitMsg: fmt.Sprintf("select: foton %s (%s), its inputs and outputs as it recorded them", shownID(f.ID), f.Cmd)}
 	for _, x := range f.Files {
 		if strings.HasPrefix(x.Path, ".kton/") || isCorpus(f, x.Path) {
 			continue
@@ -247,7 +247,7 @@ func refuseLater(f *cockpit.Foton, hit []affected) error {
 	fmt.Fprintf(&b, "recorder select: this changes the inputs of %d later step(s) here; nothing was written.\n", len(steps))
 	for _, a := range hit {
 		fmt.Fprintf(&b, "  %s (%s) read %s (%s); here now %s, select %s brings %s",
-			a.Step, a.Cmd, a.Path, short(a.Read), short(a.Here), short(f.ID), short(a.Brings))
+			shownID(a.Step), a.Cmd, a.Path, short(a.Read), short(a.Here), short(f.ID), short(a.Brings))
 		if sameHash(a.Read, a.Brings) {
 			b.WriteString(" (the bytes it read)")
 		}
@@ -281,7 +281,7 @@ func matching(ctx context.Context, c *cockpit.Cockpit, hit []affected) (matches,
 			if err != nil || filesOf(m)[a.Path].Hash == "" || filesOf(m)[a.Path].Role != cockpit.RoleIn {
 				continue
 			}
-			if m.Cmd == g.Cmd || contains(m.Corpus, g.ID) || contains(g.Corpus, m.ID) {
+			if m.Cmd == g.Cmd || names(m.Corpus, g.ID) || names(g.Corpus, m.ID) {
 				found = m.ID // the last the union names: the newest it knows
 			}
 		}
