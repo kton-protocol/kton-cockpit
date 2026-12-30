@@ -291,7 +291,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 					return nil
 				})
 			}
-			for _, p := range pipelines(forks) {
+			for _, p := range pipelines(forks, l.first.PID) {
 				if slices.ContainsFunc(p.forks, func(f *fork) bool { return f.log != nil && !tree(f.log, map[*logFile]bool{}) }) {
 					continue // a person works in one of them
 				}

@@ -8,7 +8,8 @@
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`
   in a pipeline and for a loop that reads from one; what the shell did itself there stands in the command as
-  `(shell commands)`. A redirect is still not in the command. This needs the new shim: run `cockpit recorder install`
+  `(shell commands)`. A loop is one step with all its rounds, so each of its results has the inputs of every round. What a
+  terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. This needs the new shim: run `cockpit recorder install`
   after the update and open new terminals. What was recorded before stays as it was. Checked by
   `recorder/recordermod/pipelines_test.go`.
 

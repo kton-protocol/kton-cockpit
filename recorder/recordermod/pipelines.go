@@ -82,8 +82,9 @@ func (l *logFile) forks() []*fork {
 type pipeline struct{ forks []*fork }
 
 // pipelines puts together the forks that a pipe connects: one writes into it, another reads from it. A pipe with one end
-// here is none of a command's: the shell's own output, `x=$(cmd)`.
-func pipelines(forks []*fork) []pipeline {
+// here is none of a command's: the shell's own output, `x=$(cmd)`. Nor is one of which two processes that the shell itself
+// (process shell) forked hold the same end: in `a | b` one does, and `exec 3> >(tee log)` lends its pipe to every command.
+func pipelines(forks []*fork, shell int) []pipeline {
 	group := map[*fork]int{}
 	for i, f := range forks {
 		group[f] = i
@@ -97,12 +98,20 @@ func pipelines(forks []*fork) []pipeline {
 		}
 	}
 	for id, fs := range byPipe {
-		holds := func(writes bool) bool {
-			return slices.ContainsFunc(fs, func(f *fork) bool {
-				return slices.ContainsFunc(f.ends, func(e pipeEnd) bool { return e.pipe == id && e.writes == writes })
-			})
+		holds := func(writes bool) (all, own int) {
+			for _, f := range fs {
+				if slices.ContainsFunc(f.ends, func(e pipeEnd) bool { return e.pipe == id && e.writes == writes }) {
+					all++
+					if f.first.PPID == shell {
+						own++
+					}
+				}
+			}
+			return all, own
 		}
-		if !holds(true) || !holds(false) {
+		w, ownW := holds(true)
+		r, ownR := holds(false)
+		if w == 0 || r == 0 || ownW > 1 || ownR > 1 {
 			continue
 		}
 		for _, f := range fs[1:] {
@@ -175,12 +184,17 @@ func (p pipeline) command(roots []string) (cmd, cwd string) {
 		}
 		return fs, end
 	}
+	// aside says that a pipe is not what its writers' stdout goes into: >(…) on their command line, or 2> >(…)
+	aside := func(pipe string) bool {
+		ws, _ := with(pipe, true)
+		return !slices.ContainsFunc(ws, func(f *fork) bool { return slices.Contains(f.ends, pipeEnd{pipe, 1, true}) })
+	}
 	// the pipe f reads as its stdin, "" when none here writes it; given says it is another program's >(f)
 	stdin := func(f *fork) (pipe string, given bool) {
 		for _, e := range f.ends {
 			if e.fd == 0 && !e.writes {
-				if ws, w := with(e.pipe, true); len(ws) > 0 {
-					return e.pipe, w.named()
+				if ws, _ := with(e.pipe, true); len(ws) > 0 {
+					return e.pipe, aside(e.pipe)
 				}
 			}
 		}
@@ -191,7 +205,7 @@ func (p pipeline) command(roots []string) (cmd, cwd string) {
 		_, given := stdin(f)
 		if !given && !slices.ContainsFunc(f.ends, func(e pipeEnd) bool {
 			rs, _ := with(e.pipe, false)
-			return e.writes && !e.named() && len(rs) > 0
+			return e.writes && !aside(e.pipe) && len(rs) > 0
 		}) {
 			last = append(last, f)
 		}
@@ -215,13 +229,18 @@ func (p pipeline) command(roots []string) (cmd, cwd string) {
 		}
 		s = typed(toolcall.SplitCmdline(s), s, dir, roots)
 		for _, e := range f.ends {
-			if !e.named() || busy[e.pipe] {
+			errors := e.fd == 2 && e.writes && aside(e.pipe)
+			if !e.named() && !errors || busy[e.pipe] {
 				continue
 			}
 			if others, _ := with(e.pipe, !e.writes); len(others) > 0 {
 				busy[e.pipe] = true
 				sub := map[bool]string{true: ">(", false: "<("}[e.writes] + text(others) + ")"
 				delete(busy, e.pipe)
+				if errors {
+					s += " 2> " + sub
+					continue
+				}
 				s = regexp.MustCompile(`(/dev|/proc/self)/fd/`+strconv.Itoa(e.fd)+`\b`).ReplaceAllLiteralString(s, sub)
 			}
 		}
@@ -238,7 +257,7 @@ func (p pipeline) command(roots []string) (cmd, cwd string) {
 				_, given := stdin(f)
 				return given && len(fs) > 1 && slices.ContainsFunc(fs, func(o *fork) bool { // >(f) of one of them, which it is written with
 					return slices.ContainsFunc(o.ends, func(w pipeEnd) bool {
-						return w.writes && w.named() && slices.ContainsFunc(f.ends, func(r pipeEnd) bool { return !r.writes && r.pipe == w.pipe })
+						return w.writes && aside(w.pipe) && slices.ContainsFunc(f.ends, func(r pipeEnd) bool { return !r.writes && r.pipe == w.pipe })
 					})
 				})
 			}

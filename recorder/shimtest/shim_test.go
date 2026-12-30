@@ -628,6 +628,7 @@ func TestShim_AForkSaysItsPipes(t *testing.T) {
 		"as files":                {"diff <(cat in) <(sort in)", "w1 cat | w1 sort | r63 r62 diff"},
 		"after another redirect":  {"sort < in > >(cat > out); sleep 0.2", "w1 sort | r0 cat | sleep"},
 		"a loop":                  {"cat in | while read x; do : > out; done; sleep 0", "w1 cat | r0 | sleep"},
+		"the shell's own output":  {"exec > >(cat > out); sort in; sort in | cat; exec > /dev/null; sleep 0.2", "cat | sort | w1 sort | cat | sleep"},
 		"none":                    {"sort < in > out; sort in > out", "sort | sort"},
 		"a named one is no pipe":  {"mkfifo p; sort < p > out & cat in > p; wait", "mkfifo | sort | cat"},
 		"read by the shell alone": {"x=$(cat in); sleep 0", "w1 cat | sleep"},
@@ -653,7 +654,11 @@ func TestShim_AForkSaysItsPipes(t *testing.T) {
 			}
 			var got []string
 			for _, pid := range order {
-				got = append(got, strings.Join(of[pid], " "))
+				g := strings.Join(of[pid], " ")
+				if name == "the shell's own output" { // whether the first cat says it depends on which of the two is faster
+					g = strings.TrimPrefix(g, "r0 ")
+				}
+				got = append(got, g)
 			}
 			want := strings.Split(c.want, " | ")
 			slices.Sort(got)
@@ -662,7 +667,8 @@ func TestShim_AForkSaysItsPipes(t *testing.T) {
 				t.Errorf("got %q, want %q", got, want)
 			}
 			for id, ends := range pipes {
-				if name != "read by the shell alone" && !(slices.Contains(ends, "r") && slices.Contains(ends, "w")) {
+				if !strings.Contains(name, "shell") && !( // there it holds the other end itself
+				slices.Contains(ends, "r") && slices.Contains(ends, "w")) {
 					t.Errorf("%s has the ends %q, want both", id, ends)
 				}
 			}

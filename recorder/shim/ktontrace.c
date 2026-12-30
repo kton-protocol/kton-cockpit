@@ -26,7 +26,8 @@
  *   spawn     q         program         child=PID (posix_spawn);cwd=…;argv=… (execve/execv/execvp/posix_spawn)
  *   pipe      r|w       pipe:[inode]    fd=N  a process forked by the one that wrote the exec line holds this end of a
  *                                       pipe as stdin, stdout or stderr, or (N > 2) its command line names it
- *                                       (/dev/fd/63); before its first event, and before its spawn when it changed
+ *                                       (/dev/fd/63); not one that the other has as its own stdin, stdout or
+ *                                       stderr; before its first event, and before its spawn when it changed
  *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
  *
  * What a program looks up below /proc is not logged (a monitor does so every second).
@@ -65,7 +66,7 @@
 /* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
  * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
  * TestShimSourceID gives the value to put here after a change. */
-__attribute__((used)) static const char shim_source[] = "kton-shim-source:cdbfd61403731b996f10d4ddf663cee8b59b3c1792ee2e80b6d9e6fc6109578d";
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:20068a391816f1a446b622a994fb6f567086182e1d2d2514022535580270528f";
 
 static int log_fd = -1;
 static dev_t log_dev;
@@ -170,6 +171,12 @@ static void emit_pipe(int fd) {
     if (len <= 0) return;
     to[len] = 0;
     if (strncmp(to, "pipe:[", 6) != 0) return; /* a named one is a file's name */
+    for (int own = 0; own < 3; own++) { /* `exec > >(tee log)`: every later command has it from the shell */
+        char its[64], is[64];
+        snprintf(its, sizeof its, "/proc/%d/fd/%d", (int)image_pid, own);
+        ssize_t n = readlink(its, is, sizeof is);
+        if (n == len && memcmp(is, to, (size_t)n) == 0) return;
+    }
     if (fd < 3) {
         if (piped[fd] == (unsigned long long)st.st_ino) return;
         piped[fd] = (unsigned long long)st.st_ino;
