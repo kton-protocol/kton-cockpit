@@ -416,8 +416,14 @@ export class OpenTabs {
       await this.openTabNow(session, lane, dir, surface, freed ? undefined : heldAs, opts.here === true, freed);
     } finally {
       this.opening.delete(session);
+      // no new window says it
+      if (this.oldWindows.delete(session)) this.host.notice?.(oldWindowText(lane));
     }
   }
+  /** the sessions whose old window may still be open, not said yet */
+  private readonly oldWindows = new Set<string>();
+  /** those whose new window was asked to say it: said here when its chat does not start */
+  private readonly handedOld = new Set<string>();
   /** the sessions taken here whose conversation does not run yet: their takes lapse sooner */
   private readonly starting = new Set<string>();
   /** the sessions an open is under way for */
@@ -536,7 +542,8 @@ export class OpenTabs {
         }
         if (early === undefined) await cw.openWindow(o.dir, session);
         const chat = cw.watch(o.id);
-        cw.handOff({ session, id: o.id, dir: o.dir });
+        cw.handOff({ session, id: o.id, dir: o.dir, ...(this.oldWindows.has(session) ? { old: true as const } : {}) });
+        if (this.oldWindows.delete(session)) this.handedOld.add(session);
         this.chatWindows.set(session, { cw, dir: o.dir });
         this.host.log(`session ${session}: open in a second window (chat on ${o.id} in ${o.dir})`);
         return this.watch(session, lane, chat, o.id, true, true);
@@ -682,6 +689,7 @@ export class OpenTabs {
     this.chatWindows.delete(session);
     this.elsewhere.delete(session);
     this.cutOff.delete(session);
+    this.handedOld.delete(session);
     this.procs.delete(session);
     this.since.delete(session);
     this.closing.delete(session);
@@ -711,8 +719,10 @@ export class OpenTabs {
       if (this.open.get(session) !== tab || this.closing.has(session)) return tell(`${lane} is being handed back; open it again in a moment`);
       if (this.openAt(session) !== "cut-off") return tell(`${lane} is ${OPEN_ELSEWHERE}.`);
       if (!(await this.endView(session, tab, p, "in a window that lost its connection", to))) return tell(`${lane} is being handed back; open it again in a moment`);
-      // that window can often not say it itself: VS Code may give up its connection to the extensions for good while the rest of it is back
-      this.host.notice?.(oldWindowText(lane));
+      // that window can often not say it itself: VS Code may give up its connection to the extensions for good while the rest of it is
+      // back. Said where the person looks next: here for a terminal, in the conversation's new window else (openTab)
+      if (to === "terminal") this.host.notice?.(oldWindowText(lane));
+      else this.oldWindows.add(session);
       return true;
     } finally {
       this.freeing.delete(session);
@@ -743,6 +753,7 @@ export class OpenTabs {
         const say = `${lane}'s chat did not start in the second window: it is back in tmux. The kton log has the details.`;
         if (this.host.info) this.host.info(say);
         else this.host.warn(say);
+        if (this.handedOld.has(session)) this.host.notice?.(oldWindowText(lane));
       } else this.host.log(`session ${session}: the ${this.chats.has(session) ? "chat" : "tab"} ${exit.by === "process" ? "ended by itself" : "was closed"} (exit ${code ?? "unknown"}, ${seconds} s open)`);
       // the program ended with an error at once and took the terminal with it: say so, or a tab that never started looks like nothing happened
       if (exit.by === "process" && code !== undefined && code !== 0 && seconds < QUICK_EXIT_S) this.host.warn(`${lane}'s tab ended right after it opened (exit ${code}): it is back in tmux. The kton log has the details.`);

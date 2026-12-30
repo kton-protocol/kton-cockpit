@@ -92,24 +92,86 @@ export const endedText = (e: EndedChat): string =>
   `This tab of ${e.session} is no longer live: the conversation ${e.to === "window" ? "was opened in another window" : "went back to its terminal"}. What you send here does not arrive. Copy any text you still need, then close the tab.`;
 export const CLOSE_TAB = "Close this tab";
 
+/** The chats that run in a window, by conversation id. */
+export type RanHere = Readonly<Record<string, { readonly pid: number; readonly start: string }>>;
+
 /** The chats of this window, looked at with each question whether it answers: one that another window ended is told once, when somebody is there to read it. */
 export class EndedChats {
-  private readonly seen = new Map<string, { pid: number; start: string; closes: number }>();
-  constructor(private readonly o: { chats(): ReadonlyArray<{ pid: number; start: string | undefined }>; ended(pid: number, start: string): EndedChat | undefined; /** how many chat tabs were closed in this window so far */ closes(): number; /** `closes`: that number when the chat was last seen running */ tell(e: EndedChat, closes: number): void }) {}
+  private readonly seen = new Map<string, { pid: number; start: string; id: string | undefined; closes: number }>();
+  constructor(private readonly o: { chats(): ReadonlyArray<{ pid: number; start: string | undefined; id: string | undefined }>; ended(pid: number, start: string): EndedChat | undefined; /** how many chat tabs were closed in this window so far */ closes(): number; /** `closes`: that number when the chat was last seen running */ tell(e: EndedChat, closes: number, id: string | undefined): void; /** the chats that ran here, kept over a reload */ store: { get(): RanHere; set(v: RanHere): void } }) {}
+  /**
+   * At the window's start: the chats that ran here before a reload and were ended by another window meanwhile. A window whose extensions
+   * VS Code never connected again was not told, and is loaded again by its person.
+   */
+  restore(): Array<{ id: string; e: EndedChat }> {
+    return Object.entries(this.o.store.get()).flatMap(([id, c]) => ((e) => (e ? [{ id, e }] : []))(this.o.ended(c.pid, c.start)));
+  }
   look(present: boolean): void {
     const now = new Set<string>();
-    for (const { pid, start } of this.o.chats()) {
+    for (const { pid, start, id } of this.o.chats()) {
       if (start === undefined) continue;
       now.add(`${pid} ${start}`);
-      this.seen.set(`${pid} ${start}`, { pid, start, closes: this.o.closes() });
+      this.seen.set(`${pid} ${start}`, { pid, start, id, closes: this.o.closes() });
     }
     if (!present) return;
+    const ran = Object.fromEntries([...this.seen].flatMap(([k, c]) => (now.has(k) && c.id !== undefined ? [[c.id, { pid: c.pid, start: c.start }]] : [])));
+    if (JSON.stringify(ran) !== JSON.stringify(this.o.store.get())) this.o.store.set(ran);
     for (const [k, c] of [...this.seen]) {
       if (now.has(k)) continue;
       this.seen.delete(k);
       const e = this.o.ended(c.pid, c.start);
-      if (e) this.o.tell(e, c.closes);
+      if (e) this.o.tell(e, c.closes, c.id);
     }
+  }
+}
+
+/** The ended conversations a window remembers over a reload, by conversation id. */
+export type KeptEnds = Readonly<Record<string, EndedChat & { readonly at: number }>>;
+
+/**
+ * What makes "What you send here does not arrive" true: the chat extension starts a conversation again when a message is sent in the tab
+ * of an ended one, beside the program that runs it elsewhere now. So a chat of this window that resumes an ended conversation is ended
+ * (one signal each) and its person is told again, until the conversation is opened here again (`wanted`). Kept over a reload of the
+ * window (`store`, for MARKS_KEPT_MS): its restored tab starts the conversation by itself.
+ */
+export class EndedGuard {
+  private readonly ids = new Map<string, { e: EndedChat; closes: number }>();
+  private signalled = new Set<number>();
+  private timer: { stop(): void } | undefined;
+  constructor(private readonly o: { own(id: string): readonly number[]; end(pid: number, id: string): void; again(e: EndedChat, closes: number): void; every(f: () => void): { stop(): void }; log(line: string): void; store: { get(): KeptEnds; set(v: KeptEnds): void }; now(): number }) {}
+  /** At the window's start. Which tab was the conversation's is not known any more: the message closes none (`closes`). */
+  restore(): void {
+    for (const [id, e] of Object.entries(this.o.store.get())) if (this.o.now() - e.at <= MARKS_KEPT_MS) this.watch(id, { session: e.session, to: e.to }, -1, e.at);
+      else this.forget(id);
+  }
+  private forget(id: string): void {
+    const { [id]: gone, ...rest } = this.o.store.get();
+    if (gone) this.o.store.set(rest);
+  }
+  watch(id: string, e: EndedChat, closes: number, at = this.o.now()): void {
+    this.o.store.set({ ...this.o.store.get(), [id]: { ...e, at } });
+    this.ids.set(id, { e, closes });
+    this.timer ??= this.o.every(() => this.look());
+    this.look();
+  }
+  wanted(id: string): void {
+    this.ids.delete(id);
+    this.forget(id);
+    if (this.ids.size) return;
+    this.timer?.stop();
+    this.timer = undefined;
+  }
+  private look(): void {
+    const running = new Set<number>();
+    for (const [id, { e, closes }] of this.ids)
+      for (const pid of this.o.own(id)) {
+        running.add(pid);
+        if (this.signalled.has(pid)) continue;
+        this.o.log(`session ${e.session}: a chat here started its ended conversation again (process ${pid}): ended, it runs elsewhere`);
+        this.o.end(pid, id);
+        this.o.again(e, closes);
+      }
+    this.signalled = running;
   }
 }
 

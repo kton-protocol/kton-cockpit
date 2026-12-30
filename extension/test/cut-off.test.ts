@@ -10,7 +10,7 @@ const settle = async (): Promise<void> => {
 
 /** One machine: the conversation's process 700, its window's connection, one session, and the calls each window makes. */
 function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
-  const w = { away: true, chat: "runs" as "runs" | "gone", claimed: new Set<string>(), said: [] as unknown[], calls: [] as string[], next: 800 };
+  const w = { away: true, chat: "runs" as "runs" | "gone", claimed: new Set<string>(), said: [] as unknown[], handed: [] as unknown[], calls: [] as string[], next: 800 };
   const watchers: Array<{ pid: number; f: (e: TabExit) => void }> = [];
   const ends = (pid: number): void => {
     for (const x of watchers.filter((x) => x.pid === pid)) x.f({ by: "process" });
@@ -49,7 +49,7 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
         w.said.push(ended);
         return true;
       },
-      chat: () => ({ openWindow: async (dir) => call(`window ${dir}`), watch: () => watched(w.next++), handOff: () => undefined, released: () => undefined }),
+      chat: () => ({ openWindow: async (dir) => call(`window ${dir}`), watch: () => watched(w.next++), handOff: (h) => void w.handed.push(h), released: () => undefined }),
       ...more,
     };
     const ct = new OpenTabs(() => ({
@@ -86,10 +86,11 @@ test("Open conversation on a session whose window lost its connection: ended whe
   assert.equal(x.now.ct.openAt("s-a"), "cut-off");
   await x.now.ct.openTab("s-a", "lane-a", undefined, undefined, "taken by you");
   await settle();
-  const opened = ["new: end 700", "new: release", "new: handover", "new: close 700", "new: notice", "new: take", "new: open", "new: window /work/lane-a"];
+  const opened = ["new: end 700", "new: release", "new: handover", "new: close 700", "new: take", "new: open", "new: window /work/lane-a"];
   assert.deepEqual(x.w.calls, opened);
   assert.deepEqual(x.now.warned, []);
-  assert.deepEqual(x.now.noticed, ["An old window of lane-a may still be open. What you type there does not arrive. Copy any text you still need, then close it."]);
+  assert.deepEqual(x.now.noticed, [], "the conversation's new window says it: it is in front then");
+  assert.deepEqual(x.w.handed, [{ session: "s-a", id: "c0ffee", dir: "/work/lane-a", old: true }]);
   assert.equal(x.now.ct.openAt("s-a"), "elsewhere", "its new window answers");
   assert.deepEqual(x.w.said, [{ session: "s-a", to: "window" }], "the old window can tell its person");
   x.ends(700);
@@ -124,6 +125,34 @@ test("a conversation is ended only while its window is known to be cut off: not 
   await x.now.ct.openTab("s-a", "lane-a");
   assert.deepEqual(x.w.calls, []);
   assert.equal(x.now.ct.focus("s-a"), false, "the click says where it is");
+});
+
+test("an old window that may still be open is said where the person looks next: here for its terminal, and when no new window opens; never of a usual open", async () => {
+  const text = "An old window of lane-a may still be open. What you type there does not arrive. Copy any text you still need, then close it.";
+  const x = await both();
+  assert.equal(await x.now.ct.freeCutOff("s-a", "lane-a"), true);
+  assert.deepEqual(x.now.noticed, [text]);
+  await x.now.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(x.w.handed, [{ session: "s-a", id: "c0ffee", dir: "/work/lane-a" }], "said already");
+  assert.deepEqual(x.now.noticed, [text]);
+  // the new window's chat does not start: it could not say it
+  let end: (e: TabExit) => void = () => undefined;
+  const never: OpenedTab = { pid: new Promise((r) => setImmediate(() => r(undefined))), close: () => undefined, onClosed: (f) => void (end = f) };
+  for (const cut of [true, false]) {
+    const z = await both({}, { chat: () => ({ openWindow: async () => undefined, watch: () => never, handOff: () => undefined, released: () => undefined }) });
+    if (!cut) await z.now.ct.freeCutOff("s-a", "lane-a");
+    z.now.noticed.length = 0;
+    await z.now.ct.openTab("s-a", "lane-a");
+    assert.deepEqual(z.now.noticed, []);
+    end({ by: "unstarted" });
+    await settle();
+    assert.deepEqual(z.now.noticed, cut ? [text] : []);
+  }
+  const tab: OpenedTab = { pid: Promise.resolve(900), close: () => undefined, onClosed: () => undefined };
+  const y = await both({}, { openTab: () => tab, chat: () => ({ openWindow: async () => { throw new Error("no window"); }, watch: () => tab, handOff: () => assert.fail(), released: () => undefined }) });
+  await y.now.ct.openTab("s-a", "lane-a");
+  assert.ok(y.now.ct.isOpen("s-a"));
+  assert.deepEqual(y.now.noticed, [text]);
 });
 
 test("the old window ends and hands back its conversation in the same moment: this click opens nothing under it", async () => {

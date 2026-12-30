@@ -18,7 +18,7 @@ export const HANDOFF_POLL_MS = 1000;
 
 /** What the opening window leaves for the new one: the conversation to open, or why the session was not opened. */
 export type Handoff =
-  | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly id: string }
+  | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly id: string; /** an old window of it, which did not answer, may still be open */ readonly old?: true }
   | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly refused: true; readonly why: string };
 
 /** The hand-off folder's files (injectable for tests). `write` is atomic. */
@@ -240,10 +240,10 @@ export function takeOpening(files: HandoffFiles, folder: string, now: number): T
 }
 
 /** Leave the hand-off for the window on `h.dir`; its file name. A released marker of an earlier hand-off is removed first. */
-export function writeHandoff(files: HandoffFiles, h: { session: string; dir: string } & ({ id: string } | { refused: string }), now: number): string {
+export function writeHandoff(files: HandoffFiles, h: { session: string; dir: string } & ({ id: string; old?: true } | { refused: string }), now: number): string {
   files.remove(releasedName(h.dir));
   const name = handoffName(h.dir);
-  const body: Handoff = "id" in h ? { v: 1, session: h.session, id: h.id, dir: h.dir, at: now } : { v: 1, session: h.session, dir: h.dir, at: now, refused: true, why: h.refused };
+  const body: Handoff = "id" in h ? { v: 1, session: h.session, id: h.id, dir: h.dir, at: now, ...(h.old ? { old: true as const } : {}) } : { v: 1, session: h.session, dir: h.dir, at: now, refused: true, why: h.refused };
   files.write(name, JSON.stringify(body));
   return name;
 }
@@ -281,7 +281,7 @@ export interface ChatWindow {
    */
   watch(id: string, here?: boolean): OpenedTab;
   /** Leave the hand-off: the conversation to open, or why the session was not opened. */
-  handOff(h: { session: string; dir: string } & ({ id: string } | { refused: string })): void;
+  handOff(h: { session: string; dir: string } & ({ id: string; old?: true } | { refused: string })): void;
   /** The session was handed back or released: the second window must not open its chat any more. */
   released(h: { session: string; dir: string }): void;
 }
@@ -343,6 +343,8 @@ export function awaitHandedChat(o: {
   log: (line: string) => void;
   /** a fresh hand-off was found (opening or refused): this window was opened for a chat (the hand-off's session). Called before it is used. */
   onHanded?: (session: string) => void;
+  /** the hand-off says that an old window of the session may still be open: said here, once the chat opened or did not (this window is in front then) */
+  oldWindow?: (session: string) => void;
   /** a refused hand-off: close this window after REFUSED_CLOSE_MS (VS Code: workbench.action.closeWindow), the reason shown meanwhile */
   close?: (afterMs: number) => void;
   ticks?: Ticks;
@@ -382,6 +384,7 @@ export function awaitHandedChat(o: {
       o.log(`chat hand-off for session ${h.session}: the chat did not open: ${e instanceof Error ? e.message : String(e)}`);
       end("failed");
     }
+    if (h.old === true) o.oldWindow?.(h.session);
   };
   const look = (): void => {
     if (over) return;

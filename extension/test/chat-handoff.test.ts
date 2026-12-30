@@ -73,6 +73,19 @@ test("the new window: a hand-off there at its start opens the chat on the conver
   assert.deepEqual(logs, ["chat hand-off for session s-a: opening its chat on c0ffee here"]);
 });
 
+test("a hand-off that says an old window may still be open: said in the new window once its chat opened, or did not; never of a usual one", async () => {
+  for (const old of [true, false]) for (const fails of [false, true]) {
+    const { f } = mem();
+    const tk = ticks();
+    const did: string[] = [];
+    writeHandoff(f, { session: "s-a", id: "c0ffee", dir: "/work/lane-a", ...(old ? { old: true as const } : {}) }, tk.now());
+    const w = awaitHandedChat({ folder: "/work/lane-a", files: f, open: async () => { did.push("open"); if (fails) throw new Error("no"); }, oldWindow: (s) => void did.push(`old ${s}`), say: () => undefined, log: () => undefined, ticks: tk.t });
+    assert.equal(await w.done, fails ? "failed" : "opened");
+    await settle();
+    assert.deepEqual(did, old ? ["open", "old s-a"] : ["open"]);
+  }
+});
+
 test("the new window waits for the hand-off (every second, up to 120 s): found after a delay, it is used; a stale one on the way is ignored", async () => {
   const { f, m } = mem();
   const tk = ticks();

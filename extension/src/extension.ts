@@ -6,12 +6,12 @@ import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, parentOf, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
-import { AnswerPresence, heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
-import { AwayMark, claimEnd, endedChat, EndedChats, pruneMarks, tellEnded, windowAway, type EndedChat } from "./sessions/window-marks.js";
+import { AnswerPresence, heartbeatPath, oldWindowText, OpenTabs } from "./sessions/open-tabs.js";
+import { AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, pruneMarks, tellEnded, windowAway, type EndedChat, type KeptEnds, type RanHere } from "./sessions/window-marks.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
-import { endLateChat, linuxProcs, ownChats, resumes, watchChat } from "./sessions/chat-tab.js";
+import { CHAT_POLL_MS, endLateChat, linuxProcs, ownChats, realTicks, resumedId, resumes, watchChat } from "./sessions/chat-tab.js";
 import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
-import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
+import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, endedWindow, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
  * The agent extension's chat (settings kton.sessions.chat.*): its command that opens a chat on a conversation id, the extension
@@ -394,12 +394,14 @@ class VsHost implements UiHost {
    * own notices (a refused open, a chat that did not resume) still show.
    */
   private quietAs: QuietWindow | undefined;
+  private quietFor: string | undefined;
   private readonly quietItem: vscode.StatusBarItem;
   get quiet(): boolean {
     return this.quietAs !== undefined;
   }
   beQuiet(session: string): void {
     this.quietAs = quietWindow(session);
+    this.quietFor = session;
     this.indexGate = undefined;
     this.statusMsg?.dispose();
     this.statusMsg = undefined;
@@ -932,6 +934,7 @@ class VsHost implements UiHost {
   async sessionChatHere(id: string, session: string): Promise<import("./sessions/open-tabs.js").OpenedTab> {
     const cs = chatSettings();
     if (!cs) throw new Error("no chat is set in this window (kton.sessions.chat)");
+    this.opensHere(id);
     // watched before the open: what resumes the conversation now is never the chat's own, save a restored tab's of this window
     const tab = chatWindow({ files: chatHandoffs(this.ctx), settings: windowSettings, openFolder: async () => undefined, kill: (pid, i) => void endIfMarked(pid, i), log: (l) => this.log(l), now: () => Date.now() }).watch(id, true);
     const r = await this.openChat(cs, id, session);
@@ -953,6 +956,10 @@ class VsHost implements UiHost {
   /** Desktop VS Code on another machine or in a container: its extension process outlives a window that was cut off. */
   answerPresence(): import("./sessions/open-tabs.js").ClientPresence | undefined {
     if (!vscode.env.remoteName || this.isWeb()) return undefined;
+    if (!this.answering) {
+      this.endedGuard.restore();
+      for (const { id, e } of this.endedChats.restore()) this.endedGuard.watch(id, e, -1);
+    }
     if (!this.answering) this.ctx.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs((c) => void (this.chatsClosed += c.closed.length ? c.closed.filter((t) => isChatTab(t, chatTypes(chatSettings()))).length : 0)));
     return (this.answering ??= new AnswerPresence(() => this.windowAnswers(), Date.now, undefined, (present) => {
       try {
@@ -971,11 +978,37 @@ class VsHost implements UiHost {
     return claimEnd(join(this.ctx.globalStorageUri.fsPath, "chat-handoff"), pid, start, ended);
   }
   private readonly endedChats = new EndedChats({
-    chats: () => ownChats(undefined).map((pid) => ({ pid, start: startOf(pid) })),
+    chats: () => ownChats(undefined).map((pid) => ({ pid, start: startOf(pid), id: resumedId(linuxProcs.argv(pid) ?? []) })),
     ended: (pid, start) => endedChat(chatHandoffs(this.ctx), pid, start),
     closes: () => this.chatsClosed,
-    tell: (e, closes) => void this.tellEnded(e, closes).catch((x: unknown) => this.log(`session ${e.session}: the message about its ended conversation failed: ${x instanceof Error ? x.message : String(x)}`)),
+    store: { get: () => this.ctx.workspaceState.get<RanHere>("kton.chatsHere") ?? {}, set: (v) => void this.ctx.workspaceState.update("kton.chatsHere", v) },
+    tell: (e, closes, id) => {
+      if (this.quietAs && this.quietFor === e.session) {
+        this.quietAs = endedWindow(e);
+        this.applyQuiet();
+      }
+      this.sayEnded(e, closes);
+      if (id !== undefined) this.endedGuard.watch(id, e, closes);
+    },
   });
+  private readonly endedGuard = new EndedGuard({
+    own: (id) => ownChats(id),
+    end: (pid, id) => void endIfMarked(pid, id),
+    again: (e, closes) => this.sayEnded(e, closes),
+    every: (f) => realTicks.every(CHAT_POLL_MS, f),
+    log: (l) => this.log(l),
+    store: { get: () => this.ctx.workspaceState.get<KeptEnds>("kton.endedChats") ?? {}, set: (v) => void this.ctx.workspaceState.update("kton.endedChats", v) },
+    now: () => Date.now(),
+  });
+  /** This window opens the conversation itself: an end of it that was not told yet is told first, and its chat is not ended any more. */
+  private opensHere(id: string): void {
+    this.endedChats.look(true);
+    this.endedGuard.wanted(id);
+  }
+  /** VS Code puts a message in place of the same one still on screen: said at that moment, never twice beside each other. */
+  private sayEnded(e: EndedChat, closes: number): void {
+    void this.tellEnded(e, closes).catch((x: unknown) => this.log(`session ${e.session}: the message about its ended conversation failed: ${x instanceof Error ? x.message : String(x)}`));
+  }
   private chatsClosed = 0;
   /** Said in a quiet window too (src/sessions/window-marks.ts tellEnded). */
   private tellEnded(e: EndedChat, closes: number): Promise<void> {
@@ -1160,8 +1193,10 @@ class VsHost implements UiHost {
       folder,
       files,
       onHanded,
+      oldWindow: (session) => void vscode.window.showInformationMessage(oldWindowText(session), "OK"),
       open: cs
         ? async (id, session, at) => {
+            this.opensHere(id);
             await openChatWhenReady({
               id,
               session,

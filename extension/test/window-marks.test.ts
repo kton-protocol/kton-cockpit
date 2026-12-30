@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, endedText, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -74,27 +74,29 @@ test("marks and claims older than a day go at a window's start; the hand-offs be
 test("a window whose conversation another one ended tells its person once, when it answers again; one that ended by itself is not told", () => {
   const root = folder();
   const files = handoffFiles(root);
-  let chats: Array<{ pid: number; start: string | undefined }> = [{ pid: 30, start: "5" }, { pid: 31, start: "5" }, { pid: 32, start: "5" }, { pid: 33, start: undefined }];
+  let chats: Array<{ pid: number; start: string | undefined; id: string | undefined }> = [{ pid: 30, start: "5", id: "c-30" }, { pid: 31, start: "5", id: "c-31" }, { pid: 32, start: "5", id: "c-32" }, { pid: 33, start: undefined, id: undefined }];
   const told: unknown[] = [];
   let closes = 0;
   const at: number[] = [];
-  const c = new EndedChats({ chats: () => chats, ended: (pid, start) => endedChat(files, pid, start), closes: () => closes, tell: (e, n) => void (told.push(e), at.push(n)) });
+  const ids: unknown[] = [];
+  const c = new EndedChats({ chats: () => chats, ended: (pid, start) => endedChat(files, pid, start), closes: () => closes, tell: (e, n, id) => void (told.push(e), at.push(n), ids.push(id)), store: { get: () => ({}), set: () => undefined } });
   c.look(true);
   assert.deepEqual(told, []);
   claimEnd(root, 30, "5", { session: "lane-a", to: "window" });
   claimEnd(root, 31, "5");
   c.look(true);
   assert.deepEqual(told, [], "it still runs");
-  chats = [{ pid: 32, start: "5" }, { pid: 30, start: "6" }];
+  chats = [{ pid: 32, start: "5", id: "c-32" }, { pid: 30, start: "6", id: "c-30" }];
   closes = 2;
   c.look(false);
   assert.deepEqual(told, [], "nobody is there to read it");
   c.look(true);
   c.look(true);
   assert.deepEqual(told, [{ session: "lane-a", to: "window" }]);
+  assert.deepEqual(ids, ["c-30"]);
   assert.deepEqual(at, [0], "the tabs closed until it was last seen running, not since");
   // started and ended while the window did not answer
-  chats = [{ pid: 40, start: "7" }];
+  chats = [{ pid: 40, start: "7", id: "c-40" }];
   c.look(false);
   chats = [];
   claimEnd(root, 40, "7", { session: "lane-b", to: "terminal" });
@@ -104,6 +106,82 @@ test("a window whose conversation another one ended tells its person once, when 
   for (const [n, text] of [["50", "{"], ["51", "null"], ["52", '{"session":"x","to":"y"}']] as const) writeFileSync(join(root, `ended-${n}-1.json`), text);
   for (const pid of [50, 51, 52, 53]) assert.equal(endedChat(files, pid, "1"), undefined);
   rmSync(root, { recursive: true });
+});
+
+test("a chat that starts an ended conversation again in the old window is ended, one signal each, and its person is told again; one opened here again is wanted", () => {
+  const e = { session: "lane-a", to: "window" } as const;
+  let own: Record<string, number[]> = {};
+  let tick: (() => void) | undefined;
+  const did: string[] = [];
+  const g = new EndedGuard({ own: (id) => own[id] ?? [], end: (pid, id) => void did.push(`end ${pid} ${id}`), again: (x, n) => void did.push(`tell ${x.session} ${n}`), every: (f) => ((tick = f), { stop: () => void (tick = undefined) }), log: () => undefined, store: { get: () => ({}), set: () => undefined }, now: () => 0 });
+  own = { c0ffee: [5], live: [6] };
+  g.watch("c0ffee", e, 3);
+  assert.deepEqual(did, ["end 5 c0ffee", "tell lane-a 3"], "one that started before the message, at once; the other conversation runs on");
+  tick?.();
+  assert.equal(did.length, 2, "it takes a moment to end");
+  own = { live: [6] };
+  tick?.();
+  own = { c0ffee: [5], live: [6] };
+  tick?.();
+  assert.equal(did.length, 4, "a later process, its number used again");
+  g.wanted("live");
+  assert.ok(tick, "still looked for");
+  own = {};
+  g.wanted("c0ffee");
+  assert.equal(tick, undefined, "nothing to look for");
+  g.watch("c0ffee", e, 3);
+  assert.ok(tick);
+});
+
+test("a window that was never told, its extensions cut off for good: loaded again, it knows which chat of its own another window ended", () => {
+  const files = handoffFiles(folder());
+  const root = folder();
+  let ran: RanHere = {};
+  let sets = 0;
+  let chats = [{ pid: 30, start: "5", id: "c0ffee" }, { pid: 31, start: "6", id: "live" }];
+  const start = (from = files) => new EndedChats({ chats: () => chats, ended: (pid, st) => endedChat(from, pid, st), closes: () => 0, tell: () => undefined, store: { get: () => ran, set: (v) => (sets++, void (ran = v)) } });
+  const c = start();
+  c.look(true);
+  c.look(true);
+  assert.equal(sets, 1, "written when it changes");
+  const both = chats;
+  chats = both.slice(0, 1);
+  c.look(true);
+  assert.deepEqual(Object.keys(ran), ["c0ffee"], "one that ended goes at once");
+  chats = both;
+  c.look(true);
+  chats = [];
+  c.look(false);
+  assert.equal(Object.keys(ran).length, 2, "nothing is written while the window does not answer");
+  assert.deepEqual(start().restore(), [], "nobody ended one");
+  claimEnd(root, 30, "5", { session: "lane-a", to: "window" });
+  const again = start(handoffFiles(root));
+  assert.deepEqual(again.restore(), [{ id: "c0ffee", e: { session: "lane-a", to: "window" } }]);
+  again.look(true);
+  assert.deepEqual(ran, {});
+});
+
+test("an old window that is loaded again still ends the chat its restored tab starts; not after a day, nor once the conversation was opened here again", () => {
+  let kept: KeptEnds = {};
+  let now = 1000;
+  const start = () => {
+    const did: string[] = [];
+    const g = new EndedGuard({ own: () => [5], end: (pid, id) => void did.push(`end ${pid} ${id}`), again: (e, n) => void did.push(`tell ${e.session} ${e.to} ${n}`), every: () => ({ stop: () => undefined }), log: () => undefined, store: { get: () => kept, set: (v) => void (kept = v) }, now: () => now });
+    g.restore();
+    return { g, did };
+  };
+  const first = start();
+  assert.deepEqual(first.did, []);
+  first.g.watch("c0ffee", { session: "lane-a", to: "terminal" }, 3);
+  now += MARKS_KEPT_MS;
+  assert.deepEqual(start().did, ["end 5 c0ffee", "tell lane-a terminal -1"]);
+  now += 1;
+  assert.deepEqual(start().did, [], "a reload does not make it younger");
+  assert.deepEqual(kept, {});
+  first.g.watch("c0ffee", { session: "lane-a", to: "terminal" }, 3);
+  start().g.wanted("c0ffee");
+  assert.deepEqual(kept, {});
+  assert.deepEqual(start().did, []);
 });
 
 test("the words in the old window, and the tab its button closes: the one that was the only chat tab when the message came, never another", () => {
