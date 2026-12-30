@@ -292,7 +292,7 @@ func TestShownJSONReplacesIDsOnly(t *testing.T) {
 }
 
 // cockpit publish asks the recorder what a step is based on without any recorder command before it: the words name the
-// published id, and what is signed stays the record here.
+// published id, and that id is signed, so everybody can follow it.
 func TestAPublishNamesItsBaseByThePublishedID(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "in\n") }))
 	defer srv.Close()
@@ -310,14 +310,82 @@ func TestAPublishNamesItsBaseByThePublishedID(t *testing.T) {
 	capture(t, func() error { return cmdBaseOn(ctx, []string{pub}) })
 	setPublished(nil) // a cockpit publish is a process of its own
 	es, err := corpusHook(ctx, module.CorpusAsk{Root: r.Root, Cmd: "sh eda.sh --more", Inputs: []string{"data/in.csv"}, Outputs: []string{"out2.txt"}})
-	if err != nil || len(es) != 1 || es[0].ID != base {
-		t.Fatalf("entries %+v, %v; want the record here", es, err)
+	if err != nil || len(es) != 1 || es[0].ID != pub {
+		t.Fatalf("entries %+v, %v; want the published id", es, err)
 	}
 	if says := es[0].Says; !strings.Contains(says, "based on "+cut(pub)) || !strings.Contains(says, "--remove "+pub) || strings.Contains(says, cut(base)) {
 		t.Errorf("says %q", says)
 	}
-	// two candidates: the id to give by hand is the one that is signed, with the published one beside it
-	if msg := ambiguous("run1", []string{base, pubID("cd")}).Error(); !strings.Contains(msg, "--corpus "+base+"   published as "+pub+"\n") {
+	// two candidates: the id to give by hand is the one that is signed
+	if msg := ambiguous("run1", []string{base, pubID("cd")}).Error(); !strings.Contains(msg, "--corpus "+pub+"\n") || strings.Contains(msg, base) {
 		t.Errorf("ambiguous: %s", msg)
+	}
+	// two records here stand for one foton: only their own ids tell which of them the step is based on
+	other := pubID("ef")
+	SetResolver(rebuiltBackend{ids: map[string]string{base: pub, other: pub}})
+	es, err = corpusHook(ctx, module.CorpusAsk{Root: r.Root, Cmd: "sh eda.sh --more", Inputs: []string{"data/in.csv"}, Outputs: []string{"out2.txt"}})
+	if err != nil || len(es) != 1 || es[0].ID != base {
+		t.Errorf("entries %+v, %v; want the record here", es, err)
+	}
+	if msg := ambiguous("run1", []string{base, other}).Error(); !strings.Contains(msg, "--corpus "+base+"   published as "+pub+"\n") {
+		t.Errorf("ambiguous: %s", msg)
+	}
+}
+
+// A description said about a checked-in step is signed about the published id, so everybody sees it, and it counts as
+// said here too.
+func TestWordsOnACheckedInStepAreAboutThePublishedID(t *testing.T) {
+	_, qc := checkInRepo(t)
+	pub := pubID("ab")
+	useRebuilt(t, rebuiltBackend{ids: map[string]string{qc: pub}})
+	ctx := context.Background()
+	c, err := open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	a := &checkInAnswer{WordsOnCheckedIn: []checkedInWord{{Step: qc, Command: "sh R/02_qc.R", Template: "describes", Text: "the QC", Status: wordToSay}}}
+	if out := capture(t, func() error { return sayOnCheckedIn(ctx, c, a) }); !strings.Contains(out, cut(pub)) {
+		t.Errorf("said: %s", out)
+	}
+	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "about", Ref: pub})
+	if err != nil || len(res.Claims) != 1 || value(res.Claims[0].Object) != "the QC" {
+		t.Fatalf("about the published id: %+v, %v", res, err)
+	}
+	var again checkInAnswer
+	out := capture(t, func() error {
+		return cmdCheckIn(ctx, []string{"report.html", "--json", "--describe", pub + "=the QC"})
+	})
+	if err := json.Unmarshal([]byte(out), &again); err != nil || len(again.WordsOnCheckedIn) != 1 || again.WordsOnCheckedIn[0].Status != wordAlready {
+		t.Errorf("said once more: %+v, %v", again.WordsOnCheckedIn, err)
+	}
+}
+
+// --as-version-of signs my step as the based-on by its published id.
+func TestAVersionOfMineNamesItByThePublishedID(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	t.Chdir(r.Root)
+	ctx := context.Background()
+	r.Write(t, "a.txt", "a\n")
+	a := author(t, r, nil, []string{"a.txt"}, "sh a.sh")
+	r.Write(t, "mine.txt", "m\n")
+	mine := author(t, r, nil, []string{"mine.txt"}, "sh mine.sh")
+	pub := pubID("ab")
+	useRebuilt(t, rebuiltBackend{ids: map[string]string{mine: pub}})
+	capture(t, func() error { return cmdCheckout(ctx, []string{a, "--as-version-of", pub}) })
+	es, err := readManifest(r.Root)
+	if err != nil || len(es) == 0 {
+		t.Fatalf("manifest %+v, %v", es, err)
+	}
+	c, err := open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	// the record itself, not the story: that shows the published id either way
+	f, err := resolveFoton(ctx, c, es[0].Version)
+	if err != nil || len(f.Corpus) != 1 || f.Corpus[0] != pub {
+		t.Errorf("signed as based on %+v, %v; want %s", f, err, pub)
 	}
 }

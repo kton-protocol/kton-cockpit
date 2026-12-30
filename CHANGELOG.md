@@ -19,8 +19,10 @@
   rebuilt from the steps, each with an id nobody else has, and check-in, check-out, status, restore and the story showed
   those. Now they show the published id, which its publisher and everybody else use, in text and in `--json`. In `--json`
   the step's object also has `record`, the id in this folder: `cockpit ask record` and `ask lineage` read a record by that
-  one. A note is signed about the published id, so others can see it; earlier notes stay in the story. This needs a
-  cockpit whose improve module says the published ids. Nothing changes in git. Checked by
+  one. A note, a description or a rationale about such a step is signed about the published id, and a new step names
+  what it is based on by it, so others can follow both; earlier notes stay in the story. **This needs a cockpit whose
+  improve module reads the published ids there (its main of 30.12.2026 or later).** With an older one, a new step based on a
+  rebuilt record gets no parent in improve. Nothing changes in git. Checked by
   `recorder/recordermod/publishedids_test.go`.
 
 ### Fixed

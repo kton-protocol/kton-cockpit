@@ -204,7 +204,7 @@ func sayOnCheckedIn(ctx context.Context, c *cockpit.Cockpit, a *checkInAnswer) e
 			fmt.Printf("%s (%s): already said: %s\n", short(w.Step), w.Command, w.Text)
 			continue
 		}
-		res, err := c.Say(ctx, cockpit.SayRequest{Subject: w.Step, Template: w.Template, Fields: map[string]string{"value": w.Text}})
+		res, err := c.Say(ctx, cockpit.SayRequest{Subject: publisherID(w.Step), Template: w.Template, Fields: map[string]string{"value": w.Text}})
 		if err != nil {
 			return fmt.Errorf("recorder check-in: %s about %s (%s) was not signed: %w", w.Template, short(w.Step), w.Command, err)
 		}
