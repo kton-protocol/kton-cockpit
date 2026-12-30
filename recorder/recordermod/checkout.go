@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
@@ -150,8 +151,12 @@ func addUnread(name, code, reason string) {
 	unread.by[name] = unreadSource{Name: name, Code: code, Reason: reason}
 }
 
+// fotonReads counts the records read one by one, for the test that a loop over every step does not.
+var fotonReads atomic.Int64
+
 // fotonOf is c.Foton, noting the sources the read went past (Foton.UnreadSources, kton-cockpit #570).
 func fotonOf(ctx context.Context, c *cockpit.Cockpit, id string) (*cockpit.Foton, error) {
+	fotonReads.Add(1)
 	f, err := c.Foton(ctx, id)
 	if f != nil {
 		for _, u := range f.UnreadSources {
@@ -840,9 +845,15 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 		}
 		out = append(out, l)
 	}
+	// and what was made here: the files a check-out brought are said above
+	brought := map[string]bool{}
+	for _, e := range es {
+		brought[e.Path] = true
+	}
+	results := resultsHere(ctx, known, root, brought)
 	unreadNow := notRead()
 	if asJSON {
-		return printJSON(map[string]any{"files": out, "notRead": unreadNow})
+		return printJSON(map[string]any{"files": out, "results": results, "notRead": unreadNow})
 	}
 	if len(out) == 0 {
 		fmt.Println("nothing here was checked out")
@@ -878,6 +889,13 @@ func list(ctx context.Context, c *cockpit.Cockpit, asJSON bool) error {
 		}
 		fmt.Println(line)
 	}
+	for _, r := range results {
+		id := short(r.Version)
+		if r.Step != r.Version {
+			id = r.Step + " " + id
+		}
+		fmt.Printf("%-8s %s  %s\n", "result", r.Path, id)
+	}
 	for _, u := range unreadNow {
 		fmt.Printf("%s; a newer version may be there\n", notReadLine(u))
 	}
@@ -906,7 +924,8 @@ type fotonsHere struct {
 	ids  []string
 	done bool
 	read map[string]*cockpit.Foton
-	reg  map[string]string // id -> the registry the feed read it from (own, or a federation source's name)
+	reg  map[string]string          // id -> the registry the feed read it from (own, or a federation source's name)
+	env  map[string]json.RawMessage // id -> its signed envelope, as the feed handed it out
 }
 
 // registry is the registry the feed read id from; "" when the feed did not list it.
@@ -945,6 +964,9 @@ func currentBranch(ctx context.Context, c *cockpit.Cockpit, root string) string 
 	return strings.TrimSpace(string(out))
 }
 
+// feedPage is how many records are asked for at once; 0 is the core's own number.
+var feedPage = 0
+
 func (k *fotonsHere) all(ctx context.Context) []string {
 	if k.done {
 		return k.ids
@@ -952,7 +974,7 @@ func (k *fotonsHere) all(ctx context.Context) []string {
 	k.done = true
 	cursor := ""
 	for i := 0; i < 1000; i++ { // pages; a registry of a million records stops here
-		res, err := k.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Ref: cursor})
+		res, err := k.c.Ask(ctx, cockpit.AskRequest{Query: "feed", Cursor: cursor, Limit: feedPage})
 		noteUnread(res)
 		if err != nil {
 			// The versions found so far are listed; that the search stopped is said with the unread sources.
@@ -966,9 +988,9 @@ func (k *fotonsHere) all(ctx context.Context) []string {
 			if r.Kind == "foton" {
 				k.ids = append(k.ids, r.ID)
 				if k.reg == nil {
-					k.reg = map[string]string{}
+					k.reg, k.env = map[string]string{}, map[string]json.RawMessage{}
 				}
-				k.reg[r.ID] = r.Registry
+				k.reg[r.ID], k.env[r.ID] = r.Registry, r.Envelope
 			}
 		}
 		if !res.Feed.More || res.Feed.Cursor == cursor {

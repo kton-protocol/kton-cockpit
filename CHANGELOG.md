@@ -10,6 +10,13 @@
   store. Only where the project is kept in git: on improve the flag is refused, since a step there takes in every file
   it read. Checked by `recorder/recordermod/hashonly_test.go`.
 
+- **`cockpit recorder status` and `checkout --list` cover the steps you ran yourself.** Both knew only what a check-out
+  had brought. Status now also looks at every step whose results are in the folder, so after new source data it names the
+  step that read the old data, and after that step's rerun the ones that read its result. `checkout --list` names each
+  such file with its step, in lines that start with `result`; in `--json` they are in a new list `results`, and `files`
+  is as before. A step run in a subfolder is not found yet: its record holds paths relative to that folder.
+  Checked by `recorder/recordermod/resultshere_test.go`.
+
 ### Changed
 
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
@@ -31,6 +38,9 @@
 
 ### Fixed
 
+- **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
+  thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
+  not be read.
 - **A refusal of a recorder command says all of it.** The command line printed only the inner reason, so what the recorder
   said around it was lost: which step was not checked in, that the files are written but not committed, what was brought
   before the failure, that `cockpit recorder record on` adds a missing template, and the branch of a colleague that has the
