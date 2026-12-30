@@ -397,8 +397,26 @@ export function awaitHandedChat(o: {
   return { done, stop: () => (over ? undefined : end("none")), waiting: () => !over };
 }
 
+/** What `within` gives when the call did not answer in time. */
+export const NO_ANSWER = Symbol("no answer");
+
+/**
+ * A call to the window, waited for at most `ms`. A window over SSH that was closed leaves its extension process running (VS Code
+ * keeps it for a reconnection, 3 hours by default), and what that process then asks the window is never answered.
+ */
+export async function within<T>(call: PromiseLike<T>, ms: number): Promise<T | typeof NO_ANSWER> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([call, new Promise<typeof NO_ANSWER>((r) => (timer = setTimeout(() => r(NO_ANSWER), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The waits of opening a handed chat (injectable for tests). */
 export interface ChatOpenTimings {
+  /** how long the agent extension may take to activate */
+  activateMaxMs: number;
   /** how often the open command is looked for, and for how long */
   commandPollMs: number;
   commandMaxMs: number;
@@ -407,14 +425,17 @@ export interface ChatOpenTimings {
   /** how often the chat's process is looked for after a run, and for how long */
   resumePollMs: number;
   resumeMaxMs: number;
+  /** how long one run of the open command may take to answer */
+  runMaxMs: number;
 }
-export const CHAT_OPEN_TIMINGS: ChatOpenTimings = { commandPollMs: 500, commandMaxMs: 60_000, settleMs: 3000, resumePollMs: 1000, resumeMaxMs: 20_000 };
+export const CHAT_OPEN_TIMINGS: ChatOpenTimings = { activateMaxMs: 120_000, runMaxMs: 60_000, commandPollMs: 500, commandMaxMs: 60_000, settleMs: 3000, resumePollMs: 1000, resumeMaxMs: 20_000 };
 
 /**
  * Open a handed chat once the agent extension can take it: a command run while that extension is still starting opens
  * an empty chat. Activate the extension (when one is set), wait for its open command to be registered, wait the settle
  * delay, run the command, then check that a process resuming the conversation appears; when none does, run it once more.
- * A chat that did not resume after that is said in one line in this window.
+ * A chat that did not resume after that is said in one line in this window. No call to the window is waited for without end:
+ * a window closed meanwhile never answers ("no answer", nothing more is run).
  */
 export async function openChatWhenReady(o: {
   id: string;
@@ -436,16 +457,23 @@ export async function openChatWhenReady(o: {
   timings?: Partial<ChatOpenTimings>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-}): Promise<"resumed" | "already open" | "handed back" | "not resumed" | "no extension" | "no command"> {
+}): Promise<"resumed" | "already open" | "handed back" | "not resumed" | "no extension" | "no command" | "no answer"> {
   const tm = { ...CHAT_OPEN_TIMINGS, ...(o.timings ?? {}) };
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = o.now ?? (() => Date.now());
   const procs = o.procs ?? linuxProcs;
   const pre = `chat hand-off for session ${o.session}`;
   const missed = (): void => o.say(`The chat did not resume ${o.id.slice(0, 8)}; open it from the chat's history.`);
+  const silent = (what: string, ms: number): "no answer" => {
+    o.log(`${pre}: ${what} gave no answer within ${Math.round(ms / 1000)} s (a window that was closed gives none); no chat opened`);
+    missed();
+    return "no answer";
+  };
   if (o.extension) {
     o.log(`${pre}: activating ${o.extension}`);
-    if (!(await o.activate(o.extension))) {
+    const active = await within(o.activate(o.extension), tm.activateMaxMs);
+    if (active === NO_ANSWER) return silent(`activating ${o.extension}`, tm.activateMaxMs);
+    if (!active) {
       o.log(`${pre}: ${o.extension} is not installed in this window; no chat opened`);
       missed();
       return "no extension";
@@ -454,7 +482,9 @@ export async function openChatWhenReady(o: {
   }
   const since = now();
   for (;;) {
-    if ((await o.commands()).includes(o.command)) break;
+    const known = await within(o.commands(), Math.max(tm.commandPollMs, tm.commandMaxMs - (now() - since)));
+    if (known === NO_ANSWER) return silent("the window's list of commands", tm.commandMaxMs);
+    if (known.includes(o.command)) break;
     if (now() - since >= tm.commandMaxMs) {
       o.log(`${pre}: the command ${o.command} was not registered within ${Math.round(tm.commandMaxMs / 1000)} s; no chat opened`);
       missed();
@@ -489,7 +519,9 @@ export async function openChatWhenReady(o: {
       return "already open";
     }
     o.log(`${pre}: running ${o.command} on ${o.id}${attempt > 1 ? " (second try)" : ""}`);
-    await o.run();
+    const answer = await within(o.run(), tm.runMaxMs);
+    // a command that does not answer may have opened the chat all the same; it is never run a second time
+    if (answer === NO_ANSWER && processOf(o.id, procs) === undefined) return silent(o.command, tm.runMaxMs);
     const pid = await resumed();
     if (pid !== undefined) {
       o.log(`${pre}: the chat resumed ${o.id} (process ${pid})`);

@@ -14,7 +14,7 @@ import { SESSION_OPEN_UNAVAILABLE, cockpitHasSessionOpen, type Outcome, type Ses
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
 
-function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number; reconnectGate: Promise<unknown>; waitGate: Promise<unknown>; opens: Array<Outcome<SessionOpened>>; tab: "throws" }> = {}) {
+function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unknown>; records: TabRecords; ends: Record<number, Ended>; chat: "window" | "throws" | ChatWindow; chatPid: number | undefined; adopt: boolean; take: Outcome<unknown>; handover: Outcome<unknown> | "throws"; dirs: Record<string, string>; info: boolean; web: boolean; folder: string; chatHere: "ok" | "throws"; answers: boolean; window: string; states: Record<number, ProcessState>; reconnect: number[]; files: Record<string, TabRecords>; alive: Record<string, string>; closing: string[]; busy: string[]; samples: Array<ActivitySample | undefined>; lookMs: number; reconnectGate: Promise<unknown>; waitGate: Promise<unknown>; opens: Array<Outcome<SessionOpened>>; tab: "throws" }> = {}) {
   const calls: string[] = [];
   const c: SessionTabCalls = {
     sessionTake: async (node, as) => (calls.push(`take ${node} --as ${as}`), over.take ?? { ok: true, value: { take: "t1", node, by: as, since: "now" } }),
@@ -100,6 +100,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
         return { pid: Promise.resolve(6161), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
       },
     } : {}),
+    ...(over.answers !== undefined ? { windowAnswers: async () => (calls.push("answers?"), over.answers as boolean) } : {}),
     ...(over.chat ? {
       chat: (): ChatWindow => typeof over.chat === "object" ? over.chat : {
         openWindow: async (dir) => {
@@ -1321,4 +1322,21 @@ test("a window that claimed an open request (another machine's Open conversation
   const g = fake({ chat: "window", web: false, folder: "/work/lane-a", chatHere: "ok" });
   await g.ct.openTab("s-a", "s-a", "/work/lane-a");
   assert.equal(g.calls[2], "window /work/lane-a", "the desktop without the flag: its second window, after the open");
+});
+
+test("the window closed before its chat was up (over SSH its process runs on): the session is handed back and its take ends, no terminal tab opens in a window nobody sees; a window that answers gets the terminal tab as before", async () => {
+  for (const o of [{ web: false, opts: { here: true } }, { web: true, opts: {} }]) {
+    const f = fake({ web: o.web, folder: "/work/lane-a", chatHere: "throws", answers: false });
+    await f.ct.openTab("s-a", "lane-a", "/work/lane-a", undefined, undefined, o.opts);
+    assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a", "answers?", "handover s-a", "release s-a"]);
+    assert.equal(f.tabs.length, 0, "no terminal tab");
+    assert.equal(f.ct.isOpen("s-a"), false);
+    assert.deepEqual(f.warned, ["lane-a's conversation did not open: its window stopped answering, so lane-a was handed back"]);
+    assert.ok(f.logs.some((l) => l.includes("this window does not answer any more")));
+  }
+  const g = fake({ web: false, folder: "/work/lane-a", chatHere: "throws", answers: true });
+  await g.ct.openTab("s-a", "lane-a", "/work/lane-a", undefined, undefined, { here: true });
+  assert.deepEqual(g.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a", "answers?"]);
+  assert.equal(g.tabs.length, 1);
+  assert.equal(g.ct.isOpen("s-a"), true);
 });

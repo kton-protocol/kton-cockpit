@@ -180,6 +180,8 @@ export interface UiHost {
   isWeb?(): boolean;
   /** The chat on a conversation in THIS window (the configured chat open command), its process watched; throws when it did not resume. */
   sessionChatHere?(id: string, session: string): Promise<import("../sessions/open-tabs.js").OpenedTab>;
+  /** Whether the window still answers this process (a window closed over SSH does not). */
+  windowAnswers?(): Promise<boolean>;
   /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */
   sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("../sessions/attach.js").AttachedTerminal;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */

@@ -9,7 +9,7 @@ import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
+import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
@@ -937,6 +937,10 @@ class VsHost implements UiHost {
     }
     return tab;
   }
+  /** Whether the window answers a question within 10 s: one closed over SSH never does, while this process runs on. */
+  async windowAnswers(): Promise<boolean> {
+    return (await within(vscode.commands.getCommands(true), 10_000)) !== NO_ANSWER;
+  }
   /** Open the chat on a conversation here: activate the chat's extension, wait for its command, run it, check a process resumes the id. */
   private openChat(cs: { extension: string; open: string; settleMs: number }, id: string, session: string, handedBack?: () => boolean): ReturnType<typeof openChatWhenReady> {
     return openChatWhenReady({
@@ -1423,6 +1427,7 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string,
       web: () => host.isWeb(),
       folder: () => folder,
       chatHere: host.sessionChatHere.bind(host),
+      windowAnswers: () => host.windowAnswers(),
     },
     () => who,
     () => undefined,
