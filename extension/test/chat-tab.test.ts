@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_POLL_MS, CHAT_START_MS, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
+import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, endLateChat, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { TabExit } from "../src/sessions/open-tabs.js";
 
 const ID = "0b5e1d2c-0000-4000-8000-00000000c0de";
@@ -117,4 +117,30 @@ test("an adopted chat: its pid is known at once, and a pid that now runs somethi
   ps.set(43, ["vim"]);
   tk.step();
   assert.deepEqual(exits, [{ by: "process" }]);
+});
+
+test("a chat that starts late in a window that was cut off is ended once: only this window's, only after the window answers again, never one opened here again by a click", async () => {
+  const run = async (o: { pid?: number; parent?: number; at?: number; again?: number; tmux?: boolean } = {}) => {
+    let now = 0;
+    let answered = false;
+    const killed: number[] = [];
+    const looked: boolean[] = [];
+    const up = () => now >= (o.at ?? 5000);
+    // 100: this window's process, 200: another window's, 300: tmux started below this window
+    const parents: Record<number, number> = { 100: 1, 200: 1, 300: 100, 4242: o.parent ?? 100 };
+    const procs: ProcList = {
+      self: 100,
+      pids: () => (looked.push(answered), up() ? [100, 200, 300, 4242] : [100, 200, 300]),
+      argv: (p) => (p === 4242 ? (up() ? ["agent", "--resume", "c0ffee"] : undefined) : p === 300 ? ["tmux"] : ["node"]),
+      parent: (p) => parents[p],
+    };
+    const r = await endLateChat({ id: "c0ffee", session: "s-a", back: async () => void (answered = true), stop: () => now >= (o.again ?? Infinity), kill: (p) => killed.push(p), log: () => undefined, procs, sleep: async (ms) => void (now += ms), now: () => now });
+    assert.ok(looked.every((x) => x), "nothing is looked for before the window answers");
+    return [r, killed, now];
+  };
+  assert.deepEqual(await run(), ["ended", [4242], 5000]);
+  assert.deepEqual(await run({ parent: 200 }), ["none", [], LATE_CHAT_MS], "another window's chat");
+  assert.deepEqual(await run({ parent: 300 }), ["none", [], LATE_CHAT_MS], "the session's own process in tmux");
+  assert.deepEqual(await run({ again: 4000 }), ["opened again", [], 4000], "opened here again: that chat is wanted");
+  assert.deepEqual(await run({ at: LATE_CHAT_MS + 5000 }), ["none", [], LATE_CHAT_MS]);
 });

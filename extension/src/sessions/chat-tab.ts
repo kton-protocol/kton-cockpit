@@ -138,3 +138,51 @@ export function watchChat(o: {
     onClosed: (f) => void closed.push(f),
   };
 }
+
+/** After a window that was cut off is back, how long a chat asked for before the cut may still start. */
+export const LATE_CHAT_MS = 120_000;
+
+/**
+ * A chat asked for in a window that stopped answering, its session handed back meanwhile: when the window was only cut off, VS Code
+ * delivers what waited for it at the reconnection, and the chat then starts beside the session in tmux. So this waits for the
+ * window's answer (`back`; none ever comes from a closed one), then looks LATE_CHAT_MS long for a process of this window that
+ * resumes the conversation, and ends it once. `stop`: the session is opened here again, by a click; that chat is wanted.
+ */
+export async function endLateChat(o: {
+  id: string;
+  session: string;
+  back: () => PromiseLike<unknown>;
+  stop: () => boolean;
+  kill: (pid: number) => void;
+  log: (line: string) => void;
+  procs?: ProcList;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}): Promise<"ended" | "none" | "opened again"> {
+  const procs = o.procs ?? linuxProcs;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = o.now ?? (() => Date.now());
+  // another window's chat on the conversation is that window's own
+  const mine = (pid: number): boolean => {
+    const seen = new Set<number>();
+    for (let p: number | undefined = pid; p !== undefined && p > 0 && !seen.has(p); p = procs.parent?.(p)) {
+      if (p === (procs.self ?? process.pid)) return true;
+      seen.add(p);
+    }
+    return false;
+  };
+  await o.back();
+  o.log(`session ${o.session}: the window answers again after its session was handed back: looking ${LATE_CHAT_MS / 1000} s for a chat that starts late`);
+  const from = now();
+  for (;;) {
+    if (o.stop()) return "opened again";
+    const pid = processOf(o.id, procs, new Set(procs.pids().filter((p) => !mine(p))));
+    if (pid !== undefined) {
+      o.log(`session ${o.session}: its chat started here after the session was handed back (process ${pid}): ended, the session runs in tmux`);
+      o.kill(pid);
+      return "ended";
+    }
+    if (now() - from >= LATE_CHAT_MS) return "none";
+    await sleep(CHAT_POLL_MS);
+  }
+}

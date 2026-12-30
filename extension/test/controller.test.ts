@@ -5216,6 +5216,27 @@ test("review682: Open in a tab opens the chat window on the session tree's folde
   wb.stop();
 });
 
+test("Open in a tab in a window that stopped answering: the controller hands OpenTabs the host's words for it, so the session goes back and no terminal tab opens", async () => {
+  const t = new FakeTransport() as unknown as Transport & Record<string, unknown>;
+  const calls: string[] = [];
+  let who = "";
+  t.sessionOpenAvailable = async () => true;
+  t.sessionTake = async (node: string, as: string) => ((who = as), { ok: true, value: { take: "t1", node, by: who, since: "now" } });
+  t.sessionOpen = async () => ({ ok: true, value: { id: "c0ffee", dir: "/work/lane-a", program: "agent", args: [] } });
+  t.sessionHandover = async () => (calls.push("handover"), { ok: true, value: {} });
+  t.sessionRelease = async () => (calls.push("release"), { ok: true, value: [] });
+  const h = new FakeHost() as unknown as UiHost & Record<string, unknown>;
+  h.sessionTab = () => (calls.push("terminal tab"), { pid: Promise.resolve(1), close: () => undefined, onClosed: () => undefined }) as never;
+  h.isWeb = () => true;
+  h.sessionChatHere = async () => { throw new Error("no answer"); };
+  h.windowAnswers = async () => (calls.push("answers?"), false);
+  h.endLateChat = (id: string, session: string) => void calls.push(`late? ${id} ${session}`);
+  const wb = new Workbench(t, h, queries, identity, { ...DEFAULT_CONFIG, cockpit: { ...(DEFAULT_CONFIG as { cockpit?: object }).cockpit, cwd: "/work/lane-a" } as never }, new Scheduler(manualClock));
+  await (wb as unknown as { tabs: { openTab(s: string, lane: string, dir?: string): Promise<void> } }).tabs.openTab("s-a", "lane a", "/work/lane-a");
+  assert.deepEqual(calls, ["answers?", "handover", "release", "late? c0ffee s-a"]);
+  wb.stop();
+});
+
 // kton-review on #682 (639abc10): the 30 s notice is for a dialog that is not open yet; a dialog the person keeps open for longer never gets it.
 test("review682: a sign dialog open for more than 30 s gets no 'not answered' notice", async () => {
   const rc = recordingClock();

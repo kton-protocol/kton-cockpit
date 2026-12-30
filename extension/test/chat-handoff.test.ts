@@ -202,7 +202,7 @@ function opening(o: { extension?: string; installed?: boolean; commandAfter?: nu
 test("opening a handed chat: the agent extension is activated before anything, the open command is waited for, the settle delay passes, then it runs once and the chat resumes", async () => {
   const x = opening({ extension: "agent.ext", commandAfter: 1500 });
   assert.equal(await x.r, "resumed");
-  assert.deepEqual(x.steps, ["activate agent.ext", "commands@0", "commands@500", "commands@1000", "commands@1500", "run@4500"]);
+  assert.deepEqual(x.steps, ["activate agent.ext", "commands@0", "commands@500", "commands@1000", "commands@1500", "commands@4500", "run@4500"], "the window is asked once more right before the run");
   assert.deepEqual(x.logs, [
     "chat hand-off for session s-a: activating agent.ext",
     "chat hand-off for session s-a: agent.ext is active",
@@ -215,7 +215,7 @@ test("opening a handed chat: the agent extension is activated before anything, t
   // no settle delay set, no extension set: run as soon as the command is there
   const y = opening({ settleMs: 0 });
   assert.equal(await y.r, "resumed");
-  assert.deepEqual(y.steps, ["commands@0", "run@0"]);
+  assert.deepEqual(y.steps, ["commands@0", "commands@0", "run@0"]);
 });
 
 test("opening a handed chat: no process resumes it within 20 s, it asks once more; a second miss says so in one line", async () => {
@@ -246,7 +246,7 @@ test("opening a handed chat: an agent extension not installed, or a command neve
 
 test("opening a handed chat: a window that was closed answers nothing: each call to it ends after its limit, nothing more is run, and the log says which", async () => {
   const never = () => new Promise<never>(() => undefined);
-  const timings = { activateMaxMs: 20, commandPollMs: 1, commandMaxMs: 20, settleMs: 0, resumePollMs: 1, resumeMaxMs: 5, runMaxMs: 20 };
+  const timings = { activateMaxMs: 20, commandPollMs: 1, commandMaxMs: 20, settleMs: 0, resumePollMs: 1, resumeMaxMs: 5, runMaxMs: 20, askMaxMs: 20 };
   const go = async (over: Partial<Parameters<typeof openChatWhenReady>[0]>) => {
     const logs: string[] = [];
     let runs = 0;
@@ -266,6 +266,13 @@ test("opening a handed chat: a window that was closed answers nothing: each call
   const c = await go({ commands: never });
   assert.deepEqual([c.got, c.runs], ["no answer", 0]);
   assert.match(c.last, /the window's list of commands gave no answer/);
+  // cut off after the command was found, and after a first run: nothing is run (again), it would start at the reconnection
+  for (const [answered, runs] of [[1, 0], [2, 1]] as const) {
+    let asked = 0;
+    const cut = await go({ commands: () => (++asked > answered ? never() : Promise.resolve(["agent.open"])) });
+    assert.deepEqual([cut.got, cut.runs], ["no answer", runs]);
+    assert.match(cut.last, /the window gave no answer/);
+  }
   const r = await go({ run: never });
   assert.deepEqual([r.got, r.runs], ["no answer", 1], "never a second run");
   assert.match(r.last, /agent\.open gave no answer/);

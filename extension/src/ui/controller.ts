@@ -495,6 +495,7 @@ export class Workbench {
           folder: () => this.cfg.cockpit?.cwd,
           ...(host.sessionChatHere ? { chatHere: host.sessionChatHere.bind(host) } : {}),
           ...(host.windowAnswers ? { windowAnswers: host.windowAnswers.bind(host) } : {}),
+          ...(host.endLateChat ? { endLateChat: host.endLateChat.bind(host) } : {}),
           busy: (session: string) => this.sessionBusy(session),
           lookMs: () => this.orphanLookMs(),
           ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),

@@ -427,8 +427,10 @@ export interface ChatOpenTimings {
   resumeMaxMs: number;
   /** how long one run of the open command may take to answer */
   runMaxMs: number;
+  /** how long the window may take to answer right before a run */
+  askMaxMs: number;
 }
-export const CHAT_OPEN_TIMINGS: ChatOpenTimings = { activateMaxMs: 120_000, runMaxMs: 60_000, commandPollMs: 500, commandMaxMs: 60_000, settleMs: 3000, resumePollMs: 1000, resumeMaxMs: 20_000 };
+export const CHAT_OPEN_TIMINGS: ChatOpenTimings = { activateMaxMs: 120_000, runMaxMs: 60_000, askMaxMs: 10_000, commandPollMs: 500, commandMaxMs: 60_000, settleMs: 3000, resumePollMs: 1000, resumeMaxMs: 20_000 };
 
 /**
  * Open a handed chat once the agent extension can take it: a command run while that extension is still starting opens
@@ -518,6 +520,9 @@ export async function openChatWhenReady(o: {
       o.log(`${pre}: the chat is already open here (process ${open}, a restored tab)`);
       return "already open";
     }
+    // the command runs in this process, but the panel it makes waits for the window: one that is cut off now would get the chat at
+    // its reconnection, when the session is long handed back. A cut in the few seconds after this look stays possible: endLateChat
+    if ((await within(o.commands(), tm.askMaxMs)) === NO_ANSWER) return silent("the window", tm.askMaxMs);
     o.log(`${pre}: running ${o.command} on ${o.id}${attempt > 1 ? " (second try)" : ""}`);
     const answer = await within(o.run(), tm.runMaxMs);
     // a command that does not answer may have opened the chat all the same; it is never run a second time

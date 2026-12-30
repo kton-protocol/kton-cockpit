@@ -35,6 +35,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   const infos: string[] = [];
   const dirs: Record<string, string> = { ...(over.dirs ?? {}) };
   const adopted: string[] = [];
+  const lateStops: Array<() => boolean> = [];
   let records: TabRecords = over.records ?? {};
   let clock = 1_000_000;
   const host: TabHost = {
@@ -100,7 +101,10 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
         return { pid: Promise.resolve(6161), close: () => t.close(), onClosed: (f: (e: TabExit) => void) => (onClosed = f) };
       },
     } : {}),
-    ...(over.answers !== undefined ? { windowAnswers: async () => (calls.push("answers?"), over.answers as boolean) } : {}),
+    ...(over.answers !== undefined ? {
+      windowAnswers: async () => (calls.push("answers?"), over.answers as boolean),
+      endLateChat: (id: string, session: string, stop: () => boolean) => void (calls.push(`late? ${id} ${session}`), lateStops.push(stop)),
+    } : {}),
     ...(over.chat ? {
       chat: (): ChatWindow => typeof over.chat === "object" ? over.chat : {
         openWindow: async (dir) => {
@@ -132,7 +136,7 @@ function fake(over: Partial<{ open: Outcome<SessionOpened>; release: Outcome<unk
   };
   let changes = 0;
   const ct = new OpenTabs(() => c, host, () => "window-a", () => changes++, () => clock);
-  return { ct, calls, warned, status, tabs, logs, ended, checked, infos, dirs, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
+  return { lateStops, ct, calls, warned, status, tabs, logs, ended, checked, infos, dirs, adopted, records: () => records, tick: (s: number) => void (clock += s * 1000), changes: () => changes };
 }
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -1328,7 +1332,8 @@ test("the window closed before its chat was up (over SSH its process runs on): t
   for (const o of [{ web: false, opts: { here: true } }, { web: true, opts: {} }]) {
     const f = fake({ web: o.web, folder: "/work/lane-a", chatHere: "throws", answers: false });
     await f.ct.openTab("s-a", "lane-a", "/work/lane-a", undefined, undefined, o.opts);
-    assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a", "answers?", "handover s-a", "release s-a"]);
+    assert.deepEqual(f.calls, ["take s-a --as window-a", "open s-a", "chat here c0ffee s-a", "answers?", "handover s-a", "release s-a", "late? c0ffee s-a"], "a chat that comes up late is looked for once the session is back");
+    assert.equal(f.lateStops[0]?.(), false);
     assert.equal(f.tabs.length, 0, "no terminal tab");
     assert.equal(f.ct.isOpen("s-a"), false);
     assert.deepEqual(f.warned, ["lane-a's conversation did not open: its window stopped answering, so lane-a was handed back"]);

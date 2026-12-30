@@ -117,6 +117,8 @@ export interface TabHost {
   chatHere?(id: string, session: string): Promise<OpenedTab>;
   /** Whether the window still answers this process (a window closed over SSH does not, and its process runs on). Absent: it does. */
   windowAnswers?(): Promise<boolean>;
+  /** The session went back while the window did not answer: end a chat on `id` that starts here when the window is back (chat-tab.ts endLateChat), until `stop`. */
+  endLateChat?(id: string, session: string, stop: () => boolean): void;
 }
 
 /** The closed windows' conversations are looked at again at most this often (on session tree reads). */
@@ -437,6 +439,7 @@ export class OpenTabs {
           this.host.log(`session ${session}: the chat did not open here: ${why}; this window does not answer any more (closed?), so the session is handed back`);
           await this.handover(session, undefined);
           await this.release(session);
+          this.host.endLateChat?.(o.id, session, () => this.open.has(session) || this.opening.has(session));
           this.changed();
           return this.host.warn(`${lane}'s conversation did not open: its window stopped answering, so ${lane} was handed back`);
         }
