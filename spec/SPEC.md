@@ -4675,7 +4675,7 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   the ids it had before; `protected`; `look`; `tree`; `env`; `tmux`, the tmux server, default `kton-session`; `lanes` and `lanesTier`,
   below),
   and under `state/` the owner marker `<name>.json`, the kept wakes `<name>.pending` (one JSON line each) and their
-  lock `<name>.pending.lock`, the lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
+  lock `<name>.pending.lock`, the lock `<name>.typing` a wake holds while it types, the deliveries `<name>.delivered`, the trace `<name>.opening` that `open` ended its program, the takes `takes.json`, the list a reader shows `list.json` and the sweep's log
   `sweep.log`. These are machine-local and unsigned. Its verbs and its hook MUST write nothing outside the home
   but the program's own files (the trust flag adopt sets, the program's transcript) and the window config
   `host-config` is run for (**The window's host config**, below) (checked by
@@ -4915,7 +4915,13 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   end the window's process of each session below it in its container, remove its marker, release the take and hand
   back to host tmux only the sessions whose window process it ended, with one line in `state/sweep.log` (checked by
   `TestSweepEndsReleasesAndHandsBack`, `TestSweepHandsBackOnlyTheWindowsSessions`, `TestSweepContainerGoneIsGone`,
-  `TestSweepEndsALapsedConversationTakeInAContainer`). A window on the host records no container: a panel process of
+  `TestSweepEndsALapsedConversationTakeInAContainer`). It MUST also hand back a session whose running program `session open` ended
+  and that no program has run since, so that a window closed before its view started does not leave the lane stopped;
+  `open` MUST leave that trace before it ends the program, and a start, a view's or terminal's `SessionStart`, a turn that starts and
+  `session stop` MUST remove it, so that a session stopped before `open`, or by a person after it, stays stopped
+  (checked by `TestSweepHandsBackALaneOpenedForAWindowThatNeverShowedIt`, `TestSweepLeavesAStoppedLaneStoppedAfterOpen`,
+  `TestTheTraceOfOpenGoesWhenTheSessionRunsAndWhenOpenIsRefused`, `TestOpenLeavesItsTraceBeforeItEndsTheProgram`,
+  `TestSweepLeavesALaneWhoseViewWasSeenToItsMarker`, `TestATurnRemovesTheTraceOfAnOpenThatWasKilled`). A window on the host records no container: a panel process of
   this machine that resumes the session's conversation MUST be ended there, and with a `host` marker a pid that is
   gone or another process's MUST count as gone, never signalled; the take is released and the session handed back
   as above (checked by `TestSweepEndsAHostViewOfALapsedConversationTake`, `TestSweepHostViewAlreadyGone`,

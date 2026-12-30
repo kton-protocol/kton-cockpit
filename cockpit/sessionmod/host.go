@@ -197,6 +197,19 @@ func (h *Host) pendingPath(name string) string {
 	return filepath.Join(h.Home, "state", name+".pending")
 }
 
+// openingPath is the trace Open leaves when it ends a session's running program for a window: until a program runs the
+// session again, or a person stops it, the session is stopped only because a window wanted it (sweepTake hands it back
+// when the window is gone). A file of its own: the window refreshes its take meanwhile, and takes.json has no lock.
+func (h *Host) openingPath(name string) string {
+	return filepath.Join(h.Home, "state", name+".opening")
+}
+
+// opening says whether Open ended the session's program and none has run it since.
+func (h *Host) opening(name string) bool {
+	_, err := os.Stat(h.openingPath(name))
+	return err == nil
+}
+
 func (h *Host) marker(name string) *Marker {
 	b, err := os.ReadFile(h.markerPath(name))
 	if err != nil {
@@ -754,6 +767,7 @@ func (h *Host) run(name string, s Session, resume, watch bool) error {
 	if out, err := h.tmux(args...); err != nil {
 		return fmt.Errorf("session.tmux: %s", strings.TrimSpace(out))
 	}
+	os.Remove(h.openingPath(name)) // it runs again
 	// a person who detaches gets the wakes that waited for them delivered (P4's gap)
 	if flush, ok := detachHook(h.exe(), name, h.Home); ok {
 		h.tmux("set-hook", "-t", "="+name, "client-detached", flush)
@@ -1121,7 +1135,11 @@ func (h *Host) Stop(name string) (string, error) {
 	if h.Config.protected(name) {
 		return "", fmt.Errorf("session.protected: %s is never stopped", name)
 	}
-	return h.end(name)
+	how, err := h.end(name)
+	if err == nil {
+		os.Remove(h.openingPath(name)) // stopped by a person: it stays stopped, also when a window had ended it before
+	}
+	return how, err
 }
 
 // end ends the session's program in tmux at a clean point: never a busy one, one with typed input or one
@@ -1189,7 +1207,16 @@ func (h *Host) Open(name string) (*Opening, error) {
 	if st.Attached > 0 {
 		return nil, fmt.Errorf("session.attached: a person has %s's terminal; left running", name)
 	}
+	if _, _, up := h.pane(name); up {
+		// said before it is done, so an Open that is killed on the way leaves the trace too
+		if err := writeJSON(h.openingPath(name), map[string]string{"at": h.stamp()}); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := h.end(name); err != nil {
+		if !strings.HasPrefix(err.Error(), "session.stop") { // that one was told to end and may still do it
+			os.Remove(h.openingPath(name))
+		}
 		return nil, err
 	}
 	argv := h.Adapter.Command(*s, true)

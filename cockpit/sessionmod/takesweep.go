@@ -288,8 +288,8 @@ func (h *Host) sweepLogPath() string { return filepath.Join(h.Home, "state", "sw
 
 // Sweep is one pass over the takes: each refreshed one not refreshed within its TTL is released. The window
 // processes of its sessions are ended in their containers and their markers removed, the take is released (kept
-// wakes are flushed), and each session whose window process it ended is handed back to host tmux (no other: a
-// stopped session stays stopped); one line per released take goes to state/sweep.log. A panel with no container is ended on this machine when it is this session's view there
+// wakes are flushed), and each session whose window process it ended is handed back to host tmux, as is one whose
+// program Open ended for a window that never showed it (opening); no other: a stopped session stays stopped; one line per released take goes to state/sweep.log. A panel with no container is ended on this machine when it is this session's view there
 // (hostView); a take with a session open in a panel that can't be told (a window from before) is left held. A
 // conversation take that holds nothing any more is released next (sweepHeldNothing). Then it types the kept wakes of each session that is ready for them now (sweepKept). The sweep is the
 // host's: in a window it is refused.
@@ -567,10 +567,19 @@ func (h *Host) sweepTake(ctx context.Context, x Take, ttl int) (Swept, string) {
 			return s, err.Error()
 		}
 	}
-	// only the window's open conversations go back to tmux: a session it never opened, or one a person stopped,
-	// stays as it is
+	// only the window's open conversations go back to tmux, and the ones it was about to open (Open ended their
+	// program, and the window closed before its view ran: ui-dryrun 30.12.): a session it never opened, or one a
+	// person stopped, stays as it is
+	var back []string
 	for _, e := range s.Ended {
-		name := e.Session
+		back = append(back, e.Session)
+	}
+	for _, name := range sessions {
+		if _, _, up := h.pane(name); !up && h.opening(name) && !slices.Contains(back, name) {
+			back = append(back, name)
+		}
+	}
+	for _, name := range back {
 		if err := h.handBack(name); err != nil {
 			s.Errors = append(s.Errors, name+": "+err.Error())
 			continue

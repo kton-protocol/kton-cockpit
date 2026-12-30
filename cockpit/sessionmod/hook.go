@@ -63,6 +63,8 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		if mine {
 			adjust = turn(true)
 			m.Busy = true
+			// a turn starts: an open that left its trace did not end this program (it was killed, or gave up)
+			os.Remove(h.openingPath(name))
 			if err := writeJSON(h.markerPath(name), m); err != nil {
 				return err
 			}
@@ -91,6 +93,8 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		if err := writeJSON(h.markerPath(name), nm); err != nil {
 			return err
 		}
+		// the session has a program again: from here on its marker tells who holds it
+		os.Remove(h.openingPath(name))
 		if ev.Event == "UserPromptSubmit" { // a turn starts: it carries the kept wakes as its context
 			return h.deliver(name, ev.Event, out)
 		}
