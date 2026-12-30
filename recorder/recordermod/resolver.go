@@ -27,6 +27,13 @@ type Resolver interface {
 	Step(ctx context.Context, repoRoot, id string) (step, tree string, err error)
 }
 
+// UnknownHinter is optional on a Resolver: what a person can do when neither the registries here nor Record know id,
+// said as the end of a sentence that names the id already ("if it was published after …, run …"). It answers from what
+// is here and asks no server; "" when it has nothing to say, for example when id is not one of its kind.
+type UnknownHinter interface {
+	UnknownHint(ctx context.Context, repoRoot, id string) string
+}
+
 var resolver struct {
 	sync.Mutex
 	r Resolver
@@ -53,8 +60,29 @@ func resolveFoton(ctx context.Context, c *cockpit.Cockpit, id string) (*cockpit.
 		if hint := onOtherBranch(ctx, c, id); hint != "" {
 			return nil, fmt.Errorf("%w; %s", err, hint)
 		}
+		if hint := unknownHint(ctx, c, id); hint != "" {
+			return nil, fmt.Errorf("%w; %s", err, hint)
+		}
 	}
 	return f, err
+}
+
+// unknownHint is what the backend says about an id nothing here knows; "" when it is known here after all (then
+// something else is wrong with it), or could not be looked up.
+func unknownHint(ctx context.Context, c *cockpit.Cockpit, id string) string {
+	r := currentResolver()
+	h, ok := r.(UnknownHinter)
+	if !ok {
+		return ""
+	}
+	root, err := repoRoot(ctx, c)
+	if err != nil {
+		return ""
+	}
+	if local, err := r.Record(ctx, root, id); err != nil || local != "" {
+		return ""
+	}
+	return strings.TrimSpace(h.UnknownHint(ctx, root, id))
 }
 
 // onOtherBranch names where a record this checkout cannot read is: a remote branch already fetched that holds it
