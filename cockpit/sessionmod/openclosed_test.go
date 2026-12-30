@@ -2,6 +2,7 @@ package sessionmod
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -75,8 +76,14 @@ func TestSweepLeavesAStoppedLaneStoppedAfterOpen(t *testing.T) {
 			if _, err := h.Open("a"); err != nil {
 				return err
 			}
-			_, err := h.Stop("a")
-			return err
+			// it is not running, but the stop did something: the lane would have come back
+			if how, err := h.Stop("a"); err != nil || how != "not running; it stays stopped" {
+				return fmt.Errorf("stop said %q, %v", how, err)
+			}
+			if how, err := h.Stop("a"); err != nil || how != "not running" {
+				return fmt.Errorf("the second stop said %q, %v", how, err)
+			}
+			return nil
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

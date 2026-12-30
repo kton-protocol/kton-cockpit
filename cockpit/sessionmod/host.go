@@ -1135,19 +1135,26 @@ func (h *Host) Stop(name string) (string, error) {
 	if h.Config.protected(name) {
 		return "", fmt.Errorf("session.protected: %s is never stopped", name)
 	}
+	opening := h.opening(name)
 	how, err := h.end(name)
 	if err == nil {
 		os.Remove(h.openingPath(name)) // stopped by a person: it stays stopped, also when a window had ended it before
+		if opening && how == notRunning {
+			how += "; it stays stopped" // without this stop the sweep would have started it again
+		}
 	}
 	return how, err
 }
+
+// notRunning is what stop answers for a session whose program does not run in tmux.
+const notRunning = "not running"
 
 // end ends the session's program in tmux at a clean point: never a busy one, one with typed input or one
 // that keeps background tasks.
 func (h *Host) end(name string) (string, error) {
 	_, _, up := h.pane(name)
 	if !up {
-		return "not running", nil
+		return notRunning, nil
 	}
 	if m := h.marker(name); m != nil && alive(m.PID) && h.busy(name, m) {
 		return "", fmt.Errorf("session.busy: %s is in a turn; left running", name)
