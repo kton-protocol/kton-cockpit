@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Check-in can leave a data file out of the store.** `cockpit recorder check-in <result> --hash-only <file>` records
+  the hash of a file the steps read and does not store the file. It is repeatable and counts for this one
+  check-in. Files git ignores were kept out before; this is for the others. Check-in now also says which files it did not
+  store. Only where the project is kept in git: on improve the flag is refused, since a step there takes in every file
+  it read. Checked by `recorder/recordermod/hashonly_test.go`.
+
 ### Changed
 
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
