@@ -1,29 +1,49 @@
 # The improve variant of the whole-project cases; sourced by run.sh with BACKEND=improve (MH 16.12.: complete
 # coverage on improve). The same project (gen.sh) worked through over the improve steps store: each person has a
-# folder bound to one fresh improve root (cockpit-improve setup), publishes into improve and checks out with
-# `cockpit-improve recorder`. Where git checks branches and commits, improve checks the improve steps, their
-# parents (cockpit-improve tree) and their texts. P3, P4, P5 and P7 have no git variant yet; they follow the
+# folder bound to one fresh improve root (cockpit improve setup), publishes into improve and checks out with
+# `cockpit recorder`. Where git checks branches and commits, improve checks the improve steps, their
+# parents (cockpit improve tree) and their texts. P3, P4, P5 and P7 have no git variant yet; they follow the
 # README's one-line descriptions.
 #
 # From the environment, as acceptance/recorder-checkout/improve.sh (README.md there): IMPROVE_URL,
 # IMPROVE_PARENT, IMPROVE_USER_A_TOKEN_FILE, IMPROVE_USER_B_TOKEN_FILE, IMPROVE_CLI, IMPROVE_TOOLS (Rscript
-# and nmfe75), COCKPIT_IMPROVE. The project's sh, python3, quarto and static_tool steps are labelled with the
+# and nmfe75), optionally IMPROVE_COCKPIT or IMPROVE_MODULE. The project's sh, python3, quarto and static_tool steps are labelled with the
 # Rscript tool (a published step's run is pushed, the tool is its label). The run's root stays in improve.
+
+# improve_cockpit: the one cockpit the cases run, with the recorder and the improve module; core verbs plainly
+# (cockpit publish, say, recorder), the module's as cockpit improve <verb>. IMPROVE_COCKPIT when given (a build of
+# your own), else built here as the release builds it: buildgen, the recorder preset, --with improve=IMPROVE_MODULE
+# (default kton-cockpit-improve's improvemod@main), as recorded-flow/run.sh does.
+ICOCKPIT="$WORK/bin/cockpit-with-improve"
+improve_cockpit() {
+  if [ -n "${IMPROVE_COCKPIT:-}" ]; then
+    [ -x "$IMPROVE_COCKPIT" ] || { echo "IMPROVE_COCKPIT is not an executable"; return 1; }
+    cp "$IMPROVE_COCKPIT" "$ICOCKPIT"
+  else
+    # the improve module is a private repository: Go fetches it directly, with the git credentials of whoever runs this
+    local gp; gp=$(go env GOPRIVATE); case ",$gp," in *github.com/gitmick/*) ;; *) gp="${gp:+$gp,}github.com/gitmick/*" ;; esac
+    ( cd "$REPO" && GOPRIVATE="$gp" GOWORK=off go run ./cmd/buildgen --preset recorder \
+        --with "improve=${IMPROVE_MODULE:-github.com/gitmick/kton-cockpit-improve/improvemod@main}" --from . -o "$ICOCKPIT" ) \
+      >"$WORK/build-improve.out" 2>&1 || { echo "the cockpit with the improve module does not build: $(tail -3 "$WORK/build-improve.out")"; return 1; }
+  fi
+  "$ICOCKPIT" recorder help >/dev/null 2>&1 || { echo "the cockpit has no recorder module"; return 1; }
+  "$ICOCKPIT" improve help >/dev/null 2>&1 || { echo "the cockpit has no improve module"; return 1; }
+}
 
 improve_ready() {
   local v missing=""
-  for v in IMPROVE_URL IMPROVE_PARENT IMPROVE_USER_A_TOKEN_FILE IMPROVE_USER_B_TOKEN_FILE IMPROVE_CLI IMPROVE_TOOLS COCKPIT_IMPROVE; do
+  for v in IMPROVE_URL IMPROVE_PARENT IMPROVE_USER_A_TOKEN_FILE IMPROVE_USER_B_TOKEN_FILE IMPROVE_CLI IMPROVE_TOOLS; do
     [ -n "${!v:-}" ] || missing="$missing $v"
   done
   [ -z "$missing" ] || { echo "not set:$missing"; return 1; }
-  "$COCKPIT_IMPROVE" recorder help >/dev/null 2>&1 || { echo "COCKPIT_IMPROVE has no recorder module"; return 1; }
+  improve_cockpit || return 1
 }
 
 IROOT="${IMPROVE_PARENT:-}"; IROOT="${IROOT%/}/project-acceptance-$(date -u +%Y%m%dT%H%M%SZ)"
 for u in user-a user-b; do
   case $u in user-a) tf=${IMPROVE_USER_A_TOKEN_FILE:-} ;; user-b) tf=${IMPROVE_USER_B_TOKEN_FILE:-} ;; esac
   mkdir -p "$WORK/keys-$u"
-  printf '#!/bin/sh\nIMPROVE_TOKEN_FILE=%s KTON_KEYS=%s exec %s "$@"\n' "'$tf'" "'$WORK/keys-$u'" "'${COCKPIT_IMPROVE:-cockpit-improve}'" > "$WORK/bin/as-$u"
+  printf '#!/bin/sh\nIMPROVE_TOKEN_FILE=%s KTON_KEYS=%s exec %s "$@"\n' "'$tf'" "'$WORK/keys-$u'" "'$ICOCKPIT'" > "$WORK/bin/as-$u"
   chmod +x "$WORK/bin/as-$u"
 done
 printf '#!/bin/sh\nu=$1; shift; exec "as-$u" "$@"\n' > "$WORK/bin/ci"; chmod +x "$WORK/bin/ci"
@@ -35,7 +55,10 @@ for p in ("sh", "python3", "quarto", "static_tool"):
     tools.setdefault(p, tools["Rscript"])
 print(json.dumps({"steps": "per-foton", "tree": "project", "cli": sys.argv[1], "tools": tools}))' "$IMPROVE_CLI" "$IMPROVE_TOOLS"
 }
-setup_dir() { ci "$1" setup --server "$IMPROVE_URL" --root "$IROOT" --dir "$2" --improve "$(settings)" >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }; }
+setup_dir() { # setup_dir <user> <dir>: a folder of the run's root, the recorder on there (as the git variant's record on)
+  { ci "$1" improve setup --server "$IMPROVE_URL" --root "$IROOT" --dir "$2" --improve "$(settings)" \
+      && ( cd "$2" && ci "$1" recorder record on ); } >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }
+}
 # ipub <user> <dir> <command> <inputs,comma> <outputs,comma>: run the step there, then publish it; prints the foton id
 ipub() {
   local u=$1 d=$2 cmd=$3 ins=$4 outs=$5 draft
@@ -58,7 +81,7 @@ inm() { ipub "$1" "$2" "nmfe75 models/$3.mod models/$3.lst" "models/$3.mod,data/
 step_of() { [ -n "$1" ] && awk -F'\t' -v f="$1" '$1==f{s=$2} END{if(s)print s}' "$WORK/steps.tsv" 2>/dev/null; }
 descends() { # descends <dir> <user> <step> <ancestor>: walking up the improve tree from step reaches ancestor
   [ -n "$3" ] && [ -n "$4" ] || { echo "descends: a step is missing (the publish before failed)"; return 1; }
-  ( cd "$1" && ci "$2" tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
+  ( cd "$1" && ci "$2" improve tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
   python3 -I - "$WORK/tree.out" "$3" "$4" <<'PY' || { echo "$3 does not descend from $4:"; cat "$WORK/tree.out"; return 1; }
 import re, sys
 up = {}
@@ -74,12 +97,12 @@ while s and s not in seen:
 sys.exit(1)
 PY
 }
-tree_ok() { ( cd "$1" && ci "$2" tree --check ) >"$WORK/tc.out" 2>&1 && grep -q ' 0 mismatch' "$WORK/tc.out" || { tail -5 "$WORK/tc.out"; return 1; }; }
+tree_ok() { ( cd "$1" && ci "$2" improve tree --check ) >"$WORK/tc.out" 2>&1 && grep -q ' 0 mismatch' "$WORK/tc.out" || { tail -5 "$WORK/tc.out"; return 1; }; }
 # iinv <dir> <user> [check.py options]: the invariants over improve (I-7 is git's: --no-clean)
 iinv() { local d=$1 u=$2; shift 2; inv "$d" --no-clean "$@" --cockpit "as-$u"; }
 isnap() { python3 -I "$HERE/check.py" "$1" --take-snapshot "$WORK/snap" --cockpit as-user-b; }
 fresh_bi() { # fresh_bi <dir>: a fresh folder of user-b on the root, records rebuilt without files
-  rm -rf "$1"; setup_dir user-b "$1" && ( cd "$1" && ci user-b rebuild --no-files ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
+  rm -rf "$1"; setup_dir user-b "$1" && ( cd "$1" && ci user-b improve rebuild --no-files ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
 }
 ibase() { # what P2-P7 rest on when P1 did not run: derive, run1, run2, run20 by user-a
   [ -n "${DERIVE:-}" ] || DERIVE=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
@@ -155,7 +178,7 @@ begin P1.7 "a fresh folder of another person checks out the report: every step i
   iinv "$A2" user-b --story report/report.html --produced $PRODUCED
 end_
 begin P1.8 "reproduce the report bottom-up in improve, same hashes (improve is the reference, MH)" "reproduce (MH 14.12.)"
-  then_ "$IMP (reproduce)" "cockpit-improve reproduce <report> --json: every step of the chain reproduces" sh -c "cd '$A2' && ci user-b reproduce '$REP' --json > '$WORK/r.json'"
+  then_ "$IMP (reproduce)" "cockpit improve reproduce <report> --json: every step of the chain reproduces" sh -c "cd '$A2' && ci user-b improve reproduce '$REP' --json > '$WORK/r.json'"
   then_ "$IMP (reproduce)" "  (every step: reproduces, none differs or failed)" json "$WORK/r.json" "'reproduces' in json.dumps(j) and 'differs' not in json.dumps(j) and '\"failed\"' not in json.dumps(j)"
   then_ recorder "the story of the report shows the reproduction" sh -c "cd '$A2' && $RB story report/report.html | grep -qi 'reproduced'"
 end_
@@ -264,9 +287,9 @@ begin P4.3 "user-a fixes the VPC, reruns VPC and report, hands over again; user-
   VPC4=$(ipub user-a "$A" "sh R/04_vpc.R" R/04_vpc.R,data/derived/pk.csv,models/run20.ext figures/vpc/vpc.csv)
   REP4=$(ipub user-a "$A" "sh bin/quarto render report/report.qmd" report/report.qmd,bin/quarto,tables/compare.csv,figures/vpc/vpc.csv report/report.html)
   then_ "$IMP" "the new report is a version of the report in improve" descends "$A" user-a "$(step_of "$REP4")" "$(step_of "$REP")"
-  then_ "recorder ($IMP: F10)" "hand over the new report, user-b approves" sh -c "cd '$A' && $RA review --hand-over '$REP4' >/dev/null && cd '$B4' && ci user-b rebuild --no-files >/dev/null && $RB review --approve '$REP4' >/dev/null"
+  then_ "recorder ($IMP: F10)" "hand over the new report, user-b approves" sh -c "cd '$A' && $RA review --hand-over '$REP4' >/dev/null && cd '$B4' && ci user-b improve rebuild --no-files >/dev/null && $RB review --approve '$REP4' >/dev/null"
   then_ "recorder ($IMP: F10)" "the story shows both rounds in order: refused, then approved" sh -c "cd '$A' && $RA story report/report.html > '$WORK/s4' && grep -n -i 'refus' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l1' && grep -n -i 'approv' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l2' && [ \$(cat '$WORK/l1') -lt \$(cat '$WORK/l2') ]"
-  then_ "$IMP" "the reporting tree is released in improve (no release in cockpit-improve yet)" false
+  then_ "$IMP" "the reporting tree is released in improve (no release in the improve module yet)" false
   then_ recorder "the story shows the description" sh -c "cd '$A' && ci user-a say describes '$REP4' value='the report, VPC fixed' >/dev/null && $RA story report/report.html | grep -q 'the report, VPC fixed'"
 end_
 fi
@@ -312,7 +335,7 @@ if wanted P7; then
 ibase
 N7=${P7_RUNS:-60}
 begin P7.1 "P1 at x10: 10 datasets, $N7 models on them, published by user-a" P7
-  : > "$WORK/p7.times"; n7=0; before=$(cd "$A" && ci user-a tree | grep -c '^ST-')
+  : > "$WORK/p7.times"; n7=0; before=$(cd "$A" && ci user-a improve tree | grep -c '^ST-')
   # The datasets come from a script (a step improve can run: python3 has a tool), not from cp, which has
   # none: a call with no tool gets no improve step, and the models on its output none either.
   mkdir -p "$A/py" && cat > "$A/py/mkset.py" <<'MKSET'
@@ -331,13 +354,13 @@ MKSET
     ipub user-a "$A" "nmfe75 models/run$i.mod models/run$i.lst" "models/run$i.mod,data/derived/pk_$d.csv" "models/run$i.lst,models/run$i.ext" > /dev/null && n7=$((n7+1))
     echo "publish run$i $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
   done
-  after=$(cd "$A" && ci user-a tree | grep -c '^ST-')
+  after=$(cd "$A" && ci user-a improve tree | grep -c '^ST-')
   then_ "$IMP" "all $((N7 + 10)) publishes went through" sh -c "[ $n7 -eq $((N7 + 10)) ] || { echo '$n7 of $((N7 + 10)) published'; exit 1; }"
   then_ "$IMP" "improve holds $((N7 + 10)) new steps (had $before, has $after)" sh -c "[ $((after - before)) -eq $((N7 + 10)) ]"
 end_
 begin P7.2 "user-b at that size: rebuild, story, checkout --list, checkout; times recorded" P7
   B7="$WORK/b7"; rm -rf "$B7"; setup_dir user-b "$B7"
-  t0=$(date +%s); ( cd "$B7" && ci user-b rebuild --no-files ) >"$WORK/rebuild.out" 2>&1; echo "rebuild --no-files $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
+  t0=$(date +%s); ( cd "$B7" && ci user-b improve rebuild --no-files ) >"$WORK/rebuild.out" 2>&1; echo "rebuild --no-files $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
   LAST=$(cd "$A" && ci user-a recorder story models/run$((99 + N7)).lst --json 2>/dev/null | python3 -I -c 'import json,sys; s=[x for x in json.load(sys.stdin)["steps"] if x.get("role")=="made"]; print(s[0]["id"] if s else "")' 2>/dev/null)
   t0=$(date +%s); ( cd "$B7" && $RB checkout "$LAST" ) >/dev/null 2>&1; echo "checkout $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
   t0=$(date +%s); ( cd "$B7" && $RB checkout --list ) >/dev/null 2>&1; echo "checkout --list $(( $(date +%s) - t0 ))" >> "$WORK/p7.times"
