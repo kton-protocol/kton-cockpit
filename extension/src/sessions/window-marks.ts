@@ -58,6 +58,8 @@ export function windowAway(files: HandoffFiles, pid: number, procs: { parent(pid
 export interface EndedChat {
   readonly session: string;
   readonly to: "window" | "terminal";
+  /** when, from the claim: a window may hear of it hours later */
+  readonly at?: number;
 }
 const endedName = (pid: number, start: string): string => `ended-${pid}-${start}.json`;
 
@@ -65,11 +67,11 @@ const endedName = (pid: number, start: string): string => `ended-${pid}-${start}
  * Claim the end of the conversation process `pid` (started at `start`): true for the first window that asks, false for every other.
  * `ended`: the claiming window ends a live conversation (absent: it ended by itself, or its tab was closed).
  */
-export function claimEnd(root: string, pid: number, start: string | undefined, ended?: EndedChat): boolean {
+export function claimEnd(root: string, pid: number, start: string | undefined, ended?: EndedChat, now = Date.now()): boolean {
   if (start === undefined) return true;
   try {
     mkdirSync(root, { recursive: true });
-    writeFileSync(join(root, endedName(pid, start)), JSON.stringify(ended ?? {}), { flag: "wx" });
+    writeFileSync(join(root, endedName(pid, start)), JSON.stringify(ended ? { ...ended, at: now } : {}), { flag: "wx" });
     return true;
   } catch (e) {
     // a folder that cannot be written claims nothing: the session is handed back, twice rather than never
@@ -80,8 +82,8 @@ export function claimEnd(root: string, pid: number, start: string | undefined, e
 /** What the window that ended the conversation process `pid` said of it; undefined when none did. */
 export function endedChat(files: Pick<HandoffFiles, "read">, pid: number, start: string): EndedChat | undefined {
   try {
-    const m = JSON.parse(files.read(endedName(pid, start)) ?? "{}") as { session?: unknown; to?: unknown } | null;
-    return typeof m?.session === "string" && (m.to === "window" || m.to === "terminal") ? { session: m.session, to: m.to } : undefined;
+    const m = JSON.parse(files.read(endedName(pid, start)) ?? "{}") as { session?: unknown; to?: unknown; at?: unknown } | null;
+    return typeof m?.session === "string" && (m.to === "window" || m.to === "terminal") ? { session: m.session, to: m.to, ...(typeof m.at === "number" ? { at: m.at } : {}) } : undefined;
   } catch {
     return undefined;
   }
@@ -155,7 +157,7 @@ export class EndedGuard {
   restore(ran: ReadonlyArray<{ id: string; e: EndedChat }>, opened: string | undefined): void {
     for (const [id, e] of Object.entries(this.o.store.get())) {
       if (e.session === opened || this.o.now() - e.at > MARKS_KEPT_MS) this.forget(id);
-      else this.watch(id, { session: e.session, to: e.to }, -1, e.at);
+      else this.watch(id, e, -1);
     }
     for (const { id, e } of ran) if (e.session !== opened && !this.ids.has(id)) this.watch(id, e, -1);
   }
@@ -163,7 +165,8 @@ export class EndedGuard {
     const { [id]: gone, ...rest } = this.o.store.get();
     if (gone) this.o.store.set(rest);
   }
-  watch(id: string, e: EndedChat, closes: number, at = this.o.now()): void {
+  watch(id: string, e: EndedChat, closes: number): void {
+    const at = e.at ?? this.o.now();
     this.o.store.set({ ...this.o.store.get(), [id]: { ...e, at } });
     this.ids.set(id, { e, closes, at });
     this.timer ??= this.o.every(() => this.look());

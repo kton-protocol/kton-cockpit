@@ -82,7 +82,7 @@ test("a window whose conversation another one ended tells its person once, when 
   const c = new EndedChats({ chats: () => chats, ended: (pid, start) => endedChat(files, pid, start), closes: () => closes, tell: (e, n, id) => void (told.push(e), at.push(n), ids.push(id)), store: { get: () => ({}), set: () => undefined } });
   c.look(true);
   assert.deepEqual(told, []);
-  claimEnd(root, 30, "5", { session: "lane-a", to: "window" });
+  claimEnd(root, 30, "5", { session: "lane-a", to: "window" }, 0);
   claimEnd(root, 31, "5");
   c.look(true);
   assert.deepEqual(told, [], "it still runs");
@@ -92,17 +92,17 @@ test("a window whose conversation another one ended tells its person once, when 
   assert.deepEqual(told, [], "nobody is there to read it");
   c.look(true);
   c.look(true);
-  assert.deepEqual(told, [{ session: "lane-a", to: "window" }]);
+  assert.deepEqual(told, [{ session: "lane-a", to: "window", at: 0 }]);
   assert.deepEqual(ids, ["c-30"]);
   assert.deepEqual(at, [0], "the tabs closed until it was last seen running, not since");
   // started and ended while the window did not answer
   chats = [{ pid: 40, start: "7", id: "c-40" }];
   c.look(false);
   chats = [];
-  claimEnd(root, 40, "7", { session: "lane-b", to: "terminal" });
+  claimEnd(root, 40, "7", { session: "lane-b", to: "terminal" }, 0);
   c.look(false);
   c.look(true);
-  assert.deepEqual(told.slice(1), [{ session: "lane-b", to: "terminal" }]);
+  assert.deepEqual(told.slice(1), [{ session: "lane-b", to: "terminal", at: 0 }]);
   for (const [n, text] of [["50", "{"], ["51", "null"], ["52", '{"session":"x","to":"y"}']] as const) writeFileSync(join(root, `ended-${n}-1.json`), text);
   for (const pid of [50, 51, 52, 53]) assert.equal(endedChat(files, pid, "1"), undefined);
   rmSync(root, { recursive: true });
@@ -157,11 +157,26 @@ test("an ended conversation that runs nowhere else any more may go on in the old
   assert.deepEqual(did, [5, 6, 8]);
 });
 
+test("an end that a window hears of hours later is as old as its claim: a chat that runs nowhere else goes on", () => {
+  for (const [ago, left] of [[OPENS_ELSEWHERE_MS, false], [5 * 3600_000, true]] as const) {
+    const root = folder();
+    const now = 10 * 3600_000;
+    claimEnd(root, 700, "5", { session: "lane-a", to: "terminal" }, now - ago);
+    let kept: KeptEnds = {};
+    const did: number[] = [];
+    const chats = new EndedChats({ chats: () => [], ended: (pid, st) => endedChat(handoffFiles(root), pid, st), closes: () => 0, tell: () => undefined, store: { get: () => ({ c0ffee: { pid: 700, start: "5" } }), set: () => undefined } });
+    const guard = new EndedGuard({ own: () => [900], elsewhere: () => false, end: (pid) => void did.push(pid), again: () => undefined, every: () => ({ stop: () => undefined }), log: () => undefined, store: { get: () => kept, set: (v) => void (kept = v) }, now: () => now });
+    endsAtStart(chats, guard, () => undefined)(undefined);
+    assert.deepEqual(did, left ? [] : [900]);
+    assert.equal(kept["c0ffee"]?.at, now - ago);
+  }
+});
+
 test("a new window on the folder finds what the old one there remembers: the chat its restored tab starts is the conversation it was opened for, and is left alone", () => {
   // the old window ran 700, which the first window ended to open the session anew; `told`: it still heard that before it was closed
   for (const told of [false, true]) for (const opened of ["lane-a", "lane-b", undefined]) {
     const root = folder();
-    claimEnd(root, 700, "5", { session: "lane-a", to: "window" });
+    claimEnd(root, 700, "5", { session: "lane-a", to: "window" }, 0);
     let ran: RanHere = told ? {} : { c0ffee: { pid: 700, start: "5" } };
     let kept: KeptEnds = told ? { c0ffee: { session: "lane-a", to: "window", at: 0 } } : {};
     let tick = (): void => undefined;
@@ -208,9 +223,9 @@ test("a window that was never told, its extensions cut off for good: loaded agai
   c.look(false);
   assert.equal(Object.keys(ran).length, 2, "nothing is written while the window does not answer");
   assert.deepEqual(start().restore(), [], "nobody ended one");
-  claimEnd(root, 30, "5", { session: "lane-a", to: "window" });
+  claimEnd(root, 30, "5", { session: "lane-a", to: "window" }, 0);
   const again = start(handoffFiles(root));
-  assert.deepEqual(again.restore(), [{ id: "c0ffee", e: { session: "lane-a", to: "window" } }]);
+  assert.deepEqual(again.restore(), [{ id: "c0ffee", e: { session: "lane-a", to: "window", at: 0 } }]);
   again.look(true);
   assert.deepEqual(ran, {});
 });
