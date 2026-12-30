@@ -766,7 +766,7 @@ function pageOf(html: string, kept: { state?: unknown } = {}) {
     ...(has("differently-stop") ? { "differently-stop": el({ hidden: true }) } : {}),
     ...(has("conds") ? { conds: el({ append: () => undefined }), "cond-add": el(), "cond-text": el({ value: "" }), "cond-owner": el({ value: "" }), "cond-when": el({ value: "" }) } : {}),
   };
-  const made: Array<{ dataset: { testid?: string }; fire(t: string): void }> = [];
+  const made: Array<{ dataset: { testid?: string }; className?: string; fire(t: string): void }> = [];
   const document = {
     addEventListener: () => undefined,
     getElementById: (id: string) => ids[id] ?? null,
@@ -782,7 +782,9 @@ function pageOf(html: string, kept: { state?: unknown } = {}) {
   const get = (id: string) => ids[id] as { disabled: boolean; hidden: boolean; value: string; removed: boolean; fire(t: string): void };
   /** Remove at the n-th of the conditions now listed (count of them), with its click going on to the list */
   const removeCondition = (n: number, count: number) => {
-    made.filter((x) => x.dataset.testid === "condition-remove").slice(-count)[n]?.fire("click");
+    const x = made.filter((b) => b.dataset.testid === "condition-remove").slice(-count)[n];
+    assert.equal(x?.className, "secondary");
+    x?.fire("click");
     get("conds").fire("click");
   };
   return { sent, get, removeCondition, press: (v: string) => (buttons as unknown as Array<{ dataset: { choice: string }; fire(t: string): void }>).find((b) => b.dataset.choice === v)?.fire("click"), choose: (v: string) => { for (const r of radios as unknown as Array<{ value: string; checked: boolean; fire(t: string): void }>) { r.checked = r.value === v; if (r.checked) r.fire("change"); } } };
@@ -1046,7 +1048,8 @@ test("a condition typed but not added goes with the choice, on both pages, and i
     add(p, "until May", false);
     sign(p);
     assert.deepEqual(last(p).map((c) => [c.id, c.text, c.owner]), [["c1", "until May", "lane-a"]]);
-    assert.equal(p.get("cond-text").value, "", "it stands in the list now");
+    assert.deepEqual([p.get("cond-text").value, p.get("cond-owner").value], ["", ""], "it stands in the list now; the next one has no owner of its own yet");
+    assert.match(html, /<button id="cond-add" class="secondary"/, "the strong colour is the decision's");
     sign(p);
     assert.equal(last(p).length, 1, "once");
     // the sign dialog hid the page and was cancelled: it is still there
