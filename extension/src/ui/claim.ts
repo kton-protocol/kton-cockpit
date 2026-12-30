@@ -3,7 +3,7 @@
 
 import type { Row } from "./queries.js";
 import { scopeLabelText } from "../arch/queries.js";
-import { HASH_STYLE, esc, pageShell, shortenHashes } from "./pages.js";
+import { HASH_STYLE, esc, pageShell, parseOptions, shortenHashes, type DecisionOption } from "./pages.js";
 import { ageText } from "./waiting.js";
 import { SIGNED_TEXT } from "./signed.js";
 import { placeChecks, withChecks, type ChecksState } from "./claim-checks.js";
@@ -242,6 +242,17 @@ export function outcomeHtml(v: string, labels?: Readonly<Record<string, string>>
   return shortenHashes(v);
 }
 
+/**
+ * The options in a field's value, when every entry of it is one and has nothing the list would not show (a further key, a consequence
+ * that is no text); else undefined, and the value is shown as it is: nothing is left out unseen.
+ */
+function optionList(raw: string): DecisionOption[] | undefined {
+  const opts = parseOptions(raw);
+  if (!opts.length) return undefined;
+  const all = JSON.parse(raw) as Array<Record<string, unknown>>;
+  return opts.length === all.length && all.every((o, i) => Object.keys(o).length === Object.keys(opts[i] ?? {}).length) ? opts : undefined;
+}
+
 export function claimPage(v: ClaimView, nonce: string): string {
   const hex = hexOfId(v.id) ?? "";
   const m = v.meta;
@@ -273,7 +284,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
       : "";
   const otherLines = byOthers.map((w) => `<div class="muted" data-testid="withdrawal-other">A withdrawal by ${esc(w.from ?? "an unknown signer")}, who is not its proposer${at(w.when)}: it stays as it was</div>`).join("");
   // withdrawn or closed is said above and says enough
-  const deciderLine = v.decider && !closedLine ? `<div class="muted" data-testid="for-another">This is for <span class="mono">${esc(v.decider)}</span> to decide. When this page was opened, this window did not have that key and knew of no decision on it.</div>` : "";
+  const deciderLine = v.decider && !closedLine ? `<div class="for" data-testid="for-another">This is for <span class="mono">${esc(v.decider)}</span> to decide. When this page was opened, this window did not have that key and knew of no decision on it.</div>` : "";
   const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
   const body = bodyName ? `<div class="box" data-testid="claim-body">${bodyName === "outcome" ? outcomeHtml(first(bodyName) ?? "", v.labels?.["outcome"]) : shortenHashes(first(bodyName) ?? "")}</div>` : "";
   // a hash that is one of the claim's signed files is a file, not an unreadable claim: it shows under Signed files only
@@ -283,10 +294,15 @@ export function claimPage(v: ClaimView, nonce: string): string {
   const refs = REF_FIELDS.flatMap(([n, label]) => byLocal(n).map((f) => ({ label, f, hex: hexOfId(f.o) }))).filter((r): r is { label: string; f: FieldRow; hex: string } => r.hex !== undefined && !fileHexes.has(r.hex));
   const withdrawn = new Set((v.withdrawals ?? []).map((w) => w.x));
   const answeredBy = [...v.related.filter((r) => local(r.p) === "answers" && !withdrawn.has(r.x)), ...(v.answeredBy ?? []).filter((r) => !withdrawn.has(r.x))];
-  const shownNames = new Set(["title", bodyName ?? "", "about", ...REF_FIELDS.map(([n]) => n)]);
+  // a proposal's options, to read: nothing is chosen on this page. The recommended one is marked in the list, so it needs no line
+  const optField = byLocal("options").length === 1 ? byLocal("options")[0] : undefined;
+  const opts = optField ? optionList(optField.o) : undefined;
+  const marked = byLocal("recommended").length === 1 ? opts?.find((o) => o.id === first("recommended")) : undefined;
+  const optionsHtml = (opts ?? []).map((o) => `<div class="option" data-testid="option-${esc(o.id)}"><b>${esc(o.id)} · ${shortenHashes(o.label)}</b>${o === marked ? '<span class="rec" data-testid="recommended">recommended</span>' : ""}${o.consequence ? `<div class="muted">${shortenHashes(o.consequence)}</div>` : ""}</div>`).join("");
+  const shownNames = new Set(["title", bodyName ?? "", "about", ...(opts ? ["options"] : []), ...(marked ? ["recommended"] : []), ...REF_FIELDS.map(([n]) => n)]);
   const others = v.fields.filter((f) => !INFRA.has(local(f.p)) && !shownNames.has(local(f.p)));
   // the fields with a line of their own: a package check's problem about one goes under it
-  const lined = new Set<string>([...refs.map((r) => local(r.f.p)), ...others.map((f) => local(f.p)), ...(about ? ["about"] : [])]);
+  const lined = new Set<string>([...refs.map((r) => local(r.f.p)), ...others.map((f) => local(f.p)), ...(about ? ["about"] : []), ...(opts ? ["options"] : [])]);
   const checks = placeChecks(v.checks, lined);
   const refsHtml = [
     ...refs.map((r) => withChecks(referenceLine(r.label, r.hex, r.f.ref === true, r.f.rt), local(r.f.p), checks.byField)),
@@ -300,6 +316,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
 ${closedLine}${deciderLine}${otherLines}
 ${checks.answer}
 ${body}
+${opts ? withChecks(`<div class="options" data-testid="options"><h2>Options</h2>${optionsHtml}</div>`, "options", checks.byField) : ""}
 ${about ? withChecks(aboutLine(about.o, about), "about", checks.byField) : ""}
 ${signedSection(v.signed)}
 ${refsHtml ? `<h2>References</h2>${refsHtml}` : ""}
@@ -314,5 +331,5 @@ ${slots ? `<h2>Package views</h2>${slots}` : ""}
 
 const COPY = "document.addEventListener('click',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});document.addEventListener('keydown',(e)=>{const h=e.target&&e.target.closest&&e.target.closest('[data-copy]');if(h&&e.key==='Enter'&&navigator.clipboard)navigator.clipboard.writeText(h.dataset.copy);});";
 // the hash chips' own rules, the screen-reader-only .hide among them, as every page with chips carries them
-const CLAIM_STYLE = HASH_STYLE + " .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ref{margin:2px 0} .slot + .slot{margin-top:8px} button.secondary{margin-right:4px} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0;min-width:0} details table{table-layout:fixed;width:100%} details td{overflow-wrap:anywhere;word-break:break-all} details td:first-child{width:38%} details code{overflow-wrap:anywhere;word-break:break-all} .meta,.ref{overflow-wrap:anywhere} .chk{color:var(--vscode-editorWarning-foreground,#bf8803);margin:2px 0 2px 1.2em;overflow-wrap:anywhere} .chk-field{border-left:3px solid var(--vscode-editorWarning-foreground,#bf8803);padding-left:8px;margin:4px 0} .chk-entry{margin:4px 0} section.checks{margin:8px 0} button.ghost{background:none;color:var(--vscode-textLink-foreground);border:1px solid var(--vscode-panel-border)} .chk code{font-family:var(--vscode-editor-font-family)}";
+const CLAIM_STYLE = HASH_STYLE + " .mono{font-family:var(--vscode-editor-font-family);font-size:12px} .ln{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:0 12px;margin:2px 0} .ln .k{color:var(--wb-muted)} .ref{margin:2px 0} .slot + .slot{margin-top:8px} .for{margin-top:8px} .options{margin-bottom:16px} .option{margin:6px 0} button.secondary{margin-right:4px} a{color:var(--vscode-textLink-foreground)} .warn{color:var(--vscode-editorWarning-foreground,#bf8803)} details{margin:12px 0;min-width:0} details table{table-layout:fixed;width:100%} details td{overflow-wrap:anywhere;word-break:break-all} details td:first-child{width:38%} details code{overflow-wrap:anywhere;word-break:break-all} .meta,.ref{overflow-wrap:anywhere} .chk{color:var(--vscode-editorWarning-foreground,#bf8803);margin:2px 0 2px 1.2em;overflow-wrap:anywhere} .chk-field{border-left:3px solid var(--vscode-editorWarning-foreground,#bf8803);padding-left:8px;margin:4px 0} .chk-entry{margin:4px 0} section.checks{margin:8px 0} button.ghost{background:none;color:var(--vscode-textLink-foreground);border:1px solid var(--vscode-panel-border)} .chk code{font-family:var(--vscode-editor-font-family)}";
 const shell = (title: string, body: string, nonce: string, script: string): string => pageShell(title, body, nonce, script, CLAIM_STYLE);

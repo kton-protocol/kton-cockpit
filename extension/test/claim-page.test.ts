@@ -47,10 +47,37 @@ test("withdrawn or closed line comes first, from what the packages' queries say"
 
 test("a proposal for another decider says whose it is, before its text; a withdrawn or closed one says only that", () => {
   const html = page(view({ decider: "a<b", fields: [{ p: `${F}text`, o: "The text" }] }));
-  assert.match(html, /data-testid="for-another">This is for <span class="mono">a&lt;b<\/span> to decide\./);
+  assert.match(html, /class="for" data-testid="for-another">This is for <span class="mono">a&lt;b<\/span> to decide\./);
   assert.ok(html.indexOf('data-testid="for-another"') < html.indexOf('data-testid="claim-body"'));
   assert.doesNotMatch(page(view()), /for-another/);
   for (const over of [{ withdrawals: [{ x: I("6"), byProposer: true, from: "x" }] }, { closers: [{ x: I("6"), p: "answers", from: "y" }] }]) assert.doesNotMatch(page(view({ decider: "ab", ...over })), /for-another/);
+});
+
+test("a proposal's options are a list to read, the recommended one marked; what cannot be read as one stays as it is", () => {
+  const opts = [{ id: "a", label: "Build <39>", consequence: `tested, see sha256:${H("7")}` }, { id: "b", label: "Build 41" }];
+  const of = (options: string, recommended?: string, over: Partial<ClaimView> = {}) => page(view({ fields: [{ p: `${F}text`, o: "The text" }, { p: `${F}options`, o: options }, ...(recommended ? [{ p: `${F}recommended`, o: recommended }] : [])], ...over }));
+  const main = (html: string) => html.slice(html.indexOf("<h1"), html.indexOf('data-testid="all-fields"'));
+  const html = of(JSON.stringify(opts), "b");
+  assert.match(main(html), /data-testid="option-a"><b>a · Build &lt;39&gt;<\/b><div class="muted">tested, see <span class="hash mono"/);
+  assert.match(main(html), /data-testid="option-b"><b>b · Build 41<\/b><span class="rec" data-testid="recommended">recommended<\/span><\/div>/);
+  assert.equal(main(html).split('data-testid="recommended"').length, 2, "one is marked");
+  assert.ok(html.indexOf('data-testid="claim-body"') < html.indexOf('data-testid="options"'));
+  assert.doesNotMatch(main(html), /&quot;consequence&quot;|<span class="k">Recommended|<button data-choice|type="radio"/, "no raw text, no second word for the mark, nothing to choose");
+  assert.ok(html.slice(html.indexOf('data-testid="all-fields"')).includes("&quot;id&quot;:&quot;a&quot;"), "the raw text stays under All fields");
+  // what a package's check says about the options stands under them, about a recommendation without a line in the checks' section
+  const checked = of(JSON.stringify(opts), "b", { checks: { entries: [{ label: "L", state: { status: "ok", total: 2, rows: [{ problem: "too-few", field: "options" }, { problem: "odd-choice", field: "recommended" }] } }] } });
+  const under = checked.indexOf('data-field="options"');
+  assert.ok(under > 0 && under < checked.indexOf('data-testid="options"') && checked.indexOf('data-testid="option-b"') < checked.search(/too.few/i), "under the list");
+  assert.match(main(checked), /odd.choice/i);
+  // a recommendation that names no option keeps its line
+  assert.match(main(of(JSON.stringify(opts), "z")), /<span class="k">Recommended<\/span><span class="v">z</);
+  // never less than the claim says: one entry that is no option, and the whole value is shown as it is
+  for (const raw of [JSON.stringify([...opts, { id: "c" }]), JSON.stringify([...opts, "c"]), JSON.stringify([...opts, 5]), JSON.stringify([...opts, null]), JSON.stringify([...opts, { id: "c", label: "x", cost: "EUR 5000" }]), JSON.stringify([...opts, { id: "c", label: "x", consequence: ["one", "two"] }]), "a or b", "[]", '{"id":"a","label":"x"}']) {
+    const other = main(of(raw, "a"));
+    assert.doesNotMatch(other, /data-testid="options"/, raw);
+    assert.match(other, /<span class="k">Options<\/span>/, raw);
+    assert.match(other, /<span class="k">Recommended<\/span><span class="v">a</, raw);
+  }
 });
 
 test("body is the text or outcome; About links a claim id; references show titles; an unreadable reference is a muted row, the same for a wrong id", () => {
