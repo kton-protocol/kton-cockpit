@@ -19,7 +19,8 @@ import (
 // holds only the redirect that made t, still empty. The shell's log names each child where it starts it (spawn), and
 // the child's log begins with that process, so the logs are read as one, in the order things happened.
 //
-// In a shell a person types into, each child is a command of its own and stays one. What the shell did for the child
+// In a shell a person types into, each child is a command of its own and stays one, but for those a pipe connects
+// (pipelines.go). What the shell did for the child
 // before it became the program (`< a > b`) goes to the child's step.
 
 // logFile is one log, and the logs read together with it.
@@ -32,6 +33,12 @@ type logFile struct {
 	lent     []watch.Event      // what the shell did for this process before it became the program
 	typed    []*logFile         // the logs of the programs typed into this shell
 	console  bool               // it holds commands a person typed into R or Python
+	pipes    bool               // it says which pipes the processes it forked hold
+
+	parts []*logFile   // the logs of a pipeline typed into a shell; path and first are those of the first
+	pipe  *pipeline    // that pipeline
+	only  map[int]bool // the lines that count, up to last, when it is a process's part of a shell's log
+	last  int
 }
 
 type shellKind int
@@ -130,6 +137,7 @@ func (l *logFile) starts() []spawned {
 	runs := l.first.Extra // what the log's first process runs
 	for line := 1; sc.Scan(); line++ {
 		b := sc.Bytes() // such a log can be a gigabyte: only the lines that count are taken apart
+		l.pipes = l.pipes || bytes.Contains(b, []byte("\tpipe\t"))
 		if !bytes.Contains(b, []byte("\tspawn\t")) && !bytes.Contains(b, []byte("\texec\t")) && !bytes.Contains(b, []byte("\tTASK\t")) {
 			continue
 		}
@@ -242,11 +250,31 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 	}
 
 	under := map[*logFile]bool{}
+	var piped []*logFile
 	for _, l := range logs {
 		if l.kind == noShell || !could(l) {
 			continue
 		}
 		if cs := childrenOf(l); l.kind == shellTyped {
+			var forks []*fork
+			if l.pipes {
+				forks = l.forks()
+			}
+			for _, f := range forks {
+				for _, c := range cs {
+					if f.lines[c.at.line] {
+						f.log = c.log
+					}
+				}
+				// the program that started it can have ended before it began (`a > >(b)`): then it names another parent
+				for _, c := range byPID[f.first.PID] {
+					if f.log == nil && f.spawnedAt > 0 && c.first.Extra == f.cmdline && c.first.Path == f.cwd &&
+						max(c.first.TS-f.spawnedAt, f.spawnedAt-c.first.TS) <= quietSlack {
+						f.log = c
+						cs = append(cs, child{spawned{line: f.last, pid: f.first.PID, ppid: f.first.PPID}, c})
+					}
+				}
+			}
 			byProcess := map[[2]int][]child{}
 			for _, c := range cs {
 				l.typed = append(l.typed, c.log)
@@ -262,6 +290,20 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 					}
 					return nil
 				})
+			}
+			for _, p := range pipelines(forks, l.first.PID) {
+				if slices.ContainsFunc(p.forks, func(f *fork) bool { return f.log != nil && !tree(f.log, map[*logFile]bool{}) }) {
+					continue // a person works in one of them
+				}
+				if l.skip == nil {
+					l.skip = map[int]bool{}
+				}
+				piped = append(piped, p.asLog(l))
+				for _, f := range p.forks {
+					if f.log != nil {
+						under[f.log] = true
+					}
+				}
 			}
 			continue
 		}
@@ -281,7 +323,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 	}
 	var wants func(l *logFile) bool
 	wants = func(l *logFile) bool {
-		if want(l) || len(l.lent) > 0 || slices.ContainsFunc(l.typed, want) {
+		if want(l) || len(l.lent) > 0 || slices.ContainsFunc(l.typed, want) || slices.ContainsFunc(l.parts, wants) {
 			return true
 		}
 		for _, cs := range l.children {
@@ -291,7 +333,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 		}
 		return false
 	}
-	return slices.DeleteFunc(logs, func(l *logFile) bool { return under[l] || !wants(l) })
+	return slices.DeleteFunc(append(logs, piped...), func(l *logFile) bool { return under[l] || !wants(l) })
 }
 
 // lend moves the lines that to gives to a child's log out of this one.
@@ -359,7 +401,15 @@ func (s *stream) advance() bool {
 			s.fh.Close()
 			return false
 		}
-		if s.log.skip[s.r.line] {
+		if s.log.only != nil {
+			if s.r.line > s.log.last {
+				s.fh.Close()
+				return false
+			}
+			if !s.log.only[s.r.line] {
+				continue
+			}
+		} else if s.log.skip[s.r.line] {
 			continue
 		}
 		if begins {
@@ -379,10 +429,15 @@ func (s *stream) advance() bool {
 // events gives the events of the log and of the logs under it one after the other, by their time, and for one from a log
 // under it that log's process. The wall clock can
 // step back between a child's end and the shell's next line: then the child's log is read to its end first, since a
-// shell waits for what it starts unless told otherwise.
+// shell waits for what it starts unless told otherwise. A pipeline's begin with the first program's own, whose process
+// stands for all of them.
 func (l *logFile) events() func() (watch.Event, int, bool) {
 	var open []*stream
-	if s := openStream(l, nil); s != nil {
+	lead, rest := l, []*logFile(nil)
+	if len(l.parts) > 0 {
+		lead, rest = l.parts[0], l.parts[1:]
+	}
+	if s := openStream(lead, nil); s != nil {
 		open = append(open, s)
 	}
 	return func() (watch.Event, int, bool) {
@@ -404,8 +459,11 @@ func (l *logFile) events() func() (watch.Event, int, bool) {
 			}
 		}
 		e, of := s.head, 0
-		if s.log != l {
+		if s.log != lead {
 			of = s.log.first.PID
+			if s.by == nil {
+				of = l.first.PID
+			}
 		}
 		for _, c := range s.log.children[s.line] {
 			if n := openStream(c, s); n != nil {
@@ -415,6 +473,12 @@ func (l *logFile) events() func() (watch.Event, int, bool) {
 		if !s.advance() {
 			open = slices.DeleteFunc(open, func(o *stream) bool { return o == s })
 		}
+		for _, p := range rest {
+			if n := openStream(p, nil); n != nil {
+				open = append(open, n)
+			}
+		}
+		rest = nil
 		return e, of, true
 	}
 }

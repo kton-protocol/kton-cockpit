@@ -565,7 +565,33 @@ func (l *logFile) steps(root string) []*traceStep {
 	for _, c := range l.typed {
 		info.ranIn = append(info.ranIn, c.first.Path)
 	}
-	return parseEvents(l.events(), marked, root, info)
+	steps := parseEvents(l.events(), marked, root, info)
+	if l.pipe != nil {
+		roots := rootForms(root)
+		cmd, cwd := l.pipe.command(roots)
+		for _, s := range steps {
+			s.Command, s.Cwd = cmd, ""
+			for _, r := range roots {
+				if q, ok := strings.CutPrefix(cwd, r+"/"); ok {
+					s.Cwd = q
+				}
+			}
+		}
+	}
+	return steps
+}
+
+// rootForms are the checkout's folder and, when a link leads to it, its real path.
+func rootForms(root string) []string {
+	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+		return []string{root, real}
+	}
+	return []string{root}
+}
+
+// within says whether p is one of roots or lies in one.
+func within(roots []string, p string) bool {
+	return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
 }
 
 // parseTrace cuts one log into steps.
@@ -586,10 +612,7 @@ func parseTrace(r io.ReadSeeker, root string, l logInfo) []*traceStep {
 // process's own, and a process whose parent the log never names (a subshell forked without exec: `$(…)`, a
 // pipeline in a shell script) belongs to its step, not to a step of its own.
 func parseEvents(next func() (watch.Event, int, bool), marked bool, root string, l logInfo) []*traceStep {
-	roots := []string{root}
-	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
-		roots = append(roots, real)
-	}
+	roots := rootForms(root)
 	rel := func(p string) (string, bool) {
 		for _, r := range roots {
 			if q, ok := strings.CutPrefix(p, r+"/"); ok {
@@ -609,9 +632,7 @@ func parseEvents(next func() (watch.Event, int, bool), marked bool, root string,
 	var own *stepState        // the log owner's step, when the log is one process's own
 	first, owned := true, false
 	execed := map[int]bool{} // the processes that logged an exec
-	within := func(p string) bool {
-		return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
-	}
+	within := func(p string) bool { return within(roots, p) }
 	// apply notes what event e, the log's nth, says of st's files
 	apply := func(st *stepState, e watch.Event, n int) {
 		defer st.noteQuiet(e, n)
