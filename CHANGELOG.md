@@ -4,7 +4,9 @@
 
 ### Changed
 
-- **A decision's page shows things in the order that helps to decide.**
+- **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
+  after the options and the recommendation.
+- **The buttons on a claim's page are secondary**, and the words beside them stand clear of the focus ring.
 
 ### Fixed
 
@@ -19,7 +21,13 @@
 - **On a decision's page, a new condition no longer takes over the owner of the one before.**
 - **Text fields and lists have the colours of the theme.** The field you type in has a visible line around it, and a
   field that is switched off looks switched off.
-- **The focus ring of a button stands a little off the button**, so it can be seen in light themes.
+- **The focus ring of a button stands a little off the button**, so it can be seen in light themes, and has the theme's
+  colour on a decision's page. Two package views on a claim's page stand apart, so the ring of the upper button is
+  whole.
+- **Open conversation on another machine says after 2 seconds that it waits for the cockpit.** A second click meanwhile
+  asks nothing.
+- **Opening a decision by its id no longer calls it decided when it is for another decider.** It says whose it is and
+  opens the page for reading only.
 - **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
   the new cockpit; it keeps running the old program until it is started again.
 
