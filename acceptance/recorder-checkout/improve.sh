@@ -30,8 +30,8 @@ improve_cockpit() {
         --with "improve=${IMPROVE_MODULE:-github.com/gitmick/kton-cockpit-improve/improvemod@main}" --from . -o "$ICOCKPIT" ) \
       >"$WORK/build-improve.out" 2>&1 || { echo "the cockpit with the improve module does not build: $(tail -3 "$WORK/build-improve.out")"; return 1; }
   fi
-  "$ICOCKPIT" recorder help >/dev/null 2>&1 || { echo "the cockpit has no recorder module"; return 1; }
-  "$ICOCKPIT" improve help >/dev/null 2>&1 || { echo "the cockpit has no improve module"; return 1; }
+  "$ICOCKPIT" recorder help 2>/dev/null | grep -q '^cockpit recorder ' || { echo "the cockpit has no recorder module"; return 1; }
+  "$ICOCKPIT" improve help 2>/dev/null | grep -q '^cockpit improve ' || { echo "the cockpit has no improve module"; return 1; }
 }
 
 improve_ready() {

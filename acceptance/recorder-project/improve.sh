@@ -26,8 +26,8 @@ improve_cockpit() {
         --with "improve=${IMPROVE_MODULE:-github.com/gitmick/kton-cockpit-improve/improvemod@main}" --from . -o "$ICOCKPIT" ) \
       >"$WORK/build-improve.out" 2>&1 || { echo "the cockpit with the improve module does not build: $(tail -3 "$WORK/build-improve.out")"; return 1; }
   fi
-  "$ICOCKPIT" recorder help >/dev/null 2>&1 || { echo "the cockpit has no recorder module"; return 1; }
-  "$ICOCKPIT" improve help >/dev/null 2>&1 || { echo "the cockpit has no improve module"; return 1; }
+  "$ICOCKPIT" recorder help 2>/dev/null | grep -q '^cockpit recorder ' || { echo "the cockpit has no recorder module"; return 1; }
+  "$ICOCKPIT" improve help 2>/dev/null | grep -q '^cockpit improve ' || { echo "the cockpit has no improve module"; return 1; }
 }
 
 improve_ready() {
@@ -390,11 +390,13 @@ begin P6.2 "restore: run2's dataset deleted, restore brings it back as run2 read
   then_ recorder "  (same bytes as run2 read)" sh -c "cd '$C' && h=sha256:\$(sha256sum data/derived/pk.csv | cut -c1-64) && python3 -I -c \"import json,sys; j=json.load(open('$WORK/r.json')); sys.exit(0 if any(b['hash']=='\$h' for b in j['bring']) else 1)\""
   iinv "$C" user-b
 end_
-begin P6.3 "an interrupted check-out is never half: undone, the folder byte-identical" T13
+begin P6.3 "an interrupted check-out is never half: refused or undone, the folder byte-identical" T13
+  # on improve the check-out sees the directory before it writes anything and refuses then ("nothing was
+  # written"); undoing what it wrote is the other way to stay whole. Either way the folder is unchanged.
   ( cd "$C" && rm -f models/run20.lst models/run20.ext data/derived/pk.csv && mkdir data/derived/pk.csv )
   isnap "$C"
   then_ recorder "checkout run20 fails" refuses "$C" $RB checkout "$RUN20"
-  then_ recorder "it says it is undone" says "undone"
+  then_ recorder "it says nothing was written, or that it is undone" sh -c "grep -qE 'nothing was written|undone' '$WORK/out' || { cat '$WORK/out'; exit 1; }"
   iinv "$C" user-b --snapshot "$WORK/snap"
   ( cd "$C" && rmdir data/derived/pk.csv ) 2>/dev/null
 end_
