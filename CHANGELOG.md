@@ -25,6 +25,9 @@
 
 ### Fixed
 
+- **`session stop` says when it kept a session from coming back.** For a session that a window had opened and closed again
+  at once it said "not running", as if nothing was done, though it had stopped the sweep from starting the session again.
+  Now it says "not running; it stays stopped".
 - **On improve, check-in names the other files that changed.** `check-in --json` lists them in `notPart`. It asked git
   alone, so in a folder set up from improve the list was empty, and when that folder lay inside a git repository it named
   that repository's files. Now the folder's own store says which files it does not hold as they are here. Folders of
