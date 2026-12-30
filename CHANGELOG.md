@@ -32,8 +32,8 @@ carries kernel v0.5.7 (kton, plankton and nekton), as v0.5.47 did, and ktonpkg v
   old program, although the file is new.
 - **Do this for every listener before you sign a rule with `on-about-field` or `not-signer`** (below); an old one wakes a
   lane for every post. These rules need listen@1 revision 4: `cockpit install <folder of listen@1> --allow`, on a second
-  machine with `--as <listener key>`. After you signed a new rule, start the listener with `--since now`, or it also
-  wakes for older posts.
+  machine with `--as <listener key>`. Before you sign a new rule, start the listener with `--since now`, or it also
+  wakes for older posts; keep `--since now` at later starts.
 
 ### Added
 

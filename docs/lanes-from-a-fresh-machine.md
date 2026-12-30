@@ -811,9 +811,17 @@ tmux -L services respawn-window -k -t services:listener
 ```
 The lead's listener (2.15) reads from the start and runs only what it has not run yet, so a message that came in
 between still wakes its lane. One started with `--since now` (6.6) begins at the present: a lane finds such a
-message in `new-for` at its next wake. Do this on every machine that has a listener, before anyone signs a rule with a field that is new in this version: an old listener ignores a field
-it does not know and wakes on more than the rule says. After a new rule, stop the listener and start it with 2.15's
-command plus `--since now`; otherwise it also wakes for older posts the rule matches.
+message in `new-for` at its next wake. Do this on every machine that has a listener, before anyone signs a rule with
+a field that is new in this version: an old listener ignores a field it does not know and wakes on more than the
+rule says.
+
+Before you sign a new rule for lanes that already have posts, start the lead's listener at the present; otherwise it
+also wakes for older posts the rule matches:
+```sh
+tmux -L services respawn-window -k -t services:listener "cockpit listen run --since now --interval 5s --pull-every 5s --as lanes-listener >> ~/listen.log 2>> ~/listen.err"
+```
+Sign the rule when a new line with a cursor stands in `~/listen.log`. Keep `--since now` from then on; the short
+command above repeats it. The listener of 6.6 has it already.
 
 **Person's machine.** Close the person's window first. Then:
 ```sh
