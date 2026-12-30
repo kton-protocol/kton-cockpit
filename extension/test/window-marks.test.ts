@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, endedText, MARKS_KEPT_MS, pruneMarks, tabToClose, windowAway } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, endedText, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -76,7 +76,9 @@ test("a window whose conversation another one ended tells its person once, when 
   const files = handoffFiles(root);
   let chats: Array<{ pid: number; start: string | undefined }> = [{ pid: 30, start: "5" }, { pid: 31, start: "5" }, { pid: 32, start: "5" }, { pid: 33, start: undefined }];
   const told: unknown[] = [];
-  const c = new EndedChats({ chats: () => chats, ended: (pid, start) => endedChat(files, pid, start), tell: (e) => void told.push(e) });
+  let closes = 0;
+  const at: number[] = [];
+  const c = new EndedChats({ chats: () => chats, ended: (pid, start) => endedChat(files, pid, start), closes: () => closes, tell: (e, n) => void (told.push(e), at.push(n)) });
   c.look(true);
   assert.deepEqual(told, []);
   claimEnd(root, 30, "5", { session: "lane-a", to: "window" });
@@ -84,11 +86,13 @@ test("a window whose conversation another one ended tells its person once, when 
   c.look(true);
   assert.deepEqual(told, [], "it still runs");
   chats = [{ pid: 32, start: "5" }, { pid: 30, start: "6" }];
+  closes = 2;
   c.look(false);
   assert.deepEqual(told, [], "nobody is there to read it");
   c.look(true);
   c.look(true);
   assert.deepEqual(told, [{ session: "lane-a", to: "window" }]);
+  assert.deepEqual(at, [0], "the tabs closed until it was last seen running, not since");
   // started and ended while the window did not answer
   chats = [{ pid: 40, start: "7" }];
   c.look(false);
@@ -102,11 +106,35 @@ test("a window whose conversation another one ended tells its person once, when 
   rmSync(root, { recursive: true });
 });
 
-test("the words in the old window, and the tab its button closes: the only chat tab, or of several the one in front", () => {
-  assert.equal(endedText({ session: "lane-a", to: "window" }), "This tab of lane-a is no longer live: the conversation was opened in another window. Do not send anything here. Copy any unsent text, then close the tab.");
-  assert.equal(endedText({ session: "lane-a", to: "terminal" }), "This tab of lane-a is no longer live: the conversation went back to its terminal. Do not send anything here. Copy any unsent text, then close the tab.");
-  assert.equal(tabToClose(["a"], "file"), "a");
-  assert.equal(tabToClose(["a", "b"], "b"), "b");
-  assert.equal(tabToClose(["a", "b"], "file"), undefined);
-  assert.equal(tabToClose([], "file"), undefined);
+test("the words in the old window, and the tab its button closes: the one that was the only chat tab when the message came, never another", () => {
+  assert.equal(endedText({ session: "lane-a", to: "window" }), "This tab of lane-a is no longer live: the conversation was opened in another window. What you send here does not arrive. Copy any text you still need, then close the tab.");
+  assert.equal(endedText({ session: "lane-a", to: "terminal" }), "This tab of lane-a is no longer live: the conversation went back to its terminal. What you send here does not arrive. Copy any text you still need, then close the tab.");
+  assert.equal(tabToClose("old", ["old"], false), "old");
+  assert.equal(tabToClose("old", ["new", "old"], false), "old", "another chat opened since");
+  assert.equal(tabToClose("old", ["old again"], false), "old again", "the same tab under a new object");
+  assert.equal(tabToClose("old", ["new"], true), undefined, "the old one was closed and another chat opened");
+  assert.equal(tabToClose("old", ["new", "old again"], false), undefined, "it cannot be told");
+  assert.equal(tabToClose("old", [], true), undefined);
+});
+
+test("the message in the old window: one chat tab, its button closes that tab; several, none is closed; gone meanwhile, none is closed", async () => {
+  const run = async (chats: string[], answer: string | undefined, meanwhile: (closed: () => void) => string[] = () => chats, before = 0) => {
+    const got = { asked: [] as string[], closed: [] as string[], logs: 0 };
+    let now = chats;
+    let closes = 3 + before;
+    await tellEnded<string>({ session: "lane-a", to: "window" }, 3, {
+      chats: () => now,
+      closes: () => closes,
+      ask: async (text, button) => (assert.match(text, /^This tab of lane-a is no longer live/), got.asked.push(button), (now = meanwhile(() => closes++)), answer),
+      close: async (t) => void got.closed.push(t),
+      log: () => void got.logs++,
+    });
+    return [got.asked, got.closed];
+  };
+  assert.deepEqual(await run(["old"], "Close this tab"), [["Close this tab"], ["old"]]);
+  assert.deepEqual(await run(["old"], undefined), [["Close this tab"], []], "closed with its cross");
+  assert.deepEqual(await run(["old", "live"], "OK"), [["OK"], []], "several chat tabs: none is closed");
+  assert.deepEqual(await run(["old"], "Close this tab", (closed) => (closed(), ["live"])), [["Close this tab"], []], "the person closed it and opened another chat");
+  assert.deepEqual(await run(["live"], "OK", undefined, 1), [["OK"], []], "the old tab was closed while the window was cut off: the one left is another");
+  assert.deepEqual(await run([], "OK"), [[], []], "no chat tab: nothing is said");
 });

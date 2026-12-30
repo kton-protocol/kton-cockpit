@@ -89,33 +89,53 @@ export function endedChat(files: Pick<HandoffFiles, "read">, pid: number, start:
 
 /** What the tab of an ended conversation cannot say itself. */
 export const endedText = (e: EndedChat): string =>
-  `This tab of ${e.session} is no longer live: the conversation ${e.to === "window" ? "was opened in another window" : "went back to its terminal"}. Do not send anything here. Copy any unsent text, then close the tab.`;
+  `This tab of ${e.session} is no longer live: the conversation ${e.to === "window" ? "was opened in another window" : "went back to its terminal"}. What you send here does not arrive. Copy any text you still need, then close the tab.`;
 export const CLOSE_TAB = "Close this tab";
 
 /** The chats of this window, looked at with each question whether it answers: one that another window ended is told once, when somebody is there to read it. */
 export class EndedChats {
-  private readonly seen = new Map<string, { pid: number; start: string }>();
-  constructor(private readonly o: { chats(): ReadonlyArray<{ pid: number; start: string | undefined }>; ended(pid: number, start: string): EndedChat | undefined; tell(e: EndedChat): void }) {}
+  private readonly seen = new Map<string, { pid: number; start: string; closes: number }>();
+  constructor(private readonly o: { chats(): ReadonlyArray<{ pid: number; start: string | undefined }>; ended(pid: number, start: string): EndedChat | undefined; /** how many chat tabs were closed in this window so far */ closes(): number; /** `closes`: that number when the chat was last seen running */ tell(e: EndedChat, closes: number): void }) {}
   look(present: boolean): void {
     const now = new Set<string>();
     for (const { pid, start } of this.o.chats()) {
       if (start === undefined) continue;
       now.add(`${pid} ${start}`);
-      this.seen.set(`${pid} ${start}`, { pid, start });
+      this.seen.set(`${pid} ${start}`, { pid, start, closes: this.o.closes() });
     }
     if (!present) return;
     for (const [k, c] of [...this.seen]) {
       if (now.has(k)) continue;
       this.seen.delete(k);
       const e = this.o.ended(c.pid, c.start);
-      if (e) this.o.tell(e);
+      if (e) this.o.tell(e, c.closes);
     }
   }
 }
 
-/** The tab "Close this tab" means: the only chat tab, else the one the person looks at; undefined: none can be told. */
-export function tabToClose<T>(chats: readonly T[], active: T | undefined): T | undefined {
-  return chats.length === 1 ? chats[0] : chats.find((t) => t === active);
+/**
+ * The tab "Close this tab" closes: the chat tab that was the only one when the message came (`then`), never another one. VS Code may
+ * give a tab a new object, so the only chat tab now is that one as long as none was closed since. Undefined: it is gone, or cannot be told.
+ */
+export function tabToClose<T>(then: T, now: readonly T[], closedSince: boolean): T | undefined {
+  return now.find((t) => t === then) ?? (now.length === 1 && !closedSince ? now[0] : undefined);
+}
+
+/**
+ * The tab of a conversation another window ended looks live, and a message sent in it is lost: its person is told. An error with a
+ * button stays until it is answered. The tab is closed by the person only (text still needed). A tab does not tell its conversation, and
+ * another one may be live: with several chat tabs, or one closed since the ended chat was last seen running (`closes`), the button closes none.
+ */
+export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; log(line: string): void }): Promise<void> {
+  const chats = o.chats();
+  const [only] = chats;
+  if (only === undefined) return o.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
+  o.log(`session ${e.session}: its conversation was ended by another window (${e.to}): said here`);
+  if (chats.length > 1 || o.closes() !== closes) return void (await o.ask(endedText(e), "OK"));
+  if ((await o.ask(endedText(e), CLOSE_TAB)) !== CLOSE_TAB) return;
+  const tab = tabToClose(only, o.chats(), o.closes() !== closes);
+  if (tab === undefined) return o.log(`session ${e.session}: the tab of its ended conversation is gone: none closed`);
+  await o.close(tab);
 }
 
 /** Delete the marks and claims nobody reads any more. */

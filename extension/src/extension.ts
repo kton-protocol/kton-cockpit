@@ -7,7 +7,7 @@ import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, parentOf, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { AnswerPresence, heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
-import { AwayMark, claimEnd, CLOSE_TAB, endedChat, EndedChats, endedText, pruneMarks, tabToClose, windowAway, type EndedChat } from "./sessions/window-marks.js";
+import { AwayMark, claimEnd, endedChat, EndedChats, pruneMarks, tellEnded, windowAway, type EndedChat } from "./sessions/window-marks.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { endLateChat, linuxProcs, ownChats, resumes, watchChat } from "./sessions/chat-tab.js";
 import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
@@ -950,6 +950,7 @@ class VsHost implements UiHost {
   /** Desktop VS Code on another machine or in a container: its extension process outlives a window that was cut off. */
   answerPresence(): import("./sessions/open-tabs.js").ClientPresence | undefined {
     if (!vscode.env.remoteName || this.isWeb()) return undefined;
+    if (!this.answering) this.ctx.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs((c) => void (this.chatsClosed += c.closed.length ? c.closed.filter((t) => isChatTab(t, chatTypes(chatSettings()))).length : 0)));
     return (this.answering ??= new AnswerPresence(() => this.windowAnswers(), Date.now, undefined, (present) => {
       try {
         (this.awayMark ??= new AwayMark(chatHandoffs(this.ctx), process.pid, startOf(process.pid))).tell(present);
@@ -969,23 +970,20 @@ class VsHost implements UiHost {
   private readonly endedChats = new EndedChats({
     chats: () => ownChats(undefined).map((pid) => ({ pid, start: startOf(pid) })),
     ended: (pid, start) => endedChat(chatHandoffs(this.ctx), pid, start),
-    tell: (e) => void this.tellEnded(e),
+    closes: () => this.chatsClosed,
+    tell: (e, closes) => void this.tellEnded(e, closes).catch((x: unknown) => this.log(`session ${e.session}: the message about its ended conversation failed: ${x instanceof Error ? x.message : String(x)}`)),
   });
-  /**
-   * The tab of a conversation another window ended looks live, and a message sent in it may start the conversation a second time.
-   * Said in a quiet window too. An error with a button stays until it is answered; the tab is closed by the person only (unsent text).
-   */
-  private async tellEnded(e: EndedChat): Promise<void> {
+  private chatsClosed = 0;
+  /** Said in a quiet window too (src/sessions/window-marks.ts tellEnded). */
+  private tellEnded(e: EndedChat, closes: number): Promise<void> {
     const types = chatTypes(chatSettings());
-    const chats = (): vscode.Tab[] => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => isChatTab(t, types)));
-    if (!chats().length) return this.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
-    this.log(`session ${e.session}: its conversation was ended by another window (${e.to}): said here`);
-    while ((await vscode.window.showErrorMessage(endedText(e), CLOSE_TAB)) === CLOSE_TAB) {
-      const tab = tabToClose(chats(), vscode.window.tabGroups.activeTabGroup.activeTab);
-      if (tab) return void (await vscode.window.tabGroups.close(tab));
-      if (!chats().length) return;
-      // several chat tabs, none in front: asked again
-    }
+    return tellEnded<vscode.Tab>(e, closes, {
+      chats: () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => isChatTab(t, types))),
+      closes: () => this.chatsClosed,
+      ask: (text, button) => vscode.window.showErrorMessage(text, button),
+      close: (tab) => vscode.window.tabGroups.close(tab),
+      log: (l) => this.log(l),
+    });
   }
   /** End this window's own chats on a conversation (a restored tab starts one by itself); the first one's pid, to wait for. */
   endOwnChat(id: string): number | undefined {
