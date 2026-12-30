@@ -45,6 +45,14 @@ test("withdrawn or closed line comes first, from what the packages' queries say"
   assert.equal(dayMonth(undefined), "");
 });
 
+test("a proposal for another decider says whose it is, before its text; a withdrawn or closed one says only that", () => {
+  const html = page(view({ decider: "a<b", fields: [{ p: `${F}text`, o: "The text" }] }));
+  assert.match(html, /data-testid="for-another">This is for <span class="mono">a&lt;b<\/span> to decide\./);
+  assert.ok(html.indexOf('data-testid="for-another"') < html.indexOf('data-testid="claim-body"'));
+  assert.doesNotMatch(page(view()), /for-another/);
+  for (const over of [{ withdrawals: [{ x: I("6"), byProposer: true, from: "x" }] }, { closers: [{ x: I("6"), p: "answers", from: "y" }] }]) assert.doesNotMatch(page(view({ decider: "ab", ...over })), /for-another/);
+});
+
 test("body is the text or outcome; About links a claim id; references show titles; an unreadable reference is a muted row, the same for a wrong id", () => {
   const fields = [
     { p: `${F}text`, o: "The <b>text</b>" },

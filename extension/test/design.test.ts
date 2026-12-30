@@ -369,6 +369,8 @@ test("design: every field of the shell has the theme's colours, with the panel's
     // 2px of the page stand between button and ring, else the focus colour lies on a button of the same blue
     const ring = "button:focus-visible,summary:focus-visible";
     assert.equal(rule(ring), `${ring}{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}`);
+    // an id chip stands inside a line of text: its ring lies close around it, clear of the next word
+    assert.equal(rule('[tabindex="0"]:focus-visible'), '[tabindex="0"]:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:0}');
     const list = rule("select");
     for (const x of ["background:var(--vscode-dropdown-background)", "color:var(--vscode-dropdown-foreground)", "border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))"]) assert.ok(list.includes(x), x);
   }
