@@ -2354,7 +2354,8 @@ export class Workbench {
    * Open by id: a full claim id, its IRI, or a prefix of 8 or more hex digits. It resolves among the proposals and
    * messages this window shows (kton.inbox.areas applies), by their own id and, for a copy a relay re-signed (signer in
    * kton.inbox.relayKeys; the message queries select ?about), by the id it is about: its original. One match opens (an open proposal as its
-   * decision, from which it is decided; a message as its thread); several: a pick; none: said so. Nothing is fetched.
+   * decision, from which it is decided; one for another decider as its Claim page, to read; a message as its thread); several: a
+   * pick; none: said so.
    */
   async openById(input?: string): Promise<string> {
     const raw = input ?? (await this.host.input("Open by id: a claim id (sha256:…, its IRI, or 8 or more hex digits)"));
@@ -2407,7 +2408,15 @@ export class Workbench {
       return `Opened the thread ${idOf(msg)}${copy}`;
     }
     const by = this.decides.filter((d) => d["answers"] === msg && this.counts(d)).map((d) => `${signerLabel(d["by"], d["byTier"])}${d["when"] ? ` at ${d["when"]}` : ""}${d["choice"] ? ` (${d["choice"]})` : ""}`);
-    const text = `${hit.row["title"] ?? idOf(msg)}${copy}: already decided by ${by.join(", ") || "a person"}.`;
+    if (!by.length) {
+      // nobody decided it: openDecisions leaves out a proposal that names a decider who is not this window's person, too
+      const decider = (hit.row["decider"] ?? "").trim().replaceAll("https://kton.dev/agent/", "");
+      const open = `${hit.row["title"] ?? idOf(msg)}${copy}: this window knows of no decision on it yet. It is for ${decider} to decide, and this window does not have that key. The page opens for reading only.`;
+      this.host.info(open);
+      await this.openClaimById(hex(msg), hex(msg).slice(0, 8));
+      return open;
+    }
+    const text = `${hit.row["title"] ?? idOf(msg)}${copy}: already decided by ${by.join(", ")}.`;
     this.host.info(text);
     return text;
   }
