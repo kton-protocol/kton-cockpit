@@ -242,10 +242,15 @@ export function outcomeHtml(v: string, labels?: Readonly<Record<string, string>>
   return shortenHashes(v);
 }
 
-/** The options in a field's value, when every entry of it is one; else undefined, and the value is shown as it is (an entry that cannot be read is never left out). */
+/**
+ * The options in a field's value, when every entry of it is one and has nothing the list would not show (a further key, a consequence
+ * that is no text); else undefined, and the value is shown as it is: nothing is left out unseen.
+ */
 function optionList(raw: string): DecisionOption[] | undefined {
   const opts = parseOptions(raw);
-  return opts.length && opts.length === (JSON.parse(raw) as unknown[]).length ? opts : undefined;
+  if (!opts.length) return undefined;
+  const all = JSON.parse(raw) as Array<Record<string, unknown>>;
+  return opts.length === all.length && all.every((o, i) => Object.keys(o).length === Object.keys(opts[i] ?? {}).length) ? opts : undefined;
 }
 
 export function claimPage(v: ClaimView, nonce: string): string {

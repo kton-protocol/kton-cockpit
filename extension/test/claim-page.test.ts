@@ -72,7 +72,7 @@ test("a proposal's options are a list to read, the recommended one marked; what 
   // a recommendation that names no option keeps its line
   assert.match(main(of(JSON.stringify(opts), "z")), /<span class="k">Recommended<\/span><span class="v">z</);
   // never less than the claim says: one entry that is no option, and the whole value is shown as it is
-  for (const raw of [JSON.stringify([...opts, { id: "c" }]), JSON.stringify([...opts, "c"]), "a or b", "[]", '{"id":"a","label":"x"}']) {
+  for (const raw of [JSON.stringify([...opts, { id: "c" }]), JSON.stringify([...opts, "c"]), JSON.stringify([...opts, 5]), JSON.stringify([...opts, null]), JSON.stringify([...opts, { id: "c", label: "x", cost: "EUR 5000" }]), JSON.stringify([...opts, { id: "c", label: "x", consequence: ["one", "two"] }]), "a or b", "[]", '{"id":"a","label":"x"}']) {
     const other = main(of(raw, "a"));
     assert.doesNotMatch(other, /data-testid="options"/, raw);
     assert.match(other, /<span class="k">Options<\/span>/, raw);
