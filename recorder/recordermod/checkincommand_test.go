@@ -81,13 +81,10 @@ func TestCheckoutNamesTheBranchThatHoldsTheRecord(t *testing.T) {
 	r.Git(t, "checkout", "-q", "-b", "user-b", before)
 	cfgBefore, _ := os.ReadFile(filepath.Join(r.Root, ".kton", "cockpit.config.json"))
 
-	err := cmdCheckout(context.Background(), []string{id})
-	if err == nil {
-		t.Fatal("a record no registry here holds was checked out")
-	}
+	said, _ := spoken(t, "checkout", id) // as the command line prints it
 	want := "it is on branch team/main of colleague: run `cockpit federation add team-main " + origin + " --branch team/main`"
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("refusal %q, want it to name %q", err, want)
+	if !strings.Contains(said, want) {
+		t.Fatalf("refusal %q, want it to name %q", said, want)
 	}
 	if cfg, _ := os.ReadFile(filepath.Join(r.Root, ".kton", "cockpit.config.json")); string(cfg) != string(cfgBefore) {
 		t.Error("the refusal changed the configuration")
