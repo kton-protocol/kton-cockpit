@@ -25,6 +25,11 @@
 
 ### Fixed
 
+- **On improve, check-in names the other files that changed.** `check-in --json` lists them in `notPart`. It asked git
+  alone, so in a folder set up from improve the list was empty, and when that folder lay inside a git repository it named
+  that repository's files. Now the folder's own store says which files it does not hold as they are here. Folders of
+  tools (`node_modules`, `renv`, `.venv`, `__pycache__`) are left out, and a deleted file is not listed. When it cannot
+  be known, `notPartNote` says why. Nothing changes in git. Checked by `recorder/recordermod/notpart_test.go`.
 - **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`

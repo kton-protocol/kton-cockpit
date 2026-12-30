@@ -446,6 +446,15 @@ var extLanguage = map[string]string{
 	".ctl": "NONMEM", ".sas": "SAS", ".m": "MATLAB", ".do": "Stata", ".jl": "Julia", ".mlxtran": "Monolix",
 }
 
+// skipDir names the folders that hold no work of the person: the stores' own and those of tools.
+func skipDir(name string) bool {
+	switch name {
+	case ".git", ".kton", "node_modules", "renv", ".venv", "__pycache__":
+		return true
+	}
+	return false
+}
+
 // countLanguages counts script files by their name only, never reading them; it stops after 50,000 entries.
 func countLanguages(root string) map[string]int {
 	n := map[string]int{}
@@ -458,8 +467,7 @@ func countLanguages(root string) map[string]int {
 			return filepath.SkipAll
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", ".kton", "node_modules", "renv", ".venv", "__pycache__":
+			if skipDir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil

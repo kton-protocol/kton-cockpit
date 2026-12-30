@@ -7,12 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
 	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
@@ -74,6 +76,8 @@ type checkInAnswer struct {
 	Origins []stepFile `json:"origins"`
 	// NotPart are files changed here that are not part of this result.
 	NotPart []string `json:"notPart"`
+	// NotPartNote says why NotPart is not known, when it is not: an empty list then does not mean that nothing changed.
+	NotPartNote string `json:"notPartNote,omitempty"`
 	// WordsOnCheckedIn are the --describe and --rationale that name no new step but a checked-in one: words about
 	// a step already published (one published without words, as the nmfe shim's check-in of a data step).
 	WordsOnCheckedIn []checkedInWord `json:"wordsOnCheckedIn,omitempty"`
@@ -355,7 +359,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		f.NotCommitted = ignored[f.Path]
 		a.Origins = append(a.Origins, f)
 	}
-	a.NotPart = notPart(ctx, root, a)
+	a.NotPart, a.NotPartNote = notPart(ctx, c, root, a)
 	a.Says = fmt.Sprintf("%s comes from %s: %d new, %d already checked in.", path, plural(len(a.New)+len(a.CheckedIn), "step"), len(a.New), len(a.CheckedIn))
 	return a, nil
 }
@@ -981,35 +985,111 @@ func notCommitted(steps []newStep) []string {
 	return out
 }
 
-// notPart are the files changed in the working tree (git status) that are none of the result's steps' files.
-func notPart(ctx context.Context, root string, a *checkInAnswer) []string {
+// notPartWait is how long a store that is asked file by file may take: check-in's own answer does not wait for it.
+const notPartWait = 20 * time.Second
+
+// notPart are the files changed here that are none of the result's steps' files, and why they are not known when they
+// are not. The store of this folder says what changed: another repository around the folder has no say.
+func notPart(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAnswer) ([]string, string) {
 	part := map[string]bool{a.File: true}
 	for _, n := range a.New {
 		for _, f := range append(append([]stepFile{}, n.Inputs...), n.Outputs...) {
 			part[f.Path] = true
 		}
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain", "-z", "-uall").Output()
+	changed, err := changedHere(ctx, c, root)
 	if err != nil {
-		return []string{}
+		return []string{}, "which other files changed here is not known: " + err.Error()
 	}
 	list := []string{}
+	for _, p := range changed {
+		if !part[p] && p != ".kton" && !strings.HasPrefix(p, ".kton/") {
+			list = append(list, p)
+		}
+	}
+	return list, ""
+}
+
+// changedHere are the files of the folder its store does not hold as they are on disk, new ones included: git status
+// where the folder is a git repository of its own, else what the store says of each file (improve).
+func changedHere(ctx context.Context, c *cockpit.Cockpit, root string) ([]string, error) {
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mode := cfg.Raw.Repo.ModeOrDefault()
+	if _, ok := cfg.Backend.(backend.Inspector); ok && mode != "git" {
+		return changedByStatus(ctx, c, root)
+	}
+	if up, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-prefix").Output(); err != nil || strings.TrimSpace(string(up)) != "" {
+		return nil, fmt.Errorf("the folder is no git repository of its own, and its store (%s) cannot say", mode)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain", "-z", "-uall").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git status: %w", err)
+	}
+	var list []string
 	recs := bytes.Split(out, []byte{0})
 	for i := 0; i < len(recs); i++ {
 		r := string(recs[i])
 		if len(r) < 4 {
 			continue
 		}
-		p := r[3:]
 		if r[0] == 'R' || r[0] == 'C' {
 			i++ // the path it came from
 		}
-		if part[p] || p == ".kton" || strings.HasPrefix(p, ".kton/") {
-			continue
-		}
-		list = append(list, p)
+		list = append(list, r[3:])
 	}
-	return list
+	return list, nil
+}
+
+// changedByStatus asks the store about every file of the folder. Folders of tools (skipDir) are left out: there is no
+// .gitignore to say so. A file that was deleted is not on disk and so not listed.
+func changedByStatus(ctx context.Context, c *cockpit.Cockpit, root string) ([]string, error) {
+	const most = 50000
+	var files []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == root {
+				return err
+			}
+			return nil // a folder that cannot be read has no file to name
+		}
+		if d.IsDir() {
+			if p != root && skipDir(d.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		if len(files) == most {
+			return fmt.Errorf("the folder has more than %d files", most)
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil || len(files) == 0 {
+		return nil, err
+	}
+	ctx, stop := context.WithTimeout(ctx, notPartWait)
+	defer stop()
+	st, err := c.Status(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	var list []string
+	for _, s := range st {
+		if s.State != backend.Durable.String() {
+			list = append(list, s.Path)
+		}
+	}
+	return list, nil
 }
 
 // checkInState is what this checkout checked in from its trace: step id -> foton.
