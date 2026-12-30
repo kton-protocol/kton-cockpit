@@ -63,6 +63,8 @@ func (h *Host) Hook(ev HookEvent, out io.Writer) error {
 		if mine {
 			adjust = turn(true)
 			m.Busy = true
+			// a turn starts: an open that left its trace did not end this program (it was killed, or gave up)
+			os.Remove(h.openingPath(name))
 			if err := writeJSON(h.markerPath(name), m); err != nil {
 				return err
 			}

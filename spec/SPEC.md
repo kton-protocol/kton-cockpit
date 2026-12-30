@@ -4917,11 +4917,11 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `TestSweepEndsReleasesAndHandsBack`, `TestSweepHandsBackOnlyTheWindowsSessions`, `TestSweepContainerGoneIsGone`,
   `TestSweepEndsALapsedConversationTakeInAContainer`). It MUST also hand back a session whose running program `session open` ended
   and that no program has run since, so that a window closed before its view started does not leave the lane stopped;
-  `open` MUST leave that trace before it ends the program, and a start, a view's or terminal's `SessionStart` and
+  `open` MUST leave that trace before it ends the program, and a start, a view's or terminal's `SessionStart`, a turn that starts and
   `session stop` MUST remove it, so that a session stopped before `open`, or by a person after it, stays stopped
   (checked by `TestSweepHandsBackALaneOpenedForAWindowThatNeverShowedIt`, `TestSweepLeavesAStoppedLaneStoppedAfterOpen`,
   `TestTheTraceOfOpenGoesWhenTheSessionRunsAndWhenOpenIsRefused`, `TestOpenLeavesItsTraceBeforeItEndsTheProgram`,
-  `TestSweepLeavesALaneWhoseViewWasSeenToItsMarker`). A window on the host records no container: a panel process of
+  `TestSweepLeavesALaneWhoseViewWasSeenToItsMarker`, `TestATurnRemovesTheTraceOfAnOpenThatWasKilled`). A window on the host records no container: a panel process of
   this machine that resumes the session's conversation MUST be ended there, and with a `host` marker a pid that is
   gone or another process's MUST count as gone, never signalled; the take is released and the session handed back
   as above (checked by `TestSweepEndsAHostViewOfALapsedConversationTake`, `TestSweepHostViewAlreadyGone`,

@@ -166,3 +166,20 @@ func TestSweepLeavesALaneWhoseViewWasSeenToItsMarker(t *testing.T) {
 		t.Fatalf("released %+v", s)
 	}
 }
+
+// An open killed before it ended the program leaves its trace beside a program that runs on. The next turn takes it
+// away, so the lane stays stopped when the person ends the program in its terminal (kton-review on #1065).
+func TestATurnRemovesTheTraceOfAnOpenThatWasKilled(t *testing.T) {
+	h := openHost(t)
+	if err := writeJSON(h.openingPath("a"), map[string]string{"at": h.stamp()}); err != nil {
+		t.Fatal(err)
+	}
+	pane, pid, _ := h.pane("a")
+	hook(t, h, pid, pane, "UserPromptSubmit")
+	hook(t, h, pid, pane, "Stop")
+	h.tmux("kill-session", "-t", "=a") // the program ends, not by session stop
+	hook(t, h, pid, pane, "SessionEnd")
+	if s := lapse(t, h); len(s.HandedBack) != 0 || up(h, "a") {
+		t.Fatalf("released %+v", s)
+	}
+}
