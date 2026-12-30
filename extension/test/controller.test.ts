@@ -5263,6 +5263,27 @@ test("Open in a tab in a window that stopped answering: the controller hands Ope
   wb.stop();
 });
 
+test("a usual window that is cut off while it has the focus: the controller hands OpenTabs its answers, so nobody is there, and a running turn keeps its session; a window that is not asked is as before", async () => {
+  const words = (answers: { present: boolean; since: number } | undefined) => {
+    const h = new FakeHost() as unknown as UiHost & Record<string, unknown>;
+    h.sessionTab = () => ({}) as never;
+    h.answerPresence = () => answers;
+    const t = new FakeTransport() as unknown as Transport & Record<string, unknown>;
+    t.sessionOpenAvailable = async () => true;
+    t.sessionOpen = async () => ({ ok: true, value: { id: "c0ffee", dir: "/work/lane-a", program: "agent", args: [] } });
+    const wb = new Workbench(t, h, queries, identity, DEFAULT_CONFIG, new Scheduler(manualClock));
+    const host = (wb as unknown as { tabs: { host: { presence(): { present: boolean; since: number }; keepTakeWhileAway?: boolean } } }).tabs.host;
+    const got = { at: host.presence(), keep: host.keepTakeWhileAway };
+    wb.stop();
+    return got;
+  };
+  assert.deepEqual(words({ present: false, since: 5 }), { at: { present: false, since: 5 }, keep: true });
+  const there = words({ present: true, since: 5 });
+  assert.deepEqual([there.at.present, there.keep], [true, true]);
+  const local = words(undefined);
+  assert.deepEqual([local.at.present, local.keep], [true, false]);
+});
+
 // kton-review on #682 (639abc10): the 30 s notice is for a dialog that is not open yet; a dialog the person keeps open for longer never gets it.
 test("review682: a sign dialog open for more than 30 s gets no 'not answered' notice", async () => {
   const rc = recordingClock();
