@@ -3215,6 +3215,28 @@ test("D1: an announces template that cannot say a Noted (no answers) is none: no
 
 const FIND_ROW = (hexChar: string, extra: Record<string, string> = {}) => ({ c: iri(hexChar), pred: "https://example.org/v/done", tpl: "https://example.org/v/done", s: agentIri(PKID), from: "lab-signer", fromTier: "self", when: new Date(Date.now() - 2 * 86_400_000).toISOString(), scopeLabel: "demo", ...extra });
 
+test("open by id: a proposal for another decider is not called decided; it opens to read only, also in a window without a person key", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const nobody = { ...identity, person: { ...identity.person, keyId: "", keyName: "" } };
+  for (const [who, id] of [["another person's window", identity], ["a window without a person key", nobody]] as const) {
+    for (const [decider, said] of [["ffff444455556666", "ffff444455556666"], [agentIri("ffff444455556666"), "ffff444455556666"], ["lead-a", "lead-a"]] as const) {
+      const t = new FakeTransport();
+      t.answers["N proposals"] = [{ msg: iri("a"), area: "qa", title: "For the lead", text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: "2026-11-18T10:00:00Z", decider }];
+      // a claim of the decision template that does not count is no decision
+      t.answers["N decides"] = [{ d: iri("8"), answers: iri("a"), outcome: "https://schema.org/AcceptAction", choice: "b", s: agentIri("9999444455556666"), by: "some-agent", byTier: "agent", when: "2026-11-18T11:00:00Z" }];
+      t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "For the lead" })];
+      const { h, wb } = await setup({}, t, id);
+      const said1 = await wb.openById("aaaaaaaa");
+      assert.equal(said1, `For the lead: this window knows of no decision on it yet. It is for the decider ${said}, whose key this window does not have: it opens to read only.`, who);
+      assert.equal(h.infos.at(-1), said1);
+      const p = h.panels.at(-1);
+      assert.equal(p?.key, `claim:${HEX("a")}`, "its Claim page");
+      assert.doesNotMatch(p?.html ?? "", /data-choice|data-testid="choose-/, "no choice there");
+      wb.stop();
+    }
+  }
+});
+
 test("open by id: input forms, under 8 hex digits says so before any ask, and the fallback asks only when nothing shown matches", async () => {
   const { FIND_QUERY } = await import("../src/ui/claim.js");
   const t = new FakeTransport();
