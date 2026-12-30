@@ -1,6 +1,6 @@
 # The improve variant of the recorder check-out cases; sourced by run.sh with BACKEND=improve.
 # The same scenarios over the improve steps store: user-a publishes the pipeline as improve steps, user-b sets up
-# the same root, rebuilds records only (rebuild --no-files) and checks out with `cockpit-improve recorder`.
+# the same root, rebuilds records only (cockpit improve rebuild --no-files) and checks out with `cockpit recorder`.
 #
 # Everything about the server comes from the environment, nothing from this repository (README.md):
 #   IMPROVE_URL               the repository API root
@@ -10,27 +10,47 @@
 #   IMPROVE_CLI               the improve CLI (imp.sh)
 #   IMPROVE_TOOLS             repo.improve.tools as JSON: Rscript and nmfe75 mapped to run-server tools
 #                             (T11 runs real NONMEM on the nmfe75 tool: bind its dataset variable to $DATA if it has one)
-#   COCKPIT_IMPROVE           the cockpit-improve binary (with the recorder module linked)
+#   IMPROVE_COCKPIT           optional: a cockpit with the recorder and improve modules; else one is built (below)
+#   IMPROVE_MODULE            optional: the improve module to build it with (default improvemod@main)
 # The run's root stays in improve afterwards (deleting it is the server owner's).
+
+# improve_cockpit: the one cockpit the cases run, with the recorder and the improve module; core verbs plainly
+# (cockpit publish, say, recorder), the module's as cockpit improve <verb>. IMPROVE_COCKPIT when given (a build of
+# your own), else built here as the release builds it: buildgen, the recorder preset, --with improve=IMPROVE_MODULE
+# (default kton-cockpit-improve's improvemod@main), as recorded-flow/run.sh does.
+ICOCKPIT="$WORK/bin/cockpit-with-improve"
+improve_cockpit() {
+  if [ -n "${IMPROVE_COCKPIT:-}" ]; then
+    [ -x "$IMPROVE_COCKPIT" ] || { echo "IMPROVE_COCKPIT is not an executable"; return 1; }
+    cp "$IMPROVE_COCKPIT" "$ICOCKPIT"
+  else
+    # the improve module is a private repository: Go fetches it directly, with the git credentials of whoever runs this
+    local gp; gp=$(go env GOPRIVATE); case ",$gp," in *github.com/gitmick/*) ;; *) gp="${gp:+$gp,}github.com/gitmick/*" ;; esac
+    ( cd "$REPO" && GOPRIVATE="$gp" GOWORK=off go run ./cmd/buildgen --preset recorder \
+        --with "improve=${IMPROVE_MODULE:-github.com/gitmick/kton-cockpit-improve/improvemod@main}" --from . -o "$ICOCKPIT" ) \
+      >"$WORK/build-improve.out" 2>&1 || { echo "the cockpit with the improve module does not build: $(tail -3 "$WORK/build-improve.out")"; return 1; }
+  fi
+  "$ICOCKPIT" recorder help >/dev/null 2>&1 || { echo "the cockpit has no recorder module"; return 1; }
+  "$ICOCKPIT" improve help >/dev/null 2>&1 || { echo "the cockpit has no improve module"; return 1; }
+}
 
 improve_ready() {
   local v missing=""
-  for v in IMPROVE_URL IMPROVE_PARENT IMPROVE_USER_A_TOKEN_FILE IMPROVE_USER_B_TOKEN_FILE IMPROVE_CLI IMPROVE_TOOLS COCKPIT_IMPROVE; do
+  for v in IMPROVE_URL IMPROVE_PARENT IMPROVE_USER_A_TOKEN_FILE IMPROVE_USER_B_TOKEN_FILE IMPROVE_CLI IMPROVE_TOOLS; do
     [ -n "${!v:-}" ] || missing="$missing $v"
   done
   [ -z "$missing" ] || { echo "not set:$missing"; return 1; }
-  [ -x "$COCKPIT_IMPROVE" ] || { echo "COCKPIT_IMPROVE is not an executable"; return 1; }
-  "$COCKPIT_IMPROVE" recorder help >/dev/null 2>&1 || { echo "COCKPIT_IMPROVE has no recorder module"; return 1; }
+  improve_cockpit || return 1
   command -v Rscript >/dev/null || { echo "no Rscript on the PATH"; return 1; }
 }
 
 IROOT="${IMPROVE_PARENT:-}"; IROOT="${IROOT%/}/checkout-acceptance-$(date -u +%Y%m%dT%H%M%SZ)"
-# as-user-a / as-user-b <cockpit-improve args...>: cockpit-improve as that person (their token file and key
+# as-user-a / as-user-b <cockpit args...>: the cockpit with the improve module as that person (their token file and key
 # folder); commands on the PATH, so the cases' sh -c lines can use them too
 for u in user-a user-b; do
   case $u in user-a) tf=${IMPROVE_USER_A_TOKEN_FILE:-} ;; user-b) tf=${IMPROVE_USER_B_TOKEN_FILE:-} ;; esac
   mkdir -p "$WORK/keys-$u"
-  printf '#!/bin/sh\nIMPROVE_TOKEN_FILE=%s KTON_KEYS=%s exec %s "$@"\n' "'$tf'" "'$WORK/keys-$u'" "'${COCKPIT_IMPROVE:-cockpit-improve}'" > "$WORK/bin/as-$u"
+  printf '#!/bin/sh\nIMPROVE_TOKEN_FILE=%s KTON_KEYS=%s exec %s "$@"\n' "'$tf'" "'$WORK/keys-$u'" "'$ICOCKPIT'" > "$WORK/bin/as-$u"
   chmod +x "$WORK/bin/as-$u"
 done
 printf '#!/bin/sh\nu=$1; shift; exec "as-$u" "$@"\n' > "$WORK/bin/ci"; chmod +x "$WORK/bin/ci" # ci <user> <args...>
@@ -38,8 +58,10 @@ settings() {
   python3 -I -c 'import json,sys; print(json.dumps({"steps": "per-foton", "tree": "pk", "cli": sys.argv[1], "tools": json.loads(sys.argv[2])}))' \
     "$IMPROVE_CLI" "$IMPROVE_TOOLS"
 }
-setup_dir() { # setup_dir <user> <dir>: a working directory of the run's root
-  ci "$1" setup --server "$IMPROVE_URL" --root "$IROOT" --dir "$2" --improve "$(settings)" >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }
+setup_dir() { # setup_dir <user> <dir>: a working directory of the run's root, the recorder on there (its templates
+  # written and admitted, as the git variant's record on: describes, rationale, note, reviews, based-on, differs)
+  { ci "$1" improve setup --server "$IMPROVE_URL" --root "$IROOT" --dir "$2" --improve "$(settings)" \
+      && ( cd "$2" && ci "$1" recorder record on ); } >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }
 }
 # ipub <user> <dir> <command> <inputs,comma> <outputs,comma>: run the step there, then publish it; prints the foton id
 ipub() {
@@ -66,7 +88,7 @@ step_of() { [ -n "$2" ] && awk -F'\t' -v f="$2" '$1==f{s=$2} END{if(s)print s}' 
 # parent_is <dir> <user> <step> <parent step|(root)>: the improve tree hangs step under parent
 parent_is() {
   [ -n "$3" ] && [ -n "$4" ] || { echo "parent_is: a step is missing (the publish before failed)"; return 1; }
-  ( cd "$1" && ci "$2" tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
+  ( cd "$1" && ci "$2" improve tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
   grep -q "^$3 *under $4 " "$WORK/tree.out" || { echo "$3 is not under $4:"; cat "$WORK/tree.out"; return 1; }
 }
 # descends <dir> <user> <step> <ancestor>: walking up the improve tree from step reaches ancestor. The cases share
@@ -74,7 +96,7 @@ parent_is() {
 # version of what it derives from).
 descends() {
   [ -n "$3" ] && [ -n "$4" ] || { echo "descends: a step is missing (the publish before failed)"; return 1; }
-  ( cd "$1" && ci "$2" tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
+  ( cd "$1" && ci "$2" improve tree ) >"$WORK/tree.out" 2>&1 || { cat "$WORK/tree.out"; return 1; }
   python3 -I - "$WORK/tree.out" "$3" "$4" <<'PY' || { echo "$3 does not descend from $4:"; cat "$WORK/tree.out"; return 1; }
 import re, sys
 up = {}
@@ -101,14 +123,10 @@ world_improve() { # the published pipeline of user-a, as improve steps: QC, EDA 
   # (improve's steps run from the project root, so $DATA names the dataset from there)
   A="$WORK/a"; : > "$WORK/steps.tsv"
   setup_dir user-a "$A" || return 1
-  # the story's words (T17): the project holds the describes and rationale templates (as cockpit init writes them)
-  # and admits them
-  ( t="$WORK/init-templates" && mkdir -p "$t" && cd "$t" && git init -q && git remote add origin "$t.git" && "$COCKPIT" init >/dev/null 2>&1 \
-    && cp .kton/templates/describes.json .kton/templates/rationale.json "$A/.kton/templates/" ) || { echo "templates: cockpit init failed" >&2; return 1; }
-  ( cd "$A" && ci user-a reconfigure claims.allowedTemplates '["describes","rationale"]' ) >"$WORK/setup.out" 2>&1 || { cat "$WORK/setup.out" >&2; return 1; }
+  # the story's words (T17) and notes (T28): every folder holds the recorder's templates and admits them (setup_dir)
   # trees per output folder (M3): user-a maps them once; user-b's folder learns them on rebuild
-  ( cd "$A" && ci user-a tree map figures/qc pk-qc && ci user-a tree map figures/eda pk-eda \
-      && ci user-a tree map data/derived pk-eda && ci user-a tree map models pk-models ) >"$WORK/setup.out" 2>&1 \
+  ( cd "$A" && ci user-a improve tree map figures/qc pk-qc && ci user-a improve tree map figures/eda pk-eda \
+      && ci user-a improve tree map data/derived pk-eda && ci user-a improve tree map models pk-models ) >"$WORK/setup.out" 2>&1 \
     || { cat "$WORK/setup.out" >&2; return 1; }
   ( cd "$A" && mkdir -p data/raw R models && printf 'ID,TIME,DV\n1,0,0\n1,1,5\n1,2,3\n2,0,0\n2,1,7\n' > data/raw/pk_analysis.csv \
     && cat > R/02_qc.R <<'R' && cat > R/03_eda.R <<'R' && cat > models/run1.mod <<'NM' && cat > models/run2.mod <<'NM'
@@ -148,7 +166,7 @@ NM
 }
 fresh_bi() { # fresh_bi: a fresh working directory of user-b on the same root, records rebuilt without files
   B="$WORK/b-$CASE"; rm -rf "$B"
-  setup_dir user-b "$B" && ( cd "$B" && ci user-b rebuild --no-files ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
+  setup_dir user-b "$B" && ( cd "$B" && ci user-b improve rebuild --no-files ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
 }
 RI="ci user-b recorder"
 
@@ -156,7 +174,7 @@ cases_improve() {
 IMP="kton-cockpit-improve"
 if wanted T1; then begin T1 "first publish"
   then_ "$IMP" "QC and EDA are improve steps of user-a's" sh -c "test -n '$(step_of "$A" "$QC")' -a -n '$(step_of "$A" "$EDA1")'"
-  then_ recorder "the recorder module is there: cockpit-improve recorder answers" runs "$A" ci user-a recorder help
+  then_ recorder "the recorder module is there: cockpit recorder answers" runs "$A" ci user-a recorder help
   then_ recorder "story of QC's output names QC's foton (EDA's outputs are v2's by now)" sh -c "cd '$A' && as-user-a recorder story figures/qc/qc.csv --json > '$WORK/s.json' && grep -q '$QC' '$WORK/s.json'"
   end_
 fi
@@ -249,11 +267,11 @@ if wanted T10; then begin T10 "in-place edit of a checked-out model"
   end_
 fi
 
-# shim_run <user> <dir> <control stream>: NONMEM through the cockpit-improve nmfe75 shim (it runs on the run server's
+# shim_run <user> <dir> <control stream>: NONMEM through the cockpit improve nmfe75 shim (it runs on the run server's
 # nmfe75 tool and plays the outputs back here); prints "<foton> <step>" of the run, from the shim's executed.json
 shim_run() {
   local u=$1 d=$2 ctl=$3
-  ( cd "$d" && ci "$u" nmfe75 "$ctl" "${ctl%.ctl}.lst" ) >"$WORK/shim.out" 2>&1 || { cat "$WORK/shim.out" >&2; return 1; }
+  ( cd "$d" && ci "$u" improve nmfe75 "$ctl" "${ctl%.ctl}.lst" ) >"$WORK/shim.out" 2>&1 || { cat "$WORK/shim.out" >&2; return 1; }
   python3 -I - "$d/.kton/local/improve/executed.json" "$ctl" <<'PY'
 import json, sys
 runs = [r for r in json.load(open(sys.argv[1])) if sys.argv[2] in r.get("command", "")]
@@ -295,7 +313,7 @@ NM
   # the check-out brought user-a's listing: the changed run's own must replace it (kton-review #709 F1)
   then_ recorder "the changed run's listing came back (not user-a's)" sh -c "test -s '$B/models/t11/run1.lst' && ! cmp -s '$A/models/t11/run1.lst' '$B/models/t11/run1.lst'"
   then_ "$IMP (C3)" "the new run's step is a version of user-a's run1 (not a root)" descends "$B" user-b "$T11STEP2" "$T11STEP1"
-  then_ "$IMP" "tree --check: every link and parent as recorded" sh -c "cd '$B' && as-user-b tree --check > '$WORK/check.out' 2>&1; grep -q ' 0 mismatch' '$WORK/check.out' || { cat '$WORK/check.out'; exit 1; }"
+  then_ "$IMP" "tree --check: every link and parent as recorded" sh -c "cd '$B' && as-user-b improve tree --check > '$WORK/check.out' 2>&1; grep -q ' 0 mismatch' '$WORK/check.out' || { cat '$WORK/check.out'; exit 1; }"
   end_
 fi
 
@@ -309,7 +327,7 @@ R
   )
   ST=$(ipub user-a "$A" "Rscript R/stamp.R" R/stamp.R figures/t/stamp.txt)
   then_ core "a step whose rerun gives other bytes is a foton" test -n "$ST"
-  then_ "$IMP" "reproduce --json runs it in a child step and says differs, naming the file" sh -c "cd '$A' && { as-user-a reproduce '$ST' --json > '$WORK/r37.json' || true; } && python3 -I -c \"import json,sys; s=[x for x in json.load(open('$WORK/r37.json'))['steps'] if x['foton']=='$ST']; sys.exit(0 if s and s[0]['state']=='differs' and s[0].get('reproduce') and any(o['path']=='figures/t/stamp.txt' and not o['same'] for o in s[0].get('outputs') or []) else 1)\" || { cat '$WORK/r37.json'; exit 1; }"
+  then_ "$IMP" "reproduce --json runs it in a child step and says differs, naming the file" sh -c "cd '$A' && { as-user-a improve reproduce '$ST' --json > '$WORK/r37.json' || true; } && python3 -I -c \"import json,sys; s=[x for x in json.load(open('$WORK/r37.json'))['steps'] if x['foton']=='$ST']; sys.exit(0 if s and s[0]['state']=='differs' and s[0].get('reproduce') and any(o['path']=='figures/t/stamp.txt' and not o['same'] for o in s[0].get('outputs') or []) else 1)\" || { cat '$WORK/r37.json'; exit 1; }"
   then_ "$IMP" "no reproduces claim about it was said here (the child step is the record)" sh -c "cd '$A' && ! grep -rls '$ST' .kton/nekton 2>/dev/null | xargs -r grep -l 'reproduces' | grep -q ."
   then_ "recorder ($IMP: StoryReader, reproductions)" "the story of stamp.txt shows the reproduction and that it differs" sh -c "cd '$A' && as-user-a recorder story figures/t/stamp.txt > '$WORK/s37' && grep -qi 'reproduc' '$WORK/s37' && grep -qi 'differs' '$WORK/s37' || { cat '$WORK/s37'; exit 1; }"
   end_
@@ -320,7 +338,7 @@ if wanted T12; then begin T12 "a newer version of what is checked out"
   then_ recorder "checkout run2" runs "$B" $RI checkout "$RUN2"
   ( cd "$A/models" && echo '$THETA 2' >> run2.mod ) 2>/dev/null
   RUN2V2=$(ipub user-a "$A" "nmfe75 models/run2.mod models/run2.lst" models/run2.mod,data/derived/pk_obs.csv models/run2.lst,models/run2.ext 2>/dev/null)
-  ( cd "$B" && ci user-b rebuild --no-files ) >/dev/null 2>&1
+  ( cd "$B" && ci user-b improve rebuild --no-files ) >/dev/null 2>&1
   then_ core "user-a's run2 v2 is a foton" test -n "$RUN2V2"
   then_ recorder "checkout --list says newer: run2 has a version after the one here" sh -c "cd '$B' && as-user-b recorder checkout --list --json | grep -qi 'newer'"
   end_
@@ -422,9 +440,9 @@ PY
 }
 fresh_ai() { # fresh_ai: a fresh working directory of user-a on the same root, records and files rebuilt
   AA="$WORK/a-$CASE"; rm -rf "$AA"
-  setup_dir user-a "$AA" && ( cd "$AA" && ci user-a rebuild ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
+  setup_dir user-a "$AA" && ( cd "$AA" && ci user-a improve rebuild ) >"$WORK/rebuild.out" 2>&1 || cat "$WORK/rebuild.out" >&2
 }
-steps_in() { ( cd "$1" && ci "$2" tree ) 2>/dev/null | grep -c '^ST-'; } # steps_in <dir> <user>: improve steps in the root
+steps_in() { ( cd "$1" && ci "$2" improve tree ) 2>/dev/null | grep -c '^ST-'; } # steps_in <dir> <user>: improve steps in the root
 # report_from_run1_r <dir>: two unpublished R steps on run1's output: a figure, then report.html from it
 report_from_run1_r() {
   mkdir -p "$1/R" && cat > "$1/R/04_gof.R" <<'R' && cat > "$1/R/05_report.R" <<'R' && traced "$1" "Rscript R/04_gof.R" && traced "$1" "Rscript R/05_report.R"
@@ -443,7 +461,7 @@ if wanted T20; then begin T20 "check in a result"
   then_ recorder "run1 and QC are listed as already checked in" json "$WORK/ci.json" "'$RUN1' in json.dumps(j.get('checkedIn',j)) and '$QC' in json.dumps(j.get('checkedIn',j))"
   then_ recorder "other changed files are listed as not part of it" sh -c "cd '$AA' && echo x > other.txt && $RA check-in report.html --json > '$WORK/ci2.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/ci2.json')); sys.exit(0 if 'other.txt' in json.dumps(j.get('notPart',[])) else 1)\""
   n20=$(steps_in "$AA" user-a)
-  then_ "recorder ($IMP: publish)" "with descriptions: one improve step per step, under user-a" sh -c "cd '$AA' && rm -f other.txt && $RA check-in report.html --describe 'R/04_gof.R=goodness of fit of run1' --describe 'R/05_report.R=the report' >/dev/null && [ \$(( \$(ci user-a tree | grep -c '^ST-') - $n20 )) -ge 2 ]"
+  then_ "recorder ($IMP: publish)" "with descriptions: one improve step per step, under user-a" sh -c "cd '$AA' && rm -f other.txt && $RA check-in report.html --describe 'R/04_gof.R=goodness of fit of run1' --describe 'R/05_report.R=the report' >/dev/null && [ \$(( \$(ci user-a improve tree | grep -c '^ST-') - $n20 )) -ge 2 ]"
   G20=$(cd "$AA" && $RA story figures/run1/gof.txt --json 2>/dev/null | python3 -I -c 'import json,sys; s=[x for x in json.load(sys.stdin)["steps"] if x.get("role")=="made"]; print(s[0]["id"] if s else "")' 2>/dev/null)
   fresh_bi
   then_ "$IMP (C5)" "the description is on the improve step: a second person's story reads it" sh -c "test -n '$G20' && cd '$B' && $RI checkout '$G20' >/dev/null && $RI story figures/run1/gof.txt --json | grep -q 'goodness of fit of run1'"
@@ -454,10 +472,10 @@ if wanted T21; then begin T21 "a draft from an assistant is not signed"
   fresh_ai; report_from_run1_r "$AA" >/dev/null 2>&1
   snapshot "$AA" > "$WORK/snap"; n21=$(steps_in "$AA" user-a)
   then_ recorder "the MCP draft (kton_note) for the gof step is stored, marked as drafted" sh -c "cd '$AA' && $RA note R/04_gof.R --draft --description 'drafted: gof of run1' --json > '$WORK/d.json' && python3 -I -c \"import json,sys; j=json.load(open('$WORK/d.json')); sys.exit(0 if j.get('drafted') else 1)\""
-  then_ "recorder ($IMP)" "nothing reaches improve by the draft: no new step, the folder as before" sh -c "[ \$(cd '$AA' && ci user-a tree | grep -c '^ST-') -eq $n21 ] && [ \"\$(cd '$AA' && find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum)\" = \"\$(cat '$WORK/snap')\" ]"
+  then_ "recorder ($IMP)" "nothing reaches improve by the draft: no new step, the folder as before" sh -c "[ \$(cd '$AA' && ci user-a improve tree | grep -c '^ST-') -eq $n21 ] && [ \"\$(cd '$AA' && find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum)\" = \"\$(cat '$WORK/snap')\" ]"
   then_ recorder "check-in without confirming the drafted field refuses and names it" refuses "$AA" $RA check-in report.html --describe 'R/05_report.R=the report'
   then_ recorder "it names the unreviewed field" says "unreviewed"
-  then_ "recorder ($IMP)" "after confirming, the steps are in improve, the draft's text on the gof step" sh -c "cd '$AA' && $RA check-in report.html --confirm-drafts --describe 'R/05_report.R=the report' >/dev/null && [ \$(ci user-a tree | grep -c '^ST-') -ge \$(( $n21 + 2 )) ] && $RA story figures/run1/gof.txt --json | grep -q 'drafted: gof of run1'"
+  then_ "recorder ($IMP)" "after confirming, the steps are in improve, the draft's text on the gof step" sh -c "cd '$AA' && $RA check-in report.html --confirm-drafts --describe 'R/05_report.R=the report' >/dev/null && [ \$(ci user-a improve tree | grep -c '^ST-') -ge \$(( $n21 + 2 )) ] && $RA story figures/run1/gof.txt --json | grep -q 'drafted: gof of run1'"
   end_
 fi
 
@@ -523,7 +541,7 @@ if wanted T27; then begin T27 "record this folder"
   then_ shim "the script reading data/raw/x.csv runs under the shim" traced "$F27" "Rscript count.R"
   then_ recorder "it is recorded, x.csv known by hash" sh -c "cd '$F27' && ci user-a recorder check-in n.txt --json > '$WORK/c.json' && grep -q \$(sha256sum data/raw/x.csv | cut -c1-64) '$WORK/c.json'"
   ( cd "$F27" && ci user-a recorder check-in n.txt --hash-only data/raw/x.csv --describe 'count.R=count' ) > "$WORK/c27.out" 2>&1; c27=$?
-  B="$WORK/b-T27"; rm -rf "$B"; setup_dir user-b "$B" && ( cd "$B" && ci user-b rebuild ) >/dev/null 2>&1
+  B="$WORK/b-T27"; rm -rf "$B"; setup_dir user-b "$B" && ( cd "$B" && ci user-b improve rebuild ) >/dev/null 2>&1
   then_ "recorder ($IMP: F2 hash-only input)" "check-in with x.csv known by hash only publishes n.txt" sh -c "[ $c27 -eq 0 ] && test -f '$B/n.txt' || { cat '$WORK/c27.out'; exit 1; }"
   then_ "$IMP (F2)" "x.csv never reaches improve: a fresh folder gets no x.csv" absent "$B/data/raw/x.csv"
   then_ recorder "record off: nothing in the folder changes" sh -c "cd '$F27' && s=\$(find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum) && ci user-a recorder record off >/dev/null && [ \"\$(find . -path ./.kton -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum)\" = \"\$s\" ]"
@@ -561,7 +579,8 @@ fi
 if wanted T31; then begin T31 "a step made by an assistant"
   fresh_ai
   then_ shim "a script run by an assistant session runs under the shim" traced "$AA" "KTON_AGENT=assistant Rscript R/02_qc.R"
-  then_ recorder "the step is marked agent of user-a, waiting for user-a" sh -c "cd '$AA' && $RA check-in figures/qc/qc.csv --json > '$WORK/c31.json' && grep -q 'agent of user-a' '$WORK/c31.json' && grep -q 'waiting for user-a' '$WORK/c31.json'"
+  # on improve the person is the improve user the folder signs in as (not user-a): read from the answer, then checked
+  then_ recorder "the step is marked agent of the person, waiting for the person" sh -c "cd '$AA' && $RA check-in figures/qc/qc.csv --json > '$WORK/c31.json' && python3 -I -c \"import json,sys; d=json.load(open('$WORK/c31.json')); p=d.get('person'); s=json.dumps(d); sys.exit(0 if p and 'agent of '+p in s and 'waiting for '+p in s else 1)\""
   end_
 fi
 
