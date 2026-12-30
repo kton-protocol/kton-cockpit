@@ -15,6 +15,13 @@
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
   after the options and the recommendation.
 - **The buttons on a claim's page are secondary**, and the words beside them stand clear of the focus ring.
+- **On improve, the recorder shows the id a step was published under.** A folder set up from improve holds records
+  rebuilt from the steps, each with an id nobody else has, and check-in, check-out, status, restore and the story showed
+  those. Now they show the published id, which its publisher and everybody else use, in text and in `--json`. In `--json`
+  the step's object also has `record`, the id in this folder: `cockpit ask record` and `ask lineage` read a record by that
+  one. A note is signed about the published id, so others can see it; earlier notes stay in the story. This needs a
+  cockpit whose improve module says the published ids. Nothing changes in git. Checked by
+  `recorder/recordermod/publishedids_test.go`.
 
 ### Fixed
 

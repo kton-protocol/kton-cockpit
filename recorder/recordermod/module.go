@@ -6,6 +6,7 @@
 package recordermod
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -181,13 +182,28 @@ func open(ctx context.Context) (*cockpit.Cockpit, error) {
 	if err != nil {
 		return nil, err
 	}
-	return cockpit.Open(ctx, cockpit.Start{Dir: dir})
+	c, err := cockpit.Open(ctx, cockpit.Start{Dir: dir})
+	if err != nil {
+		return nil, err
+	}
+	loadPublished(ctx, c)
+	return c, nil
 }
 
+// printJSON prints an answer, with the ids a person sees (publishedids.go).
 func printJSON(v any) error {
-	e := json.NewEncoder(os.Stdout)
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
 	e.SetIndent("", "  ")
-	return e.Encode(v)
+	if err := e.Encode(v); err != nil {
+		return err
+	}
+	out, err := shownJSON(b.Bytes())
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(out)
+	return err
 }
 
 var errUsage = errors.New("usage")

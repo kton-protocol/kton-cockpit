@@ -304,7 +304,11 @@ func sameHash(a, b string) bool {
 	return strings.TrimPrefix(a, "sha256:") == strings.TrimPrefix(b, "sha256:")
 }
 
-func short(id string) string {
+// short is the start of an id as a person sees it (shownID), or of a file's hash.
+func short(id string) string { return cut(shownID(id)) }
+
+// cut is the start of an id or hash as it is.
+func cut(id string) string {
 	id = strings.TrimPrefix(id, "sha256:")
 	if len(id) > 12 {
 		return id[:12]
@@ -545,7 +549,7 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 	}
 	if len(order) == 0 {
 		for _, p := range plans {
-			fmt.Printf("%s %s: every file was already here\n", doneWord(p, verb), p.root.ID)
+			fmt.Printf("%s %s: every file was already here\n", doneWord(p, verb), shownID(p.root.ID))
 		}
 		return nil
 	}
@@ -664,15 +668,15 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 			return broughtBefore(undoAct(err, verb, root, saved, fetched, pending), plans[:i])
 		}
 		if len(written) == 0 {
-			fmt.Printf("%s %s: every file was already here\n", doneWord(p, verb), p.root.ID)
+			fmt.Printf("%s %s: every file was already here\n", doneWord(p, verb), shownID(p.root.ID))
 			continue
 		}
-		msg := fmt.Sprintf("checkout: imported foton %s (%s)", p.root.ID, p.root.Cmd)
+		msg := fmt.Sprintf("checkout: imported foton %s (%s)", shownID(p.root.ID), p.root.Cmd)
 		switch verb {
 		case "restore":
-			msg = fmt.Sprintf("restore: what foton %s (%s) read", p.root.ID, p.root.Cmd)
+			msg = fmt.Sprintf("restore: what foton %s (%s) read", shownID(p.root.ID), p.root.Cmd)
 		case "base-on":
-			msg = fmt.Sprintf("base-on: the inputs of foton %s (%s), to change and rerun", p.root.ID, p.root.Cmd)
+			msg = fmt.Sprintf("base-on: the inputs of foton %s (%s), to change and rerun", shownID(p.root.ID), p.root.Cmd)
 		}
 		if p.commitMsg != "" {
 			msg = p.commitMsg
@@ -688,7 +692,7 @@ func bring(ctx context.Context, c *cockpit.Cockpit, root string, plans []*plan, 
 			return broughtBefore(fmt.Errorf("recorder "+verb+": the files are written but not committed: %w", err), plans[:i])
 		}
 		pending = slices.DeleteFunc(pending, func(s string) bool { return contains(written, s) })
-		fmt.Printf("%s %s: %d file(s), commit %s\n", doneWord(p, verb), p.root.ID, len(written), short(rev.ID))
+		fmt.Printf("%s %s: %d file(s), commit %s\n", doneWord(p, verb), shownID(p.root.ID), len(written), short(rev.ID))
 	}
 	return nil
 }
@@ -1008,7 +1012,7 @@ func findVersions(ctx context.Context, c *cockpit.Cockpit, known *fotonsHere, ro
 	}
 	seen := map[string]bool{}
 	consider := func(cand string, newer bool) {
-		if seen[cand] || older[cand] {
+		if seen[cand] || older[cand] || older[publisherID(cand)] {
 			return
 		}
 		if newer {
@@ -1035,7 +1039,7 @@ func findVersions(ctx context.Context, c *cockpit.Cockpit, known *fotonsHere, ro
 		seen[cand] = true
 		v.outputs[cand] = outs
 		v.signer[cand] = g.SignerKeyID
-		if newer || slices.Contains(g.Corpus, id) {
+		if newer || names(g.Corpus, id) {
 			v.newer = append(v.newer, cand)
 		} else {
 			v.other = append(v.other, cand)

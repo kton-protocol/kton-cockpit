@@ -84,6 +84,10 @@ cockpit recorder check-in gof.txt --describe 'qc.R=…' --rationale 'qc.R=…'  
 cockpit recorder story gof.txt
 ```
 
+**Ids on improve:** a folder set up from improve holds records rebuilt from the steps, each under an id of its own. The
+recorder shows the id a step was published under and takes both. In `--json` such an object has the folder's own id as
+`record`. That the two are the same step is improve's word; nothing here checked it.
+
 **Data that must not be stored:** a file git ignores is recorded by its hash and never committed. For any other file a
 step read, say so when you check in: `cockpit recorder check-in gof.txt --hash-only data/raw/x.csv` (once per file).
 The record then says which bytes were read, not where they are, so whoever reruns the step needs the file from you. The

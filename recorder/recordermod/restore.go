@@ -95,7 +95,7 @@ func cmdRestore(ctx context.Context, args []string) error {
 		var b strings.Builder
 		fmt.Fprintf(&b, "recorder restore: %d published steps read %s as it is here; name one:\n", len(ans.Steps), pos[0])
 		for _, s := range ans.Steps {
-			fmt.Fprintf(&b, "  cockpit recorder restore %s\n", s)
+			fmt.Fprintf(&b, "  cockpit recorder restore %s\n", shownID(s))
 		}
 		return fmt.Errorf("%s", strings.TrimRight(b.String(), "\n"))
 	case f == nil:
@@ -242,7 +242,7 @@ func restoreMissing(ctx context.Context, c *cockpit.Cockpit, root, rel string, o
 		fmt.Fprintf(&b, "recorder restore: the steps here read %s in %d versions; restore one of them by its step:\n", rel, len(hashes))
 		for _, h := range hashes {
 			for _, s := range read[h] {
-				fmt.Fprintf(&b, "  cockpit recorder restore %s   (read %s)\n", s, short(h))
+				fmt.Fprintf(&b, "  cockpit recorder restore %s   (read %s)\n", shownID(s), short(h))
 			}
 		}
 		return fmt.Errorf("%s", strings.TrimRight(b.String(), "\n"))
@@ -294,6 +294,6 @@ func restoreMissing(ctx context.Context, c *cockpit.Cockpit, root, rel string, o
 		fmt.Printf("%s; a step that made an input may be there\n", notReadLine(u))
 	}
 	p.doneAs = "restored " + rel + " with"
-	p.commitMsg = fmt.Sprintf("restore: %s with the step that made it, foton %s (%s)", rel, up.ID, up.Cmd)
+	p.commitMsg = fmt.Sprintf("restore: %s with the step that made it, foton %s (%s)", rel, shownID(up.ID), up.Cmd)
 	return apply(ctx, c, root, p, o, "restore")
 }
