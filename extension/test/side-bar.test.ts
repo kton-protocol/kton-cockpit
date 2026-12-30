@@ -1549,7 +1549,7 @@ test("this PC's take and lane lookups never land on another machine's row of the
 });
 
 test("machines: an open request without an answer for 2 s says what the window waits for, until the answer; a second click meanwhile asks nothing", async () => {
-  const waits = "Opening the conversation of a on buildhost: waiting for the cockpit to answer. A new window opens then.";
+  const waits = "Opening the conversation of a on buildhost in a new window. Waiting for the cockpit to answer.";
   let answer: (r: Outcome<unknown>) => void = () => undefined;
   const slow = () => new Promise<Outcome<unknown>>((r) => (answer = r));
   const m = machinesBar({ request: slow() });
@@ -1558,10 +1558,14 @@ test("machines: an open request without an answer for 2 s says what the window w
   await tick();
   m.clk.advance(REMOTE_WAIT_MS - 1);
   assert.deepEqual(m.notices, [], "a quick answer shows nothing");
+  await m.sb.button(0, m.node("buildhost", "a"), "conversation");
+  assert.deepEqual(m.statuses, [], "a double click shows nothing either");
   m.clk.advance(1);
   assert.deepEqual(m.notices, [{ text: waits, closed: false }]);
   await m.sb.button(0, m.node("buildhost", "a"), "conversation");
   assert.deepEqual(m.events, ["request a buildhost"], "asked once");
+  assert.deepEqual(m.statuses, [waits], "the second click is answered, also when the notice was closed by hand");
+  assert.equal(m.notices.length, 1, "no second notice");
   answer({ ok: true, value: {} });
   await click;
   assert.deepEqual(m.notices, [{ text: waits, closed: true }]);
@@ -1571,6 +1575,16 @@ test("machines: an open request without an answer for 2 s says what the window w
   assert.equal(m.events.filter((e) => e === "request a buildhost").length, 2);
   m.clk.advance(60_000);
   assert.equal(m.notices.length, 1, "no notice after an answer");
+
+  // another lane of the same machine is asked for during the wait
+  const list = { machines: [M_LIST.machines[0], { machine: "buildhost", dest: "build", stale: false, sessions: [{ name: "a", state: "idle", dir: "/srv/a" }, { name: "d", state: "idle", dir: "/srv/d" }] }], problems: [] };
+  const two = machinesBar({ request: slow(), list });
+  await two.sb.sync();
+  const both = ["a", "d"].map((name) => two.sb.button(0, two.node("buildhost", name), "conversation"));
+  await tick();
+  assert.deepEqual(two.events, ["request a buildhost", "request d buildhost"]);
+  answer({ ok: true, value: {} });
+  await Promise.all(both);
 
   // a refusal closes the notice too, and is said
   const no = machinesBar({ request: slow() });

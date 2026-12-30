@@ -1080,11 +1080,18 @@ export class SideBar {
     const unavailable: Outcome<unknown> = { ok: false, refusal: { code: OPEN_REQUEST_UNAVAILABLE, reason: "no open-request" } };
     // one request at a time: a second click while the first still waits would ask that machine twice
     const key = `${machine}\0${session}`;
-    if (this.asking.has(key)) return this.d.log(`session ${label} on ${machine}: its conversation is being opened already`);
-    this.asking.add(key);
+    const waits = this.asking.get(key);
+    if (waits) {
+      this.d.log(`session ${label} on ${machine}: its conversation is being opened already`);
+      // the notice may have been closed by hand: the click is answered in the status bar
+      if (waits.shown) this.d.status?.(waits.text);
+      return;
+    }
+    const wait = { text: `Opening the conversation of ${label} on ${machine} in a new window. Waiting for the cockpit to answer.`, shown: false };
+    this.asking.set(key, wait);
     let asked: Outcome<unknown>;
     try {
-      asked = this.d.openRequest ? await this.waitShown(`${label} on ${machine}`, this.d.openRequest(session, machine)).catch((e: unknown): Outcome<unknown> => ({ ok: false, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } })) : unavailable;
+      asked = this.d.openRequest ? await this.waitShown(`${label} on ${machine}`, wait, this.d.openRequest(session, machine)).catch((e: unknown): Outcome<unknown> => ({ ok: false, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } })) : unavailable;
     } finally {
       this.asking.delete(key);
     }
@@ -1100,18 +1107,18 @@ export class SideBar {
   }
 
   /** the sessions of other machines whose open request has no answer yet */
-  private readonly asking = new Set<string>();
+  private readonly asking = new Map<string, { readonly text: string; shown: boolean }>();
 
   /** The answer of an open request; from REMOTE_WAIT_MS on, the person sees what the window waits for (the cockpit can be busy, a git pull that hangs). */
-  private async waitShown<T>(what: string, answer: Promise<T>): Promise<T> {
-    const text = `Opening the conversation of ${what}: waiting for the cockpit to answer. A new window opens then.`;
+  private async waitShown<T>(what: string, wait: { readonly text: string; shown: boolean }, answer: Promise<T>): Promise<T> {
     const now = (): number => this.d.now?.() ?? Date.now();
     const from = now();
     let notice: { close(): void } | undefined;
     const slow = this.clock.setTimeout(() => {
       this.d.log(`session ${what}: no answer to the open request yet (${REMOTE_WAIT_MS / 1000} s)`);
-      if (this.d.waitNotice) notice = this.d.waitNotice(text);
-      else this.d.status?.(text);
+      wait.shown = true;
+      if (this.d.waitNotice) notice = this.d.waitNotice(wait.text);
+      else this.d.status?.(wait.text);
     }, REMOTE_WAIT_MS);
     try {
       return await answer;
