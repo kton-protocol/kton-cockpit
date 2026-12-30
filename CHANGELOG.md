@@ -15,6 +15,10 @@
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
   after the options and the recommendation.
 - **The buttons on a claim's page are secondary**, and the words beside them stand clear of the focus ring.
+- **The page of a proposal claim shows its options as a list**, with label and consequence, in place of raw JSON. An
+  option with more than the list can show keeps its whole value.
+- **Two notices say what matters first**, because VS Code cuts long ones: *Waiting for the cockpit to open <session> on
+  <machine>* and *Read only, for another to decide: <title>*.
 - **On improve, the recorder shows the id a step was published under.** A folder set up from improve holds records
   rebuilt from the steps, each with an id nobody else has, and check-in, check-out, status, restore and the story showed
   those. Now they show the published id, which its publisher and everybody else use, in text and in `--json`. In `--json`
@@ -45,19 +49,26 @@
   stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
 - **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
   lane's terminal program before the view starts. A window closed in between left the lane stopped until someone started
-  it. Now the host's sweep starts it again when the window's hold on the lane has lapsed (up to 5 minutes). A lane that a
-  person stopped stays stopped. The machine the lane runs on needs the new cockpit. Checked by
-  `cockpit/sessionmod/openclosed_test.go`.
+  it. Now the host's sweep starts it again when the window's hold on the lane has lapsed, after about 2 to 3 minutes. A
+  lane that a person stopped stays stopped. *Open conversation* opens a session only when the cockpit can bring it back
+  by itself; else the session stays as it is and the reason is said. The machine the lane runs on needs the new cockpit.
+  Checked by `cockpit/sessionmod/openclosed_test.go`.
 - **On a decision's page, a new condition no longer takes over the owner of the one before.**
 - **Text fields and lists have the colours of the theme.** The field you type in has a visible line around it, and a
   field that is switched off looks switched off.
 - **The focus ring of a button stands a little off the button**, so it can be seen in light themes, and has the theme's
-  colour on a decision's page. Two package views on a claim's page stand apart, so the ring of the upper button is
-  whole.
+  colour. Two package views on a claim's page stand apart, so the ring of the upper button is whole.
 - **Open conversation on another machine says after 2 seconds that it waits for the cockpit.** A second click meanwhile
   asks nothing.
+- **A conversation window for another machine that is closed or cut off gives the session back.** The session returns
+  to its terminal. Before its conversation is up, that takes about a minute; after that, it takes
+  `kton.sessions.leftOpenMinutes` (3) without an answer, once the conversation is idle. A running turn is not cut short.
+  Before, the session could stay stopped for as long as VS Code keeps the window's process, 3 hours by default. A chat
+  that a restored tab started in such a window is ended first.
+- **A conversation opened in a window where VS Code restores its old chat tab keeps its session.** The session was
+  released after 2 minutes although the chat ran on.
 - **Opening a decision by its id no longer calls it decided when it is for another decider.** It says whose it is and
-  opens the page for reading only.
+  opens the page for reading only. The page says whose it is too.
 - **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
   the new cockpit; it keeps running the old program until it is started again.
 
