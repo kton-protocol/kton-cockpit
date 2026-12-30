@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
+  the new cockpit; it keeps running the old program until it is started again.
+
 ## v0.5.48 — 2026-12-28
 
 For lanes and for presentations from a briefing. A listen rule can follow the threads of an area, so a lane is woken
@@ -17,13 +22,18 @@ carries kernel v0.5.7 (kton, plankton and nekton), as v0.5.47 did, and ktonpkg v
   for `libktontrace.so` says `placed`, or `unchanged` when this same shim was there already. If it also says that the
   shim does not belong to this cockpit, the file is from another release: download it again. Open new terminals and
   restart the consoles: programs that are running keep the old shim. From this version on, `cockpit recorder doctor`
-  and `record on` say when the shim is not the cockpit's.
+  and `cockpit recorder record on` say when the shim is not the cockpit's.
 - **Close open conversation tabs once and open them again:** a tab opened by an older version still starts a second
   program at every restart of VS Code.
 - **On a machine reached over SSH, install the extension in the terminal of the window over SSH**, and in the VS Code
   profile that window uses. Installed elsewhere, the old version keeps running and nothing says so. The first line of
   **Output**, channel **kton cockpit workbench**, names the version and folder that run.
-- **Update every listener before you sign a rule with `on-about-field` or `not-signer`** (below).
+- **Stop and start every running listener after you replaced the cockpit.** A listener that keeps running still uses the
+  old program, although the file is new.
+- **Do this for every listener before you sign a rule with `on-about-field` or `not-signer`** (below); an old one wakes a
+  lane for every post. These rules need listen@1 revision 4: `cockpit install <folder of listen@1> --allow`, on a second
+  machine with `--as <listener key>`. After you signed a new rule, start the listener with `--since now`, or it also
+  wakes for older posts.
 
 ### Added
 

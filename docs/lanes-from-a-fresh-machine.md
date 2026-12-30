@@ -804,7 +804,16 @@ curl -fsSLO $B/SHA256SUMS
 curl -fsSLO $B/kton-workbench.vsix
 sha256sum --check --ignore-missing SHA256SUMS
 ```
-The running lanes and the listener keep running; the next command of each uses the new cockpit.
+The running lanes keep running; the next command of each uses the new cockpit. **The listener does not change by
+itself:** the running one is still the old program. Stop it and start it again, as `tester`, with the same command:
+```sh
+tmux -L services respawn-window -k -t services:listener
+```
+The lead's listener (2.15) reads from the start and runs only what it has not run yet, so a message that came in
+between still wakes its lane. One started with `--since now` (6.6) begins at the present: a lane finds such a
+message in `new-for` at its next wake. Do this on every machine that has a listener, before anyone signs a rule with a field that is new in this version: an old listener ignores a field
+it does not know and wakes on more than the rule says. After a new rule, stop the listener and start it with 2.15's
+command plus `--since now`; otherwise it also wakes for older posts the rule matches.
 
 **Person's machine.** Close the person's window first. Then:
 ```sh
