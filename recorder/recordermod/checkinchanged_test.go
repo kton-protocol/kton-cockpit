@@ -2,24 +2,42 @@ package recordermod
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
+// builtShim is the shim built from its source, once for all tests.
+var builtShim = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "shim-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	lib := filepath.Join(dir, "libktontrace.so")
+	if out, err := exec.Command("gcc", "-shared", "-fPIC", "-O2", "-o", lib, "../shim/ktontrace.c", "-ldl").CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("%w\n%s", err, out)
+	}
+	return os.ReadFile(lib)
+})
+
 // shimWorld is a project with recording on and a way to run commands in it under the real shim.
 func shimWorld(t *testing.T, files map[string]string) (r *testrepo.Repo, rec func(cmd string)) {
 	t.Helper()
 	cache := ownCache(t)
 	lib := filepath.Join(t.TempDir(), "libktontrace.so")
-	if out, err := exec.Command("gcc", "-shared", "-fPIC", "-O2", "-o", lib, "../shim/ktontrace.c", "-ldl").CombinedOutput(); err != nil {
-		t.Fatalf("building the shim: %v\n%s", err, out)
+	if b, err := builtShim(); err != nil {
+		t.Fatalf("building the shim: %v", err)
+	} else if err := os.WriteFile(lib, b, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	r = testrepo.New(t)
 	r.Use(t)

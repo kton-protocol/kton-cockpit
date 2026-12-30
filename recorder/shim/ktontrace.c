@@ -24,6 +24,9 @@
  *   unlink    -         file            -
  *   connect   net       address         class=loopback|unix|remote;rc=…;errno=…
  *   spawn     q         program         child=PID (posix_spawn);cwd=…;argv=… (execve/execv/execvp/posix_spawn)
+ *   pipe      r|w       pipe:[inode]    fd=N  a process forked by the one that wrote the exec line holds this end of a
+ *                                       pipe as stdin, stdout or stderr, or (N > 2) its command line names it
+ *                                       (/dev/fd/63); before its first event, and before its spawn when it changed
  *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
  *
  * What a program looks up below /proc is not logged (a monitor does so every second).
@@ -62,7 +65,7 @@
 /* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
  * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
  * TestShimSourceID gives the value to put here after a change. */
-__attribute__((used)) static const char shim_source[] = "kton-shim-source:6e94b711be135cc9c320b5052372b691c5085da6ad4680d5d0071fcffb6b01b9";
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:cdbfd61403731b996f10d4ddf663cee8b59b3c1792ee2e80b6d9e6fc6109578d";
 
 static int log_fd = -1;
 static dev_t log_dev;
@@ -139,10 +142,9 @@ static int is_paused(void) {
     return paused;
 }
 
-static void emit_line(const char *op, const char *mode, const char *path,
-                      long long size, long long mtime, unsigned long long ino,
-                      const char *extra) {
-    if (is_paused()) return;
+static void write_line(const char *op, const char *mode, const char *path,
+                       long long size, long long mtime, unsigned long long ino,
+                       const char *extra) {
     char line[8192];
     char p[4096], e[2048];
     escape_to(p, sizeof p, path ? path : "-");
@@ -151,6 +153,45 @@ static void emit_line(const char *op, const char *mode, const char *path,
                      now_ns(), (int)getpid(), (int)getppid(), op, mode, p, size,
                      mtime, ino, e);
     if (n > 0) raw_write(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+}
+
+/* The pipes of a process forked from the one this library was loaded into: what `a | b` typed into a shell has in
+ * common, when each program logs into a file of its own. Said once for each handle and pipe. */
+static pid_t image_pid;               /* the process that wrote the exec line */
+static pid_t piped_pid;               /* the fork whose pipes were said last */
+static unsigned long long piped[3];   /* and which they were, by handle */
+static void emit_pipe(int fd) {
+    struct stat st;
+    long fl = syscall(SYS_fcntl, fd, F_GETFL);
+    if (fl < 0 || (fl & O_ACCMODE) == O_RDWR || fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) return;
+    char link[64], to[64], extra[32];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t len = readlink(link, to, sizeof to - 1);
+    if (len <= 0) return;
+    to[len] = 0;
+    if (strncmp(to, "pipe:[", 6) != 0) return; /* a named one is a file's name */
+    if (fd < 3) {
+        if (piped[fd] == (unsigned long long)st.st_ino) return;
+        piped[fd] = (unsigned long long)st.st_ino;
+    }
+    snprintf(extra, sizeof extra, "fd=%d", fd);
+    write_line("pipe", (fl & O_ACCMODE) == O_RDONLY ? "r" : "w", to, 0, 0, 0, extra);
+}
+static void emit_pipes(void) {
+    for (int fd = 0; fd < 3; fd++) emit_pipe(fd);
+}
+
+static void emit_line(const char *op, const char *mode, const char *path,
+                      long long size, long long mtime, unsigned long long ino,
+                      const char *extra) {
+    if (is_paused()) return;
+    pid_t me = getpid();
+    if (image_pid && me != image_pid && me != piped_pid) {
+        piped_pid = me;
+        memset(piped, 0, sizeof piped);
+        emit_pipes();
+    }
+    write_line(op, mode, path, size, mtime, ino, extra);
 }
 
 static long long mtime_of(const struct stat *st) {
@@ -546,6 +587,7 @@ __attribute__((constructor)) static void kton_init(void) {
     }
     if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "-");
     in_hook = 1;
+    image_pid = getpid();
     emit_line("exec", "q", cwd, 0, 0, 0, cmd);
     /* $KTON_AGENT: an assistant's session runs this (its shell sets it); the recorder marks the step
      * "agent of <person>" until the person checks it in */
@@ -847,6 +889,15 @@ DIR *opendir(const char *path) {
 static void emit_spawn(const char *path, char *const argv[], pid_t child) {
     if (in_hook || log_fd < 0) return;
     in_hook = 1;
+    if (child == 0 && getpid() != image_pid && !is_paused()) {
+        if (getpid() == piped_pid) emit_pipes(); /* a redirect since its first event: `a < in > >(b)` */
+        for (int i = 0; argv && argv[i]; i++) { /* <(a) and >(a) are given as /dev/fd/63 */
+            const char *fd = strstr(argv[i], "/fd/");
+            char *end;
+            long n = fd ? strtol(fd + 4, &end, 10) : 0;
+            if (n > 2 && n < 1024 && !*end) emit_pipe((int)n);
+        }
+    }
     char extra[2048] = "";
     size_t l = 0;
     if (child > 0) l = (size_t)snprintf(extra, sizeof extra, "child=%d;", (int)child);

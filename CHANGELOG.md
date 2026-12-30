@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
+  steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
+  one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`
+  in a pipeline and for a loop that reads from one; what the shell did itself there stands in the command as
+  `(shell commands)`. A redirect is still not in the command. This needs the new shim: run `cockpit recorder install`
+  after the update and open new terminals. What was recorded before stays as it was. Checked by
+  `recorder/recordermod/pipelines_test.go`.
+
 ## v0.5.48 — 2026-12-28
 
 For lanes and for presentations from a briefing. A listen rule can follow the threads of an area, so a lane is woken

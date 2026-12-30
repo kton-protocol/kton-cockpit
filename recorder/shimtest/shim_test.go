@@ -620,6 +620,56 @@ func TestShim_ARedirectedStdinIsAnInput(t *testing.T) {
 	}
 }
 
+// Each process a shell forks says which end of which pipe it holds, before anything else it does.
+func TestShim_AForkSaysItsPipes(t *testing.T) {
+	for name, c := range map[string]struct{ line, want string }{
+		"a pipeline":              {"cat in | sort > out", "w1 cat | r0 sort"},
+		"the errors go in too":    {"cat in 2>&1 | sort > out", "w1 w2 cat | r0 sort"},
+		"as files":                {"diff <(cat in) <(sort in)", "w1 cat | w1 sort | r63 r62 diff"},
+		"after another redirect":  {"sort < in > >(cat > out); sleep 0.2", "w1 sort | r0 cat | sleep"},
+		"a loop":                  {"cat in | while read x; do : > out; done; sleep 0", "w1 cat | r0 | sleep"},
+		"none":                    {"sort < in > out; sort in > out", "sort | sort"},
+		"a named one is no pipe":  {"mkfifo p; sort < p > out & cat in > p; wait", "mkfifo | sort | cat"},
+		"read by the shell alone": {"x=$(cat in); sleep 0", "w1 cat | sleep"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, evs := run(t, func(p string) { write(t, filepath.Join(p, "in"), "3\n1\n") }, "/usr/bin/env", "bash", "-c", "exec < /dev/null > /dev/null 2>&1; "+c.line+"; :") // the test reads its output through a pipe
+			of, pipes := map[string][]string{}, map[string][]string{}
+			var order []string
+			for _, e := range evs {
+				if e.pid == evs[0].pid || e.op != "pipe" && e.op != "spawn" {
+					continue
+				}
+				if _, ok := of[e.pid]; !ok {
+					order = append(order, e.pid)
+					of[e.pid] = nil
+				}
+				if e.op == "spawn" {
+					of[e.pid] = append(of[e.pid], filepath.Base(e.path))
+					continue
+				}
+				of[e.pid] = append(of[e.pid], e.mode+e.kv("fd"))
+				pipes[e.path] = append(pipes[e.path], e.mode)
+			}
+			var got []string
+			for _, pid := range order {
+				got = append(got, strings.Join(of[pid], " "))
+			}
+			want := strings.Split(c.want, " | ")
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			for id, ends := range pipes {
+				if name != "read by the shell alone" && !(slices.Contains(ends, "r") && slices.Contains(ends, "w")) {
+					t.Errorf("%s has the ends %q, want both", id, ends)
+				}
+			}
+		})
+	}
+}
+
 func TestShim_WhatIsReadBelowProcIsNotLogged(t *testing.T) {
 	_, evs := run(t, nil, opsPath(t), "read", "/proc/self/stat", "read", "/proc/version", "read", "/proc")
 	for _, e := range evs {

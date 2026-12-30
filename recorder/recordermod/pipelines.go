@@ -1,0 +1,295 @@
+package recordermod
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
+)
+
+// `sort a | uniq > b` typed into a shell is one command, but each program logs into a file of its own, and only the
+// shell started both: read alone, uniq made b from nothing. The shell's log says which end of which pipe each process
+// it forked holds, so the ones a pipe connects are read as one step.
+
+// fork is a process the shell forked that holds a pipe. What it did before it became its program, or instead of
+// becoming one (a while loop), is in the shell's log.
+type fork struct {
+	first     watch.Event
+	lines     map[int]bool // its lines in the shell's log
+	last      int          // the last of them
+	ends      []pipeEnd
+	spawnedAt int64  // when it was to become a program; 0 when it never was
+	cmdline   string // that program, as the shell's log names it
+	cwd       string
+	log       *logFile // the program's own log, nil when it has none
+}
+
+type pipeEnd struct {
+	pipe   string
+	fd     int
+	writes bool
+}
+
+// named says whether the end is one a command line names, as <(…) and >(…) are given: /dev/fd/63.
+func (e pipeEnd) named() bool { return e.fd > 2 }
+
+// forks are the processes with a pipe in the log of a shell.
+func (l *logFile) forks() []*fork {
+	fh, err := os.Open(l.path)
+	if err != nil {
+		return nil
+	}
+	defer fh.Close()
+	var out []*fork
+	now := map[int]*fork{}
+	for r := newLogReader(fh); ; {
+		e, ok := r.next()
+		if !ok {
+			return out
+		}
+		f := now[e.PID]
+		// a fork writes nothing more here once it is its program: a line long after is another process's
+		if f != nil && (f.spawnedAt > 0 && e.TS-f.spawnedAt > quietSlack || e.Op == "pipe" && e.PPID != f.first.PPID) {
+			delete(now, e.PID)
+			f = nil
+		}
+		if e.Op == "pipe" {
+			if f == nil {
+				f = &fork{first: e, lines: map[int]bool{}}
+				now[e.PID], out = f, append(out, f)
+			}
+			if fd, err := strconv.Atoi(e.KV("fd")); err == nil {
+				f.ends = append(f.ends, pipeEnd{e.Path, fd, e.Mode == "w"})
+			}
+		}
+		if f == nil {
+			continue
+		}
+		f.lines[r.line], f.last = true, r.line
+		if e.Op == "spawn" {
+			f.spawnedAt, f.cwd = e.TS, spawnCwd(e)
+			_, f.cmdline, _ = strings.Cut(e.Extra, "argv=")
+		}
+	}
+}
+
+// pipeline is a command of several processes that pipes connect.
+type pipeline struct{ forks []*fork }
+
+// pipelines puts together the forks that a pipe connects: one writes into it, another reads from it. A pipe with one end
+// here is none of a command's: the shell's own output, `x=$(cmd)`.
+func pipelines(forks []*fork) []pipeline {
+	group := map[*fork]int{}
+	for i, f := range forks {
+		group[f] = i
+	}
+	byPipe := map[string][]*fork{}
+	for _, f := range forks {
+		for _, e := range f.ends {
+			if !slices.Contains(byPipe[e.pipe], f) {
+				byPipe[e.pipe] = append(byPipe[e.pipe], f)
+			}
+		}
+	}
+	for id, fs := range byPipe {
+		holds := func(writes bool) bool {
+			return slices.ContainsFunc(fs, func(f *fork) bool {
+				return slices.ContainsFunc(f.ends, func(e pipeEnd) bool { return e.pipe == id && e.writes == writes })
+			})
+		}
+		if !holds(true) || !holds(false) {
+			continue
+		}
+		for _, f := range fs[1:] {
+			from, to := group[f], group[fs[0]]
+			for g, n := range group {
+				if n == from {
+					group[g] = to
+				}
+			}
+		}
+	}
+	var out []pipeline
+	at := map[int]int{}
+	for _, f := range forks {
+		i, ok := at[group[f]]
+		if !ok {
+			i = len(out)
+			at[group[f]], out = i, append(out, pipeline{})
+		}
+		out[i].forks = append(out[i].forks, f)
+	}
+	return slices.DeleteFunc(out, func(p pipeline) bool { return len(p.forks) < 2 })
+}
+
+// asLog is the pipeline as one log: that of the first program, with the others beside it. shell is the
+// log of the shell it was typed into, which keeps none of its lines.
+func (p pipeline) asLog(shell *logFile) *logFile {
+	var parts []*logFile
+	var lead *logFile
+	for _, f := range p.forks {
+		part := f.log
+		if part == nil {
+			part = &logFile{path: shell.path, first: f.first, only: f.lines, last: f.last}
+			for n := range f.lines {
+				shell.skip[n] = true
+			}
+		} else if lead == nil {
+			lead = part
+		}
+		parts = append(parts, part)
+	}
+	if lead == nil {
+		lead = parts[0]
+	}
+	parts = append([]*logFile{lead}, slices.DeleteFunc(parts, func(l *logFile) bool { return l == lead })...)
+	return &logFile{path: lead.path, first: lead.first, parts: parts, pipe: &p}
+}
+
+// shellWork stands in a command for what the shell did itself in a pipeline: no log has its text.
+const shellWork = "(shell commands)"
+
+// command is the pipeline as a person can type it, and the folder it ran in. Redirects are not in it, as in every
+// command read from a log.
+func (p pipeline) command(roots []string) (cmd, cwd string) {
+	line := func(f *fork) (string, string) {
+		if f.log != nil {
+			return f.log.first.Extra, f.log.first.Path
+		}
+		return f.cmdline, f.cwd
+	}
+	with := func(pipe string, writes bool) (fs []*fork, end pipeEnd) {
+		for _, f := range p.forks {
+			for _, e := range f.ends {
+				if e.pipe == pipe && e.writes == writes {
+					if end = e; !slices.Contains(fs, f) {
+						fs = append(fs, f)
+					}
+				}
+			}
+		}
+		return fs, end
+	}
+	// the pipe f reads as its stdin, "" when none here writes it; given says it is another program's >(f)
+	stdin := func(f *fork) (pipe string, given bool) {
+		for _, e := range f.ends {
+			if e.fd == 0 && !e.writes {
+				if ws, w := with(e.pipe, true); len(ws) > 0 {
+					return e.pipe, w.named()
+				}
+			}
+		}
+		return "", false
+	}
+	var last []*fork // what no other one here reads from
+	for _, f := range p.forks {
+		_, given := stdin(f)
+		if !given && !slices.ContainsFunc(f.ends, func(e pipeEnd) bool {
+			rs, _ := with(e.pipe, false)
+			return e.writes && !e.named() && len(rs) > 0
+		}) {
+			last = append(last, f)
+		}
+	}
+	if len(last) == 0 {
+		last = p.forks
+	}
+	for _, f := range last {
+		if _, dir := line(f); dir != "" {
+			cwd = dir
+			break
+		}
+	}
+
+	busy := map[string]bool{} // the pipes being written out: a ring of them has no such text
+	var text func(fs []*fork) string
+	one := func(f *fork) string {
+		s, dir := line(f)
+		if s == "" {
+			return shellWork
+		}
+		s = typed(toolcall.SplitCmdline(s), s, dir, roots)
+		for _, e := range f.ends {
+			if !e.named() || busy[e.pipe] {
+				continue
+			}
+			if others, _ := with(e.pipe, !e.writes); len(others) > 0 {
+				busy[e.pipe] = true
+				sub := map[bool]string{true: ">(", false: "<("}[e.writes] + text(others) + ")"
+				delete(busy, e.pipe)
+				s = regexp.MustCompile(`(/dev|/proc/self)/fd/`+strconv.Itoa(e.fd)+`\b`).ReplaceAllLiteralString(s, sub)
+			}
+		}
+		if dir != "" && cwd != "" && dir != cwd {
+			if rel, err := filepath.Rel(cwd, dir); err == nil && within(roots, dir) && within(roots, cwd) {
+				s = "(cd " + toolcall.ShellJoin([]string{rel}) + " && " + s + ")"
+			}
+		}
+		return s
+	}
+	text = func(fs []*fork) string {
+		fs = slices.DeleteFunc(slices.Clone(fs), func(f *fork) bool {
+			if s, _ := line(f); s != "" {
+				_, given := stdin(f)
+				return given && len(fs) > 1 && slices.ContainsFunc(fs, func(o *fork) bool { // >(f) of one of them, which it is written with
+					return slices.ContainsFunc(o.ends, func(w pipeEnd) bool {
+						return w.writes && w.named() && slices.ContainsFunc(f.ends, func(r pipeEnd) bool { return !r.writes && r.pipe == w.pipe })
+					})
+				})
+			}
+			return slices.ContainsFunc(fs, func(o *fork) bool { return o.first.PPID == f.first.PID }) // ( a; b ): a and b say it
+		})
+		from := func(f *fork) string {
+			if pipe, given := stdin(f); !given && !busy[pipe] {
+				return pipe
+			}
+			return ""
+		}
+		before := func(pipe string) string {
+			if pipe == "" {
+				return ""
+			}
+			busy[pipe] = true
+			defer delete(busy, pipe)
+			ws, _ := with(pipe, true)
+			both := " | "
+			if slices.ContainsFunc(ws, func(f *fork) bool { return slices.Contains(f.ends, pipeEnd{pipe, 2, true}) }) {
+				both = " 2>&1 | "
+			}
+			return text(ws) + both
+		}
+		common := ""
+		if len(fs) > 0 {
+			common = from(fs[0])
+		}
+		for _, f := range fs {
+			if from(f) != common {
+				common = ""
+			}
+		}
+		var out []string
+		for _, f := range fs {
+			s := one(f)
+			if common == "" {
+				s = before(from(f)) + s
+			}
+			if !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+		s := strings.Join(out, "; ")
+		switch {
+		case len(out) == 0 || len(out) > 5: // a loop's programs
+			s = shellWork
+		case len(out) > 1:
+			s = "{ " + s + "; }"
+		}
+		return before(common) + s
+	}
+	return text(last), cwd
+}
