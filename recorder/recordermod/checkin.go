@@ -25,12 +25,14 @@ import (
 // not part of it. Without --json it publishes the new steps, oldest first, each through the core's own publish
 // with its description and rationale as claims: one step, its two commits, on the branch. A step whose files
 // changed since it ran is not checked in (MH 15.12.: rerun it first); a field an assistant drafted is not signed
-// until the person confirms it (VIEWS V2); an input the repository ignores is recorded by its hash and never
-// committed (FLOWS.md part 2).
+// until the person confirms it (VIEWS V2); an input the repository ignores, or the person names with
+// --hash-only, is recorded by its hash and never committed (FLOWS.md part 2).
 
 type checkInOpts struct {
 	json, confirm bool
 	describe, why []string
+	// hashOnly are inputs the person keeps out of the repository, as given
+	hashOnly []string
 }
 
 func parseCheckIn(args []string) (*checkInOpts, []string, error) {
@@ -41,6 +43,7 @@ func parseCheckIn(args []string) (*checkInOpts, []string, error) {
 	fs.BoolVar(&o.confirm, "confirm-drafts", false, "")
 	fs.Var(many{&o.describe}, "describe", "")
 	fs.Var(many{&o.why}, "rationale", "")
+	fs.Var(many{&o.hashOnly}, "hash-only", "")
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
@@ -81,7 +84,8 @@ type stepFile struct {
 	Hash string `json:"hash"`
 	// From is the step that made the version used: a new step's id or a foton.
 	From string `json:"from,omitempty"`
-	// NotCommitted: the repository ignores the file (.gitignore); it is known by its hash, never committed.
+	// NotCommitted: the repository ignores the file (.gitignore), or the person keeps it out (--hash-only); it is
+	// known by its hash, never committed.
 	NotCommitted bool `json:"notCommitted,omitempty"`
 }
 
@@ -152,6 +156,9 @@ func cmdCheckIn(ctx context.Context, args []string) error {
 	}
 	a, err := planCheckIn(ctx, c, root, filepath.ToSlash(rel))
 	if err != nil {
+		return err
+	}
+	if err := keepOut(ctx, c, root, a, o.hashOnly); err != nil {
 		return err
 	}
 	w, err := checkInWords(ctx, c, root, a, o)
@@ -669,6 +676,9 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 			fmt.Printf("note: %s: %s\n", n.Command, note)
 		}
 	}
+	if out := notCommitted(a.New); len(out) > 0 {
+		fmt.Printf("known by hash only, not stored: %s\n", strings.Join(out, ", "))
+	}
 	local := openCheckInState(root)
 	notes := openDrafts(root)
 	var last string
@@ -731,7 +741,7 @@ func publishRequest(n newStep, desc, why, who string) (cockpit.PublishRequest, e
 		}
 		req.Inputs = append(req.Inputs, p)
 		if f.NotCommitted {
-			req.Regenerable = append(req.Regenerable, p)
+			req.HashOnly = append(req.HashOnly, p)
 		}
 	}
 	for _, f := range n.Outputs {
@@ -890,6 +900,62 @@ func ignoredPaths(ctx context.Context, c *cockpit.Cockpit, paths []string) map[s
 	}
 	for _, p := range got {
 		out[p] = true
+	}
+	return out
+}
+
+// keepOut marks the inputs the person keeps out of the repository (--hash-only, relative to where they are). It refuses
+// a file that would be stored all the same: one no new step read, one a new step writes, one the repository holds.
+func keepOut(ctx context.Context, c *cockpit.Cockpit, root string, a *checkInAnswer, files []string) error {
+	for _, file := range files {
+		abs, err := filepath.Abs(file)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, abs)
+		if err != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("recorder check-in: --hash-only %s is not in this checkout", file)
+		}
+		p := filepath.ToSlash(rel)
+		read := false
+		for i := range a.New {
+			n := &a.New[i]
+			for _, f := range n.Outputs {
+				if f.Path == p {
+					return fmt.Errorf("recorder check-in: --hash-only %s: nothing was written: %s made it, and what a step made is stored with it; only a file the steps read can be kept out", file, n.Command)
+				}
+			}
+			for j := range n.Inputs {
+				if n.Inputs[j].Path == p {
+					n.Inputs[j].NotCommitted, read = true, true
+				}
+			}
+		}
+		if !read {
+			return fmt.Errorf("recorder check-in: --hash-only %s: nothing was written: no new step of %s read it (--json lists what they read)", file, a.File)
+		}
+		// a store that cannot say what it holds is no reason to refuse: the file is left out of this check-in either way
+		if st, err := c.Status(ctx, []string{p}); err == nil && len(st) == 1 && st[0].State == "durable" {
+			return fmt.Errorf("recorder check-in: --hash-only %s: nothing was written: the repository holds this file already, so it cannot be kept out", file)
+		}
+		for i := range a.Origins {
+			if a.Origins[i].Path == p {
+				a.Origins[i].NotCommitted = true
+			}
+		}
+	}
+	return nil
+}
+
+// notCommitted are the inputs of the steps that are known by their hash only, each once.
+func notCommitted(steps []newStep) []string {
+	var out []string
+	for _, n := range steps {
+		for _, f := range n.Inputs {
+			if f.NotCommitted && !slices.Contains(out, f.Path) {
+				out = append(out, f.Path)
+			}
+		}
 	}
 	return out
 }

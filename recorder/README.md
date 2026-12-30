@@ -84,6 +84,12 @@ cockpit recorder check-in gof.txt --describe 'qc.R=…' --rationale 'qc.R=…'  
 cockpit recorder story gof.txt
 ```
 
+**Data that must not be stored:** a file git ignores is recorded by its hash and never committed. For any other file a
+step read, say so when you check in: `cockpit recorder check-in gof.txt --hash-only data/raw/x.csv` (once per file).
+On a store without an ignore list, such as improve, this is the only way. The record then says which bytes were read,
+not where they are, so whoever reruns the step needs the file from you. A file the repository holds already, or one a
+step made, is refused.
+
 
 **R in a terminal:** `cockpit recorder r` in the project directory (`-- <args>` for R's own; `KTON_R=radian` for
 radian). It starts R with the shim and R's profile and becomes R; a variable already set is kept. R hashes under
