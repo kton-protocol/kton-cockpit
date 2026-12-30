@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { linuxProcs, processOf, realTicks, resumes, watchChat, type ProcList, type Ticks } from "./chat-tab.js";
+import { linuxProcs, ownChats, processOf, realTicks, resumes, watchChat, type ProcList, type Ticks } from "./chat-tab.js";
 import type { OpenedTab } from "./open-tabs.js";
 
 /** How long a hand-off file is good for, and how long a new window waits for one. */
@@ -275,8 +275,11 @@ export function takeHandoff(files: HandoffFiles, folder: string, now: number): T
 export interface ChatWindow {
   /** Open `dir` in a new window (in a browser: a new tab) for `session`'s conversation: its opening marker is written first. */
   openWindow(dir: string, session: string): Promise<void>;
-  /** Watch for the chat's process on `id` (call before the hand-off: what resumes `id` now is never the chat's own). */
-  watch(id: string): OpenedTab;
+  /**
+   * Watch for the chat's process on `id` (call before the hand-off: what resumes `id` now is never the chat's own). `here`: the chat
+   * opens in this window, so one of this window that runs already is it: a tab VS Code restored starts its chat by itself.
+   */
+  watch(id: string, here?: boolean): OpenedTab;
   /** Leave the hand-off: the conversation to open, or why the session was not opened. */
   handOff(h: { session: string; dir: string } & ({ id: string } | { refused: string })): void;
   /** The session was handed back or released: the second window must not open its chat any more. */
@@ -306,9 +309,10 @@ export function chatWindow(o: {
       }
       o.log(`session ${session}: opening marker for the second window written (chat-handoff/${name})`);
     },
-    watch: (id) => {
+    watch: (id, here = false) => {
       // the processes that resume this conversation already (none, after session open): never taken for the chat's own
-      const before = new Set(procs.pids().filter((p) => resumes(procs.argv(p) ?? [], id)));
+      const own = new Set(here ? ownChats(id, procs) : []);
+      const before = new Set(procs.pids().filter((p) => !own.has(p) && resumes(procs.argv(p) ?? [], id)));
       return watchChat({ id, before, tabGone: () => false, closeTab: () => false, kill: (pid) => o.kill(pid, id), procs, ...(o.ticks ? { ticks: o.ticks } : {}) });
     },
     handOff: (h) => {
