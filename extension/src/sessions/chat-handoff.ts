@@ -418,12 +418,13 @@ export type OpeningHandoff = Extract<Handoff, { readonly id: string }>;
 export class LateHandoffs {
   private taken: OpeningHandoff | undefined;
   private asking = false;
-  constructor(private readonly o: { folder: string; files: HandoffFiles; by(): string; /** a conversation window, not waiting for its first hand-off */ listens(): boolean; /** the window answers now, within a moment */ answers(): Promise<boolean>; now(): number; open(h: OpeningHandoff): void; released(h: OpeningHandoff): void; log(line: string): void }) {}
+  private closed = 0;
+  constructor(private readonly o: { folder: string; files: HandoffFiles; by(): string; /** a conversation window, not waiting for its first hand-off */ listens(): boolean; /** the window answers now, within a moment */ answers(): Promise<boolean>; now(): number; /** how many chat tabs were closed in this window so far */ closes(): number; open(h: OpeningHandoff): void; /** `tabThere`: no chat tab was closed since, so its own is still there */ released(h: OpeningHandoff, tabThere: boolean): void; log(line: string): void }) {}
   async look(): Promise<void> {
     if (this.taken && releasedSince(this.o.files, this.o.folder, this.taken.session, this.taken.at)) {
       const h = this.taken;
       this.taken = undefined;
-      this.o.released(h);
+      this.o.released(h, this.o.closes() === this.closed);
     }
     if (this.asking || !this.o.listens() || !this.ours()) return;
     this.asking = true;
@@ -436,6 +437,7 @@ export class LateHandoffs {
     if (t.kind !== "fresh" || !("id" in t.h)) return;
     this.o.log(`chat hand-off for session ${t.h.session}: this window has its folder open already and takes it`);
     this.taken = t.h;
+    this.closed = this.o.closes();
     this.o.open(t.h);
   }
   private ours(): boolean {

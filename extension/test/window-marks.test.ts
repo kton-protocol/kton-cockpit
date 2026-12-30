@@ -263,7 +263,8 @@ test("a window that shows a conversation opened there again says so while its ta
   let there = true;
   let over = false;
   let writes = 0;
-  const w = new WaitsForMessage({ files: { ...files, write: (n, t) => (writes++, files.write(n, t)) }, now: () => now, over: () => over, there: () => there });
+  let closes = 1;
+  const w = new WaitsForMessage({ files: { ...files, write: (n, t) => (writes++, files.write(n, t)) }, now: () => now, over: () => over, closes: () => closes, there: () => there });
   const waits = () => windowWaits(files, "c0ffee", now);
   w.look();
   assert.equal(waits(), false);
@@ -292,6 +293,10 @@ test("a window that shows a conversation opened there again says so while its ta
   over = false;
   w.look();
   assert.deepEqual(readdirSync(root), [], "over for good");
+  w.start("c0ffee");
+  closes++;
+  w.look();
+  assert.deepEqual(readdirSync(root), [], "a chat tab was closed, maybe its own, and another one is there still");
   w.start("c0ffee");
   utimesSync(join(root, readdirSync(root)[0] as string), new Date(0), new Date(0));
   pruneMarks(root, now + MARKS_KEPT_MS * 1000);

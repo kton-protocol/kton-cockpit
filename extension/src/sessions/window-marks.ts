@@ -252,11 +252,13 @@ export const WAITS_EVERY_MS = 10_000;
 export class WaitsForMessage {
   private id: string | undefined;
   private last = 0;
-  constructor(private readonly o: { files: HandoffFiles; now(): number; /** the chat runs, or its tab is gone */ over(id: string): boolean; /** the window answers */ there(): boolean }) {}
+  private closed = 0;
+  constructor(private readonly o: { files: HandoffFiles; now(): number; /** the chat runs, or its tab is gone */ over(id: string): boolean; /** how many chat tabs were closed in this window so far: a tab does not tell its conversation, so with one closed since the start it may be this one's */ closes(): number; /** the window answers */ there(): boolean }) {}
   start(id: string): void {
     this.stop();
     this.id = id;
     this.last = -Infinity;
+    this.closed = this.o.closes();
     this.look();
   }
   stop(): void {
@@ -265,7 +267,7 @@ export class WaitsForMessage {
   }
   look(): void {
     if (this.id === undefined) return;
-    if (this.o.over(this.id)) return this.stop();
+    if (this.o.over(this.id) || this.o.closes() !== this.closed) return this.stop();
     if (!this.o.there() || this.o.now() - this.last < WAITS_EVERY_MS) return;
     this.last = this.o.now();
     this.o.files.write(waitsName(this.id), JSON.stringify({ v: 1, at: this.last }));

@@ -92,8 +92,9 @@ test("a conversation window that is open already takes a hand-off written in its
   let now = 1_000_000;
   let listens = true;
   let answers = async () => true;
+  let closes = 2;
   const did: string[] = [];
-  const late = new LateHandoffs({ folder: "/work/lane-a", files: f, by: () => "desk-1", listens: () => listens, answers: () => answers(), now: () => now, open: (h) => void did.push(`open ${h.id}`), released: (h) => void did.push(`released ${h.session}`), log: () => undefined });
+  const late = new LateHandoffs({ folder: "/work/lane-a", files: f, by: () => "desk-1", listens: () => listens, answers: () => answers(), now: () => now, open: (h) => void did.push(`open ${h.id}`), closes: () => closes, released: (h, tabThere) => void did.push(`released ${h.session} ${tabThere}`), log: () => undefined });
   const from = (by: string | undefined) => chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now, ...(by !== undefined ? { by: () => by } : {}) });
   const h = { session: "s-a", id: "c0ffee", dir: "/work/lane-a" };
   await late.look();
@@ -137,7 +138,7 @@ test("a conversation window that is open already takes a hand-off written in its
   writeReleased(f, h, now);
   await late.look();
   await late.look();
-  assert.deepEqual(did, ["open c0ffee", "released s-a"]);
+  assert.deepEqual(did, ["open c0ffee", "released s-a true"]);
   now += 5000;
   from("desk-1").handOff(h);
   now += HANDOFF_FRESH_MS + 1;
@@ -146,6 +147,11 @@ test("a conversation window that is open already takes a hand-off written in its
   from("desk-1").handOff(h);
   await late.look();
   assert.deepEqual(did.slice(2), ["open c0ffee"], "again");
+  closes++;
+  now += 5000;
+  writeReleased(f, h, now);
+  await late.look();
+  assert.deepEqual(did.splice(3), ["released s-a false"], "a chat tab was closed since: maybe its own");
   m.set(handoffName("/work/lane-a"), "{");
   await late.look();
   assert.equal(did.length, 3);
@@ -158,7 +164,7 @@ test("the first window does not give a chat up while the window that shows its t
   const ended: unknown[] = [];
   const cw = chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now, procs: { pids: () => [], argv: () => undefined }, ticks: { every: (_ms, g) => ((tick = g), { stop: () => undefined }), now: () => now } });
   cw.watch("c0ffee").onClosed((e) => void ended.push(e));
-  const w = new WaitsForMessage({ files: f, now: () => now, over: () => false, there: () => true });
+  const w = new WaitsForMessage({ files: f, now: () => now, over: () => false, closes: () => 0, there: () => true });
   w.start("c0ffee");
   now += 1_000_000;
   w.look();
