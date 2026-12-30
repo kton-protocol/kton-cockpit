@@ -2,7 +2,7 @@
 // itself, the decisions and the messages. A window that names the key of the one who briefs its person has no Inbox and no Decisions
 // pane, and Home has no count of messages. Everything stays readable here: closed threads and taken decisions too. Pure (no VS Code).
 import type { TreeNode } from "./host.js";
-import { esc, pageShell, parseOptions, signerLabel } from "./pages.js";
+import { CHANGES_HEADING, adviceOf, detailsBlock, esc, pageShell, parseOptions, proposalText, saysUnder, signerLabel } from "./pages.js";
 import { messageLabel, type Row } from "./queries.js";
 import { ageText } from "./waiting.js";
 
@@ -105,7 +105,7 @@ export function takenPage(proposal: Row, decides: readonly Row[], nonce: string)
     .map((o) => `<div class="opt" data-testid="option-${esc(o.id)}"><div><b>${esc(o.id)} · ${esc(o.label)}</b>${picks.has(o.id) ? '<span class="rec" data-testid="chosen">chosen</span>' : ""}<div class="muted">${esc(o.consequence ?? "")}</div></div></div>`)
     .join("");
   const taken = decides
-    .map((d) => `<div class="box" data-testid="taken"><b>${esc(chosen(proposal, d))}</b> · ${esc(signerLabel(d["by"], d["byTier"]))} · ${esc(d["when"] ?? "")}${d["text"] ? `<div>${esc(d["text"])}</div>` : ""}</div>`)
+    .map((d) => `<div class="box" data-testid="taken"><b>${esc(chosen(proposal, d))}</b> · ${esc(signerLabel(d["by"], d["byTier"]))} · ${esc(d["when"] ?? "")}${d["text"] ? `<div class="para" data-testid="taken-text">${esc(d["text"])}</div>` : ""}</div>`)
     .join("");
   return pageShell(
     proposal["title"] ?? "Decision",
@@ -113,9 +113,11 @@ export function takenPage(proposal: Row, decides: readonly Row[], nonce: string)
 <div class="muted">${esc(proposal["area"] ?? "")} · from ${esc(signerLabel(proposal["from"], proposal["fromTier"]))} · ${esc(proposal["when"] ?? "")}</div>
 <div class="muted" data-testid="taken-note">This decision was taken. It can be read here, not changed.</div>
 ${taken}
-<div class="box" data-testid="proposal-text">${esc(proposal["text"] ?? "")}</div>
-${proposal["why"] ? `<div class="muted">Why: ${esc(proposal["why"])}</div>` : ""}
-${opts ? `<div class="box"><b>Options</b>${opts}</div>` : ""}`,
+${proposalText(proposal)}
+${saysUnder(CHANGES_HEADING, "changes", proposal["changes"])}
+${opts ? `<div class="box"><b>Options</b>${opts}</div>` : ""}
+${adviceOf(proposal)}
+${detailsBlock(proposal)}`,
     nonce,
   );
 }
