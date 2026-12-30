@@ -1,0 +1,188 @@
+// A conversation whose window lost its connection, seen from a window opened anew on the same folder: both windows' processes run, both
+// watch the conversation, and both act as the same person.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ASK_WINDOW_MS, AnswerPresence, OpenTabs, type OpenedTab, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+};
+
+/** One machine: the conversation's process 700, its window's connection, one session, and the calls each window makes. */
+function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
+  const w = { away: true, chat: "runs" as "runs" | "gone", claimed: new Set<string>(), calls: [] as string[], next: 800 };
+  const watchers: Array<{ pid: number; f: (e: TabExit) => void }> = [];
+  const ends = (pid: number): void => {
+    for (const x of watchers.filter((x) => x.pid === pid)) x.f({ by: "process" });
+  };
+  const files: Record<string, TabRecords> = {};
+  const win = (name: string, more: Partial<TabHost> = {}) => {
+    const warned: string[] = [];
+    const status: string[] = [];
+    const logs: string[] = [];
+    const timers: Array<() => void> = [];
+    let changes = 0;
+    const call = (x: string) => void w.calls.push(`${name}: ${x}`);
+    const watched = (pid: number): OpenedTab => ({ pid: Promise.resolve(pid), close: () => call(`close ${pid}`), onClosed: (f) => void watchers.push({ pid, f }) });
+    const host: TabHost = {
+      openTab: () => assert.fail("no terminal tab"),
+      warn: (x) => void warned.push(x),
+      status: (x) => void status.push(x),
+      log: (x) => void logs.push(x),
+      window: name,
+      startOf: () => "5",
+      records: { get: () => files[name] ?? {}, set: (v) => void (files[name] = v), earlier: () => Object.entries(files).filter(([k]) => k !== name).flatMap(([from, rs]) => Object.entries(rs).map(([key, value]) => ({ from, key, value, alive: new Date().toISOString() }))), dropEarlier: () => undefined },
+      processState: (pid) => (pid === 700 ? w.chat : "runs"),
+      endProcess: (pid) => (call(`end ${pid}`), (w.chat = "gone"), "ended"),
+      adoptChat: (_id, pid) => watched(pid),
+      busy: () => (o.onSample?.(), o.busy?.() ?? false),
+      wait: async () => undefined,
+      every: (_ms, f) => (timers.push(f), () => undefined),
+      dirs: { get: () => "/work/lane-a", set: () => undefined },
+      viewAway: (pid) => pid === 700 && w.away,
+      claimEnd: (pid, start) => {
+        const k = `${pid} ${start}`;
+        if (w.claimed.has(k)) return false;
+        w.claimed.add(k);
+        return true;
+      },
+      showWindow: (dir) => call(`show ${dir}`),
+      chat: () => ({ openWindow: async (dir) => call(`window ${dir}`), watch: () => watched(w.next++), handOff: () => undefined, released: () => undefined }),
+      ...more,
+    };
+    const ct = new OpenTabs(() => ({
+      sessionTake: async (n, as) => (call("take"), { ok: true, value: { node: n, by: as } }),
+      sessionOpen: async () => (call("open"), { ok: true, value: { id: "c0ffee", dir: "/work/lane-a", program: "agent", args: [] } }),
+      sessionHandover: async () => (call("handover"), { ok: true, value: {} }),
+      sessionRelease: async () => (call("release"), { ok: true, value: [] }),
+      sessionTakeRefreshAvailable: async () => true,
+      sessionTakeRefresh: async () => ({ ok: true, value: {} }),
+    }), host, () => "me", () => void changes++);
+    return { ct, warned, status, logs, tick: () => timers.forEach((f) => f()), changes: () => changes };
+  };
+  return { w, win, ends, files };
+}
+const HELD = new Map([["s-a", { by: "me", state: "held" }]]);
+const RECORD: TabRecords = { "s-a": { pid: 700, mark: "c0ffee", start: "5", chat: true, window: "old" } };
+
+/** Both windows watch the conversation: the old one whose connection is lost, and the new one that adopted it. */
+async function both(o: Parameters<typeof world>[0] = {}, more: Partial<TabHost> = {}, oldMore: Partial<TabHost> = {}) {
+  const x = world(o);
+  x.files["before"] = RECORD;
+  const old = x.win("old", oldMore);
+  await old.ct.releaseStale(HELD);
+  delete x.files["before"];
+  const now = x.win("new", more);
+  await now.ct.releaseStale(HELD);
+  await settle();
+  x.w.calls.length = 0;
+  return { ...x, old, now };
+}
+
+test("Open conversation on a session whose window lost its connection: ended when idle, handed back, opened anew; the old window, which sees the end too, hands nothing back and releases nothing", async () => {
+  const x = await both();
+  assert.equal(x.now.ct.openAt("s-a"), "cut-off");
+  await x.now.ct.openTab("s-a", "lane-a", undefined, undefined, "taken by you");
+  await settle();
+  const opened = ["new: end 700", "new: release", "new: handover", "new: close 700", "new: take", "new: open", "new: window /work/lane-a"];
+  assert.deepEqual(x.w.calls, opened);
+  assert.deepEqual(x.now.warned, []);
+  assert.equal(x.now.ct.openAt("s-a"), "elsewhere", "its new window answers");
+  x.ends(700);
+  await settle();
+  assert.deepEqual(x.w.calls, opened, "a release now would end the new conversation's take");
+  assert.equal(x.old.ct.isOpen("s-a"), false);
+  assert.equal(x.old.ct.isRefreshing("s-a"), false);
+  assert.deepEqual(x.files["old"], {});
+  assert.ok(x.old.logs.includes("session s-a: another window ends its conversation and hands it back: nothing is handed back or released here"));
+  assert.ok(x.now.ct.isRefreshing("s-a"));
+});
+
+test("a conversation in a window that lost its connection works on: nothing is ended or opened, and the person is told to come back when the turn ends", async () => {
+  const x = await both({ busy: () => true });
+  await x.now.ct.openTab("s-a", "lane-a");
+  assert.equal(await x.now.ct.freeCutOff("s-a", "lane-a"), false);
+  assert.deepEqual(x.w.calls, []);
+  assert.deepEqual(x.now.warned, Array(2).fill("lane-a is finishing a turn. Open it again when it ends."));
+  assert.ok(x.now.ct.isOpen("s-a"));
+});
+
+test("a conversation is ended only while its window is known to be cut off: not when the window is back during the look, never in the usual case", async () => {
+  let back = (): void => undefined;
+  const x = await both({ onSample: () => back() });
+  back = () => void (x.w.away = false);
+  await x.now.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(x.now.warned, ["lane-a is open in another window."]);
+  assert.deepEqual(x.w.calls, []);
+  assert.equal(await x.now.ct.freeCutOff("s-a", "lane-a"), true, "nothing to free");
+  // the usual case: the other window comes to the front
+  await x.now.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(x.w.calls, ["new: show /work/lane-a"]);
+  assert.equal(x.now.ct.focus("s-a"), false, "the click says where it is");
+});
+
+test("the old window ends and hands back its conversation in the same moment: this click opens nothing under it", async () => {
+  const x = await both();
+  x.w.claimed.add("700 5");
+  await x.now.ct.openTab("s-a", "lane-a");
+  assert.deepEqual(x.w.calls, []);
+  assert.deepEqual(x.now.warned, ["lane-a is being handed back; open it again in a moment"]);
+  assert.equal(x.now.ct.isOpen("s-a"), false);
+  assert.equal(x.now.ct.isRefreshing("s-a"), false);
+});
+
+test("a second click during the look opens nothing twice", async () => {
+  const x = await both();
+  await Promise.all([x.now.ct.openTab("s-a", "lane-a"), x.now.ct.openTab("s-a", "lane-a")]);
+  assert.equal(x.w.calls.filter((c) => c === "new: end 700").length, 1);
+  assert.equal(x.w.calls.filter((c) => c === "new: open").length, 1);
+  assert.deepEqual(x.now.warned, [], "and says nothing: the first one opens it");
+});
+
+test("the old window's watchdog after minutes without its person: it ends the conversation only when no other window does", async () => {
+  let there = true;
+  const gone = { presence: () => ({ present: there, since: there ? Date.now() : 0 }), leftOpenMs: () => 1000 };
+  const x = await both({}, {}, gone);
+  there = false;
+  x.w.claimed.add("700 5");
+  await x.old.ct.presenceLook();
+  assert.deepEqual(x.w.calls, []);
+  assert.equal(x.old.ct.isOpen("s-a"), false);
+  there = true;
+  const y = await both({}, {}, gone);
+  there = false;
+  await y.old.ct.presenceLook();
+  assert.deepEqual(y.w.calls, ["old: end 700", "old: release", "old: handover", "old: close 700"]);
+  y.ends(700);
+  await settle();
+  assert.equal(y.w.calls.length, 4, "the new window, which saw it end, hands nothing back again");
+  assert.equal(y.now.ct.isOpen("s-a"), false);
+});
+
+test("the rows are drawn again when the conversation's window loses its connection or has it back, not at every look", async () => {
+  const x = await both();
+  x.w.away = false;
+  const at = x.now.changes();
+  x.now.tick();
+  assert.equal(x.now.changes(), at);
+  x.w.away = true;
+  x.now.tick();
+  x.now.tick();
+  assert.equal(x.now.changes(), at + 1);
+  x.w.away = false;
+  x.now.tick();
+  assert.equal(x.now.changes(), at + 2);
+});
+
+test("a window that is asked whether it answers tells each result", async () => {
+  let says = true;
+  const told: boolean[] = [];
+  const p = new AnswerPresence(async () => says, () => 0, (ms) => (assert.equal(ms, ASK_WINDOW_MS), () => undefined), (x) => void told.push(x));
+  await p.look();
+  says = false;
+  await p.look();
+  await p.look();
+  says = true;
+  await p.look();
+  assert.deepEqual(told, [true, false, false, true]);
+});

@@ -4,9 +4,10 @@
 
 import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { viewerStoreOf } from "./ui/viewer-store.js";
-import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
+import { attachState, endIfMarked, endOwnAttach, ownRecordKept, parentOf, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { AnswerPresence, heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
+import { AwayMark, claimEnd, pruneMarks, windowAway } from "./sessions/window-marks.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { endLateChat, linuxProcs, ownChats, resumes, watchChat } from "./sessions/chat-tab.js";
 import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
@@ -945,7 +946,24 @@ class VsHost implements UiHost {
   /** Desktop VS Code on another machine or in a container: its extension process outlives a window that was cut off. */
   answerPresence(): import("./sessions/open-tabs.js").ClientPresence | undefined {
     if (!vscode.env.remoteName || this.isWeb()) return undefined;
-    return (this.answering ??= new AnswerPresence(() => this.windowAnswers())).presence();
+    return (this.answering ??= new AnswerPresence(() => this.windowAnswers(), Date.now, undefined, (present) => {
+      try {
+        (this.awayMark ??= new AwayMark(chatHandoffs(this.ctx), process.pid, startOf(process.pid))).tell(present);
+      } catch (e) {
+        this.log(`sessions: the mark that this window ${present ? "answers again" : "does not answer"} was not written: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })).presence();
+  }
+  private awayMark: AwayMark | undefined;
+  viewAway(pid: number): boolean {
+    return windowAway(chatHandoffs(this.ctx), pid, { parent: parentOf, start: startOf }, Date.now());
+  }
+  claimEnd(pid: number, start?: string): boolean {
+    return claimEnd(join(this.ctx.globalStorageUri.fsPath, "chat-handoff"), pid, start);
+  }
+  /** VS Code shows the window that has the folder open. */
+  showWindow(dir: string): void {
+    void vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(dir), { forceNewWindow: true });
   }
   /** End this window's own chats on a conversation (a restored tab starts one by itself); the first one's pid, to wait for. */
   endOwnChat(id: string): number | undefined {
@@ -1227,7 +1245,7 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["answerPresence", "sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["answerPresence", "viewAway", "claimEnd", "showWindow", "sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;
@@ -1429,7 +1447,7 @@ function folderSessionHome(folder: string): Record<string, string> {
 /** The local Open conversation of a window that claimed an open request: the session's tabs over this window's cockpit, opened here. */
 function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string, warn: (text: string) => void): OpenTabs {
   // cut off after its conversation is open: ended when idle and handed back after leftOpenMinutes, as in every window nobody looks at
-  const here = new AnswerPresence(() => host.windowAnswers());
+  const here = host.answerPresence() === undefined ? new AnswerPresence(() => host.windowAnswers()) : undefined;
   return new OpenTabs(
     () => t,
     {
@@ -1452,7 +1470,7 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string,
       chatHere: host.sessionChatHere.bind(host),
       windowAnswers: () => host.windowAnswers(),
       sampleActivity: host.sampleActivity.bind(host),
-      presence: () => here.presence(),
+      presence: () => host.answerPresence() ?? here?.presence() ?? { present: true, since: Date.now() },
       keepTakeWhileAway: true,
       leftOpenMs: () => {
         const m = vscode.workspace.getConfiguration("kton").get<unknown>("sessions.leftOpenMinutes");
@@ -1460,6 +1478,7 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string,
       },
       endOwnChat: host.endOwnChat.bind(host),
       endLateChat: host.endLateChat.bind(host),
+      claimEnd: host.claimEnd.bind(host),
     },
     () => who,
     () => undefined,
@@ -1483,6 +1502,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     },
   }));
   host.startHeartbeat();
+  // from the start, in a chat window too: a window over SSH that is cut off leaves a mark for the others
+  host.answerPresence();
+  pruneMarks(join(ctx.globalStorageUri.fsPath, "chat-handoff"), Date.now());
   host.trace(`activate (activation ${host.windowMark})`);
   // which build runs here, from where: with two versions installed side by side (a remote server keeps the older one), the log says
   host.log(`kton workbench ${String((ctx.extension.packageJSON as { version?: unknown }).version ?? "?")} from ${ctx.extensionUri.fsPath}`);

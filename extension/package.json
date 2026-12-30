@@ -605,6 +605,11 @@
           "group": "inline@4"
         },
         {
+          "command": "ktonWorkbench.treeConversation",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )conversation-first( |$)/",
+          "group": "inline@0"
+        },
+        {
           "command": "ktonWorkbench.treeStop",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )stop( |$)/",
           "group": "inline@5"
@@ -628,6 +633,11 @@
           "command": "ktonWorkbench.treeConversation",
           "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )conversation( |$)/",
           "group": "1_actions@4"
+        },
+        {
+          "command": "ktonWorkbench.treeConversation",
+          "when": "view =~ /^ktonWorkbench\\.tree[1-6]$/ && viewItem =~ /(^| )conversation-first( |$)/",
+          "group": "1_actions@0"
         },
         {
           "command": "ktonWorkbench.treeStop",
