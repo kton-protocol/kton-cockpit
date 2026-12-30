@@ -86,7 +86,16 @@ test("other fields in words; All fields is a collapsed details with the raw fiel
 
 test("package views are listed below and open by index", () => {
   const html = page(view({ slots: [{ label: "Review view", description: "pkg" }] }));
-  assert.match(html, /<h2>Package views<\/h2><div><button data-slot="0"[^>]*>Review view<\/button> <span class="muted">pkg<\/span>/);
+  assert.match(html, /<h2>Package views<\/h2><div class="slot"><button data-slot="0"[^>]*>Review view<\/button> <span class="muted">pkg<\/span>/);
+});
+
+test("the rows of two package views stand apart, so that the lower button does not cover the focus ring of the upper one", () => {
+  const html = page(view({ slots: [{ label: "Review view" }, { label: "Report view" }] }));
+  assert.equal((html.match(/<div class="slot"><button data-slot=/g) ?? []).length, 2);
+  // the ring is drawn inside the offset of button:focus-visible, so the rows need more than that offset between them
+  const offset = Number(/button:focus-visible\{outline-offset:(\d+)px\}/.exec(html)?.[1]);
+  const gap = Number(/\.slot \+ \.slot\{margin-top:(\d+)px\}/.exec(html)?.[1]);
+  assert.ok(gap > offset, `a gap of ${gap} px for an offset of ${offset} px`);
 });
 
 test("pick labels name one claim each: more digits when two matches differ only after the 8th", () => {

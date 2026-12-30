@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **A decision's page shows things in the order that helps to decide.**
+
 ### Fixed
 
 - **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
@@ -12,6 +16,10 @@
   a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. This
   needs the new shim: run `cockpit recorder install` after the update and open new terminals. What was recorded before
   stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **On a decision's page, a new condition no longer takes over the owner of the one before.**
+- **Text fields and lists have the colours of the theme.** The field you type in has a visible line around it, and a
+  field that is switched off looks switched off.
+- **The focus ring of a button stands a little off the button**, so it can be seen in light themes.
 - **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
   the new cockpit; it keeps running the old program until it is started again.
 
