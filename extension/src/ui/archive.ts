@@ -73,7 +73,7 @@ export interface ArchivePage {
 }
 
 const STYLE = `.arch{max-width:900px} .arch table{width:100%;table-layout:fixed} .arch th{font-weight:normal;color:var(--wb-muted)} .arch th:first-child{width:50%}
-.arch a{color:var(--vscode-textLink-foreground);cursor:pointer} .arch select{font:inherit;color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background);border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border));padding:3px 6px;margin:10px 0}
+.arch a{color:var(--vscode-textLink-foreground);cursor:pointer} .arch select{margin:10px 0}
 @media (max-width:600px){.arch table,.arch tbody,.arch tr,.arch td{display:block;width:auto} .arch tr:first-child{display:none} .arch tr{border-bottom:1px solid var(--vscode-panel-border);padding:6px 0} .arch td{border:0;padding:0 0 2px} .arch td+td{display:inline;color:var(--wb-muted)} .arch td+td:not(:last-child)::after{content:" · "}}
 .arch tr[hidden]{display:none}`;
 
