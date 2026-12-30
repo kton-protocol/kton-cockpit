@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, endLateChat, ownChats, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
+import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, LATE_MORE_MS, endLateChat, ownChats, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { TabExit } from "../src/sessions/open-tabs.js";
 
 const ID = "0b5e1d2c-0000-4000-8000-00000000c0de";
@@ -138,11 +138,20 @@ test("a chat that starts late in a window that was cut off is ended once: only t
     assert.ok(looked.every((x) => x), "nothing is looked for before the window answers");
     return [r, killed, now];
   };
-  assert.deepEqual(await run(), ["ended", [4242], 5000]);
+  assert.deepEqual(await run(), ["ended", [4242], 5000 + LATE_MORE_MS], "one signal, also when it takes a while to end");
   assert.deepEqual(await run({ parent: 200 }), ["none", [], LATE_CHAT_MS], "another window's chat");
   assert.deepEqual(await run({ parent: 300 }), ["none", [], LATE_CHAT_MS], "the session's own process in tmux");
   assert.deepEqual(await run({ again: 4000 }), ["opened again", [], 4000], "opened here again: that chat is wanted");
   assert.deepEqual(await run({ at: LATE_CHAT_MS + 5000 }), ["none", [], LATE_CHAT_MS]);
+});
+
+test("two chats that start late are both ended, the second one a few seconds after the first", async () => {
+  let now = 0;
+  const killed: string[] = [];
+  const up: Record<number, number> = { 11: 3000, 12: 3000, 13: 9000 };
+  const procs: ProcList = { self: 100, pids: () => Object.keys(up).map(Number).filter((p) => now >= (up[p] ?? 0)), argv: () => ["agent", "--resume", "c0ffee"], parent: (p) => (p === 100 ? 1 : 100) };
+  assert.equal(await endLateChat({ id: "c0ffee", session: "s-a", back: async () => undefined, stop: () => false, kill: (p) => killed.push(`${p}@${now}`), log: () => undefined, procs, sleep: async (ms) => void (now += ms), now: () => now }), "ended");
+  assert.deepEqual(killed, ["11@3000", "12@3000", "13@9000"]);
 });
 
 test("this window's own chats on a conversation: below its process, not another window's, another conversation's or the session's own in tmux", () => {
