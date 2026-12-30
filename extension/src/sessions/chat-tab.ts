@@ -157,12 +157,14 @@ export function ownChats(id: string, procs: ProcList = linuxProcs): number[] {
 
 /** After a window that was cut off is back, how long a chat asked for before the cut may still start. */
 export const LATE_CHAT_MS = 120_000;
+/** After the first late chat, how long another one (a restored tab beside the one asked for) is still looked for. */
+export const LATE_MORE_MS = 10_000;
 
 /**
  * A chat asked for in a window that stopped answering, its session handed back meanwhile: when the window was only cut off, VS Code
  * delivers what waited for it at the reconnection, and the chat then starts beside the session in tmux. So this waits for the
  * window's answer (`back`; none ever comes from a closed one), then looks LATE_CHAT_MS long for a process of this window that
- * resumes the conversation, and ends it once. `stop`: the session is opened here again, by a click; that chat is wanted.
+ * resumes the conversation, and ends it, and any other that comes within LATE_MORE_MS of it. `stop`: the session is opened here again, by a click; that chat is wanted.
  */
 export async function endLateChat(o: {
   id: string;
@@ -180,16 +182,18 @@ export async function endLateChat(o: {
   const now = o.now ?? (() => Date.now());
   await o.back();
   o.log(`session ${o.session}: the window answers again after its session was handed back: looking ${LATE_CHAT_MS / 1000} s for a chat that starts late`);
-  const from = now();
+  let until = now() + LATE_CHAT_MS;
+  const ended = new Set<number>();
   for (;;) {
     if (o.stop()) return "opened again";
-    const pid = ownChats(o.id, procs)[0];
-    if (pid !== undefined) {
+    // one that takes a moment to end is sent one signal, not one a second
+    for (const pid of ownChats(o.id, procs).filter((p) => !ended.has(p))) {
+      if (!ended.size) until = Math.min(until, now() + LATE_MORE_MS);
+      ended.add(pid);
       o.log(`session ${o.session}: its chat started here after the session was handed back (process ${pid}): ended, the session runs in tmux`);
       o.kill(pid);
-      return "ended";
     }
-    if (now() - from >= LATE_CHAT_MS) return "none";
+    if (now() >= until) return ended.size ? "ended" : "none";
     await sleep(CHAT_POLL_MS);
   }
 }

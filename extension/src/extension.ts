@@ -6,7 +6,7 @@ import { OpenedRefs, type RefPickItem } from "./ui/refs.js";
 import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
-import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
+import { AnswerPresence, heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { endLateChat, linuxProcs, ownChats, resumes, watchChat } from "./sessions/chat-tab.js";
 import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
@@ -1422,6 +1422,8 @@ function folderSessionHome(folder: string): Record<string, string> {
 
 /** The local Open conversation of a window that claimed an open request: the session's tabs over this window's cockpit, opened here. */
 function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string, warn: (text: string) => void): OpenTabs {
+  // cut off after its conversation is open: ended when idle and handed back after leftOpenMinutes, as in every window nobody looks at
+  const here = new AnswerPresence(() => host.windowAnswers());
   return new OpenTabs(
     () => t,
     {
@@ -1443,6 +1445,13 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string,
       folder: () => folder,
       chatHere: host.sessionChatHere.bind(host),
       windowAnswers: () => host.windowAnswers(),
+      sampleActivity: host.sampleActivity.bind(host),
+      presence: () => here.presence(),
+      keepTakeWhileAway: true,
+      leftOpenMs: () => {
+        const m = vscode.workspace.getConfiguration("kton").get<unknown>("sessions.leftOpenMinutes");
+        return (typeof m === "number" && m >= 1 ? m : 3) * 60_000;
+      },
       endOwnChat: host.endOwnChat.bind(host),
       endLateChat: host.endLateChat.bind(host),
     },

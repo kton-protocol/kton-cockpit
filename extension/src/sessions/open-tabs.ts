@@ -105,6 +105,12 @@ export interface TabHost {
   presence?(): ClientPresence;
   /** kton.sessions.leftOpenMinutes in ms: with no client this long, this window's idle conversation views are ended. Absent: never. */
   leftOpenMs?(): number;
+  /**
+   * Keep a view's take while no client is present, for as long as its process is known: the watchdog alone ends the view, once it is
+   * idle. Without it the take lapses after 5 minutes and the host's sweep ends the process, a running turn with it. Only for a window
+   * whose process has an end of its own (over SSH); elsewhere a program that hangs busy would hold its session for good.
+   */
+  keepTakeWhileAway?: boolean;
   /** Run `f` every `ms` until the returned stop is called (a take's refresh); default an unref'd interval timer. */
   every?(ms: number, f: () => void): () => void;
   /** An information message (a chat that did not start). */
@@ -201,6 +207,39 @@ export class ClientPresenceSource {
       this.log(`sessions: client presence from ${source}`);
     }
     return m !== undefined ? heartbeatPresence(m, this.now()) : this.windowState();
+  }
+}
+/** A window that opened a conversation for another machine is asked this often whether it still answers. */
+export const ASK_WINDOW_MS = 30_000;
+
+/**
+ * Presence from the window's own answers, for a window over SSH: when it is cut off or closed, its process can run on for hours and
+ * the window's last state stays as it was. Asked every ASK_WINDOW_MS; away since the first question without an answer. The time is
+ * counted in questions, not by the clock: after a machine slept, the first answer says it is there.
+ */
+export class AnswerPresence {
+  private missed = 0;
+  private asking = false;
+  constructor(
+    private readonly answers: () => Promise<boolean>,
+    private readonly now: () => number = Date.now,
+    repeat: (ms: number, f: () => void) => () => void = every,
+  ) {
+    repeat(ASK_WINDOW_MS, () => void this.look());
+  }
+  async look(): Promise<void> {
+    if (this.asking) return;
+    this.asking = true;
+    try {
+      this.missed = (await this.answers()) ? 0 : this.missed + 1;
+    } catch {
+      this.missed++;
+    } finally {
+      this.asking = false;
+    }
+  }
+  presence(): ClientPresence {
+    return { present: this.missed === 0, since: this.now() - this.missed * ASK_WINDOW_MS };
   }
 }
 /** The refusals of a refresh that say the take is gone or no longer this window's: refreshing it stops. */
@@ -1010,7 +1049,7 @@ export class OpenTabs {
     // called on the transport, never as a detached function: a class transport (the cockpit CLI's) reads `this` inside
     const c = this.calls();
     if (!c.sessionTakeRefresh || r.busy || this.refreshing.get(session) !== r) return;
-    if (!this.present()) {
+    if (!this.present() && !(this.host.keepTakeWhileAway && this.procs.has(session))) {
       if (!r.lapsed) this.host.log(`session ${session}: no window client: the take is not refreshed and lapses`);
       r.lapsed = true;
       r.unsure = true;
