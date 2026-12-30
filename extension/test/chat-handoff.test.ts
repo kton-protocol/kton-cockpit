@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatViewTypes, chatWindow, resolveSettings, settingsReader, WindowSettings, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
-import type { Ticks } from "../src/sessions/chat-tab.js";
+import type { ProcList, Ticks } from "../src/sessions/chat-tab.js";
 
 /** a window that carries no settings */
 const noSettings = { carry: () => ({}) };
@@ -530,4 +530,43 @@ test("the chat's tab types: the setting first, else what the agent extension dec
   assert.deepEqual(chatViewTypes("", events), ["xChatPanel", "xSecond"], "an empty type would fit every tab");
   assert.deepEqual(chatViewTypes("", undefined), []);
   assert.deepEqual(chatViewTypes("", "onWebviewPanel:x"), []);
+});
+
+test("a chat opened in this window: one of a restored tab that runs already is it, and its end is the close; another window's never is, nor any for a second window", async () => {
+  const id = "c0ffee-1234-5678";
+  const agent = ["agent", "--resume", id];
+  const world = (table: Record<number, string[]>, here: boolean) => {
+    let look: (() => void) | undefined;
+    let now = 0;
+    const parents: Record<number, number> = { 20: 100, 30: 200, 40: 100 };
+    const procs: ProcList = { self: 100, pids: () => Object.keys(table).map(Number), argv: (p) => table[p], parent: (p) => parents[p] };
+    const ticks: Ticks = { every: (_ms, g) => ((look = g), { stop: () => void (look = undefined) }), now: () => now };
+    const cw = chatWindow({ files: mem().f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now, procs, ticks });
+    const tab = cw.watch(id, here);
+    const ends: string[] = [];
+    tab.onClosed((e) => ends.push(e.by));
+    return { tab, ends, step: (ms = 1000) => ((now += ms), look?.()) };
+  };
+  // 20: this window's restored tab; 30: another window's
+  const t: Record<number, string[]> = { 30: agent, 20: agent };
+  const here = world(t, true);
+  here.step();
+  assert.equal(await here.tab.pid, 20);
+  here.step(200_000);
+  assert.deepEqual(here.ends, [], "it runs: open, also after the time a start may take");
+  delete t[20];
+  here.step();
+  assert.deepEqual(here.ends, ["process"]);
+  // only another window's runs: never taken, the one that starts here is
+  const u: Record<number, string[]> = { 30: agent };
+  const other = world(u, true);
+  other.step();
+  u[40] = agent;
+  other.step();
+  assert.equal(await other.tab.pid, 40);
+  // the chat goes to a second window: what runs here already is not it
+  const second = world({ 20: agent }, false);
+  second.step(200_000);
+  assert.equal(await second.tab.pid, undefined);
+  assert.deepEqual(second.ends, ["unstarted"]);
 });

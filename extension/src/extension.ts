@@ -928,8 +928,8 @@ class VsHost implements UiHost {
   async sessionChatHere(id: string, session: string): Promise<import("./sessions/open-tabs.js").OpenedTab> {
     const cs = chatSettings();
     if (!cs) throw new Error("no chat is set in this window (kton.sessions.chat)");
-    // watched before the open: what resumes the conversation now is never the chat's own
-    const tab = chatWindow({ files: chatHandoffs(this.ctx), settings: windowSettings, openFolder: async () => undefined, kill: (pid, i) => void endIfMarked(pid, i), log: (l) => this.log(l), now: () => Date.now() }).watch(id);
+    // watched before the open: what resumes the conversation now is never the chat's own, save a restored tab's of this window
+    const tab = chatWindow({ files: chatHandoffs(this.ctx), settings: windowSettings, openFolder: async () => undefined, kill: (pid, i) => void endIfMarked(pid, i), log: (l) => this.log(l), now: () => Date.now() }).watch(id, true);
     const r = await this.openChat(cs, id, session);
     if (r !== "resumed" && r !== "already open") {
       tab.close();
