@@ -105,6 +105,12 @@ export interface TabHost {
   presence?(): ClientPresence;
   /** kton.sessions.leftOpenMinutes in ms: with no client this long, this window's idle conversation views are ended. Absent: never. */
   leftOpenMs?(): number;
+  /**
+   * Keep a view's take while no client is present, for as long as its process is known: the watchdog alone ends the view, once it is
+   * idle. Without it the take lapses after 5 minutes and the host's sweep ends the process, a running turn with it. Only for a window
+   * whose process has an end of its own (over SSH); elsewhere a program that hangs busy would hold its session for good.
+   */
+  keepTakeWhileAway?: boolean;
   /** Run `f` every `ms` until the returned stop is called (a take's refresh); default an unref'd interval timer. */
   every?(ms: number, f: () => void): () => void;
   /** An information message (a chat that did not start). */
@@ -1043,7 +1049,7 @@ export class OpenTabs {
     // called on the transport, never as a detached function: a class transport (the cockpit CLI's) reads `this` inside
     const c = this.calls();
     if (!c.sessionTakeRefresh || r.busy || this.refreshing.get(session) !== r) return;
-    if (!this.present()) {
+    if (!this.present() && !(this.host.keepTakeWhileAway && this.procs.has(session))) {
       if (!r.lapsed) this.host.log(`session ${session}: no window client: the take is not refreshed and lapses`);
       r.lapsed = true;
       r.unsure = true;

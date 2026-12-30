@@ -14,7 +14,7 @@ const settle = async (): Promise<void> => {
 
 type Answer = Outcome<unknown> | "throws";
 
-function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean; endResult: "ended" | "other"; classCalls: boolean }> = {}) {
+function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean; endResult: "ended" | "other"; keepAway: boolean; pid: number | "unknown"; classCalls: boolean }> = {}) {
   const calls: string[] = [];
   const refreshConversation: string[] = [];
   const answers = over.answers ?? [];
@@ -63,7 +63,8 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     return { pid: Promise.resolve(pid), close: () => t.close(), onClosed: (f) => (onClosed = f) };
   };
   const host: TabHost = {
-    openTab: () => tabOf(4242),
+    openTab: () => (over.pid === "unknown" ? { ...tabOf(4242), pid: Promise.resolve(undefined) } : tabOf(4242)),
+    ...(over.keepAway ? { keepTakeWhileAway: true } : {}),
     warn: (s) => void warned.push(s),
     status: (s) => void statuses.push(s),
     info: (s) => void infos.push(s),
@@ -720,4 +721,41 @@ test("presence from the window's own answers: away since the first question with
   const before = asked;
   await tick();
   assert.equal(asked, before);
+});
+
+test("keepTakeWhileAway: the take of a busy view is refreshed until its turn ends, also when leftOpenMinutes is longer than the take; then it is ended, released and handed back", async () => {
+  const clock = { t: 1_000_000 };
+  let busy = true;
+  const f = fake({ clock, lastPresent: () => 1_000_000, leftOpenMs: 10 * MIN, busy: () => busy, keepAway: true });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  for (let i = 0; i < 40; i++) {
+    clock.t += REFRESH_MS;
+    await f.tick();
+  }
+  assert.equal(f.refreshes().length, 41, "20 minutes away: every refresh was sent");
+  assert.deepEqual(f.ended, []);
+  assert.ok(!f.logs.some((l) => /lapses/.test(l)));
+  busy = false;
+  clock.t += REFRESH_MS;
+  await f.tick();
+  await settle();
+  assert.deepEqual(f.ended, [4242]);
+  assert.deepEqual(f.calls.slice(-2), ["release s-a", "handover s-a"]);
+  const sent = f.refreshes().length;
+  await f.tick();
+  assert.equal(f.refreshes().length, sent, "no refresh after the end");
+  assert.ok(!f.ct.isRefreshing("s-a"));
+});
+
+test("keepTakeWhileAway: a view whose process is not known cannot be ended by the watchdog, so its take lapses", async () => {
+  const clock = { t: 1_000_000 };
+  const f = fake({ clock, lastPresent: () => 1_000_000, leftOpenMs: 10 * MIN, keepAway: true, pid: "unknown" });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  const sent = f.refreshes().length;
+  clock.t += 20 * MIN;
+  await f.tick();
+  assert.equal(f.refreshes().length, sent);
+  assert.ok(f.logs.includes("session s-a: no window client: the take is not refreshed and lapses"));
 });

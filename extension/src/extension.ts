@@ -1447,6 +1447,7 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string,
       windowAnswers: () => host.windowAnswers(),
       sampleActivity: host.sampleActivity.bind(host),
       presence: () => here.presence(),
+      keepTakeWhileAway: true,
       leftOpenMs: () => {
         const m = vscode.workspace.getConfiguration("kton").get<unknown>("sessions.leftOpenMinutes");
         return (typeof m === "number" && m >= 1 ? m : 3) * 60_000;
