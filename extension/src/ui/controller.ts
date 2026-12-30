@@ -1,7 +1,7 @@
 // The workbench controller (PR 1: Home, Inbox and thread, Decision, the sign dialog; C1).
 // It wires the core (transport, identity, sign, intents, poll) to a UiHost. No VS Code here.
 
-import { OpenTabs, ClientPresenceSource, windowPresence } from "../sessions/open-tabs.js";
+import { OpenTabs, ClientPresenceSource, answeringPresence, windowPresence } from "../sessions/open-tabs.js";
 import { SessionTerminals } from "../sessions/attach.js";
 import { LaneNotices } from "../sessions/lane-notices.js";
 import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
@@ -501,8 +501,10 @@ export class Workbench {
           lookMs: () => this.orphanLookMs(),
           ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),
           // a client of the window: the take is refreshed only while one is present, and its views end after leftOpenMinutes without one
-          presence: ((src) => () => src.presence())(new ClientPresenceSource(host.heartbeatFile, () => windowPresence(this.windowState, this.windowChangedAt, Date.now()), (l) => host.log(l))),
+          presence: ((src) => () => answeringPresence(src.presence(), host.answerPresence?.()))(new ClientPresenceSource(host.heartbeatFile, () => windowPresence(this.windowState, this.windowChangedAt, Date.now()), (l) => host.log(l))),
           leftOpenMs: () => this.leftOpenMs(),
+          // such a window's process has an end of its own, so a running turn may keep its session until it is done
+          keepTakeWhileAway: host.answerPresence?.() !== undefined,
         },
         () => this.identity.hintName,
         () => this.sessionsMoved(),

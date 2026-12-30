@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ASK_WINDOW_MS, AnswerPresence, OpenTabs, REFRESH_MS, STARTING_TTL_S, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { ASK_WINDOW_MS, AnswerPresence, answeringPresence, OpenTabs, REFRESH_MS, STARTING_TTL_S, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, cockpitHasTakeConversation, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
@@ -848,4 +848,16 @@ test("the CLI asks for the feature again after a version that could not be read;
   assert.equal(await t.sessionTakeRefreshAvailable(), true);
   assert.equal(await t.sessionTakeRefreshAvailable(), true);
   assert.equal(asked, 2);
+});
+
+test("a window that does not answer is away whatever its last state says, since the earlier of the two; one that answers, or is not asked, is as its state says", () => {
+  const here = { present: true, since: 1000 };
+  const gone = { present: false, since: 400 };
+  assert.deepEqual(answeringPresence(here, undefined), here);
+  assert.deepEqual(answeringPresence(gone, undefined), gone);
+  assert.deepEqual(answeringPresence(here, { present: true, since: 1000 }), here);
+  assert.deepEqual(answeringPresence(gone, { present: true, since: 1000 }), gone, "it answers, but nobody used it");
+  assert.deepEqual(answeringPresence(here, { present: false, since: 700 }), { present: false, since: 700 }, "focused when it was cut off");
+  assert.deepEqual(answeringPresence(gone, { present: false, since: 700 }), gone);
+  assert.deepEqual(answeringPresence({ present: false, since: 900 }, { present: false, since: 700 }), { present: false, since: 700 });
 });

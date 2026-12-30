@@ -215,6 +215,15 @@ export class ClientPresenceSource {
     return m !== undefined ? heartbeatPresence(m, this.now()) : this.windowState();
   }
 }
+/**
+ * The window's state, and whether it still answers (undefined: not asked, a window of this machine): one that does not is away, as
+ * long as its answers say or its state, whichever is longer. A window that was cut off keeps its last state, 'focused' too.
+ */
+export function answeringPresence(state: ClientPresence, answers: ClientPresence | undefined): ClientPresence {
+  if (answers === undefined || answers.present) return state;
+  return { present: false, since: state.present ? answers.since : Math.min(state.since, answers.since) };
+}
+
 /** A window that opened a conversation for another machine is asked this often whether it still answers. */
 export const ASK_WINDOW_MS = 30_000;
 

@@ -941,6 +941,12 @@ class VsHost implements UiHost {
   async windowAnswers(): Promise<boolean> {
     return (await within(vscode.commands.getCommands(true), 10_000)) !== NO_ANSWER;
   }
+  private answering: AnswerPresence | undefined;
+  /** Desktop VS Code on another machine or in a container: its extension process outlives a window that was cut off. */
+  answerPresence(): import("./sessions/open-tabs.js").ClientPresence | undefined {
+    if (!vscode.env.remoteName || this.isWeb()) return undefined;
+    return (this.answering ??= new AnswerPresence(() => this.windowAnswers())).presence();
+  }
   /** End this window's own chats on a conversation (a restored tab starts one by itself); the first one's pid, to wait for. */
   endOwnChat(id: string): number | undefined {
     const own = ownChats(id);
@@ -1221,7 +1227,7 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["answerPresence", "sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;
