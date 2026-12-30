@@ -142,8 +142,8 @@ export const IDLE_LOOKS = 2;
 export const REFRESH_MS = 30_000;
 /** The ttl each refresh gives the take (seconds): the host takes the session back when no refresh came within it. */
 export const TAKE_TTL_S = 300;
-/** The ttl until the conversation runs (three refreshes): a window that goes meanwhile leaves a stopped session, which is back the sooner. */
-export const STARTING_TTL_S = 90;
+/** The ttl until the conversation runs: a window that goes meanwhile leaves a stopped session, which is back the sooner. Two refreshes may fail: the third goes out 30 s before the take lapses. */
+export const STARTING_TTL_S = 120;
 /** How long an open waits for its take's first refresh before it gives up. */
 export const FIRST_REFRESH_MS = 20_000;
 /** A client counts as present this long after the last window-state change (or while the window is focused or active). */
@@ -535,13 +535,17 @@ export class OpenTabs {
     void tab.pid.then((pid) => {
       if (this.open.get(session) !== tab) return;
       // also when the process stays unknown: no longer opening, or its take would be refreshed with nobody there for good
-      this.starting.delete(session);
+      const early = this.starting.delete(session);
       if (pid === undefined) return;
       const start = this.host.startOf?.(pid);
       const r = { pid, mark, ...(start !== undefined ? { start } : {}) };
       this.procs.set(session, r);
       this.remember(session, { ...r, ...(chat ? { chat: true } : {}) });
       this.host.log(`session ${session}: the ${chat ? "chat" : "tab"} runs as process ${pid}`);
+      // it runs: the long ttl now, not at the next tick (one slow refresh, and the sweep would end this conversation), also beside a
+      // refresh that hangs
+      const live = this.refreshing.get(session);
+      if (early && live) void this.refreshOnce(session, live, true);
     }, () => undefined);
     tab.onClosed((exit) => void this.handBack(session, lane, tab, exit));
     this.startWatchdog();
@@ -1040,7 +1044,8 @@ export class OpenTabs {
     if (!c.sessionTakeRefresh || !c.sessionTakeRefreshAvailable || this.refreshing.has(session) || this.refreshWanted.has(session)) return Promise.resolve(undefined);
     const token = {};
     this.refreshWanted.set(session, token);
-    return c.sessionTakeRefreshAvailable().catch(() => false).then(async (ok) => {
+    // a cockpit that could not be asked is not one without the feature: the refresh asks again, and says why when it fails
+    return c.sessionTakeRefreshAvailable().catch(() => true).then(async (ok) => {
       if (this.refreshWanted.get(session) !== token) return "the window closes";
       this.refreshWanted.delete(session);
       if (!ok) return undefined;
@@ -1070,13 +1075,13 @@ export class OpenTabs {
    * next tick. With no client present nothing is sent (the take lapses; said once per lapse); the first refresh after one that the
    * module refuses says the view lost the lane, and refreshing stops (a click opens it again). Answers why the take was not refreshed.
    */
-  private async refreshOnce(session: string, r: Refresh): Promise<string | undefined> {
+  private async refreshOnce(session: string, r: Refresh, beside = false): Promise<string | undefined> {
     // called on the transport, never as a detached function: a class transport (the cockpit CLI's) reads `this` inside
     const c = this.calls();
-    if (!c.sessionTakeRefresh || r.busy) return undefined;
+    if (!c.sessionTakeRefresh || (r.busy && !beside)) return undefined;
     if (this.refreshing.get(session) !== r) return r.ended;
-    // (while it opens it is refreshed in any case: the click was a client, and an open under a take that cannot lapse leaves a stopped session)
-    if (!this.starting.has(session) && !this.present() && !(this.host.keepTakeWhileAway && this.procs.has(session))) {
+    // (while it opens, and once as soon as it runs, it is refreshed in any case: the click was a client, and an open under a take that cannot lapse leaves a stopped session)
+    if (!beside && !this.starting.has(session) && !this.present() && !(this.host.keepTakeWhileAway && this.procs.has(session))) {
       if (!r.lapsed) this.host.log(`session ${session}: no window client: the take is not refreshed and lapses`);
       r.lapsed = true;
       r.unsure = true;

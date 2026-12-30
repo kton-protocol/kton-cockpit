@@ -469,11 +469,17 @@ export class CliTransport implements Transport {
     return typeof c === "string" ? { ok: false, refusal: { code: "session.open-request", reason: c } } : { ok: true, value: c };
   }
   private takeRefreshKnown: Promise<boolean> | undefined;
-  /** Whether this cockpit lists the feature word session.take-refresh (asked once); a version that cannot be read: no. */
+  /**
+   * Whether this cockpit lists the feature word session.take-refresh (asked once). A version that cannot be read throws and is asked
+   * again: taken for a no, every session of this window would open under a take that never lapses.
+   */
   sessionTakeRefreshAvailable(): Promise<boolean> {
     this.takeRefreshKnown ??= this.readVersion().then(
       (v) => cockpitHasTakeRefresh(v.facts),
-      () => false,
+      (e: unknown) => {
+        this.takeRefreshKnown = undefined;
+        throw e;
+      },
     );
     return this.takeRefreshKnown;
   }
