@@ -99,10 +99,12 @@ export function watchChat(o: {
   adopt?: number;
   /** pids that resumed this conversation before the chat opened (never the chat's own) */
   before?: ReadonlySet<number>;
+  /** a window shows its tab and waits for the person's next message, which starts it: the time to start does not run meanwhile */
+  waits?: () => boolean;
 }): OpenedTab {
   const procs = o.procs ?? linuxProcs;
   const ticks = o.ticks ?? realTicks;
-  const started = ticks.now();
+  let started = ticks.now();
   let pid: number | undefined = o.adopt;
   let done = false;
   const closed: Array<(e: TabExit) => void> = [];
@@ -120,6 +122,7 @@ export function watchChat(o: {
     if (pid === undefined) {
       pid = processOf(o.id, procs, o.before);
       if (pid !== undefined) resolvePid(pid);
+      else if (o.waits?.()) started = ticks.now();
       else if (ticks.now() - started > CHAT_START_MS) return finish({ by: "unstarted" });
       if (o.tabGone()) finish({ by: "closed" });
       return;

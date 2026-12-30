@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join, resolve } from "node:path";
 import { linuxProcs, ownChats, processOf, realTicks, resumes, watchChat, type ProcList, type Ticks } from "./chat-tab.js";
 import type { OpenedTab } from "./open-tabs.js";
+import { windowWaits } from "./window-marks.js";
 
 /** How long a hand-off file is good for, and how long a new window waits for one. */
 export const HANDOFF_FRESH_MS = 120_000;
@@ -18,7 +19,7 @@ export const HANDOFF_POLL_MS = 1000;
 
 /** What the opening window leaves for the new one: the conversation to open, or why the session was not opened. */
 export type Handoff =
-  | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly id: string; /** an old window of it, which did not answer, may still be open */ readonly old?: true }
+  | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly id: string; /** an old window of it, which did not answer, may still be open */ readonly old?: true; /** the VS Code of the person it was written in (one per computer) */ readonly by?: string }
   | { readonly v: 1; readonly session: string; readonly dir: string; readonly at: number; readonly refused: true; readonly why: string };
 
 /** The hand-off folder's files (injectable for tests). `write` is atomic. */
@@ -240,10 +241,10 @@ export function takeOpening(files: HandoffFiles, folder: string, now: number): T
 }
 
 /** Leave the hand-off for the window on `h.dir`; its file name. A released marker of an earlier hand-off is removed first. */
-export function writeHandoff(files: HandoffFiles, h: { session: string; dir: string } & ({ id: string; old?: true } | { refused: string }), now: number): string {
+export function writeHandoff(files: HandoffFiles, h: { session: string; dir: string } & ({ id: string; old?: true; by?: string } | { refused: string }), now: number): string {
   files.remove(releasedName(h.dir));
   const name = handoffName(h.dir);
-  const body: Handoff = "id" in h ? { v: 1, session: h.session, id: h.id, dir: h.dir, at: now, ...(h.old ? { old: true as const } : {}) } : { v: 1, session: h.session, dir: h.dir, at: now, refused: true, why: h.refused };
+  const body: Handoff = "id" in h ? { v: 1, session: h.session, id: h.id, dir: h.dir, at: now, ...(h.old ? { old: true as const } : {}), ...(h.by !== undefined ? { by: h.by } : {}) } : { v: 1, session: h.session, dir: h.dir, at: now, refused: true, why: h.refused };
   files.write(name, JSON.stringify(body));
   return name;
 }
@@ -294,6 +295,8 @@ export function chatWindow(o: {
   kill: (pid: number, id: string) => void;
   log: (line: string) => void;
   now: () => number;
+  /** this VS Code of the person (LateHandoffs) */
+  by?: () => string;
   procs?: ProcList;
   ticks?: Ticks;
 }): ChatWindow {
@@ -313,10 +316,10 @@ export function chatWindow(o: {
       // the processes that resume this conversation already (none, after session open): never taken for the chat's own
       const own = new Set(here ? ownChats(id, procs) : []);
       const before = new Set(procs.pids().filter((p) => !own.has(p) && resumes(procs.argv(p) ?? [], id)));
-      return watchChat({ id, before, tabGone: () => false, closeTab: () => false, kill: (pid) => o.kill(pid, id), procs, ...(o.ticks ? { ticks: o.ticks } : {}) });
+      return watchChat({ id, before, tabGone: () => false, closeTab: () => false, kill: (pid) => o.kill(pid, id), waits: () => windowWaits(o.files, id, o.now()), procs, ...(o.ticks ? { ticks: o.ticks } : {}) });
     },
     handOff: (h) => {
-      const name = writeHandoff(o.files, h, o.now());
+      const name = writeHandoff(o.files, "id" in h && o.by ? { ...h, by: o.by() } : h, o.now());
       o.log(`session ${h.session}: hand-off for the second window written (chat-handoff/${name}${"refused" in h ? `, refused: ${h.refused}` : ""})`);
     },
     released: (h) => {
@@ -402,6 +405,46 @@ export function awaitHandedChat(o: {
   look();
   if (!over) timer = ticks.every(HANDOFF_POLL_MS, look);
   return { done, stop: () => (over ? undefined : end("none")), waiting: () => !over };
+}
+
+export type OpeningHandoff = Extract<Handoff, { readonly id: string }>;
+/**
+ * A conversation window that is open already. Asked for a new window on a folder it has open, VS Code brings that window to the front
+ * instead, and nobody there waits for the hand-off any more: so it is looked for (`look`, every second) as long as the window lives. Only
+ * one written in the same VS Code (`by`): the folder's window on another computer is another one, and its new window waits for its own.
+ * A window over SSH that was closed runs on for hours, in the same VS Code: it is asked first whether it answers (`answers`), and leaves
+ * the hand-off to the new window when it does not. Handed back later (its chat never started, or its tab was closed), that is told once (`released`).
+ */
+export class LateHandoffs {
+  private taken: OpeningHandoff | undefined;
+  private asking = false;
+  constructor(private readonly o: { folder: string; files: HandoffFiles; by(): string; /** a conversation window, not waiting for its first hand-off */ listens(): boolean; /** the window answers now, within a moment */ answers(): Promise<boolean>; now(): number; open(h: OpeningHandoff): void; released(h: OpeningHandoff): void; log(line: string): void }) {}
+  async look(): Promise<void> {
+    if (this.taken && releasedSince(this.o.files, this.o.folder, this.taken.session, this.taken.at)) {
+      const h = this.taken;
+      this.taken = undefined;
+      this.o.released(h);
+    }
+    if (this.asking || !this.o.listens() || !this.ours()) return;
+    this.asking = true;
+    const answers = await this.o.answers().catch(() => false);
+    this.asking = false;
+    // another window may have taken it meanwhile
+    if (!answers || !this.ours()) return;
+    const t = takeHandoff(this.o.files, this.o.folder, this.o.now());
+    if (t.kind === "stale") this.o.log(`chat hand-off for ${this.o.folder}: ${t.why}, removed and ignored`);
+    if (t.kind !== "fresh" || !("id" in t.h)) return;
+    this.o.log(`chat hand-off for session ${t.h.session}: this window has its folder open already and takes it`);
+    this.taken = t.h;
+    this.o.open(t.h);
+  }
+  private ours(): boolean {
+    try {
+      return (JSON.parse(this.o.files.read(handoffName(this.o.folder)) ?? "null") as { by?: unknown } | null)?.by === this.o.by();
+    } catch {
+      return false;
+    }
+  }
 }
 
 /** What `within` gives when the call did not answer in time. */

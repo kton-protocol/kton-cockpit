@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, endsAtStart, notOpenedText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, endsAtStart, liveAgainText, notOpenedText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, WAITS_EVERY_MS, WaitsForMessage, windowAway, windowWaits } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -126,8 +126,10 @@ test("a chat that starts an ended conversation again in the old window is ended,
   assert.equal(did.length, 4, "a later process, its number used again");
   g.wanted("live");
   assert.ok(tick, "still looked for");
+  assert.deepEqual([g.watches(), g.watches("lane-a"), g.watches("lane-b")], [true, true, false]);
   own = {};
   g.wanted("c0ffee");
+  assert.deepEqual([g.watches(), g.watches("lane-a")], [false, false]);
   assert.equal(tick, undefined, "nothing to look for");
   g.watch("c0ffee", e, 3);
   assert.ok(tick);
@@ -254,6 +256,49 @@ test("an old window that is loaded again still ends the chat its restored tab st
   assert.deepEqual(start().did, []);
 });
 
+test("a window that shows a conversation opened there again says so while its tab is there, it answers, and no message started it", () => {
+  const root = folder();
+  const files = handoffFiles(root);
+  let now = 1_000_000;
+  let there = true;
+  let over = false;
+  let writes = 0;
+  const w = new WaitsForMessage({ files: { ...files, write: (n, t) => (writes++, files.write(n, t)) }, now: () => now, over: () => over, there: () => there });
+  const waits = () => windowWaits(files, "c0ffee", now);
+  w.look();
+  assert.equal(waits(), false);
+  w.start("c0ffee");
+  assert.equal(waits(), true);
+  assert.equal(windowWaits(files, "other", now), false);
+  now += WAITS_EVERY_MS - 1;
+  w.look();
+  assert.equal(writes, 1);
+  now += 1;
+  w.look();
+  assert.equal(writes, 2);
+  there = false;
+  now += AWAY_FRESH_MS;
+  w.look();
+  assert.equal(waits(), true);
+  now += 1;
+  w.look();
+  assert.equal(waits(), false, "nobody is there");
+  there = true;
+  w.look();
+  assert.equal(waits(), true);
+  over = true;
+  w.look();
+  assert.deepEqual(readdirSync(root), []);
+  over = false;
+  w.look();
+  assert.deepEqual(readdirSync(root), [], "over for good");
+  w.start("c0ffee");
+  utimesSync(join(root, readdirSync(root)[0] as string), new Date(0), new Date(0));
+  pruneMarks(root, now + MARKS_KEPT_MS * 1000);
+  assert.deepEqual(readdirSync(root), []);
+  assert.equal(liveAgainText("lane-a"), "lane-a is live here again. Send a message to go on.");
+});
+
 test("the words in the old window, and the tab its button closes: the one that was the only chat tab when the message came, never another", () => {
   assert.equal(endedText({ session: "lane-a", to: "window" }), "This tab of lane-a is no longer live: the conversation was opened in another window. What you send here does not arrive. Copy any text you still need, then close the tab.");
   assert.equal(endedText({ session: "lane-a", to: "terminal" }), "This tab of lane-a is no longer live: the conversation went back to its terminal. What you send here does not arrive. Copy any text you still need, then close the tab.");
@@ -266,6 +311,7 @@ test("the words in the old window, and the tab its button closes: the one that w
 });
 
 test("the message in the old window: one chat tab, its button closes that tab; several, none is closed; gone meanwhile, none is closed", async () => {
+  let live = false;
   const run = async (chats: string[], answer: string | undefined, meanwhile: (closed: () => void) => string[] = () => chats, before = 0) => {
     const got = { asked: [] as string[], closed: [] as string[], logs: 0 };
     let now = chats;
@@ -275,6 +321,7 @@ test("the message in the old window: one chat tab, its button closes that tab; s
       closes: () => closes,
       ask: async (text, button) => (assert.match(text, /^This tab of lane-a is no longer live/), got.asked.push(button), (now = meanwhile(() => closes++)), answer),
       close: async (t) => void got.closed.push(t),
+      live: () => live,
       log: () => void got.logs++,
     });
     return [got.asked, got.closed];
@@ -285,4 +332,6 @@ test("the message in the old window: one chat tab, its button closes that tab; s
   assert.deepEqual(await run(["old"], "Close this tab", (closed) => (closed(), ["live"])), [["Close this tab"], []], "the person closed it and opened another chat");
   assert.deepEqual(await run(["live"], "OK", undefined, 1), [["OK"], []], "the old tab was closed while the window was cut off: the one left is another");
   assert.deepEqual(await run([], "OK"), [[], []], "no chat tab: nothing is said");
+  live = true;
+  assert.deepEqual(await run(["old"], "Close this tab"), [["Close this tab"], []], "it was opened here again while the message was there");
 });
