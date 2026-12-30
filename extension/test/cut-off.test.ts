@@ -10,7 +10,7 @@ const settle = async (): Promise<void> => {
 
 /** One machine: the conversation's process 700, its window's connection, one session, and the calls each window makes. */
 function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
-  const w = { away: true, chat: "runs" as "runs" | "gone", claimed: new Set<string>(), calls: [] as string[], next: 800 };
+  const w = { away: true, chat: "runs" as "runs" | "gone", claimed: new Set<string>(), said: [] as unknown[], calls: [] as string[], next: 800 };
   const watchers: Array<{ pid: number; f: (e: TabExit) => void }> = [];
   const ends = (pid: number): void => {
     for (const x of watchers.filter((x) => x.pid === pid)) x.f({ by: "process" });
@@ -40,10 +40,11 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
       every: (_ms, f) => (timers.push(f), () => undefined),
       dirs: { get: () => "/work/lane-a", set: () => undefined },
       viewAway: (pid) => pid === 700 && w.away,
-      claimEnd: (pid, start) => {
+      claimEnd: (pid, start, ended) => {
         const k = `${pid} ${start}`;
         if (w.claimed.has(k)) return false;
         w.claimed.add(k);
+        w.said.push(ended);
         return true;
       },
       chat: () => ({ openWindow: async (dir) => call(`window ${dir}`), watch: () => watched(w.next++), handOff: () => undefined, released: () => undefined }),
@@ -87,6 +88,7 @@ test("Open conversation on a session whose window lost its connection: ended whe
   assert.deepEqual(x.w.calls, opened);
   assert.deepEqual(x.now.warned, []);
   assert.equal(x.now.ct.openAt("s-a"), "elsewhere", "its new window answers");
+  assert.deepEqual(x.w.said, [{ session: "s-a", to: "window" }], "the old window can tell its person");
   x.ends(700);
   await settle();
   assert.deepEqual(x.w.calls, opened, "a release now would end the new conversation's take");
@@ -156,6 +158,16 @@ test("the old window's watchdog after minutes without its person: it ends the co
   await settle();
   assert.equal(y.w.calls.length, 4, "the new window, which saw it end, hands nothing back again");
   assert.equal(y.now.ct.isOpen("s-a"), false);
+  assert.deepEqual(y.w.said, [{ session: "s-a", to: "terminal" }]);
+  // for its terminal, and a conversation that ended by itself: nothing is told of that one
+  const z = await both();
+  assert.equal(await z.now.ct.freeCutOff("s-a", "lane-a"), true);
+  assert.deepEqual(z.w.said, [{ session: "s-a", to: "terminal" }]);
+  const own = await both();
+  own.ends(700);
+  await settle();
+  assert.deepEqual(own.w.said, [undefined]);
+  assert.equal(own.w.calls.filter((c) => c.endsWith("handover")).length, 1, "handed back once, by the window that saw it first");
 });
 
 test("the rows are drawn again when the conversation's window loses its connection or has it back, not at every look", async () => {

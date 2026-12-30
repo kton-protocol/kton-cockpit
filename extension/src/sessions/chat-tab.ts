@@ -139,11 +139,14 @@ export function watchChat(o: {
   };
 }
 
+/** Whether a command line resumes any conversation. */
+const resumesAny = (argv: readonly string[]): boolean => !isTmux(argv[0]) && argv.some((a) => a === "--resume" || a.startsWith("--resume="));
+
 /**
- * The processes of this window that resume the conversation: a chat it opened, or one of a tab VS Code restored, which starts by
- * itself. Another window's chat on it is that window's own.
+ * The processes of this window that resume the conversation (`id` undefined: any): a chat it opened, or one of a tab VS Code
+ * restored, which starts by itself. Another window's chat on it is that window's own.
  */
-export function ownChats(id: string, procs: ProcList = linuxProcs): number[] {
+export function ownChats(id: string | undefined, procs: ProcList = linuxProcs): number[] {
   const mine = (pid: number): boolean => {
     const seen = new Set<number>();
     for (let p: number | undefined = pid; p !== undefined && p > 0 && !seen.has(p); p = procs.parent?.(p)) {
@@ -152,7 +155,7 @@ export function ownChats(id: string, procs: ProcList = linuxProcs): number[] {
     }
     return false;
   };
-  return procs.pids().filter((pid) => resumes(procs.argv(pid) ?? [], id) && !sessionsOwn(pid, procs) && mine(pid)).sort((a, b) => a - b);
+  return procs.pids().filter((pid) => ((argv) => (id === undefined ? resumesAny(argv) : resumes(argv, id)))(procs.argv(pid) ?? []) && !sessionsOwn(pid, procs) && mine(pid)).sort((a, b) => a - b);
 }
 
 /** After a window that was cut off is back, how long a chat asked for before the cut may still start. */

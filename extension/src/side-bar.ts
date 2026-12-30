@@ -301,14 +301,16 @@ export const openHereStatus = (st: string): boolean => st === "conversation" || 
 /**
  * The lane's state: the module's `status` word itself (kton-cockpit #923), as `cockpit session list` says it at that moment (one word
  * per state: idle, running, attached, conversation, held, stopped), with `· open in a tab here` while this window's conversation view
- * holds it (`tabHere`) and `· N new` while it has kept wakes. A row without a status falls back to runStateText (its `state`), with no
+ * holds it (`tabHere`; `words`: where else it is shown; they stand alone in place of conversation) and `· N new` while it has kept wakes. A row without a status falls back to runStateText (its `state`), with no
  * `· N new`.
  */
 export function sessionStateText(row: Row, tabHere: boolean, words = OPEN_HERE): string | undefined {
   const st = statusOf(row);
   if (st === "") return runStateText(row);
-  // the word is never changed, so the row and session list agree; stopped has no dot (nothing runs)
+  // any other word is never changed, so the row and session list agree; stopped has no dot (nothing runs)
   const word = st === "stopped" ? "— stopped" : `● ${st}`;
+  // where it is shown says enough beside conversation, and a narrow side bar would cut it (the tooltip keeps the module's word)
+  if (tabHere && st === "conversation") return [`● ${words}`, ...(pendingOf(row) > 0 ? [`${pendingOf(row)} new`] : [])].join(" · ");
   const parts = [word];
   // this window's tab holds the lane (the module says conversation, or held from a cockpit without the conversation mark, or stopped
   // for a moment after the tmux session ends)
@@ -336,6 +338,8 @@ export function stateOf(row: Row): string {
   const running = (row["running"] ?? "").trim().toLowerCase();
   return running === "false" || running === "no" || running === "0" ? "stopped" : "";
 }
+/** The row's words from a click that opens its session until it did, or did not. */
+export const OPENING = "opening…";
 /** What a row's tooltip says while the window of its conversation does not answer. */
 export const CUT_OFF_MEANING = "The conversation still runs in a window that was closed or lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes.";
 /** A running lane whose session a closed window's conversation still holds: the row says so beside its state. */
@@ -457,7 +461,7 @@ export function countOf(decl: TreeDecl, rows: readonly Row[], me: string): { val
  * The tree for a slot. Labels, descriptions and tooltips come from the named columns; a row with at least one offered act
  * (mapped, and its `when` holds) has the contextValue `acts`, which the one `Actions…` button is shown for. A failed read is ONE row naming the tree and the reason, never counted.
  */
-export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope; now?(): number; tabs?: SessionTabs; attach?: SessionAttach; openFor?: (session: string, label: string) => readonly Row[]; here?: string; remote?: boolean }): Built {
+export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me: string; host?: HostBackend; state?: (nodeId: string, act: number) => NodeState | undefined; scope?: SurfaceScope; now?(): number; tabs?: SessionTabs; attach?: SessionAttach; openFor?: (session: string, label: string) => readonly Row[]; here?: string; remote?: boolean; opening?: ReadonlySet<string> }): Built {
   if (!read.ok) {
     return { nodes: [{ id: `slot${slot}:failed`, label: `${p.title} could not be read: ${read.why}`, tooltip: read.why }], rows: new Map() };
   }
@@ -490,6 +494,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     // the state of an act that ended stays with the row (keyed by its id) whatever re-reads happen: even when the act is no
     // longer offered on the row's new state (Start on a row that is now running), its Done or Failed shows until it expires
     for (let i = 0; i < p.acts.length; i++) state ??= ctx.state?.(id, i);
+    if (p.tree.bySurface && machine === undefined && ctx.opening?.has(row[p.tree.bySurface] ?? "")) state = { phase: "running", text: OPENING };
     // a reviews-waiting tree: the commit's age (D26, from `since`) first in the description, after the title
     const age = p.tree.count === "waiting" ? ageWords(row["since"], ctx.now?.() ?? Date.now()) : "";
     const columns = [age, joined(row, p.tree.description)].filter(Boolean).join(" · ") || undefined;
@@ -925,12 +930,26 @@ export class SideBar {
     };
   }
 
+  /** the sessions of this PC a click opens now: their rows say so */
+  private readonly opening = new Set<string>();
+  private async whileOpening(session: string, open: () => Promise<void>): Promise<void> {
+    if (this.opening.has(session)) return open();
+    this.opening.add(session);
+    this.render();
+    try {
+      await open();
+    } finally {
+      this.opening.delete(session);
+      this.render();
+    }
+  }
+
   private render(): void {
     const me = this.d.identityName();
     const out = this.slots.map((s, i): SlotView | undefined => {
       if (!s) return undefined;
       const read: TreeRows = s.read ?? { ok: true, rows: [] };
-      s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), ...(this.d.tabs ? { tabs: this.d.tabs } : {}), ...(this.d.attach ? { attach: this.d.attach } : {}), ...(this.d.openFor ? { openFor: this.d.openFor } : {}), ...(this.d.here !== undefined ? { here: this.d.here } : {}), ...(this.d.remote ? { remote: true } : {}), state: this.stateOf(i) });
+      s.built = buildTree(i, s.placed, read, { me, ...(this.d.now ? { now: this.d.now } : {}), ...(this.d.surface ? { scope: this.d.surface() } : {}), ...(this.d.host ? { host: this.d.host } : {}), ...(this.d.tabs ? { tabs: this.d.tabs } : {}), ...(this.d.attach ? { attach: this.d.attach } : {}), ...(this.d.openFor ? { openFor: this.d.openFor } : {}), ...(this.d.here !== undefined ? { here: this.d.here } : {}), ...(this.d.remote ? { remote: true } : {}), state: this.stateOf(i), opening: this.opening });
       // one log line per change of the view's description (its count), which the e2e reads beside the view's header
       const shown = s.built.description ?? "none";
       if (s.descriptionLogged !== shown) {
@@ -1047,6 +1066,10 @@ export class SideBar {
     if (machine !== undefined) return this.openRemote(row, session, label, machine);
     const tabs = this.d.tabs?.available() ? this.d.tabs : undefined;
     if (!tabs || (tabs.isOpen(session) && tabs.openAt?.(session) !== "cut-off")) return;
+    return this.whileOpening(session, () => this.openConversation(tabs, slot, nodeId, row, label, session));
+  }
+
+  private async openConversation(tabs: SessionTabs, slot: number, nodeId: string, row: Row, label: string, session: string): Promise<void> {
     // the module refuses an open while a person is attached: checked here, before anything opens (a second window included).
     // This window's own terminal is closed first; one attached elsewhere is said
     const ours = this.d.attach?.isAttached(session) ?? false;
@@ -1066,7 +1089,6 @@ export class SideBar {
     const scope = this.d.surface?.();
     const hold = scope?.held.get(session);
     await tabs.open(session, label, sessionDir(row), this.surfaceFor(session, row), hold?.state === "held" ? holdText(hold, scope?.isMe) : undefined);
-    this.render();
   }
 
   /**
@@ -1257,11 +1279,10 @@ export class SideBar {
     const attach = this.d.attach;
     if (!attach?.available()) return;
     // the conversation's window lost its connection: ended first when idle, else nothing opens
-    if (at === "cut-off") {
-      if (await this.d.tabs?.freeCutOff?.(session, label)) await attach.attach(session, label, this.terminalTitle(session, label, row));
-      this.render();
-      return;
-    }
+    if (at === "cut-off")
+      return this.whileOpening(session, async () => {
+        if (await this.d.tabs?.freeCutOff?.(session, label)) await attach.attach(session, label, this.terminalTitle(session, label, row));
+      });
     // a lane that is not started has no click (its row has no command); a click that comes anyway starts nothing
     if (isStopped(row)) {
       this.d.log(`session ${session}: ${label} is stopped: nothing to open`);
@@ -1273,12 +1294,10 @@ export class SideBar {
     const scope = this.d.surface?.();
     const hold = scope?.held.get(session);
     const taken = hold?.state === "held" ? holdText(hold, scope?.isMe) : undefined;
-    if (!attach.isAttached(session) && this.d.tabs?.freeLeft && !(await this.d.tabs.freeLeft(session, label, taken))) {
-      this.render();
-      return;
-    }
-    await attach.attach(session, label, this.terminalTitle(session, label, row));
-    this.render();
+    return this.whileOpening(session, async () => {
+      if (!attach.isAttached(session) && this.d.tabs?.freeLeft && !(await this.d.tabs.freeLeft(session, label, taken))) return;
+      await attach.attach(session, label, this.terminalTitle(session, label, row));
+    });
   }
 
   /** Run one act on a row now (the person has chosen, and confirmed when it asks). */

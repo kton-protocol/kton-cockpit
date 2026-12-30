@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, MARKS_KEPT_MS, pruneMarks, windowAway } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, endedText, MARKS_KEPT_MS, pruneMarks, tabToClose, windowAway } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -64,8 +64,49 @@ test("marks and claims older than a day go at a window's start; the hand-offs be
   for (const n of ["window-1.away.json", "ended-2-3.json", "ended-4-5.json", "0123456789abcdef.json"]) writeFileSync(join(root, n), "{}");
   const old = (now - MARKS_KEPT_MS - 60_000) / 1000;
   for (const n of ["window-1.away.json", "ended-2-3.json", "0123456789abcdef.json"]) utimesSync(join(root, n), old, old);
+  utimesSync(join(root, "ended-4-5.json"), (now - 3600_000) / 1000, (now - 3600_000) / 1000);
   pruneMarks(root, now);
   assert.deepEqual(readdirSync(root).sort(), ["0123456789abcdef.json", "ended-4-5.json"]);
   pruneMarks(join(root, "none"), now);
   rmSync(root, { recursive: true });
+});
+
+test("a window whose conversation another one ended tells its person once, when it answers again; one that ended by itself is not told", () => {
+  const root = folder();
+  const files = handoffFiles(root);
+  let chats: Array<{ pid: number; start: string | undefined }> = [{ pid: 30, start: "5" }, { pid: 31, start: "5" }, { pid: 32, start: "5" }, { pid: 33, start: undefined }];
+  const told: unknown[] = [];
+  const c = new EndedChats({ chats: () => chats, ended: (pid, start) => endedChat(files, pid, start), tell: (e) => void told.push(e) });
+  c.look(true);
+  assert.deepEqual(told, []);
+  claimEnd(root, 30, "5", { session: "lane-a", to: "window" });
+  claimEnd(root, 31, "5");
+  c.look(true);
+  assert.deepEqual(told, [], "it still runs");
+  chats = [{ pid: 32, start: "5" }, { pid: 30, start: "6" }];
+  c.look(false);
+  assert.deepEqual(told, [], "nobody is there to read it");
+  c.look(true);
+  c.look(true);
+  assert.deepEqual(told, [{ session: "lane-a", to: "window" }]);
+  // started and ended while the window did not answer
+  chats = [{ pid: 40, start: "7" }];
+  c.look(false);
+  chats = [];
+  claimEnd(root, 40, "7", { session: "lane-b", to: "terminal" });
+  c.look(false);
+  c.look(true);
+  assert.deepEqual(told.slice(1), [{ session: "lane-b", to: "terminal" }]);
+  for (const [n, text] of [["50", "{"], ["51", "null"], ["52", '{"session":"x","to":"y"}']] as const) writeFileSync(join(root, `ended-${n}-1.json`), text);
+  for (const pid of [50, 51, 52, 53]) assert.equal(endedChat(files, pid, "1"), undefined);
+  rmSync(root, { recursive: true });
+});
+
+test("the words in the old window, and the tab its button closes: the only chat tab, or of several the one in front", () => {
+  assert.equal(endedText({ session: "lane-a", to: "window" }), "This tab of lane-a is no longer live: the conversation was opened in another window. Do not send anything here. Copy any unsent text, then close the tab.");
+  assert.equal(endedText({ session: "lane-a", to: "terminal" }), "This tab of lane-a is no longer live: the conversation went back to its terminal. Do not send anything here. Copy any unsent text, then close the tab.");
+  assert.equal(tabToClose(["a"], "file"), "a");
+  assert.equal(tabToClose(["a", "b"], "b"), "b");
+  assert.equal(tabToClose(["a", "b"], "file"), undefined);
+  assert.equal(tabToClose([], "file"), undefined);
 });

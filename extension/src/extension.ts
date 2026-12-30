@@ -7,7 +7,7 @@ import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, parentOf, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { AnswerPresence, heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
-import { AwayMark, claimEnd, pruneMarks, windowAway } from "./sessions/window-marks.js";
+import { AwayMark, claimEnd, CLOSE_TAB, endedChat, EndedChats, endedText, pruneMarks, tabToClose, windowAway, type EndedChat } from "./sessions/window-marks.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { endLateChat, linuxProcs, ownChats, resumes, watchChat } from "./sessions/chat-tab.js";
 import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
@@ -940,7 +940,11 @@ class VsHost implements UiHost {
   }
   /** Whether the window answers a question within 10 s: one closed over SSH never does, while this process runs on. */
   async windowAnswers(): Promise<boolean> {
-    return (await within(vscode.commands.getCommands(true), 10_000)) !== NO_ANSWER;
+    const answer = vscode.commands.getCommands(true);
+    if ((await within(answer, 10_000)) !== NO_ANSWER) return true;
+    // a window whose connection is back answers what waited: looked at then, not at the next question
+    void answer.then(() => this.answering?.look(), () => undefined);
+    return false;
   }
   private answering: AnswerPresence | undefined;
   /** Desktop VS Code on another machine or in a container: its extension process outlives a window that was cut off. */
@@ -952,14 +956,36 @@ class VsHost implements UiHost {
       } catch (e) {
         this.log(`sessions: the mark that this window ${present ? "answers again" : "does not answer"} was not written: ${e instanceof Error ? e.message : String(e)}`);
       }
+      this.endedChats.look(present);
     })).presence();
   }
   private awayMark: AwayMark | undefined;
   viewAway(pid: number): boolean {
     return windowAway(chatHandoffs(this.ctx), pid, { parent: parentOf, start: startOf }, Date.now());
   }
-  claimEnd(pid: number, start?: string): boolean {
-    return claimEnd(join(this.ctx.globalStorageUri.fsPath, "chat-handoff"), pid, start);
+  claimEnd(pid: number, start?: string, ended?: EndedChat): boolean {
+    return claimEnd(join(this.ctx.globalStorageUri.fsPath, "chat-handoff"), pid, start, ended);
+  }
+  private readonly endedChats = new EndedChats({
+    chats: () => ownChats(undefined).map((pid) => ({ pid, start: startOf(pid) })),
+    ended: (pid, start) => endedChat(chatHandoffs(this.ctx), pid, start),
+    tell: (e) => void this.tellEnded(e),
+  });
+  /**
+   * The tab of a conversation another window ended looks live, and a message sent in it may start the conversation a second time.
+   * Said in a quiet window too. An error with a button stays until it is answered; the tab is closed by the person only (unsent text).
+   */
+  private async tellEnded(e: EndedChat): Promise<void> {
+    const types = chatTypes(chatSettings());
+    const chats = (): vscode.Tab[] => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => isChatTab(t, types)));
+    if (!chats().length) return this.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
+    this.log(`session ${e.session}: its conversation was ended by another window (${e.to}): said here`);
+    while ((await vscode.window.showErrorMessage(endedText(e), CLOSE_TAB)) === CLOSE_TAB) {
+      const tab = tabToClose(chats(), vscode.window.tabGroups.activeTabGroup.activeTab);
+      if (tab) return void (await vscode.window.tabGroups.close(tab));
+      if (!chats().length) return;
+      // several chat tabs, none in front: asked again
+    }
   }
   /** End this window's own chats on a conversation (a restored tab starts one by itself); the first one's pid, to wait for. */
   endOwnChat(id: string): number | undefined {

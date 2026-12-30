@@ -159,4 +159,5 @@ test("this window's own chats on a conversation: below its process, not another 
   const parents: Record<number, number> = { 2: 150, 150: 100, 1: 100, 3: 200, 4: 100, 5: 300, 300: 100 };
   const procs: ProcList = { self: 100, pids: () => [5, 4, 3, 2, 1, 100, 150, 200, 300], argv: (p) => argv[p], parent: (p) => parents[p] };
   assert.deepEqual(ownChats("c0ffee", procs), [1, 2]);
+  assert.deepEqual(ownChats(undefined, procs), [1, 2, 4], "on any conversation");
 });

@@ -1258,10 +1258,10 @@ test("session rows: the word is the module's status itself, as session list says
   assert.equal(sessionStateText({ status: "running", state: "busy" }, false), "● running");
   assert.equal(sessionStateText({ status: "attached" }, false), "● attached");
   assert.equal(sessionStateText({ status: "conversation" }, false), "● conversation");
-  assert.equal(sessionStateText({ status: "conversation" }, true), "● conversation · open in a tab here");
+  assert.equal(sessionStateText({ status: "conversation" }, true), "● open in a tab here");
   assert.equal(sessionStateText({ status: "held" }, false), "● held");
   assert.equal(sessionStateText({ status: "stopped" }, false), "— stopped");
-  assert.equal(sessionStateText({ status: "conversation", pending: "2" }, true), "● conversation · open in a tab here · 2 new");
+  assert.equal(sessionStateText({ status: "conversation", pending: "2" }, true), "● open in a tab here · 2 new");
   assert.equal(sessionStateText({ status: "stopped", pending: "1" }, false), "— stopped · 1 new");
   assert.equal(sessionStateText({ status: "busy" }, false), "● busy", "a word the module adds later is said as it is");
   assert.equal(sessionStateText({ status: "idle", pending: "0" }, false), "● idle", "the module's idle is said as idle, as session list says it");
@@ -1280,7 +1280,7 @@ test("session rows: the word is the module's status itself, as session list says
   const scope: SurfaceScope = { sessions: undefined, held: new Map([["h", { by: "me", state: "held" as const }]]), isMe: (x) => x === "me" };
   const t = sessionTree({ rows, description: ["state", "wakes"], tabs: tabsOf(["a"]), scope, attach: attachOf().a });
   assert.deepEqual(t.nodes.map((n) => n.description), [
-    "● conversation · open in a tab here · 2 new",
+    "● open in a tab here · 2 new",
     "● conversation",
     "● attached · 3 new",
     "● held · taken by you",
@@ -1312,7 +1312,7 @@ test("session rows: a lane open in this window's conversation view with new kept
   await q.sb.sync();
   await tick();
   assert.deepEqual(quiet, [], "kton.sessions.notifyNewMessages off");
-  assert.equal(b.last()?.nodes[0]?.description, "● conversation · open in a tab here · 3 new");
+  assert.equal(b.last()?.nodes[0]?.description, "● open in a tab here · 3 new");
   assert.equal(b.last()?.nodes[1]?.description, "● conversation · 4 new");
 });
 
@@ -1339,7 +1339,7 @@ test("session rows: this window's tab holds the lane while the module says held 
 test("kton-review 932: a row whose module says held or stopped while this window's tab holds it says open in a tab here once, beside the module's word", () => {
   for (const status of ["held", "stopped", "conversation"]) {
     const b = sessionTree({ attach: attachOf().a, tabs: tabsOf(["a"]), rows: [{ name: "a", state: "idle", status, surface: "s1", owner: "me", up: "", n: "" }] });
-    assert.equal(b.nodes[0]?.description, `${status === "stopped" ? "—" : "●"} ${status} · open in a tab here`, status);
+    assert.equal(b.nodes[0]?.description, status === "conversation" ? "● open in a tab here" : `${status === "stopped" ? "—" : "●"} ${status} · open in a tab here`, status);
   }
 });
 
@@ -1636,7 +1636,7 @@ test("a conversation another window shows, and one whose window lost its connect
   const rows = [{ name: "a", state: "idle", status: "conversation", pending: "1" }];
   const at_ = attachOf();
   const node = () => sessionTree({ attach: at_.a, tabs, rows }).nodes[0];
-  assert.equal(node()?.description, "● conversation · open in another window · 1 new");
+  assert.equal(node()?.description, "● open in another window · 1 new");
   assert.equal(node()?.contextValue, "session open-terminal stop click");
   assert.ok(node()?.tooltip?.endsWith("Click: says that it is open in another window"));
   const b = bar({ rows: () => rows, bySurface: "name", attach: { ...at_.a, attach: async (s) => void did.push(`attach ${s}`) }, tabs, acts: SESSION_ACTS, mapped: MAPPED, columns: ["name", "state", "status", "pending"] });
@@ -1649,7 +1649,7 @@ test("a conversation another window shows, and one whose window lost its connect
   assert.deepEqual(b.statuses, ["a is open in another window."]);
   did.length = 0;
   at = "cut-off";
-  assert.equal(node()?.description, "● conversation · its window does not answer · 1 new");
+  assert.equal(node()?.description, "● window not answering · 1 new");
   assert.equal(node()?.contextValue, "session conversation-first open-terminal stop click");
   assert.ok(node()?.accessibilityLabel?.endsWith("actions: Open conversation, Open in terminal, Stop"));
   assert.ok(node()?.tooltip?.startsWith("The conversation still runs in a window that was closed or lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes."));
@@ -1660,7 +1660,32 @@ test("a conversation another window shows, and one whose window lost its connect
   idle = false;
   await b.sb.click(0, id);
   assert.deepEqual(did, ["open a", "free a a", "attach a", "free a a"], "it works on: no terminal opens");
+  assert.equal(b.last()?.nodes[0]?.description, "● window not answering · 1 new", "the row says again what it said");
   const pj = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { contributes: { menus: Record<string, Array<{ command: string; when: string; group: string }>> } };
   const first = (pj.contributes.menus["view/item/context"] ?? []).filter((m) => m.when.includes("viewItem =~ /(^| )conversation-first( |$)/"));
   assert.deepEqual(first.map((m) => [m.command, m.group]), [["ktonWorkbench.treeConversation", "inline@0"], ["ktonWorkbench.treeConversation", "1_actions@0"]]);
+});
+
+test("from the click on, the row says opening, for Open conversation and for Open in terminal, until it opened or did not; another machine's row of the name does not", async () => {
+  let let_go: (ok: boolean) => void = () => undefined;
+  const wait = () => new Promise<boolean>((r) => (let_go = r));
+  const tabs: SessionTabs = { ...tabsOf([]), open: async () => { if (!(await wait())) throw new Error("no"); }, freeLeft: () => wait() };
+  const b = bar({ rows: () => [{ name: "a", state: "idle", status: "idle", pending: "1" }, { name: "b", state: "idle", status: "idle" }], bySurface: "name", attach: attachOf().a, tabs, acts: SESSION_ACTS, mapped: MAPPED, columns: ["name", "state", "status", "pending"] });
+  await b.sb.sync();
+  await tick();
+  const said = () => b.last()?.nodes.map((n) => n.description);
+  const before = ["● idle · 1 new", "● idle"];
+  const id = b.last()?.nodes[0]?.id as string;
+  for (const token of ["conversation", "open-terminal"] as const) for (const ok of [true, false]) {
+    assert.deepEqual(said(), before);
+    const done = b.sb.button(0, id, token).catch(() => undefined);
+    assert.deepEqual(said(), ["opening…", "● idle"], token);
+    await tick();
+    let_go(ok);
+    await done;
+  }
+  assert.deepEqual(said(), before);
+  const p = placed({ acts: SESSION_ACTS, tree: { label: "name", description: "state", bySurface: "name" } });
+  const far = buildTree(0, p, ok([{ name: "a", state: "idle", machine: "m2", local: "false", stale: "false" }] as never), { me: "me", tabs: tabsOf([]), opening: new Set(["a"]) });
+  assert.ok(!JSON.stringify(far.nodes).includes("opening…"));
 });
