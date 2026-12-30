@@ -49,7 +49,8 @@ The module runs Claude Code through its adapter (`claude.go`):
   process is gone without a `SessionEnd`, the host's sweep (every 30 s after a listener's pass, or `session sweep`)
   hands it back the same way, for a panel whose marker records its container and that no take holds; a window's
   take refreshed with `--ttl S` lapses after S seconds without a refresh, and the sweep then ends the view's process,
-  releases the take and hands back the same way.
+  releases the take and hands back the same way. That holds too for a lane `session open` stopped for a window that
+  closed before its view started; a lane a person stopped stays stopped.
 - **Trust.** The program asks before it works in a folder it does not trust; a session there would stop at that
   question. `session adopt` marks the folder trusted in `~/.claude.json` (`projects.<dir>.hasTrustDialogAccepted`),
   keeping everything else in the file; `session start` refuses an untrusted folder (`session.untrusted`).

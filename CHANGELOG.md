@@ -16,6 +16,11 @@
   a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. This
   needs the new shim: run `cockpit recorder install` after the update and open new terminals. What was recorded before
   stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
+  lane's terminal program before the view starts. A window closed in between left the lane stopped until someone started
+  it. Now the host's sweep starts it again when the window's hold on the lane has lapsed (up to 5 minutes). A lane that a
+  person stopped stays stopped. The machine the lane runs on needs the new cockpit. Checked by
+  `cockpit/sessionmod/openclosed_test.go`.
 - **On a decision's page, a new condition no longer takes over the owner of the one before.**
 - **Text fields and lists have the colours of the theme.** The field you type in has a visible line around it, and a
   field that is switched off looks switched off.
