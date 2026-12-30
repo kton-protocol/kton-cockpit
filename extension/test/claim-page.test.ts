@@ -92,10 +92,11 @@ test("package views are listed below and open by index", () => {
 test("the rows of two package views stand apart, so that the lower button does not cover the focus ring of the upper one", () => {
   const html = page(view({ slots: [{ label: "Review view" }, { label: "Report view" }] }));
   assert.equal((html.match(/<div class="slot"><button class="secondary" data-slot=/g) ?? []).length, 2);
-  // the ring is drawn inside the offset of button:focus-visible, so the rows need more than that offset between them
-  const offset = Number(/button:focus-visible\{outline-offset:(\d+)px\}/.exec(html)?.[1]);
+  // the ring's line stands outside its offset, so the rows need more than both between them
+  const [, line, off] = /button:focus-visible,summary:focus-visible\{outline:(\d+)px solid [^;]*;outline-offset:(\d+)px\}/.exec(html) ?? [];
+  const ring = Number(line) + Number(off);
   const gap = Number(/\.slot \+ \.slot\{margin-top:(\d+)px\}/.exec(html)?.[1]);
-  assert.ok(gap > offset, `a gap of ${gap} px for an offset of ${offset} px`);
+  assert.ok(gap > ring, `a gap of ${gap} px for a ring that ends ${ring} px from its button`);
 });
 
 test("the page of a claim decides nothing: none of its buttons is in the strong colour, and the words beside a button stand off its focus ring", () => {

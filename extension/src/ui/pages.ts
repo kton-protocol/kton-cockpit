@@ -39,7 +39,7 @@ button:disabled,textarea:disabled,input:not([type=radio],[type=checkbox]):disabl
 input:not([type=radio],[type=checkbox]),textarea{font:inherit;padding:4px 6px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,var(--vscode-panel-border))} ::placeholder{color:var(--vscode-input-placeholderForeground);opacity:1}
 select{font:inherit;padding:4px 6px;background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground);border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))}
 a:focus,input:focus,textarea:focus,select:focus{outline-color:var(--vscode-focusBorder)}
-button:focus-visible{outline-offset:4px}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}
 #conds li{margin:4px 0} .cond-new{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .cond-new > *{max-width:100%;box-sizing:border-box}
 table{border-collapse:collapse;max-width:100%} td,th{border-bottom:1px solid var(--vscode-panel-border);padding:4px 8px;text-align:left;vertical-align:top} code{font-family:var(--vscode-editor-font-family)}
 label.field{display:block;margin:8px 0} label.field span{display:block} input[type=text],textarea{width:100%;max-width:640px;box-sizing:border-box}
@@ -189,7 +189,10 @@ export function decisionPage(row: Row, nonce: string, view: DecisionView = {}): 
     )
     .join("");
   const advice = adviceOf(row);
-  const choice = view.answer ? answerForm(opts, rec, view.answer, off, !!view.conditions && !cannot, advice) : "";
+  // before Sign… where the page has it; where a click on an option opens the sign dialog at once, above the options
+  const conditions = view.conditions && !cannot ? `<div class="box" data-testid="conditions"><b>Conditions</b> <span class="muted">${view.answer ? "(optional: what must hold for the option you choose; signed with it)" : "(optional). Read the options below first. Choosing one opens the sign dialog, so add your conditions before you choose."}</span><ol id="conds" data-testid="conditions-list"></ol>
+<div class="cond-new"><input id="cond-text" data-testid="condition-text" placeholder="Condition" aria-label="Condition"> <input id="cond-owner" data-testid="condition-owner" placeholder="Owner (lane or person)" aria-label="Owner"> <select id="cond-when" data-testid="condition-when" aria-label="When">${view.conditions.when.map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join("")}</select> <button id="cond-add" class="secondary" data-testid="condition-add">Add condition</button></div></div>` : "";
+  const choice = view.answer ? answerForm(opts, rec, view.answer, off, conditions, advice) : "";
   const records = (view.records ?? [])
     .map((r) => `<div class="box" data-testid="agent-record">Recorded by ${esc(signerLabel(r["by"], r["byTier"]))}: <b>${esc(r["choice"] ?? r["outcome"] ?? "")}</b>. <span class="muted" title="${esc(LINKED_TOOLTIP)}">${esc(notADecision(r["by"], row["decider"]))}</span></div>`)
     .join("");
@@ -204,8 +207,7 @@ ${view.decidesWith && "template" in view.decidesWith ? `<div class="muted" data-
 ${proposalText(row)}
 ${saysUnder(CHANGES_HEADING, "changes", row["changes"])}
 ${cannot ? `<div class="error" data-testid="cannot-sign">${esc(cannot)}</div>` : ""}
-${view.conditions && !cannot ? `<div class="box" data-testid="conditions"><b>Conditions</b> <span class="muted">(optional: what must hold for the option you choose; signed with it)</span><ol id="conds" data-testid="conditions-list"></ol>
-<div class="cond-new"><input id="cond-text" data-testid="condition-text" placeholder="Condition" aria-label="Condition"> <input id="cond-owner" data-testid="condition-owner" placeholder="Owner (lane or person)" aria-label="Owner"> <select id="cond-when" data-testid="condition-when" aria-label="When">${view.conditions.when.map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join("")}</select> <button id="cond-add" class="secondary" data-testid="condition-add">Add condition</button></div></div>` : ""}
+${view.answer ? "" : conditions}
 ${choice || `<div class="box"><b>Options</b>${list || '<div class="muted">This proposal has no options.</div>'}${opts.length ? hint : ""}</div>${advice}`}
 ${records}
 ${view.answer ? hint : ""}
@@ -220,15 +222,15 @@ ${detailsBlock(row, info)}`;
 
 const ANSWER_STYLE = " fieldset.choices{border:0;margin:12px 0 0;padding:0} fieldset.choices legend{font-weight:600;padding:0} label.choice{display:flex;gap:8px;align-items:flex-start;margin:8px 0} label.choice > span{min-width:0} .answer-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}";
 
-/** The answer on the page: the options as radio buttons (none chosen, the recommended one only marked), the comment, and Sign. */
-function answerForm(opts: ReturnType<typeof parseOptions>, rec: string | undefined, a: NonNullable<DecisionView["answer"]>, off: string, conditions: boolean, advice: string): string {
+/** The answer on the page: the options as radio buttons (none chosen, the recommended one only marked), the conditions, the comment, and Sign. */
+function answerForm(opts: ReturnType<typeof parseOptions>, rec: string | undefined, a: NonNullable<DecisionView["answer"]>, off: string, conditions: string, advice: string): string {
   const radios = opts
     .map((o) => `<label class="choice" data-testid="option-${esc(o.id)}"><input type="radio" name="choice" value="${esc(o.id)}" data-testid="choose-${esc(o.id)}"${off}><span><b>${esc(o.id)} · ${esc(o.label)}</b>${o.id === rec ? '<span class="rec" data-testid="recommended">recommended</span>' : ""}<span class="muted" data-testid="consequence-${esc(o.id)}"><br>${esc(o.consequence ?? "")}</span></span></label>`)
     .join("");
   const draft = a.comment ? (a.draft ?? "") : "";
   const reading = a.reading ? '<div class="muted" data-testid="answer-reading">You can answer here in a moment: the window is still reading what a decision can take.</div>' : "";
   return `<fieldset class="choices" data-testid="choices"><legend>Your choice</legend>${radios || '<div class="muted">This proposal has no options.</div>'}</fieldset>
-${advice}${reading}${a.comment ? `<label class="field"><span>Comment (optional)</span><textarea id="comment" rows="3" data-testid="answer-comment"${off}>${esc(draft)}</textarea></label>${draft ? '<div class="muted" id="kept" data-testid="comment-kept">You typed this comment before. It is not signed yet.</div>' : ""}` : ""}
+${advice}${reading}${conditions}${a.comment ? `<label class="field"><span>Comment (optional)</span><textarea id="comment" rows="3" data-testid="answer-comment"${off}>${esc(draft)}</textarea></label>${draft ? '<div class="muted" id="kept" data-testid="comment-kept">You typed this comment before. It is not signed yet.</div>' : ""}` : ""}
 <div class="answer-actions">${opts.length ? '<button id="sign" type="button" data-testid="answer-sign" disabled>Sign…</button>' : ""}${a.differently ? `<button id="differently" type="button" class="secondary" data-testid="answer-differently"${off}>Answer differently…</button>` : ""}</div>${conditions && a.differently ? '<div class="error" id="differently-stop" role="status" data-testid="differently-stop" hidden>Conditions go with an option. Remove them, or choose an option.</div>' : ""}`;
 }
 

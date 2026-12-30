@@ -1158,7 +1158,11 @@ test("a decision's page helps to decide: what it is, what changes, the options, 
     const a = answer ? { answer } : {};
     inOrder(decisionPage(row, "n", { cannotSign: "no key", ...a }), "no key", 'data-testid="consequence-a"', "<details ");
     inOrder(decisionPage(row, "n", { decidesWith: { cannot: "no template" }, ...a }), "no template", 'data-testid="consequence-a"');
-    inOrder(decisionPage(row, "n", { ...w, conditions: { when: ["w"] }, ...a }), 'data-testid="conditions"', 'data-testid="consequence-a"');
+    const c = decisionPage(row, "n", { ...w, conditions: { when: ["w"] }, ...a });
+    assert.equal(c.split('data-testid="conditions"').length, 2, "one box");
+    // before Sign… where the page has it; where a click on an option opens the sign dialog at once, above the options, and it says so
+    if (answer) inOrder(c, 'data-testid="consequence-b"', ">Recommended", "If the recommendation is wrong", 'data-testid="conditions"', "what must hold for the option you choose", 'data-testid="answer-comment"', 'data-testid="answer-sign"');
+    else inOrder(c, 'data-testid="conditions"', "Read the options below first. Choosing one opens the sign dialog, so add your conditions before you choose.", 'data-testid="consequence-a"');
     assert.ok(!decisionPage(row, "n", { cannotSign: "no key", ...a }).includes("opens the sign dialog"));
   }
   inOrder(buttons, 'data-testid="consequence-b"', "Choosing opens the sign dialog", ">Recommended");

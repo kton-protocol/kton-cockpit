@@ -365,8 +365,10 @@ test("design: every field of the shell has the theme's colours, with the panel's
     // a field with colours of its own is no longer paled by the browser when it is switched off: it is dimmed as the buttons are
     const off = "button:disabled,textarea:disabled,input:not([type=radio],[type=checkbox]):disabled,select:disabled";
     assert.equal(rule(off), `${off}{opacity:.5;cursor:default}`);
-    // a black ring directly on a blue button is hard to see on a light page. The browser draws its ring, 2px thick, inside the offset: 4px leave 2px of the page between them
-    assert.equal(rule("button:focus-visible"), "button:focus-visible{outline-offset:4px}");
+    // the browser's own ring has another colour on every machine, orange on some, pale on a light page: ours has the theme's.
+    // 2px of the page stand between button and ring, else the focus colour lies on a button of the same blue
+    const ring = "button:focus-visible,summary:focus-visible";
+    assert.equal(rule(ring), `${ring}{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}`);
     const list = rule("select");
     for (const x of ["background:var(--vscode-dropdown-background)", "color:var(--vscode-dropdown-foreground)", "border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))"]) assert.ok(list.includes(x), x);
   }
