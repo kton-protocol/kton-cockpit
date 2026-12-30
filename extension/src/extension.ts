@@ -8,8 +8,8 @@ import { attachState, endIfMarked, endOwnAttach, ownRecordKept, processState, st
 import { findReconnected } from "./sessions/reconnect.js";
 import { heartbeatPath, OpenTabs } from "./sessions/open-tabs.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
-import { linuxProcs, resumes, watchChat } from "./sessions/chat-tab.js";
-import { awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
+import { endLateChat, linuxProcs, ownChats, resumes, watchChat } from "./sessions/chat-tab.js";
+import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
@@ -937,6 +937,25 @@ class VsHost implements UiHost {
     }
     return tab;
   }
+  /** Whether the window answers a question within 10 s: one closed over SSH never does, while this process runs on. */
+  async windowAnswers(): Promise<boolean> {
+    return (await within(vscode.commands.getCommands(true), 10_000)) !== NO_ANSWER;
+  }
+  /** End this window's own chats on a conversation (a restored tab starts one by itself); the first one's pid, to wait for. */
+  endOwnChat(id: string): number | undefined {
+    const own = ownChats(id);
+    for (const pid of own) endIfMarked(pid, id);
+    return own[0];
+  }
+  /** The session went back while this window did not answer: a chat that starts here when it is back is ended (src/sessions/chat-tab.ts). */
+  endLateChat(id: string, session: string, stop: () => boolean): void {
+    void endLateChat({ id, session, stop, back: () => vscode.commands.getCommands(true), kill: (pid) => void endIfMarked(pid, id), log: (l) => this.log(l) }).then(
+      (r) => {
+        if (r === "ended") this.info(`${session} runs in its terminal: the chat that started late here was closed. Open the conversation again to use it here.`);
+      },
+      (e: unknown) => this.log(`session ${session}: the look for a late chat failed: ${e instanceof Error ? e.message : String(e)}`),
+    );
+  }
   /** Open the chat on a conversation here: activate the chat's extension, wait for its command, run it, check a process resumes the id. */
   private openChat(cs: { extension: string; open: string; settleMs: number }, id: string, session: string, handedBack?: () => boolean): ReturnType<typeof openChatWhenReady> {
     return openChatWhenReady({
@@ -1423,6 +1442,9 @@ function claimedTabs(host: VsHost, t: CliTransport, folder: string, who: string,
       web: () => host.isWeb(),
       folder: () => folder,
       chatHere: host.sessionChatHere.bind(host),
+      windowAnswers: () => host.windowAnswers(),
+      endOwnChat: host.endOwnChat.bind(host),
+      endLateChat: host.endLateChat.bind(host),
     },
     () => who,
     () => undefined,

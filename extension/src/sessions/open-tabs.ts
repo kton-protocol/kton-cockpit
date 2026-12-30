@@ -115,6 +115,12 @@ export interface TabHost {
   folder?(): string | undefined;
   /** Open the chat on conversation `id` in this window (the configured chat open command); its process watched like a tab. Throws when it did not resume. */
   chatHere?(id: string, session: string): Promise<OpenedTab>;
+  /** Whether the window still answers this process (a window closed over SSH does not, and its process runs on). Absent: it does. */
+  windowAnswers?(): Promise<boolean>;
+  /** End this window's own chats on `id` (one of a restored tab starts by itself); the pid to wait for, undefined when none runs. */
+  endOwnChat?(id: string): number | undefined;
+  /** The session went back while the window did not answer: end a chat on `id` that starts here when the window is back (chat-tab.ts endLateChat), until `stop`. */
+  endLateChat?(id: string, session: string, stop: () => boolean): void;
 }
 
 /** The closed windows' conversations are looked at again at most this often (on session tree reads). */
@@ -429,7 +435,20 @@ export class OpenTabs {
         this.host.log(`session ${session}: its conversation opens in the chat here (${o.id} in ${o.dir}, this window's folder)`);
         return this.watch(session, lane, chat, o.id, true);
       } catch (e) {
-        this.host.log(`session ${session}: the chat did not open here, a terminal tab instead: ${e instanceof Error ? e.message : String(e)}`);
+        const why = e instanceof Error ? e.message : String(e);
+        // the window was closed meanwhile: a terminal tab would never show nor close there, and the session would stay taken and stopped
+        if (!((await this.host.windowAnswers?.()) ?? true)) {
+          this.host.log(`session ${session}: the chat did not open here: ${why}; this window does not answer any more (closed?), so the session is handed back`);
+          // a chat that runs here all the same (a restored tab's) shows nowhere, and the session cannot go back while it runs
+          const own = this.host.endOwnChat?.(o.id);
+          if (own !== undefined) this.host.log(`session ${session}: its chat ran on in this window (process ${own}): ended`);
+          await this.handover(session, own);
+          await this.release(session);
+          this.host.endLateChat?.(o.id, session, () => this.open.has(session) || this.opening.has(session));
+          this.changed();
+          return this.host.warn(`${lane}'s conversation did not open: its window stopped answering, so ${lane} was handed back`);
+        }
+        this.host.log(`session ${session}: the chat did not open here, a terminal tab instead: ${why}`);
       }
     }
     const title = web ? `${surface ?? lane} conversation` : lane;
