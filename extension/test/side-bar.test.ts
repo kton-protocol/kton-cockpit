@@ -1693,4 +1693,8 @@ test("from the click on, the row says opening, for Open conversation and for Ope
   const p = placed({ acts: SESSION_ACTS, tree: { label: "name", description: "state", bySurface: "name" } });
   const far = buildTree(0, p, ok([{ name: "a", state: "idle", machine: "m2", local: "false", stale: "false" }] as never), { me: "me", tabs: tabsOf([]), opening: new Set(["a"]) });
   assert.ok(!JSON.stringify(far.nodes).includes("opening…"));
+  // on the way from its terminal into a window it is stopped for a moment
+  const value = (opening: Set<string>) => buildTree(0, p, ok([{ name: "a", state: "stopped", status: "stopped" }] as never), { me: "me", host: hostOf(cfgOf(...MAPPED)), tabs: tabsOf([]), opening }).nodes[0]?.contextValue;
+  assert.equal(value(new Set()), "session start");
+  assert.equal(value(new Set(["a"])), undefined, "no button at all");
 });

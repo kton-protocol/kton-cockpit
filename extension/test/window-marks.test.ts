@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, endsAtStart, notOpenedText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, endsAtStart, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, windowAway } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -94,7 +94,7 @@ test("a window whose conversation another one ended tells its person once, when 
   c.look(true);
   assert.deepEqual(told, [{ session: "lane-a", to: "window", at: 0 }]);
   assert.deepEqual(ids, ["c-30"]);
-  assert.deepEqual(at, [0], "the tabs closed until it was last seen running, not since");
+  assert.deepEqual(at, [-1], "another conversation runs here: the only tab may be its own, none is closed");
   // started and ended while the window did not answer
   chats = [{ pid: 40, start: "7", id: "c-40" }];
   c.look(false);
@@ -103,6 +103,15 @@ test("a window whose conversation another one ended tells its person once, when 
   c.look(false);
   c.look(true);
   assert.deepEqual(told.slice(1), [{ session: "lane-b", to: "terminal", at: 0 }]);
+  // the only one here, started again by its restored tab: it is no other conversation
+  chats = [{ pid: 60, start: "8", id: "c-60" }];
+  closes = 4;
+  c.look(true);
+  claimEnd(root, 60, "8", { session: "lane-c", to: "window" }, 0);
+  chats = [{ pid: 61, start: "9", id: "c-60" }];
+  closes = 5;
+  c.look(true);
+  assert.deepEqual(at.slice(2), [4], "the tabs closed until it was last seen running, not since");
   for (const [n, text] of [["50", "{"], ["51", "null"], ["52", '{"session":"x","to":"y"}']] as const) writeFileSync(join(root, `ended-${n}-1.json`), text);
   for (const pid of [50, 51, 52, 53]) assert.equal(endedChat(files, pid, "1"), undefined);
   rmSync(root, { recursive: true });
@@ -193,15 +202,6 @@ test("a new window on the folder finds what the old one there remembers: the cha
   }
 });
 
-test("what the message says when a chat of an ended conversation was started again and ended", async () => {
-  const e = { session: "lane-a", to: "window" } as const;
-  const text = "lane-a was not opened here: its conversation already runs in another window or in its terminal. Go on there, and check whether your last message arrived. Copy any text you still need, then close this tab.";
-  assert.equal(notOpenedText(e), text);
-  const asked: string[] = [];
-  for (const chats of [["a"], ["a", "b"]]) await tellEnded(e, 0, { chats: () => chats, closes: () => 0, ask: async (t, b) => void asked.push(t, b), close: async () => assert.fail(), log: () => undefined }, notOpenedText(e));
-  assert.deepEqual(asked, [text, "Close this tab", text, "OK"]);
-});
-
 test("a window that was never told, its extensions cut off for good: loaded again, it knows which chat of its own another window ended", () => {
   const files = handoffFiles(folder());
   const root = folder();
@@ -255,8 +255,7 @@ test("an old window that is loaded again still ends the chat its restored tab st
 });
 
 test("the words in the old window, and the tab its button closes: the one that was the only chat tab when the message came, never another", () => {
-  assert.equal(endedText({ session: "lane-a", to: "window" }), "This tab of lane-a is no longer live: the conversation was opened in another window. What you send here does not arrive. Copy any text you still need, then close the tab.");
-  assert.equal(endedText({ session: "lane-a", to: "terminal" }), "This tab of lane-a is no longer live: the conversation went back to its terminal. What you send here does not arrive. Copy any text you still need, then close the tab.");
+  assert.equal(endedText("lane-a"), "This tab of lane-a is no longer live: its conversation runs in another window or in its terminal. Go on there. A message sent here may be missing there. Copy any text you still need, then close this tab.");
   assert.equal(tabToClose("old", ["old"], false), "old");
   assert.equal(tabToClose("old", ["new", "old"], false), "old", "another chat opened since");
   assert.equal(tabToClose("old", ["old again"], false), "old again", "the same tab under a new object");

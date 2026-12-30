@@ -7,7 +7,7 @@ import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, parentOf, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { AnswerPresence, heartbeatPath, oldWindowText, OpenTabs } from "./sessions/open-tabs.js";
-import { AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endsAtStart, notOpenedText, pruneMarks, tellEnded, windowAway, type EndedChat, type KeptEnds, type RanHere } from "./sessions/window-marks.js";
+import { AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endsAtStart, pruneMarks, tellEnded, windowAway, type EndedChat, type KeptEnds, type RanHere } from "./sessions/window-marks.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { CHAT_POLL_MS, endLateChat, linuxProcs, ownChats, realTicks, resumedId, resumes, runsElsewhere, watchChat } from "./sessions/chat-tab.js";
 import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
@@ -995,7 +995,7 @@ class VsHost implements UiHost {
     own: (id) => ownChats(id),
     elsewhere: (id) => runsElsewhere(id),
     end: (pid, id) => void endIfMarked(pid, id),
-    again: (e, closes) => this.sayEnded(e, closes, notOpenedText(e)),
+    again: (e, closes) => this.sayEnded(e, closes),
     every: (f) => realTicks.every(CHAT_POLL_MS, f),
     log: (l) => this.log(l),
     store: { get: () => this.ctx.workspaceState.get<KeptEnds>("kton.endedChats") ?? {}, set: (v) => void this.ctx.workspaceState.update("kton.endedChats", v) },
@@ -1007,12 +1007,12 @@ class VsHost implements UiHost {
     this.endedGuard.wanted(id);
   }
   /** VS Code puts a message in place of the same one still on screen: said at that moment, never twice beside each other. */
-  private sayEnded(e: EndedChat, closes: number, text?: string): void {
-    void this.tellEnded(e, closes, text).catch((x: unknown) => this.log(`session ${e.session}: the message about its ended conversation failed: ${x instanceof Error ? x.message : String(x)}`));
+  private sayEnded(e: EndedChat, closes: number): void {
+    void this.tellEnded(e, closes).catch((x: unknown) => this.log(`session ${e.session}: the message about its ended conversation failed: ${x instanceof Error ? x.message : String(x)}`));
   }
   private chatsClosed = 0;
   /** Said in a quiet window too (src/sessions/window-marks.ts tellEnded). */
-  private tellEnded(e: EndedChat, closes: number, text?: string): Promise<void> {
+  private tellEnded(e: EndedChat, closes: number): Promise<void> {
     const types = chatTypes(chatSettings());
     return tellEnded<vscode.Tab>(e, closes, {
       chats: () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => isChatTab(t, types))),
@@ -1020,7 +1020,7 @@ class VsHost implements UiHost {
       ask: (text, button) => vscode.window.showErrorMessage(text, button),
       close: (tab) => vscode.window.tabGroups.close(tab),
       log: (l) => this.log(l),
-    }, text);
+    });
   }
   /** End this window's own chats on a conversation (a restored tab starts one by itself); the first one's pid, to wait for. */
   endOwnChat(id: string): number | undefined {

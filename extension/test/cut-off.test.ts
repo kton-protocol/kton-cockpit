@@ -204,6 +204,37 @@ test("the old window's watchdog after minutes without its person: it ends the co
   assert.equal(own.w.calls.filter((c) => c.endsWith("handover")).length, 1, "handed back once, by the window that saw it first");
 });
 
+test("over SSH a window without its person leaves a conversation alone that is open in another window which answers; one whose window does not answer is ended", async () => {
+  let there = true;
+  const gone = { presence: () => ({ present: there, since: there ? Date.now() : 0 }), leftOpenMs: () => 1000, keepTakeWhileAway: true };
+  let looks = 0;
+  const x = await both({ onSample: () => void looks++ }, {}, gone);
+  x.w.away = false;
+  there = false;
+  await x.old.ct.presenceLook();
+  assert.deepEqual(x.w.calls, []);
+  assert.equal(looks, 0, "nor is it looked at whether it is idle, every minute");
+  assert.ok(x.old.ct.isOpen("s-a"));
+  x.w.away = true;
+  await x.old.ct.presenceLook();
+  assert.equal(x.w.calls[0], "old: end 700");
+  // back during the look
+  let back = (): void => undefined;
+  there = true;
+  const y = await both({ onSample: () => back() }, {}, gone);
+  there = false;
+  back = () => void (y.w.away = false);
+  await y.old.ct.presenceLook();
+  assert.deepEqual(y.w.calls, []);
+  // not over SSH: a window there says nothing of itself, so its conversation is ended as before
+  there = true;
+  const z = await both({}, {}, { ...gone, keepTakeWhileAway: false });
+  z.w.away = false;
+  there = false;
+  await z.old.ct.presenceLook();
+  assert.equal(z.w.calls[0], "old: end 700");
+});
+
 test("the rows are drawn again when the conversation's window loses its connection or has it back, not at every look", async () => {
   const x = await both();
   x.w.away = false;

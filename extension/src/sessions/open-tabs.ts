@@ -648,7 +648,11 @@ export class OpenTabs {
       for (const [session, tab] of [...this.open]) {
         const p = this.procs.get(session);
         if (!p || this.closing.has(session)) continue;
+        // its own window answers (over SSH it says when it does not): somebody may use it there, whatever became of this window
+        const live = (): boolean => this.host.keepTakeWhileAway === true && this.openAt(session) === "elsewhere";
+        if (live()) continue;
         if (await this.looksBusy(session, p.pid, "; looked at again at the next tick", "its conversation view here")) continue;
+        if (live()) continue;
         // a client came back during the look, or the view closed meanwhile: nothing is ended
         const again = this.host.presence?.() ?? seen;
         if (this.open.get(session) !== tab || this.closing.has(session) || again.present || this.now() - again.since < limit) continue;

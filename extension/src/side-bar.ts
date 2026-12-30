@@ -521,8 +521,9 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const clickAttaches = ctx.attach?.available() ?? false;
       const ours = ctx.attach?.isAttached(session, machine) ?? false;
       const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, cutOff, who: ctx.me, machine })
-        // while it opens, neither way to open it: they change places when its state does, and a double click would hit the other one
-        .filter((b) => !opening || (b.token !== "conversation" && b.token !== "open-terminal"));
+        // while it opens, neither way to open it nor Start: they change places when its state does (it is stopped for a moment on the
+        // way), and a double click would hit another one
+        .filter((b) => !opening || !["conversation", "open-terminal", "start"].includes(b.token));
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
       // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
