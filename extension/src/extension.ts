@@ -867,6 +867,9 @@ class VsHost implements UiHost {
   info(text: string): void {
     if (!this.quietAs) void vscode.window.showInformationMessage(text);
   }
+  okNotice(text: string): void {
+    if (!this.quietAs) void vscode.window.showInformationMessage(text, "OK");
+  }
   /** the hand-off's own notices: shown in a quiet window too */
   private notice(text: string): void {
     void vscode.window.showInformationMessage(text);
@@ -1265,7 +1268,7 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["answerPresence", "viewAway", "claimEnd", "sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["answerPresence", "okNotice", "viewAway", "claimEnd", "sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;

@@ -474,6 +474,7 @@ export class Workbench {
           warn: (x) => (host.warning ? host.warning(x) : host.error(x)),
           status: (x) => host.statusMessage?.(x),
           info: (x) => host.info(x),
+          ...(host.okNotice ? { notice: host.okNotice.bind(host) } : {}),
           log: (l) => {
             host.trace?.(l);
             host.log(l);

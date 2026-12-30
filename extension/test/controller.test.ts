@@ -5290,6 +5290,8 @@ test("what windows tell each other reaches OpenTabs from the host", () => {
     h.sessionTab = () => ({}) as never;
     h.viewAway = (pid: number) => pid === 7;
     h.claimEnd = (pid: number) => pid === 8;
+    const noticed: string[] = [];
+    h.okNotice = (x: string) => void noticed.push(x);
     const t = new FakeTransport() as unknown as Transport & Record<string, unknown>;
     t.sessionOpenAvailable = async () => true;
     t.sessionOpen = async () => ({ ok: true, value: { id: "c0ffee", dir: "/work/lane-a", program: "agent", args: [] } });
@@ -5298,6 +5300,8 @@ test("what windows tell each other reaches OpenTabs from the host", () => {
     const got = [host.viewAway?.(7), host.viewAway?.(8), host.claimEnd?.(7), host.claimEnd?.(8)];
     wb.stop();
     assert.deepEqual(got, [true, false, false, true]);
+    (host as { notice?(x: string): void }).notice?.("said");
+    assert.deepEqual(noticed, ["said"]);
   }
 });
 

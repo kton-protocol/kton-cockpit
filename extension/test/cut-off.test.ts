@@ -19,6 +19,7 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
   const win = (name: string, more: Partial<TabHost> = {}) => {
     const warned: string[] = [];
     const status: string[] = [];
+    const noticed: string[] = [];
     const logs: string[] = [];
     const timers: Array<() => void> = [];
     let changes = 0;
@@ -28,6 +29,7 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
       openTab: () => assert.fail("no terminal tab"),
       warn: (x) => void warned.push(x),
       status: (x) => void status.push(x),
+      notice: (x) => void (noticed.push(x), call("notice")),
       log: (x) => void logs.push(x),
       window: name,
       startOf: () => "5",
@@ -58,7 +60,7 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
       sessionTakeRefreshAvailable: async () => true,
       sessionTakeRefresh: async () => ({ ok: true, value: {} }),
     }), host, () => "me", () => void changes++);
-    return { ct, warned, status, logs, tick: () => timers.forEach((f) => f()), changes: () => changes };
+    return { ct, warned, noticed, status, logs, tick: () => timers.forEach((f) => f()), changes: () => changes };
   };
   return { w, win, ends, files };
 }
@@ -84,9 +86,10 @@ test("Open conversation on a session whose window lost its connection: ended whe
   assert.equal(x.now.ct.openAt("s-a"), "cut-off");
   await x.now.ct.openTab("s-a", "lane-a", undefined, undefined, "taken by you");
   await settle();
-  const opened = ["new: end 700", "new: release", "new: handover", "new: close 700", "new: take", "new: open", "new: window /work/lane-a"];
+  const opened = ["new: end 700", "new: release", "new: handover", "new: close 700", "new: notice", "new: take", "new: open", "new: window /work/lane-a"];
   assert.deepEqual(x.w.calls, opened);
   assert.deepEqual(x.now.warned, []);
+  assert.deepEqual(x.now.noticed, ["An old window of lane-a may still be open. What you type there does not arrive. Copy any text you still need, then close it."]);
   assert.equal(x.now.ct.openAt("s-a"), "elsewhere", "its new window answers");
   assert.deepEqual(x.w.said, [{ session: "s-a", to: "window" }], "the old window can tell its person");
   x.ends(700);
@@ -105,6 +108,7 @@ test("a conversation in a window that lost its connection works on: nothing is e
   assert.equal(await x.now.ct.freeCutOff("s-a", "lane-a"), false);
   assert.deepEqual(x.w.calls, []);
   assert.deepEqual(x.now.warned, Array(2).fill("lane-a is finishing a turn. Open it again when it ends."));
+  assert.deepEqual(x.now.noticed, [], "nothing was ended");
   assert.ok(x.now.ct.isOpen("s-a"));
 });
 
@@ -128,6 +132,7 @@ test("the old window ends and hands back its conversation in the same moment: th
   await x.now.ct.openTab("s-a", "lane-a");
   assert.deepEqual(x.w.calls, []);
   assert.deepEqual(x.now.warned, ["lane-a is being handed back; open it again in a moment"]);
+  assert.deepEqual(x.now.noticed, []);
   assert.equal(x.now.ct.isOpen("s-a"), false);
   assert.equal(x.now.ct.isRefreshing("s-a"), false);
 });

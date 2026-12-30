@@ -116,6 +116,8 @@ export interface TabHost {
   every?(ms: number, f: () => void): () => void;
   /** An information message (a chat that did not start). */
   info?(text: string): void;
+  /** An information message with an OK button, which stays among the notifications until it is answered. */
+  notice?(text: string): void;
   /** Whether the window runs in a browser (code-server): a second window is then a second browser tab, and a window on the session's folder opens its chat here. */
   web?(): boolean;
   /** This window's folder: in a browser, a session in it opens its conversation in the chat here. */
@@ -304,6 +306,8 @@ export const OPEN_HERE = "open in a tab here";
 /** The same for a conversation another window shows, and for one whose window does not answer (cut off, or closed over SSH). */
 export const OPEN_ELSEWHERE = "open in another window";
 export const WINDOW_CUT_OFF = "window not answering";
+/** Said here once a click ended the conversation of a window that does not answer (closed, or cut off). */
+export const oldWindowText = (lane: string): string => `An old window of ${lane} may still be open. What you type there does not arrive. Copy any text you still need, then close it.`;
 /** An open or an attach that waits for a turn: a closed or cut-off window's conversation works on. */
 export const finishingTurn = (lane: string): string => `${lane} is finishing a turn. Open it again when it ends.`;
 
@@ -706,7 +710,10 @@ export class OpenTabs {
       // it ended, or its window is back, during the look: nothing is ended
       if (this.open.get(session) !== tab || this.closing.has(session)) return tell(`${lane} is being handed back; open it again in a moment`);
       if (this.openAt(session) !== "cut-off") return tell(`${lane} is ${OPEN_ELSEWHERE}.`);
-      return (await this.endView(session, tab, p, "in a window that lost its connection", to)) || tell(`${lane} is being handed back; open it again in a moment`);
+      if (!(await this.endView(session, tab, p, "in a window that lost its connection", to))) return tell(`${lane} is being handed back; open it again in a moment`);
+      // that window can often not say it itself: VS Code may give up its connection to the extensions for good while the rest of it is back
+      this.host.notice?.(oldWindowText(lane));
+      return true;
     } finally {
       this.freeing.delete(session);
     }

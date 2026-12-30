@@ -1680,6 +1680,11 @@ test("from the click on, the row says opening, for Open conversation and for Ope
     assert.deepEqual(said(), before);
     const done = b.sb.button(0, id, token).catch(() => undefined);
     assert.deepEqual(said(), ["opening…", "● idle"], token);
+    assert.equal(b.last()?.nodes[0]?.contextValue, "session stop click", "neither way to open it meanwhile: a double click hits none");
+    assert.equal(b.last()?.nodes[1]?.contextValue, "session open-terminal conversation stop click");
+    b.statuses.length = 0;
+    await b.sb.click(0, id);
+    assert.deepEqual(b.statuses, ["a is opening already"]);
     await tick();
     let_go(ok);
     await done;

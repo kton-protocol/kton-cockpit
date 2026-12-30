@@ -139,6 +139,8 @@ export interface UiHost {
   /** Whether a run artifact's bytes hash to the sha256 its claim names: "ok", "no-folder" (no artifacts folder in this window), or why not. */
   verifyArtifact?(t: import("./artifacts.js").ArtifactTarget): Promise<"ok" | "no-folder" | { readonly why: string }>;
   info(text: string): void;
+  /** An information message with an OK button: it stays among the notifications until it is answered. */
+  okNotice?(text: string): void;
   /** A warning toast (the warning colour's place); absent on a host without it: the controller says it with info. */
   warn?(text: string): void;
   error(text: string): void;

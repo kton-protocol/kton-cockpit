@@ -494,7 +494,8 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
     // the state of an act that ended stays with the row (keyed by its id) whatever re-reads happen: even when the act is no
     // longer offered on the row's new state (Start on a row that is now running), its Done or Failed shows until it expires
     for (let i = 0; i < p.acts.length; i++) state ??= ctx.state?.(id, i);
-    if (p.tree.bySurface && machine === undefined && ctx.opening?.has(row[p.tree.bySurface] ?? "")) state = { phase: "running", text: OPENING };
+    const opening = p.tree.bySurface !== undefined && machine === undefined && (ctx.opening?.has(row[p.tree.bySurface] ?? "") ?? false);
+    if (opening) state = { phase: "running", text: OPENING };
     // a reviews-waiting tree: the commit's age (D26, from `since`) first in the description, after the title
     const age = p.tree.count === "waiting" ? ageWords(row["since"], ctx.now?.() ?? Date.now()) : "";
     const columns = [age, joined(row, p.tree.description)].filter(Boolean).join(" · ") || undefined;
@@ -519,7 +520,9 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       // a session row: a click opens it in a terminal (a not-started one has no click), its acts are the workgroup's buttons, each with its CLI line in the tooltip
       const clickAttaches = ctx.attach?.available() ?? false;
       const ours = ctx.attach?.isAttached(session, machine) ?? false;
-      const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, cutOff, who: ctx.me, machine });
+      const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, cutOff, who: ctx.me, machine })
+        // while it opens, neither way to open it: they change places when its state does, and a double click would hit the other one
+        .filter((b) => !opening || (b.token !== "conversation" && b.token !== "open-terminal"));
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
       // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
@@ -932,8 +935,8 @@ export class SideBar {
 
   /** the sessions of this PC a click opens now: their rows say so */
   private readonly opening = new Set<string>();
-  private async whileOpening(session: string, open: () => Promise<void>): Promise<void> {
-    if (this.opening.has(session)) return open();
+  private async whileOpening(session: string, label: string, open: () => Promise<void>): Promise<void> {
+    if (this.opening.has(session)) return this.d.status?.(`${label} is opening already`);
     this.opening.add(session);
     this.render();
     try {
@@ -1066,7 +1069,7 @@ export class SideBar {
     if (machine !== undefined) return this.openRemote(row, session, label, machine);
     const tabs = this.d.tabs?.available() ? this.d.tabs : undefined;
     if (!tabs || (tabs.isOpen(session) && tabs.openAt?.(session) !== "cut-off")) return;
-    return this.whileOpening(session, () => this.openConversation(tabs, slot, nodeId, row, label, session));
+    return this.whileOpening(session, label, () => this.openConversation(tabs, slot, nodeId, row, label, session));
   }
 
   private async openConversation(tabs: SessionTabs, slot: number, nodeId: string, row: Row, label: string, session: string): Promise<void> {
@@ -1280,7 +1283,7 @@ export class SideBar {
     if (!attach?.available()) return;
     // the conversation's window lost its connection: ended first when idle, else nothing opens
     if (at === "cut-off")
-      return this.whileOpening(session, async () => {
+      return this.whileOpening(session, label, async () => {
         if (await this.d.tabs?.freeCutOff?.(session, label)) await attach.attach(session, label, this.terminalTitle(session, label, row));
       });
     // a lane that is not started has no click (its row has no command); a click that comes anyway starts nothing
@@ -1294,7 +1297,7 @@ export class SideBar {
     const scope = this.d.surface?.();
     const hold = scope?.held.get(session);
     const taken = hold?.state === "held" ? holdText(hold, scope?.isMe) : undefined;
-    return this.whileOpening(session, async () => {
+    return this.whileOpening(session, label, async () => {
       if (!attach.isAttached(session) && this.d.tabs?.freeLeft && !(await this.d.tabs.freeLeft(session, label, taken))) return;
       await attach.attach(session, label, this.terminalTitle(session, label, row));
     });
