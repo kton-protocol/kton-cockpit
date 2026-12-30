@@ -54,6 +54,10 @@ var Features = []string{"recorder.story", "recorder.reproduce", "recorder.reprod
 
 func init() {
 	commands = commandList()
+	for i := range commands {
+		run := commands[i].Run
+		commands[i].Run = func(ctx context.Context, args []string) error { return wholeRefusal(run(ctx, args)) }
+	}
 	module.Register(module.Module{
 		Name:     "recorder",
 		OneShot:  true, // every command ends; only reproduce --sign signs (a reproduces claim, through the core)
@@ -62,6 +66,19 @@ func init() {
 		// what a frontend checks in version --json before it calls these verbs (the kton-recorder extension)
 		Features: Features,
 	})
+}
+
+// wholeRefusal puts what the recorder said around a refusal into the refusal: which step it was, what is written all the
+// same, what to do. The command line prints a refusal's reason only, so the words around one were lost. It stays the
+// refusal it was (its code, exit 2).
+func wholeRefusal(err error) error {
+	var r *cockpit.Refusal
+	if !errors.As(err, &r) || err.Error() == r.Reason {
+		return err
+	}
+	c := *r
+	c.Reason = err.Error()
+	return &c
 }
 
 // The command line only parses, calls the cockpit's Go API and prints.

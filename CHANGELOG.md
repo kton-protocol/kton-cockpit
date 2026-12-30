@@ -27,10 +27,13 @@
 
 ### Fixed
 
+- **A refusal of a recorder command says all of it.** The command line printed only the inner reason, so what the recorder
+  said around it was lost: which step was not checked in, that the files are written but not committed, what was brought
+  before the failure, that `cockpit recorder record on` adds a missing template, and the branch of a colleague that has the
+  record. All of it is printed now, also in `--json`; codes and exit codes are as before.
 - **On improve, an id the folder does not know says what to do.** Check-out, restore, select, note and review answered
   "no foton … in this repo's registry" for a step that was published after the folder was last brought up to date. The
-  improve module can now add what to do about it (`UnknownHinter`, optional). Until it does, the message is as before; in
-  git it still names the branch that has the record. Checked by `recorder/recordermod/unknownhint_test.go`.
+  improve module can now add what to do about it (`UnknownHinter`, optional). Until it does, the message is as before. Checked by `recorder/recordermod/unknownhint_test.go`.
 - **`session stop` says when it kept a session from coming back.** For a session that a window had opened and closed again
   at once it said "not running", as if nothing was done, though it had stopped the sweep from starting the session again.
   Now it says "not running; it stays stopped".
