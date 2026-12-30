@@ -123,3 +123,46 @@ func TestTheTraceOfOpenGoesWhenTheSessionRunsAndWhenOpenIsRefused(t *testing.T) 
 		t.Error("a refused open left its trace")
 	}
 }
+
+// exitSeen calls seen as the program is told to end.
+type exitSeen struct {
+	fake
+	seen func()
+}
+
+func (f exitSeen) Exit() [][]string { f.seen(); return f.fake.Exit() }
+
+// The trace is there before the program is told to end, so an open killed in between leaves it too, and the sweep never
+// starts a second program beside one that still runs: with the terminal up, the trace alone hands nothing back.
+func TestOpenLeavesItsTraceBeforeItEndsTheProgram(t *testing.T) {
+	h := openHost(t)
+	asked, early := false, false
+	h.Adapter = exitSeen{h.Adapter.(fake), func() { asked, early = true, early || !h.opening("a") }}
+	if _, err := h.Open("a"); err != nil {
+		t.Fatal(err)
+	}
+	if !asked || early {
+		t.Error("the program was told to end before the trace was there")
+	}
+
+	h = openHost(t)
+	if err := writeJSON(h.openingPath("a"), map[string]string{"at": h.stamp()}); err != nil { // killed before the end
+		t.Fatal(err)
+	}
+	if s := lapse(t, h); len(s.HandedBack) != 0 {
+		t.Fatalf("released %+v beside a running terminal", s)
+	}
+}
+
+// A view that was seen and is gone without its marker is no longer the trace's: the sweep leaves that lane as it is.
+func TestSweepLeavesALaneWhoseViewWasSeenToItsMarker(t *testing.T) {
+	h := openHost(t)
+	if _, err := h.Open("a"); err != nil {
+		t.Fatal(err)
+	}
+	hook(t, h, os.Getpid(), "", "SessionStart")
+	hook(t, h, os.Getpid(), "", "SessionEnd")
+	if s := lapse(t, h); len(s.HandedBack) != 0 || up(h, "a") {
+		t.Fatalf("released %+v", s)
+	}
+}

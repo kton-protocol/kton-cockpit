@@ -4920,7 +4920,8 @@ session's lane it reads from signed lane@1 claims, only where its configuration 
   `open` MUST leave that trace before it ends the program, and a start, a view's or terminal's `SessionStart` and
   `session stop` MUST remove it, so that a session stopped before `open`, or by a person after it, stays stopped
   (checked by `TestSweepHandsBackALaneOpenedForAWindowThatNeverShowedIt`, `TestSweepLeavesAStoppedLaneStoppedAfterOpen`,
-  `TestTheTraceOfOpenGoesWhenTheSessionRunsAndWhenOpenIsRefused`). A window on the host records no container: a panel process of
+  `TestTheTraceOfOpenGoesWhenTheSessionRunsAndWhenOpenIsRefused`, `TestOpenLeavesItsTraceBeforeItEndsTheProgram`,
+  `TestSweepLeavesALaneWhoseViewWasSeenToItsMarker`). A window on the host records no container: a panel process of
   this machine that resumes the session's conversation MUST be ended there, and with a `host` marker a pid that is
   gone or another process's MUST count as gone, never signalled; the take is released and the session handed back
   as above (checked by `TestSweepEndsAHostViewOfALapsedConversationTake`, `TestSweepHostViewAlreadyGone`,
