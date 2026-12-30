@@ -78,10 +78,12 @@
 - **Open conversation on another machine says after 2 seconds that it waits for the cockpit.** A second click meanwhile
   asks nothing.
 - **A conversation window for another machine that is closed or cut off gives the session back.** The session returns
-  to its terminal. Before its conversation is up, that takes about a minute; after that, it takes
-  `kton.sessions.leftOpenMinutes` (3) without an answer, once the conversation is idle. A running turn is not cut short.
-  Before, the session could stay stopped for as long as VS Code keeps the window's process, 3 hours by default. A chat
-  that a restored tab started in such a window is ended first.
+  to its terminal. Before its conversation is up (for another machine, or in a browser), that takes about a minute; after
+  that, it takes `kton.sessions.leftOpenMinutes` (3) without an answer, once the conversation is idle. A running turn is
+  not cut short. Before, the session could stay stopped for as long as VS Code keeps the window's process, 3 hours by
+  default. A chat that a restored tab started in such a window is ended first.
+- **A usual window over SSH that is cut off gives the sessions of its conversations back too**, by the same rule. A turn
+  that runs in such a window is not cut short, also when nobody uses the window for a while.
 - **A conversation opened in a window where VS Code restores its old chat tab keeps its session.** The session was
   released after 2 minutes although the chat ran on.
 - **Opening a decision by its id no longer calls it decided when it is for another decider.** It says whose it is and
