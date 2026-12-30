@@ -539,6 +539,9 @@ if wanted T27; then begin T27 "record this folder"
   then_ shim "the script reading data/raw/x.csv runs under the shim" traced "$F27" "sh count.sh"
   then_ recorder "it is recorded, x.csv known by hash" sh -c "cd '$F27' && $R check-in n.txt --json > '$WORK/c.json' && grep -q \$(sha256sum data/raw/x.csv | cut -c1-64) '$WORK/c.json'"
   then_ recorder "check-in never commits x.csv" sh -c "cd '$F27' && $R check-in n.txt --describe 'count.sh=count' >/dev/null && ! git ls-files | grep -q x.csv"
+  ( cd "$F27" && echo 'c,d' > data/y.csv && printf 'wc -c data/y.csv > y.txt\n' > county.sh )
+  then_ shim "a script reading data/y.csv, which git does not ignore, runs under the shim" traced "$F27" "sh county.sh"
+  then_ recorder "check-in --hash-only never commits y.csv, and the step is checked in" sh -c "cd '$F27' && $R check-in y.txt --hash-only data/y.csv >/dev/null && git ls-files | grep -q '^y.txt' && ! git ls-files | grep -q y.csv"
   then_ recorder "record off: nothing in the folder changes" sh -c "cd '$F27' && s=\$(git status --porcelain) && $R record off >/dev/null && [ \"\$(git status --porcelain)\" = \"\$s\" ]"
   then_ recorder "after record off, a new run is not recorded" sh -c "cd '$F27' && printf 'wc -c data/raw/x.csv > m.txt\n' > count2.sh && KTON_TRACE_LOG='$F27/.kton/local/trace.tsv' KTON_TRACE_HASH='$F27' LD_PRELOAD='$SHIM' sh count2.sh; ! $R check-in m.txt --json 2>/dev/null | grep -q count2.sh"
   end_
