@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ASK_WINDOW_MS, AnswerPresence, OpenTabs, REFRESH_MS, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { ASK_WINDOW_MS, AnswerPresence, OpenTabs, REFRESH_MS, STARTING_TTL_S, TAKE_TTL_S, PRESENCE_MS, WATCHDOG_MS, HEARTBEAT_MS, windowPresence, heartbeatPresence, heartbeatPath, mtimeOf, ClientPresenceSource, type OpenedTab, type SessionTabCalls, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 import { SESSION_OPEN_UNAVAILABLE, cockpitHasTakeRefresh, cockpitHasTakeConversation, type Outcome, type SessionOpened } from "../src/transport/port.js";
 
 const OPENED: SessionOpened = { dir: "/work/lane-a", id: "c0ffee", program: "agent", args: ["--resume", "c0ffee"] };
@@ -14,7 +14,7 @@ const settle = async (): Promise<void> => {
 
 type Answer = Outcome<unknown> | "throws";
 
-function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean; endResult: "ended" | "other"; keepAway: boolean; pid: number | "unknown"; classCalls: boolean }> = {}) {
+function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Answer[]; records: TabRecords; states: Record<number, "runs" | "gone" | "other">; reconnect: number[]; adopt: boolean; clock: { t: number }; lastPresent: () => number; leftOpenMs: number; busy: () => boolean; endResult: "ended" | "other"; keepAway: boolean; pid: "unknown" | Promise<number>; classCalls: boolean }> = {}) {
   const calls: string[] = [];
   const refreshConversation: string[] = [];
   const answers = over.answers ?? [];
@@ -63,7 +63,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     return { pid: Promise.resolve(pid), close: () => t.close(), onClosed: (f) => (onClosed = f) };
   };
   const host: TabHost = {
-    openTab: () => (over.pid === "unknown" ? { ...tabOf(4242), pid: Promise.resolve(undefined) } : tabOf(4242)),
+    openTab: () => (over.pid === undefined ? tabOf(4242) : { ...tabOf(4242), pid: over.pid === "unknown" ? Promise.resolve(undefined) : over.pid }),
     ...(over.keepAway ? { keepTakeWhileAway: true } : {}),
     warn: (s) => void warned.push(s),
     status: (s) => void statuses.push(s),
@@ -78,6 +78,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     // the window state's presence, as the controller gives it: last seen `lastPresent()`, present within PRESENCE_MS
     ...(over.lastPresent ? { presence: () => windowPresence({ focused: false }, (over.lastPresent as () => number)(), over.clock ? over.clock.t : Date.now()) } : {}),
     ...(over.leftOpenMs !== undefined ? { leftOpenMs: () => over.leftOpenMs as number } : {}),
+    firstRefreshMs: 50,
     ...(over.busy ? { busy: () => (over.busy as () => boolean)() } : {}),
     wait: async () => undefined,
     every: (ms, f) => {
@@ -105,13 +106,34 @@ test("a take this window made is refreshed at once and then every 30 s, with --t
   assert.equal(REFRESH_MS, 30_000);
   assert.equal(TAKE_TTL_S, 300);
   assert.deepEqual(f.running().map((t) => t.ms), [30_000], "one timer, every 30 s");
-  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 300"], "the first refresh right after the take");
+  assert.equal(STARTING_TTL_S, 120);
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 120", "refresh s-a --as window-a --ttl 300"], "the first right after the take, sooner lapsed while nothing runs yet; the second as soon as the conversation runs");
+  assert.ok(f.calls.indexOf("refresh s-a --as window-a --ttl 120") < f.calls.indexOf("open s-a"), "before the open ends the program in tmux");
   await f.tick();
   await f.tick();
-  assert.deepEqual(f.refreshes(), Array(3).fill("refresh s-a --as window-a --ttl 300"));
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 120", ...Array(3).fill("refresh s-a --as window-a --ttl 300")], "300 once the conversation runs");
   assert.ok(f.ct.isRefreshing("s-a"));
-  assert.deepEqual(f.logs.filter((l) => /refresh/.test(l)), ["session s-a: refreshing its take every 30 s (ttl 300 s, as window-a)"]);
+  assert.deepEqual(f.logs.filter((l) => /refresh/.test(l)), ["session s-a: refreshing its take every 30 s (ttl 120 s until its conversation runs, then 300 s, as window-a)"]);
   assert.equal(f.calls.indexOf("take s-a --as window-a --conversation"), 0, "the take comes first");
+});
+
+test("a take that cannot be refreshed: the session is not opened (its program in tmux runs on), the take ends and the person reads why", async () => {
+  const no = (code: string, reason: string): Answer => ({ ok: false, refusal: { code, reason } });
+  for (const [answers, why, sent] of [
+    [["throws", "throws"], "cockpit timed out", 2],
+    [[no("session.busy", "the module is busy"), no("session.busy", "the module is busy")], "the module is busy", 2],
+    [[no("session.take-other", "held by window-b")], "held by window-b", 1],
+  ] as Array<[Answer[], string, number]>) {
+    const f = fake({ answers });
+    await f.ct.openTab("s-a", "lane-a");
+    await settle();
+    assert.ok(!f.calls.includes("open s-a"), why);
+    assert.equal(f.refreshes().length, sent, why);
+    assert.equal(f.calls.filter((c) => c === "release s-a").length, 1, why);
+    assert.deepEqual(f.warned, [`Can't open lane-a now: ${why}`]);
+    assert.equal(f.running().length, 0);
+    assert.equal(f.ct.isOpen("s-a"), false);
+  }
 });
 
 test("no timer and no refresh while no take is held", async () => {
@@ -199,10 +221,13 @@ test("a stop while the feature is still being asked starts no timer", async () =
   let answer: ((v: boolean) => void) | undefined;
   const c = (f.ct as unknown as { calls: () => SessionTabCalls }).calls();
   c.sessionTakeRefreshAvailable = () => new Promise((res) => (answer = res));
-  await f.ct.openTab("s-a", "lane-a");
+  const open = f.ct.openTab("s-a", "lane-a");
+  await settle();
   f.ct.stopRefreshing();
   answer?.(true);
+  await open;
   await settle();
+  assert.ok(!f.calls.includes("open s-a"), "the window goes: the program in tmux is left running");
   assert.equal(f.timers.length, 0);
   assert.deepEqual(f.refreshes(), []);
 });
@@ -227,7 +252,7 @@ test("a take adopted after a reload is refreshed by the adopting window: a recon
 
 for (const code of ["session.not-held", "session.take-other"]) {
   test(`a refresh refused with ${code} stops refreshing, logs it and reads the rows again; it does not take the session again`, async () => {
-    const f = fake({ answers: [{ ok: true, value: {} }, { ok: false, refusal: { code, reason: "s-a: no take of yours" } }] });
+    const f = fake({ answers: [{ ok: true, value: {} }, { ok: true, value: {} }, { ok: false, refusal: { code, reason: "s-a: no take of yours" } }] });
     await f.ct.openTab("s-a", "lane-a");
     await settle();
     const changed = f.changes();
@@ -241,17 +266,18 @@ for (const code of ["session.not-held", "session.take-other"]) {
     assert.ok(f.logs.includes(`session s-a: take refresh refused (${code}): s-a: no take of yours`));
     assert.equal(f.logs.filter((l) => /stopped refreshing/.test(l)).length, 1);
     await f.tick();
-    assert.equal(f.refreshes().length, 2);
+    assert.equal(f.refreshes().length, 3);
   });
 }
 
 test("a transient failure (timeout, cockpit busy) is logged and tried again at the next tick, with no toast", async () => {
-  const f = fake({ answers: ["throws", { ok: false, refusal: { code: "session.busy", reason: "the module is busy" } }] });
+  const f = fake({ answers: ["throws", { ok: true, value: {} }, { ok: true, value: {} }, { ok: false, refusal: { code: "session.busy", reason: "the module is busy" } }] });
   await f.ct.openTab("s-a", "lane-a");
   await settle();
+  assert.ok(f.ct.isOpen("s-a"), "the first refresh is asked once more at once: the open goes on");
   await f.tick();
   await f.tick();
-  assert.equal(f.refreshes().length, 3);
+  assert.equal(f.refreshes().length, 5);
   assert.ok(f.ct.isRefreshing("s-a"));
   assert.equal(f.running().length, 1);
   assert.equal(f.warned.length + f.infos.length, 0, "no toast");
@@ -267,12 +293,14 @@ test("a tick while the last refresh still runs sends no second one", async () =>
   const c = (f.ct as unknown as { calls: () => SessionTabCalls }).calls();
   const orig = c.sessionTakeRefresh;
   c.sessionTakeRefresh = (node, as, ttl) => new Promise((res) => (release = () => void orig?.(node, as, ttl).then(res)));
-  await f.ct.openTab("s-a", "lane-a");
+  const open = f.ct.openTab("s-a", "lane-a");
   await settle();
   await f.tick();
   await f.tick();
   assert.deepEqual(f.refreshes(), [], "still the first one, held");
+  assert.ok(!f.calls.includes("open s-a"), "the open waits for it");
   release?.();
+  await open;
   await settle();
   assert.equal(f.refreshes().length, 1);
 });
@@ -306,13 +334,18 @@ test("a refresh that never answers: two more ticks send no second refresh (the c
   const c = (f.ct as unknown as { calls: () => SessionTabCalls }).calls();
   let sent = 0;
   c.sessionTakeRefresh = () => (sent++, new Promise<Outcome<unknown>>(() => undefined));
-  await f.ct.openTab("s-a", "lane-a");
+  const open = f.ct.openTab("s-a", "lane-a");
   await settle();
   assert.equal(sent, 1, "the first refresh, at once");
   await f.tick();
   await f.tick();
   assert.equal(sent, 1, "no overlapping refresh");
   assert.ok(f.ct.isRefreshing("s-a"));
+  // the open does not wait for it without end: the program in tmux runs on, the take ends
+  await open;
+  assert.ok(!f.calls.includes("open s-a") && f.calls.includes("release s-a"));
+  assert.ok(!f.ct.isRefreshing("s-a"));
+  assert.match(f.warned.join(), /^Can't open lane-a now: the cockpit did not answer within \d+ s$/);
 });
 
 test("the feature word session.take-refresh", () => {
@@ -418,16 +451,16 @@ test("presence: a stale heartbeat stops the take refresh and the idle view is en
   (f.ct as unknown as { host: { presence: () => unknown } }).host.presence = () => src.presence();
   await f.ct.openTab("s-a", "lane-a");
   await settle();
-  assert.equal(f.refreshes().length, 1);
+  assert.equal(f.refreshes().length, 2);
   clock.t += 2 * MIN;
   beat = clock.t;
   await f.tick();
-  assert.equal(f.refreshes().length, 2, "a fresh heartbeat: refreshed");
+  assert.equal(f.refreshes().length, 3, "a fresh heartbeat: refreshed");
   clock.t += 4 * MIN;
   // only the refresh timer fires (the watchdog's next tick is up to a minute away)
   for (const t of f.running().filter((t) => t.ms === REFRESH_MS)) t.f();
   await settle();
-  assert.equal(f.refreshes().length, 2, "a heartbeat 4 min old: not refreshed, whatever the window says");
+  assert.equal(f.refreshes().length, 3, "a heartbeat 4 min old: not refreshed, whatever the window says");
   assert.deepEqual(f.ended, [4242], "the refresh's look ends the idle view at once, not at the watchdog's next tick");
   assert.ok(f.calls.includes("release s-a"));
 });
@@ -440,15 +473,15 @@ test("presence: with no client the take is still refreshed for leftOpenMinutes, 
   await settle();
   clock.t += 6 * MIN;
   await f.tick();
-  assert.equal(f.refreshes().length, 2, "no client for 6 min, within 10: refreshed");
+  assert.equal(f.refreshes().length, 3, "no client for 6 min, within 10: refreshed");
   assert.deepEqual(f.ended, []);
   assert.ok(!f.logs.some((l) => /no window client/.test(l)));
   clock.t += 3 * MIN;
   await f.tick();
-  assert.equal(f.refreshes().length, 3, "9 min: refreshed");
+  assert.equal(f.refreshes().length, 4, "9 min: refreshed");
   clock.t += 2 * MIN;
   await f.tick();
-  assert.equal(f.refreshes().length, 3, "11 min: not refreshed");
+  assert.equal(f.refreshes().length, 4, "11 min: not refreshed");
   assert.deepEqual(f.ended, [4242], "and the idle view is ended in the same tick");
   const after = f.calls.slice(f.calls.indexOf("open s-a") + 1).filter((l) => !l.startsWith("refresh"));
   assert.deepEqual(after, ["release s-a", "handover s-a --wait-pid 4242"], "released, then handed back");
@@ -478,18 +511,18 @@ test("presence: with a client present the take is refreshed with --ttl 300; with
   const f = fake({ clock, lastPresent: () => seen });
   await f.ct.openTab("s-a", "lane-a");
   await settle();
-  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 300"]);
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 120", "refresh s-a --as window-a --ttl 300"]);
   clock.t += 4 * MIN;
   await f.tick();
-  assert.equal(f.refreshes().length, 2, "a change 4 min ago: present");
+  assert.equal(f.refreshes().length, 3, "a change 4 min ago: present");
   clock.t += 2 * MIN;
   await f.tick();
   await f.tick();
-  assert.equal(f.refreshes().length, 2, "no client for 6 min: no refresh sent");
+  assert.equal(f.refreshes().length, 3, "no client for 6 min: no refresh sent");
   assert.deepEqual(f.logs.filter((l) => /no window client/.test(l)), ["session s-a: no window client: the take is not refreshed and lapses"], "said once per lapse");
   seen = clock.t;
   await f.tick();
-  assert.deepEqual(f.refreshes().slice(2), ["refresh s-a --as window-a --ttl 300"], "a client back: refreshed again");
+  assert.deepEqual(f.refreshes().slice(3), ["refresh s-a --as window-a --ttl 300"], "a client back: refreshed again");
   assert.ok(f.ct.isRefreshing("s-a"));
   clock.t += 6 * MIN;
   await f.tick();
@@ -499,7 +532,7 @@ test("presence: with a client present the take is refreshed with --ttl 300; with
 test("presence: the first refresh after a lapse that the module refuses says the view lost the lane, once; refreshing stops (no loop)", async () => {
   const clock = { t: 1_000_000 };
   let seen = clock.t;
-  const f = fake({ clock, lastPresent: () => seen, answers: [{ ok: true, value: {} }, { ok: false, refusal: { code: "session.not-held", reason: "no take on s-a" } }] });
+  const f = fake({ clock, lastPresent: () => seen, answers: [{ ok: true, value: {} }, { ok: true, value: {} }, { ok: false, refusal: { code: "session.not-held", reason: "no take on s-a" } }] });
   await f.ct.openTab("s-a", "lane-a");
   await settle();
   clock.t += 10 * MIN;
@@ -507,14 +540,14 @@ test("presence: the first refresh after a lapse that the module refuses says the
   seen = clock.t;
   const changes = f.changes();
   await f.tick();
-  assert.equal(f.refreshes().length, 2);
+  assert.equal(f.refreshes().length, 3);
   assert.ok(!f.ct.isRefreshing("s-a"));
   assert.equal(f.running().length, 0, "no timer left: never asked again");
   assert.deepEqual(f.warned, ["s-a's conversation view lost the lane while no window client was present: it is back in its terminal. Open it again with a click."]);
   assert.ok(f.changes() > changes, "the rows are drawn again");
   await f.tick();
   await f.tick();
-  assert.equal(f.refreshes().length, 2);
+  assert.equal(f.refreshes().length, 3);
   assert.equal(f.warned.length, 1);
 });
 
@@ -683,7 +716,7 @@ test("a class transport (methods that read this, as the cockpit CLI's) is refres
   await f.ct.openTab("s-a", "lane-a");
   await settle();
   await f.tick();
-  assert.deepEqual(f.refreshes(), Array(2).fill("refresh s-a --as window-a --ttl 300"));
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 120", ...Array(2).fill("refresh s-a --as window-a --ttl 300")]);
   assert.ok(!f.logs.some((l) => /take refresh failed/.test(l)), f.logs.filter((l) => /refresh/.test(l)).join(" | "));
 });
 
@@ -733,7 +766,7 @@ test("keepTakeWhileAway: the take of a busy view is refreshed until its turn end
     clock.t += REFRESH_MS;
     await f.tick();
   }
-  assert.equal(f.refreshes().length, 41, "20 minutes away: every refresh was sent");
+  assert.equal(f.refreshes().length, 42, "20 minutes away: every refresh was sent");
   assert.deepEqual(f.ended, []);
   assert.ok(!f.logs.some((l) => /lapses/.test(l)));
   busy = false;
@@ -758,4 +791,61 @@ test("keepTakeWhileAway: a view whose process is not known cannot be ended by th
   await f.tick();
   assert.equal(f.refreshes().length, sent);
   assert.ok(f.logs.includes("session s-a: no window client: the take is not refreshed and lapses"));
+});
+
+test("the first refresh goes out also when no client was seen for long: the click is one, and the open must never go under a take that cannot lapse", async () => {
+  const clock = { t: 100 * PRESENCE_MS };
+  const f = fake({ clock, lastPresent: () => 0, leftOpenMs: 1 });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.deepEqual(f.calls.slice(0, 4), ["take s-a --as window-a --conversation", "feature?", "refresh s-a --as window-a --ttl 120", "open s-a"]);
+});
+
+test("as soon as the conversation runs its take gets the long ttl, beside a refresh that hangs and with no client seen: else the sweep would end a running conversation", async () => {
+  const clock = { t: 100 * PRESENCE_MS };
+  let runs: (pid: number) => void = () => undefined;
+  const f = fake({ clock, lastPresent: () => 0, pid: new Promise((r) => (runs = r)) });
+  await f.ct.openTab("s-a", "lane-a");
+  await settle();
+  assert.deepEqual(f.refreshes(), ["refresh s-a --as window-a --ttl 120"]);
+  // the next one hangs
+  const c = (f.ct as unknown as { calls: () => SessionTabCalls }).calls();
+  const orig = c.sessionTakeRefresh as NonNullable<SessionTabCalls["sessionTakeRefresh"]>;
+  c.sessionTakeRefresh = () => new Promise(() => undefined);
+  await f.tick();
+  c.sessionTakeRefresh = orig;
+  await f.tick();
+  assert.equal(f.refreshes().length, 1, "a tick sends none beside it");
+  runs(4242);
+  await settle();
+  assert.deepEqual(f.refreshes().slice(1), ["refresh s-a --as window-a --ttl 300"]);
+});
+
+test("a cockpit that could not say its features is not one without take-refresh: the refresh asks again, and when it fails too nothing is opened", async () => {
+  for (const ok of [true, false]) {
+    const f = fake(ok ? {} : { answers: ["throws", "throws"] });
+    const c = (f.ct as unknown as { calls: () => SessionTabCalls }).calls();
+    c.sessionTakeRefreshAvailable = () => Promise.reject(new Error("version failed"));
+    await f.ct.openTab("s-a", "lane-a");
+    await settle();
+    assert.equal(f.calls.includes("open s-a"), ok);
+    assert.equal(f.ct.isRefreshing("s-a"), ok);
+    assert.equal(f.calls.includes("release s-a"), !ok);
+  }
+});
+
+test("the CLI asks for the feature again after a version that could not be read; an answer is kept", async () => {
+  const { CliTransport } = await import("../src/transport/cli.js");
+  let asked = 0;
+  class T extends CliTransport {
+    protected override async readVersion() {
+      if (++asked === 1) throw new Error("version failed");
+      return { text: "cockpit", facts: JSON.stringify({ cockpit: "v0.6.0", features: ["session.take-refresh"] }) };
+    }
+  }
+  const t = new T({ executable: "cockpit", cwd: "/" });
+  await assert.rejects(t.sessionTakeRefreshAvailable(), /version failed/);
+  assert.equal(await t.sessionTakeRefreshAvailable(), true);
+  assert.equal(await t.sessionTakeRefreshAvailable(), true);
+  assert.equal(asked, 2);
 });
