@@ -348,6 +348,8 @@ export const attachedOnRow = (row: Row): boolean => isYes(row["attached"]) || (r
 export const DETACH_POLL_MS = 500;
 /** ... and at most this long; then it says so and takes nothing. */
 export const DETACH_LIMIT_MS = 10_000;
+/** An open request to another machine without an answer for this long: the window says that it waits. */
+export const REMOTE_WAIT_MS = 2000;
 
 /** The pick of a row's acts: `<act label> <row label>`, `opens a terminal` for a terminal act, the filled-in CLI line as detail. */
 export function actionPick(rowLabel: string, offered: readonly Offered[]): { title: string; items: PickItem[] } {
@@ -662,6 +664,8 @@ export interface SideBarDeps {
   remote?: RemoteWindow;
   /** `session open-request <name> --machine <m>` (the transport's): that window opens the conversation; absent: as a cockpit without the word */
   openRequest?(session: string, machine: string): Promise<Outcome<unknown>>;
+  /** a notice that can be closed again, for a wait that ends by itself; absent: the status bar says it */
+  waitNotice?(text: string): { close(): void };
 }
 
 /** What the side bar needs of the session terminals (src/sessions/attach.ts). */
@@ -1074,7 +1078,16 @@ export class SideBar {
     if (ssh === undefined) this.d.log(`session ${label} on ${machine}: this window cannot see whether ${REMOTE_SSH_EXTENSION} is installed (it runs remotely itself); opening, VS Code says if it is missing`);
     // the request first: the window there claims it at its start and opens the conversation itself (and hands it back on close)
     const unavailable: Outcome<unknown> = { ok: false, refusal: { code: OPEN_REQUEST_UNAVAILABLE, reason: "no open-request" } };
-    const asked = this.d.openRequest ? await this.d.openRequest(session, machine).catch((e: unknown): Outcome<unknown> => ({ ok: false, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } })) : unavailable;
+    // one request at a time: a second click while the first still waits would ask that machine twice
+    const key = `${machine}\0${session}`;
+    if (this.asking.has(key)) return this.d.log(`session ${label} on ${machine}: its conversation is being opened already`);
+    this.asking.add(key);
+    let asked: Outcome<unknown>;
+    try {
+      asked = this.d.openRequest ? await this.waitShown(`${label} on ${machine}`, this.d.openRequest(session, machine)).catch((e: unknown): Outcome<unknown> => ({ ok: false, refusal: { code: "error", reason: e instanceof Error ? e.message : String(e) } })) : unavailable;
+    } finally {
+      this.asking.delete(key);
+    }
     if (!asked.ok && asked.refusal.code !== OPEN_REQUEST_UNAVAILABLE) return say(`Can't open ${label} on ${machine}: ${asked.refusal.reason}`);
     if (!asked.ok) {
       // an older cockpit: the window still opens, as a full workbench; its person opens the conversation there
@@ -1084,6 +1097,30 @@ export class SideBar {
     } else this.d.log(`session ${label} on ${machine}: asked ${machine} to open its conversation in the next window on ${dir}`);
     this.d.log(`session ${label} on ${machine}: opening a new window on ${remoteFolderUri(dest, dir)}`);
     await remote.open(remoteAuthority(dest), dir);
+  }
+
+  /** the sessions of other machines whose open request has no answer yet */
+  private readonly asking = new Set<string>();
+
+  /** The answer of an open request; from REMOTE_WAIT_MS on, the person sees what the window waits for (the cockpit can be busy, a git pull that hangs). */
+  private async waitShown<T>(what: string, answer: Promise<T>): Promise<T> {
+    const text = `Opening the conversation of ${what}: waiting for the cockpit to answer. A new window opens then.`;
+    const now = (): number => this.d.now?.() ?? Date.now();
+    const from = now();
+    let notice: { close(): void } | undefined;
+    const slow = this.clock.setTimeout(() => {
+      this.d.log(`session ${what}: no answer to the open request yet (${REMOTE_WAIT_MS / 1000} s)`);
+      if (this.d.waitNotice) notice = this.d.waitNotice(text);
+      else this.d.status?.(text);
+    }, REMOTE_WAIT_MS);
+    try {
+      return await answer;
+    } finally {
+      this.clock.clearTimeout(slow);
+      notice?.close();
+      const ms = now() - from;
+      if (ms >= REMOTE_WAIT_MS) this.d.log(`session ${what}: the open request took ${Math.round(ms / 1000)} s`);
+    }
   }
 
   /** A session's row in the session trees as last read (the module's answer); undefined when no session tree shows it. Never another machine's. */

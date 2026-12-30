@@ -5617,3 +5617,14 @@ test("events: with events live from the start, a pull failure from before the st
   assert.equal(h.status.get("transport") ?? "", "", "the failure is over");
   wb.stop();
 });
+
+test("the side bar's wait for another machine shows in the window's closable notice", () => {
+  const h = new FakeHost();
+  (h as unknown as { sideBar: unknown }).sideBar = new Proxy({}, { get: () => () => undefined });
+  const wb = new Workbench(new FakeTransport(), h, queries, identity, DEFAULT_CONFIG, new Scheduler(manualClock));
+  const d = (wb as unknown as { sideBar: { d: { waitNotice?(text: string): { close(): void } } } }).sideBar.d;
+  const n = d.waitNotice?.("waiting");
+  assert.deepEqual(h.notices, [{ text: "waiting", closed: false }]);
+  n?.close();
+  assert.equal(h.notices[0]?.closed, true);
+});
