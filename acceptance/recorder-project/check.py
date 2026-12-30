@@ -98,6 +98,7 @@ if listing is not None:
     lost = [f["path"] for f in files if not os.path.exists(os.path.join(root, f["path"])) and f.get("here") != "missing"]
     say(not lost, "I-3", "a gone file is said missing" + (": not said for " + ", ".join(lost) if lost else ""))
     text = lt.stdout
+    paths += [r["path"] for r in listing.get("results") or []]  # what was made here, not checked out
     nottext = [p for p in set(paths) if p not in text]
     lines = [l for l in text.splitlines() if l.strip() and not l.startswith(" ")]
     extra = [l for l in lines if not any(p in l for p in paths) and "could not be read" not in l and "not read" not in l and "nothing" not in l.lower()]

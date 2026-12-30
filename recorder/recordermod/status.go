@@ -11,9 +11,10 @@ import (
 )
 
 // `cockpit recorder status [--json]` says which steps here no longer have their inputs as they read them (VIEWS.md,
-// "inputs changed"): per step checked out here (the manifest) and per step a select changed and the person kept
-// as is (the marks), each input same, changed or missing; for a missing one the step that made the bytes it read
-// and the command that brings them back (C-fail: missing: X · made by Y · Restore). It changes nothing.
+// "inputs changed"): per step checked out here (the manifest), per step whose results are here (run in this folder,
+// resultshere.go) and per step a select changed and the person kept as is (the marks), each input same, changed or
+// missing; for a missing one the step that made the bytes it read and the command that brings them back (C-fail:
+// missing: X · made by Y · Restore). It changes nothing.
 
 // statusInput is one input of a step and what is here.
 type statusInput struct {
@@ -108,6 +109,18 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 		if !seen[m.Step] {
 			seen[m.Step] = true
 			ids = append(ids, m.Step)
+		}
+	}
+	brought := map[string]bool{} // paths a check-out brought and that are as it brought them
+	for _, e := range es {
+		if h, err := fileHash(filepath.Join(root, e.Path)); err == nil && sameHash(h, e.Hash) {
+			brought[e.Path] = true
+		}
+	}
+	for _, r := range resultsHere(ctx, &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}, root, brought) {
+		if !seen[r.Version] {
+			seen[r.Version] = true
+			ids = append(ids, r.Version)
 		}
 	}
 	sort.Strings(ids)
