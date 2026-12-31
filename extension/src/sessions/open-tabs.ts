@@ -326,6 +326,8 @@ export class OpenTabs {
   private readonly elsewhere = new Set<string>();
   /** those whose window had lost its connection at the last look */
   private readonly cutOff = new Set<string>();
+  /** since when the watchdog has seen each one's window not answering */
+  private readonly cutSince = new Map<string, number>();
   /** those whose window waited for the person's first message at the last look */
   private readonly waiting = new Set<string>();
   private readonly since = new Map<string, number>();
@@ -654,6 +656,8 @@ export class OpenTabs {
    * One look of the watchdog: with no client for leftOpenMs, each view this window opened is ended when idle (as the sweep judges it:
    * the busy row or two activity samples), then handed back and released; a busy one is looked at again at the next tick. A client
    * back resets it (its last-seen time moves on). An ended view stays ended: reopening it is a click.
+   * A conversation another window shows that has not answered for as long goes the same way, also while somebody is here: a window that
+   * is gone for good says no more, and this one would hold its session for ever.
    */
   async presenceLook(): Promise<void> {
     if (this.open.size === 0) return this.stopWatchdog();
@@ -661,20 +665,33 @@ export class OpenTabs {
     const seen = this.host.presence?.();
     if (limit === undefined || seen === undefined || this.watchdogBusy) return;
     const away = () => this.now() - seen.since;
-    if (seen.present || away() < limit) return;
+    for (const session of this.open.keys()) {
+      if (this.openAt(session) !== "cut-off") this.cutSince.delete(session);
+      else if (!this.cutSince.has(session)) this.cutSince.set(session, this.now());
+    }
+    const cutLong = (session: string): boolean => this.openAt(session) === "cut-off" && this.now() - (this.cutSince.get(session) ?? this.now()) >= limit;
+    const nobody = (): boolean => {
+      const p = this.host.presence?.() ?? seen;
+      return !p.present && this.now() - p.since >= limit;
+    };
+    const due = (session: string): boolean => cutLong(session) || nobody();
     this.watchdogBusy = true;
     try {
       for (const [session, tab] of [...this.open]) {
         const p = this.procs.get(session);
-        if (!p || this.closing.has(session)) continue;
+        if (!p || this.closing.has(session) || !due(session)) continue;
         // its own window answers (over SSH it says when it does not): somebody may use it there, whatever became of this window
         const live = (): boolean => this.host.keepTakeWhileAway === true && this.openAt(session) === "elsewhere";
         if (live()) continue;
         if (await this.looksBusy(session, p.pid, "; looked at again at the next tick", "its conversation view here")) continue;
         if (live()) continue;
         // a client came back during the look, or the view closed meanwhile: nothing is ended
-        const again = this.host.presence?.() ?? seen;
-        if (this.open.get(session) !== tab || this.closing.has(session) || again.present || this.now() - again.since < limit) continue;
+        if (this.open.get(session) !== tab || this.closing.has(session) || !due(session)) continue;
+        if (!nobody()) {
+          this.host.log(`session ${session}: the window of its conversation has not answered for ${Math.round(limit / 60_000)} min: ending the conversation (process ${p.pid})`);
+          if (await this.endView(session, tab, p, "in a window that lost its connection", "terminal")) this.host.status(`${session} is back in its terminal: its conversation window did not answer for ${Math.round(limit / 60_000)} min`);
+          continue;
+        }
         this.host.log(`session ${session}: no window client for ${Math.round(away() / 60_000)} min: ending the conversation view (process ${p.pid})`);
         // said where a person who comes back looks, not only in the log
         if (await this.endView(session, tab, p, "of this window's view (no window client)", "terminal")) this.host.status(`${session}: its conversation view was closed after ${Math.round(limit / 60_000)} min without a window client; open it again with a click`);
@@ -712,6 +729,7 @@ export class OpenTabs {
     this.chatWindows.delete(session);
     this.elsewhere.delete(session);
     this.cutOff.delete(session);
+    this.cutSince.delete(session);
     this.waiting.delete(session);
     this.handedOld.delete(session);
     this.procs.delete(session);
@@ -941,14 +959,19 @@ export class OpenTabs {
     for (const { from, key: session, value: r } of rec.earlier()) {
       const h = held.get(session);
       if (!r.chat || h?.state !== "held" || h.by !== me || this.open.has(session) || this.asked.has(session) || this.opening.has(session) || !this.host.viewAway(r.pid)) continue;
-      const tab = this.host.adoptChat?.(r.mark, r.pid, r.start);
-      if (!tab) continue;
-      this.host.log(`session ${session}: the window of its conversation (process ${r.pid}, opened by window ${from}) lost its connection: watched here too`);
-      this.leftRunning.delete(session);
-      rec.dropEarlier?.(from, session);
-      this.watch(session, session, tab, r.mark, true, true);
-      void this.startRefresh(session, me);
+      this.adoptShown(from, session, r, "its window lost its connection");
     }
+  }
+  /** Watch a conversation another window shows, and refresh its take; false when its process does not run it any more. */
+  private adoptShown(from: string, session: string, r: TabRecords[string], why: string): boolean {
+    const tab = this.host.adoptChat?.(r.mark, r.pid, r.start);
+    if (!tab) return false;
+    this.host.log(`session ${session}: conversation, process ${r.pid}, opened by window ${from}: ${why}: watched here too`);
+    this.leftRunning.delete(session);
+    this.host.records?.dropEarlier?.(from, session);
+    this.watch(session, session, tab, r.mark, true, true);
+    void this.startRefresh(session, this.identity());
+    return true;
   }
 
   /** the takes the start left alone because no window record shows them (logged once each) */
@@ -967,7 +990,7 @@ export class OpenTabs {
    * The conversations other activations recorded whose window is gone (heartbeat older than STALE_MS, or it said closing) and
    * that nobody adopted: each process still running its conversation is ended (SIGTERM, waited for up to END_WAIT_MS), then handed
    * back and its take released, as a tab close does; never while it is busy (a turn would be cut: it waits for the next look). A live
-   * window's are left. Only after the adoption window; at most every SWEEP_MS unless `now`.
+   * window's are left, and a chat whose own window answers is watched here from now on. Only after the adoption window; at most every SWEEP_MS unless `now`.
    */
   async sweepClosed(held: ReadonlyMap<string, { by?: string; state: string }>, now = false): Promise<void> {
     const rec = this.host.records;
@@ -1007,6 +1030,15 @@ export class OpenTabs {
           continue;
         }
         if (state === "runs") {
+          // its own window answers (over SSH it says when it does not): somebody may use it there. It is not ended, and its take must go
+          // on being refreshed
+          const h = held.get(session);
+          const shown = r.chat === true && this.host.keepTakeWhileAway === true && this.host.viewAway?.(r.pid) === false && h?.state === "held" && h.by === this.identity();
+          if (shown && this.adoptShown(from, session, r, "that window is gone, its own answers")) {
+            this.idleLooks.delete(lk);
+            moved = true;
+            continue;
+          }
           if (await this.looksBusy(session, r.pid, "; looked at again later")) {
             this.idleLooks.delete(lk);
             leftHeld.add(session);

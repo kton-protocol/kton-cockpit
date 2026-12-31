@@ -341,8 +341,9 @@ export function stateOf(row: Row): string {
 /** The row's words from a click that opens its session until it did, or did not. */
 export const OPENING = "opening…";
 /** What a row's tooltip says while the window of its conversation does not answer. */
-export const WAITS_MEANING = "Open in its conversation window. It goes on with the first message there; close its tab to hand it back.";
 export const CUT_OFF_MEANING = "The conversation still runs in a window that was closed or lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes.";
+/** On a row whose conversation was opened again in its old window: no program runs until the first message there. */
+export const WAITS_MEANING = "Open in its conversation window. It goes on with the first message there; close its tab to hand it back.";
 /** A running lane whose session a closed window's conversation still holds: the row says so beside its state. */
 export const LEFT_HELD = "held by a closed window's conversation";
 /** A conversation process an earlier window left that still runs while the module says stopped: the tooltip says so (never ended). */
