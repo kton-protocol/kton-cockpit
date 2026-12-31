@@ -886,7 +886,11 @@ class VsHost implements UiHost {
     return Promise.resolve(vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, () => work()));
   }
   /** the status bar message shown now: a new one replaces it, an empty text clears it */
-  readonly statusLine = new StatusLine({ show: (text, ms) => (ms === undefined ? vscode.window.setStatusBarMessage(text) : vscode.window.setStatusBarMessage(text, ms)), front: () => vscode.window.state.focused });
+  readonly statusLine = new StatusLine({ show: (text, ms) => (ms === undefined ? vscode.window.setStatusBarMessage(text) : vscode.window.setStatusBarMessage(text, ms)), front: () => this.inFront() });
+  /** Over SSH a window that is cut off keeps its last state: in front only while it answers. */
+  inFront(): boolean {
+    return vscode.window.state.focused && (this.answering?.presence().present ?? true);
+  }
   statusMessage(text: string, o?: StatusOptions): void {
     if (!this.quietAs) this.statusLine.set(text, o);
   }
@@ -963,6 +967,7 @@ class VsHost implements UiHost {
         this.log(`sessions: the mark that this window ${present ? "answers again" : "does not answer"} was not written: ${e instanceof Error ? e.message : String(e)}`);
       }
       this.endedChats.look(present);
+      this.statusLine.focused(present && vscode.window.state.focused);
     })).presence();
   }
   private awayMark: AwayMark | undefined;
@@ -1760,7 +1765,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       return v;
     })(),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
-    vscode.window.onDidChangeWindowState((st) => (host.statusLine.focused(st.focused), wb?.setFocused(st.focused, st.active))),
+    vscode.window.onDidChangeWindowState((st) => (host.statusLine.focused(host.inFront()), wb?.setFocused(st.focused, st.active))),
     ...statusTab((l) => host.log(l)),
     // an approved file edited, created or deleted: the approval markers are asked again once the changes stop (.kton/ and .git/ are the controller's to ignore)
     ...((): vscode.Disposable[] => {
