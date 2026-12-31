@@ -17,6 +17,16 @@
   is as before. A step run in a subfolder is not found yet: its record holds paths relative to that folder.
   Checked by `recorder/recordermod/resultshere_test.go`.
 
+- **Over SSH or in a container, a conversation whose window does not answer opens again with one click.** A session whose
+  conversation window was closed or lost its connection says *window not answering* in the Sessions list, and *Open
+  conversation* opens it again, in this window's place or on another computer. An idle conversation is ended and handed
+  over; one that works on is left alone, and that is said. The old window says so when it is back: its tab is no longer
+  live. A second copy that a message there starts is ended at once, and that is said; the message may be missing in the
+  conversation that goes on. *Open conversation* makes the tab live again there while that window is still open. A window
+  that was open before the conversation was opened elsewhere shows the same and can open it again too. After a lost
+  connection VS Code can come back without its extensions: if the buttons of the kton views do nothing then, use
+  *Developer: Reload Window*. In a browser and in a window of this machine it is as before.
+
 ### Changed
 
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
@@ -78,10 +88,14 @@
 - **Open conversation on another machine says after 2 seconds that it waits for the cockpit.** A second click meanwhile
   asks nothing.
 - **A conversation window for another machine that is closed or cut off gives the session back.** The session returns
-  to its terminal. Before its conversation is up, that takes about a minute; after that, it takes
-  `kton.sessions.leftOpenMinutes` (3) without an answer, once the conversation is idle. A running turn is not cut short.
-  Before, the session could stay stopped for as long as VS Code keeps the window's process, 3 hours by default. A chat
-  that a restored tab started in such a window is ended first.
+  to its terminal. Before its conversation is up (for another machine, or in a browser), that takes about a minute; after
+  that, it takes `kton.sessions.leftOpenMinutes` (3) without an answer, once the conversation is idle. A running turn is
+  not cut short. Before, the session could stay stopped for as long as VS Code keeps the window's process, 3 hours by
+  default. A chat that a restored tab started in such a window is ended first.
+- **A usual window over SSH that is cut off gives the sessions of its conversations back too**, by the same rule. A turn
+  that runs in such a window is not cut short, also when nobody uses the window for a while. A conversation that is open
+  and fine in another window goes on. One whose window is gone for good goes back to its terminal also while somebody is
+  in another window; the window that hands it back says so in its status bar.
 - **A conversation opened in a window where VS Code restores its old chat tab keeps its session.** The session was
   released after 2 minutes although the chat ran on.
 - **Opening a decision by its id no longer calls it decided when it is for another decider.** It says whose it is and
