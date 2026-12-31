@@ -472,7 +472,7 @@ export class Workbench {
         {
           openTab: (o) => sessionTab(o),
           warn: (x) => (host.warning ? host.warning(x) : host.error(x)),
-          status: (x) => host.statusMessage?.(x),
+          status: (x, o) => host.statusMessage?.(x, o),
           info: (x) => host.info(x),
           ...(host.okNotice ? { notice: host.okNotice.bind(host) } : {}),
           log: (l) => {
@@ -500,6 +500,7 @@ export class Workbench {
           ...(host.endLateChat ? { endLateChat: host.endLateChat.bind(host) } : {}),
           ...(host.viewAway ? { viewAway: host.viewAway.bind(host) } : {}),
           ...(host.claimEnd ? { claimEnd: host.claimEnd.bind(host) } : {}),
+          ...(host.endedTo ? { endedTo: host.endedTo.bind(host) } : {}),
           busy: (session: string) => this.sessionBusy(session),
           lookMs: () => this.orphanLookMs(),
           ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),

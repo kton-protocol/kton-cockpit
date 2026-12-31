@@ -66,7 +66,7 @@ function fake(over: Partial<{ feature: boolean; noRefresh: boolean; answers: Ans
     openTab: () => (over.pid === undefined ? tabOf(4242) : { ...tabOf(4242), pid: over.pid === "unknown" ? Promise.resolve(undefined) : over.pid }),
     ...(over.keepAway ? { keepTakeWhileAway: true } : {}),
     warn: (s) => void warned.push(s),
-    status: (s) => void statuses.push(s),
+    status: (s, o) => void statuses.push(o?.untilFront ? `${s} (until in front)` : s),
     info: (s) => void infos.push(s),
     log: (l) => void logs.push(l),
     endProcess: (pid) => (ended.push(pid), over.endResult ?? "ended"),
@@ -568,7 +568,7 @@ test("watchdog: with no client for leftOpenMinutes an idle view's process is end
   assert.deepEqual(after, ["release s-a", "handover s-a --wait-pid 4242"], "ended, then released, then handed back once");
   assert.ok(f.logs.includes("session s-a: no window client for 11 min: ending the conversation view (process 4242)"));
   // said where a person who comes back looks (kton-review 926 nit)
-  assert.ok(f.statuses.includes("s-a: its conversation view was closed after 10 min without a window client; open it again with a click"), f.statuses.join(" | "));
+  assert.ok(f.statuses.includes("s-a: its conversation view was closed after 10 min without a window client; open it again with a click (until in front)"), f.statuses.join(" | "));
   assert.ok(!f.ct.isOpen("s-a"));
   assert.ok(!f.ct.isRefreshing("s-a"));
   assert.equal(f.running().length, 0, "no view left: no watchdog, no refresh");

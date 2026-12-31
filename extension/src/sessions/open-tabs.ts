@@ -53,6 +53,9 @@ export interface TabExit {
   readonly waited?: true;
 }
 
+/** Several sessions while nobody was here: their number, as the status bar cuts a long text; the rows say which. */
+export const manyStopped = (n: number): string => `${n} lanes are back in their terminals: their conversation windows stopped answering`;
+
 /** What ending a remembered process did: ended it, it was gone already, or the pid now runs something else (left alone). */
 export type Ended = "ended" | "gone" | "other";
 
@@ -64,7 +67,8 @@ export type TabRecords = Record<string, { pid: number; mark: string; start?: str
 export interface TabHost {
   openTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): OpenedTab;
   warn(text: string): void;
-  status(text: string): void;
+  /** untilFront: it happens with nobody here, so it stays until the window is in front */
+  status(text: string, o?: { readonly untilFront: true; readonly many?: (n: number) => string }): void;
   log(line: string): void;
   /** End a process if its command line still contains `mark` (the conversation id); never another program on a reused pid. */
   endProcess?(pid: number, mark: string, start?: string): Ended;
@@ -138,6 +142,8 @@ export interface TabHost {
   viewAway?(pid: number): boolean;
   /** Claim the end of a conversation's process: false when another window ends it and hands its session back. `ended`: this window ends a live one, and where the session goes. Absent: always this one. */
   claimEnd?(pid: number, start?: string, ended?: EndedChat): boolean;
+  /** where the session of a conversation went that another window ended (its claim says it) */
+  endedTo?(pid: number, start: string): EndedChat["to"] | undefined;
 }
 
 /** Where a conversation this window watches is shown: here, in another window, or in one that lost its connection. */
@@ -690,12 +696,12 @@ export class OpenTabs {
         // told so also when nobody was here for as long (this window lay in the background): what the person needs to know is the same
         if (this.openAt(session) === "cut-off") {
           this.host.log(`session ${session}: the window of its conversation does not answer${nobody() ? `, and no client here for ${Math.round(away() / 60_000)} min` : ` for ${Math.round(limit / 60_000)} min`}: ending the conversation (process ${p.pid})`);
-          if (await this.endView(session, tab, p, "in a window that lost its connection", "terminal")) this.host.status(`${session} is back in its terminal: its conversation window stopped answering`);
+          if (await this.endView(session, tab, p, "in a window that lost its connection", "terminal")) this.sayStopped(session);
           continue;
         }
         this.host.log(`session ${session}: no window client for ${Math.round(away() / 60_000)} min: ending the conversation view (process ${p.pid})`);
         // said where a person who comes back looks, not only in the log
-        if (await this.endView(session, tab, p, "of this window's view (no window client)", "terminal")) this.host.status(`${session}: its conversation view was closed after ${Math.round(limit / 60_000)} min without a window client; open it again with a click`);
+        if (await this.endView(session, tab, p, "of this window's view (no window client)", "terminal")) this.host.status(`${session}: its conversation view was closed after ${Math.round(limit / 60_000)} min without a window client; open it again with a click`, { untilFront: true });
       }
     } finally {
       this.watchdogBusy = false;
@@ -719,6 +725,9 @@ export class OpenTabs {
       if (ours) tab.close();
       this.changed();
     }
+  }
+  private sayStopped(session: string): void {
+    this.host.status(`${session} is back in its terminal: its conversation window stopped answering`, { untilFront: true, many: manyStopped });
   }
   private endedElsewhere(session: string): void {
     this.host.log(`session ${session}: another window ends its conversation and hands it back: nothing is handed back or released here`);
@@ -786,6 +795,8 @@ export class OpenTabs {
       const p = this.procs.get(session);
       if (p && this.host.claimEnd?.(p.pid, p.start) === false) {
         this.endedElsewhere(session);
+        // the row said "window not answering" here: the person is told why it does not any more, as in the window that ended it
+        if (this.cutOff.has(session) && p.start !== undefined && this.host.endedTo?.(p.pid, p.start) === "terminal") this.sayStopped(session);
         this.forget(session);
         return;
       }
