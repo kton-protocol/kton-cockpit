@@ -95,7 +95,10 @@
 - **A usual window over SSH that is cut off gives the sessions of its conversations back too**, by the same rule. A turn
   that runs in such a window is not cut short, also when nobody uses the window for a while. A conversation that is open
   and fine in another window goes on. One whose window is gone for good goes back to its terminal also while somebody is
-  in another window; the window that hands it back says so in its status bar.
+  in another window; the window that hands it back says so in its status bar. That message stays until the window is in
+  front again, as does the one about a conversation that was closed because nobody was there. Several sessions whose
+  windows stopped answering are one message with their number, and another window that showed *window not answering* for
+  the session says it too.
 - **A conversation opened in a window where VS Code restores its old chat tab keeps its session.** The session was
   released after 2 minutes although the chat ran on.
 - **Opening a decision by its id no longer calls it decided when it is for another decider.** It says whose it is and
