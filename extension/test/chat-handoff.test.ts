@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatViewTypes, chatWindow, resolveSettings, settingsReader, WindowSettings, handoffFiles, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatViewTypes, chatWindow, resolveSettings, settingsReader, WindowSettings, handoffFiles, LateHandoffs, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
+import { WaitsForMessage } from "../src/sessions/window-marks.js";
 import type { ProcList, Ticks } from "../src/sessions/chat-tab.js";
 
 /** a window that carries no settings */
@@ -84,6 +85,95 @@ test("a hand-off that says an old window may still be open: said in the new wind
     await settle();
     assert.deepEqual(did, old ? ["open", "old s-a"] : ["open"]);
   }
+});
+
+test("a conversation window that is open already takes a hand-off written in its own VS Code, never one for the folder's window on another computer; a hand back after it is told once", async () => {
+  const { f, m } = mem();
+  let now = 1_000_000;
+  let listens = true;
+  let answers = async () => true;
+  let closes = 2;
+  const did: string[] = [];
+  const late = new LateHandoffs({ folder: "/work/lane-a", files: f, by: () => "desk-1", listens: () => listens, answers: () => answers(), now: () => now, open: (h) => void did.push(`open ${h.id}`), closes: () => closes, released: (h, tabThere) => void did.push(`released ${h.session} ${tabThere}`), log: () => undefined });
+  const from = (by: string | undefined) => chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now, ...(by !== undefined ? { by: () => by } : {}) });
+  const h = { session: "s-a", id: "c0ffee", dir: "/work/lane-a" };
+  await late.look();
+  for (const other of ["desk-2", undefined]) {
+    from(other).handOff(h);
+    await late.look();
+    assert.deepEqual(did, []);
+    assert.equal(m.size, 1, "left for the window it is for");
+  }
+  from("desk-1").handOff({ session: "s-a", dir: "/work/lane-a", refused: "it is working" });
+  await late.look();
+  assert.deepEqual(did, []);
+  from("desk-1").handOff(h);
+  listens = false;
+  await late.look();
+  assert.deepEqual(did, [], "it waits for its first hand-off itself, or is no conversation window");
+  listens = true;
+  for (const no of [async () => false, async () => Promise.reject(new Error("gone"))]) {
+    answers = no;
+    await late.look();
+    assert.deepEqual([did.length, m.size], [0, 1], "a closed window that runs on leaves it to the new one");
+  }
+  let say: (yes: boolean) => void = () => undefined;
+  let asked = 0;
+  answers = () => (asked++, new Promise((r) => (say = r)));
+  const look = late.look();
+  await late.look();
+  assert.equal(asked, 1, "one question at a time");
+  const text = m.get(handoffName("/work/lane-a")) as string;
+  from("desk-2").handOff(h);
+  say(true);
+  await look;
+  assert.deepEqual([did.length, m.size], [0, 1], "one for another computer came in its place meanwhile");
+  m.set(handoffName("/work/lane-a"), text);
+  answers = async () => true;
+  await late.look();
+  await late.look();
+  assert.deepEqual(did, ["open c0ffee"]);
+  assert.equal(m.size, 0);
+  now += 5000;
+  writeReleased(f, h, now);
+  await late.look();
+  await late.look();
+  assert.deepEqual(did, ["open c0ffee", "released s-a true"]);
+  now += 5000;
+  from("desk-1").handOff(h);
+  now += HANDOFF_FRESH_MS + 1;
+  await late.look();
+  assert.equal(did.length, 2, "an old one is not used");
+  from("desk-1").handOff(h);
+  await late.look();
+  assert.deepEqual(did.slice(2), ["open c0ffee"], "again");
+  closes++;
+  now += 5000;
+  writeReleased(f, h, now);
+  await late.look();
+  assert.deepEqual(did.splice(3), ["released s-a false"], "a chat tab was closed since: maybe its own");
+  m.set(handoffName("/work/lane-a"), "{");
+  await late.look();
+  assert.equal(did.length, 3);
+});
+
+test("the first window does not give a chat up while the window that shows its tab says that it waits for a message", async () => {
+  const { f } = mem();
+  let now = 1_000_000;
+  let tick = (): void => undefined;
+  const ended: unknown[] = [];
+  const cw = chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now, procs: { pids: () => [], argv: () => undefined }, ticks: { every: (_ms, g) => ((tick = g), { stop: () => undefined }), now: () => now } });
+  cw.watch("c0ffee").onClosed((e) => void ended.push(e));
+  const w = new WaitsForMessage({ files: f, now: () => now, over: () => false, closes: () => 0, there: () => true });
+  w.start("c0ffee", 0);
+  now += 1_000_000;
+  w.look();
+  tick();
+  assert.deepEqual(ended, []);
+  w.stop();
+  now += 120_001;
+  tick();
+  assert.deepEqual(ended, [{ by: "unstarted" }]);
 });
 
 test("the new window waits for the hand-off (every second, up to 120 s): found after a delay, it is used; a stale one on the way is ignored", async () => {

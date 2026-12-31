@@ -4,6 +4,7 @@
 // - before a window ends or hands back a conversation it claims that (claimEnd): a window that was cut off runs on and watches the
 //   same conversation, and a second release would end the take of whoever opened the session since. The claim says where the session
 //   went, and the window that shows the ended conversation tells its person (EndedChats): its tab goes on looking like a live one.
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HandoffFiles } from "./chat-handoff.js";
@@ -95,6 +96,8 @@ export function endedChat(files: Pick<HandoffFiles, "read">, pid: number, start:
  */
 export const endedText = (session: string): string =>
   `This tab of ${session} is no longer live: its conversation runs in another window or in its terminal. Go on there. A message sent here may be missing there. Copy any text you still need, then close this tab.`;
+/** Said in a window that is open already, when its session is opened there again: the chat extension starts its program with the next message. */
+export const liveAgainText = (session: string): string => `${session} is live here again. Send a message to go on.`;
 export const CLOSE_TAB = "Close this tab";
 
 /** The chats that run in a window, by conversation id. */
@@ -174,6 +177,10 @@ export class EndedGuard {
     this.timer ??= this.o.every(() => this.look());
     this.look();
   }
+  /** whether an ended conversation (of `session`) is watched */
+  watches(session?: string): boolean {
+    return [...this.ids.values()].some(({ e }) => session === undefined || e.session === session);
+  }
   wanted(id: string): void {
     this.ids.delete(id);
     this.forget(id);
@@ -222,16 +229,61 @@ export function tabToClose<T>(then: T, now: readonly T[], closedSince: boolean):
  * button stays until it is answered. The tab is closed by the person only (text still needed). A tab does not tell its conversation, and
  * another one may be live: with several chat tabs, or one closed since the ended chat was last seen running (`closes`), the button closes none.
  */
-export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; log(line: string): void }): Promise<void> {
+export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; /** the conversation was opened here again meanwhile */ live?(): boolean; log(line: string): void }): Promise<void> {
   const chats = o.chats();
   const [only] = chats;
   if (only === undefined) return o.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
   o.log(`session ${e.session}: its conversation was ended by another window (${e.to}): said here`);
   if (chats.length > 1 || o.closes() !== closes) return void (await o.ask(endedText(e.session), "OK"));
   if ((await o.ask(endedText(e.session), CLOSE_TAB)) !== CLOSE_TAB) return;
+  if (o.live?.()) return o.log(`session ${e.session}: open here again: its tab stays`);
   const tab = tabToClose(only, o.chats(), o.closes() !== closes);
   if (tab === undefined) return o.log(`session ${e.session}: the tab of its ended conversation is gone: none closed`);
   await o.close(tab);
+}
+
+const waitsName = (id: string): string => `waits-${createHash("sha256").update(id).digest("hex").slice(0, 16)}.json`;
+/** How often a window that waits says so; a mark counts for AWAY_FRESH_MS. */
+export const WAITS_EVERY_MS = 10_000;
+
+/**
+ * A window that shows the tab of a conversation opened there again: its program starts with the person's next message, and they may read or
+ * write for as long as they like. While its tab is there and the window answers it says so, and the window that watches for the program
+ * waits on (windowWaits); without the mark the session goes back after the usual time to start.
+ */
+export class WaitsForMessage {
+  private id: string | undefined;
+  private last = 0;
+  private closed = 0;
+  constructor(private readonly o: { files: HandoffFiles; now(): number; /** the chat runs, or its tab is gone */ over(id: string): boolean; /** how many chat tabs were closed in this window so far: a tab does not tell its conversation, so with one closed since the start it may be this one's */ closes(): number; /** the window answers */ there(): boolean }) {}
+  /** `closes`: the number when the conversation was asked for; looking for its program first takes seconds */
+  start(id: string, closes: number): void {
+    this.stop();
+    this.id = id;
+    this.last = -Infinity;
+    this.closed = closes;
+    this.look();
+  }
+  stop(): void {
+    if (this.id !== undefined) this.o.files.remove(waitsName(this.id));
+    this.id = undefined;
+  }
+  look(): void {
+    if (this.id === undefined) return;
+    if (this.o.over(this.id) || this.o.closes() !== this.closed) return this.stop();
+    if (!this.o.there() || this.o.now() - this.last < WAITS_EVERY_MS) return;
+    this.last = this.o.now();
+    this.o.files.write(waitsName(this.id), JSON.stringify({ v: 1, at: this.last }));
+  }
+}
+/** Whether a window says that it shows conversation `id` and waits for a message. */
+export function windowWaits(files: Pick<HandoffFiles, "read">, id: string, now: number): boolean {
+  try {
+    const m = JSON.parse(files.read(waitsName(id)) ?? "null") as { v?: unknown; at?: unknown } | null;
+    return m?.v === 1 && typeof m.at === "number" && Math.abs(now - m.at) <= AWAY_FRESH_MS;
+  } catch {
+    return false;
+  }
 }
 
 /** Delete the marks and claims nobody reads any more. */
@@ -243,7 +295,7 @@ export function pruneMarks(root: string, now: number): void {
     return;
   }
   for (const n of names) {
-    if (!/^(window-\d+\.away|ended-\d+-\d+)\.json$/.test(n)) continue;
+    if (!/^(window-\d+\.away|ended-\d+-\d+|waits-[0-9a-f]{16})\.json$/.test(n)) continue;
     try {
       if (now - statSync(join(root, n)).mtimeMs > MARKS_KEPT_MS) rmSync(join(root, n), { force: true });
     } catch {

@@ -166,3 +166,20 @@ test("this window's own chats on a conversation: below its process, not another 
   assert.equal(runsElsewhere("c0ffee", only(1, 3)), true);
   assert.deepEqual([["x", "--resume", "a"], ["x", "--resume=b"], ["x"], ["x", "--resume"], ["tmux", "--resume", "a"]].map(resumedId), ["a", "b", undefined, undefined, undefined]);
 });
+
+test("a chat whose window shows its tab and waits for the person's message is not given up; the time to start runs from when nobody waits", async () => {
+  let now = 0;
+  let waits = true;
+  let tick = (): void => undefined;
+  const ended: unknown[] = [];
+  watchChat({ id: "c0ffee", tabGone: () => false, closeTab: () => false, kill: () => undefined, waits: () => waits, procs: { pids: () => [], argv: () => undefined }, ticks: { every: (_ms, f) => ((tick = f), { stop: () => undefined }), now: () => now } }).onClosed((e) => void ended.push(e));
+  now = CHAT_START_MS * 5;
+  tick();
+  waits = false;
+  now += CHAT_START_MS;
+  tick();
+  assert.deepEqual(ended, []);
+  now += 1;
+  tick();
+  assert.deepEqual(ended, [{ by: "unstarted" }]);
+});

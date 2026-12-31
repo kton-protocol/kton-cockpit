@@ -7,10 +7,10 @@ import { viewerStoreOf } from "./ui/viewer-store.js";
 import { attachState, endIfMarked, endOwnAttach, ownRecordKept, parentOf, processState, startOf, type ProcessState } from "./sessions/end-process.js";
 import { findReconnected } from "./sessions/reconnect.js";
 import { AnswerPresence, heartbeatPath, oldWindowText, OpenTabs } from "./sessions/open-tabs.js";
-import { AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endsAtStart, pruneMarks, tellEnded, windowAway, type EndedChat, type KeptEnds, type RanHere } from "./sessions/window-marks.js";
+import { AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endsAtStart, liveAgainText, pruneMarks, tellEnded, WaitsForMessage, windowAway, type EndedChat, type KeptEnds, type RanHere } from "./sessions/window-marks.js";
 import { tabShellArgs, writePass } from "./sessions/tab-shell.js";
 import { CHAT_POLL_MS, endLateChat, linuxProcs, ownChats, realTicks, resumedId, resumes, runsElsewhere, watchChat } from "./sessions/chat-tab.js";
-import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
+import { NO_ANSWER, awaitHandedChat, chatViewTypes, chatWindow, handoffFiles, LateHandoffs, openChatWhenReady, releasedSince, within, settingsReader, WindowSettings } from "./sessions/chat-handoff.js";
 import { CHAT_WINDOW_LATE_LOG, CHAT_WINDOW_LOG, closeRestoredChats, cockpitConfigFound, endedWindow, quietWindow, refusedWindow, workbenchAtStart, workbenchAtWaitEnd, type QuietBy, type QuietWindow } from "./sessions/chat-window.js";
 
 /**
@@ -960,7 +960,7 @@ class VsHost implements UiHost {
   /** Desktop VS Code on another machine or in a container: its extension process outlives a window that was cut off. */
   answerPresence(): import("./sessions/open-tabs.js").ClientPresence | undefined {
     if (!vscode.env.remoteName || this.isWeb()) return undefined;
-    if (!this.answering) this.ctx.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs((c) => void (this.chatsClosed += c.closed.length ? c.closed.filter((t) => isChatTab(t, chatTypes(chatSettings()))).length : 0)));
+    this.countCloses();
     return (this.answering ??= new AnswerPresence(() => this.windowAnswers(), Date.now, undefined, (present) => {
       try {
         (this.awayMark ??= new AwayMark(chatHandoffs(this.ctx), process.pid, startOf(process.pid))).tell(present);
@@ -982,15 +982,66 @@ class VsHost implements UiHost {
     ended: (pid, start) => endedChat(chatHandoffs(this.ctx), pid, start),
     closes: () => this.chatsClosed,
     store: { get: () => this.ctx.workspaceState.get<RanHere>("kton.chatsHere") ?? {}, set: (v) => void this.ctx.workspaceState.update("kton.chatsHere", v) },
-    tell: (e, closes, id) => {
-      if (this.quietAs && this.quietFor === e.session) {
-        this.quietAs = endedWindow(e);
-        this.applyQuiet();
-      }
-      this.sayEnded(e, closes);
-      if (id !== undefined) this.endedGuard.watch(id, e, closes);
-    },
+    tell: (e, closes, id) => this.endedHere(e, closes, id),
   });
+  private endedHere(e: EndedChat, closes: number, id: string | undefined, say = true): void {
+    if (this.quietAs && this.quietFor === e.session) {
+      this.quietAs = endedWindow(e);
+      this.applyQuiet();
+    }
+    if (say) this.sayEnded(e, closes);
+    if (id !== undefined) this.endedGuard.watch(id, e, closes);
+  }
+  /** This VS Code of the person: kept on their computer, so the windows of another one have another. */
+  private desk(): string {
+    const known = this.ctx.globalState.get<string>("kton.desk");
+    if (known) return known;
+    const made = randomBytes(8).toString("hex");
+    void this.ctx.globalState.update("kton.desk", made);
+    return made;
+  }
+  /** A desktop's conversation window takes a hand-off that comes while it is open (chat-handoff.ts LateHandoffs). */
+  takeLateHandoffs(folder: string, waiting: () => boolean): vscode.Disposable {
+    if (this.isWeb()) return { dispose: () => undefined };
+    this.countCloses();
+    const late = new LateHandoffs({
+      folder,
+      files: chatHandoffs(this.ctx),
+      by: () => this.desk(),
+      listens: () => !waiting() && (this.quiet || this.endedGuard.watches()),
+      answers: async () => (await within(vscode.commands.getCommands(true), 3000)) !== NO_ANSWER,
+      now: () => Date.now(),
+      open: (h) => void this.openAgain(h.id, h.session, folder).catch((e: unknown) => this.log(`session ${h.session}: its conversation did not open here again: ${e instanceof Error ? e.message : String(e)}`)),
+      closes: () => this.chatsClosed,
+      released: (h, tabThere) => (this.waits.stop(), this.endedHere({ session: h.session, to: "terminal" }, -1, h.id, tabThere)),
+      log: (l) => this.log(l),
+    });
+    const t = realTicks.every(CHAT_POLL_MS, () => (void late.look(), this.waits.look()));
+    return { dispose: () => (t.stop(), this.waits.stop()) };
+  }
+  private readonly waits = new WaitsForMessage({
+    files: { write: (n, x) => chatHandoffs(this.ctx).write(n, x), read: (n) => chatHandoffs(this.ctx).read(n), remove: (n) => chatHandoffs(this.ctx).remove(n) },
+    now: () => Date.now(),
+    over: (id) => ownChats(id).length > 0 || !vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isChatTab(t, chatTypes(chatSettings())))),
+    closes: () => this.chatsClosed,
+    there: () => this.answering?.presence().present ?? true,
+  });
+  /** The chat's command brings a tab the conversation still has here to the front and starts nothing: the next message does. */
+  private async openAgain(id: string, session: string, folder: string): Promise<void> {
+    const closes = this.chatsClosed;
+    windowSettings.takeOpening(chatHandoffs(this.ctx), folder, Date.now());
+    this.opensHere(id);
+    if (this.quietAs) this.beQuiet(session);
+    // the message that the tab is not live is not true any more: to the bell with it
+    await within(vscode.commands.executeCommand("notifications.hideToasts"), 10_000);
+    const cs = chatSettings();
+    if (!cs) return this.log(`session ${session}: no chat is set in this window; no chat opened`);
+    await within(vscode.commands.executeCommand(cs.open, id, undefined, undefined, undefined, undefined, { programmatic: "honor-preferred-location" }), 10_000);
+    for (let n = 0; n < 5 && !ownChats(id).length; n++) await new Promise((r) => setTimeout(r, CHAT_POLL_MS));
+    if (ownChats(id).length) return;
+    this.waits.start(id, closes);
+    void vscode.window.showInformationMessage(liveAgainText(session), "OK");
+  }
   private readonly endedGuard = new EndedGuard({
     own: (id) => ownChats(id),
     elsewhere: (id) => runsElsewhere(id),
@@ -1011,6 +1062,12 @@ class VsHost implements UiHost {
     void this.tellEnded(e, closes).catch((x: unknown) => this.log(`session ${e.session}: the message about its ended conversation failed: ${x instanceof Error ? x.message : String(x)}`));
   }
   private chatsClosed = 0;
+  private counting: vscode.Disposable | undefined;
+  private countCloses(): void {
+    if (this.counting) return;
+    this.counting = vscode.window.tabGroups.onDidChangeTabs((c) => void (this.chatsClosed += c.closed.length ? c.closed.filter((t) => isChatTab(t, chatTypes(chatSettings()))).length : 0));
+    this.ctx.subscriptions.push(this.counting);
+  }
   /** Said in a quiet window too (src/sessions/window-marks.ts tellEnded). */
   private tellEnded(e: EndedChat, closes: number): Promise<void> {
     const types = chatTypes(chatSettings());
@@ -1019,6 +1076,7 @@ class VsHost implements UiHost {
       closes: () => this.chatsClosed,
       ask: (text, button) => vscode.window.showErrorMessage(text, button),
       close: (tab) => vscode.window.tabGroups.close(tab),
+      live: () => !this.endedGuard.watches(e.session),
       log: (l) => this.log(l),
     });
   }
@@ -1169,6 +1227,7 @@ class VsHost implements UiHost {
       kill: (pid, id) => void endIfMarked(pid, id),
       log: (l) => this.log(l),
       now: () => Date.now(),
+      by: () => this.desk(),
     });
   }
   /** The folder each session opened in last, in this window's workspace state. */
@@ -1624,6 +1683,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     host.log(had ? CHAT_WINDOW_LATE_LOG : CHAT_WINDOW_LOG);
   });
   ctx.subscriptions.push({ dispose: () => handed.stop() });
+  if (first) ctx.subscriptions.push(host.takeLateHandoffs(first, () => handed.waiting()));
   // the marker, the request and a hand-off that is there already are read. One that comes later ends the rule for its conversation
   // then (opensHere); a restored tab's chat may have been ended before, which the log says
   openedFor(opened);
