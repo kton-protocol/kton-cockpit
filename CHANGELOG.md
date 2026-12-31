@@ -17,6 +17,14 @@
   is as before. A step run in a subfolder is not found yet: its record holds paths relative to that folder.
   Checked by `recorder/recordermod/resultshere_test.go`.
 
+- **A conversation whose window does not answer opens again with one click.** A session whose conversation window was
+  closed or lost its connection says *window not answering* in the Sessions list, and *Open conversation* opens it again,
+  in this window's place or on another computer. An idle conversation is ended and handed over; one that works on is left
+  alone, and that is said. The old window says so when it is back: its tab is no longer live, and a message sent there
+  does not start the conversation a second time. *Open conversation* makes it live again there while that window is still
+  open. After a lost connection VS Code can come back without its extensions: if the buttons of the kton views do nothing
+  then, use *Developer: Reload Window*.
+
 ### Changed
 
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
