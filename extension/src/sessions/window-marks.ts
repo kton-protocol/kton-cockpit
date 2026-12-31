@@ -96,6 +96,9 @@ export function endedChat(files: Pick<HandoffFiles, "read">, pid: number, start:
  */
 export const endedText = (session: string): string =>
   `This tab of ${session} is no longer live: its conversation runs in another window or in its terminal. Go on there. A message sent here may be missing there. Copy any text you still need, then close this tab.`;
+/** The same when the window is not sure which tab was the conversation's, or whether it is still open: about the window, not about a tab. */
+export const endedHereText = (session: string): string =>
+  `${session} is no longer live in this window: its conversation runs in another window or in its terminal. Go on there. If its tab is still open here, a message sent in it may be missing there: copy any text you still need, then close that tab.`;
 /** Said in a window that is open already, when its session is opened there again: the chat extension starts its program with the next message. */
 export const liveAgainText = (session: string): string => `${session} is live here again. Send a message to go on.`;
 export const CLOSE_TAB = "Close this tab";
@@ -227,15 +230,22 @@ export function tabToClose<T>(then: T, now: readonly T[], closedSince: boolean):
 /**
  * The tab of a conversation another window ended looks live, and a message sent in it is lost: its person is told. An error with a
  * button stays until it is answered. The tab is closed by the person only (text still needed). A tab does not tell its conversation, and
- * another one may be live: with several chat tabs, or one closed since the ended chat was last seen running (`closes`), the button closes none.
+ * another one may be live: with several chat tabs, or one closed since the ended chat was last seen running (`closes`), the text is about the
+ * window and the button closes none. A text about "this tab" that still stands then (`standing`) would be wrong: to the bell with it first.
  */
-export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; /** the conversation was opened here again meanwhile */ live?(): boolean; log(line: string): void }): Promise<void> {
+export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; /** the conversation was opened here again meanwhile */ live?(): boolean; /** the sessions whose text about "this tab" stands on the screen */ standing: Set<string>; /** the messages on the screen go to the bell */ hide(): PromiseLike<unknown>; log(line: string): void }): Promise<void> {
   const chats = o.chats();
   const [only] = chats;
   if (only === undefined) return o.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
   o.log(`session ${e.session}: its conversation was ended by another window (${e.to}): said here`);
-  if (chats.length > 1 || o.closes() !== closes) return void (await o.ask(endedText(e.session), "OK"));
-  if ((await o.ask(endedText(e.session), CLOSE_TAB)) !== CLOSE_TAB) return;
+  if (chats.length > 1 || o.closes() !== closes) {
+    if (o.standing.delete(e.session)) await o.hide();
+    return void (await o.ask(endedHereText(e.session), "OK"));
+  }
+  o.standing.add(e.session);
+  const answer = await o.ask(endedText(e.session), CLOSE_TAB);
+  o.standing.delete(e.session);
+  if (answer !== CLOSE_TAB) return;
   if (o.live?.()) return o.log(`session ${e.session}: open here again: its tab stays`);
   const tab = tabToClose(only, o.chats(), o.closes() !== closes);
   if (tab === undefined) return o.log(`session ${e.session}: the tab of its ended conversation is gone: none closed`);
