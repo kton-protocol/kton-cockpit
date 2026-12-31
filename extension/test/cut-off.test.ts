@@ -262,3 +262,33 @@ test("a window that is asked whether it answers tells each result", async () => 
   await p.look();
   assert.deepEqual(told, [true, false, false, true]);
 });
+
+test("a window that was open before the conversation: once that one's window loses its connection the row here offers the way back in", async () => {
+  const x = world();
+  x.w.away = false;
+  let present = true;
+  const here = x.win("lanes", { presence: () => ({ present, since: Date.now() }) });
+  await here.ct.releaseStale(HELD);
+  x.files["other"] = RECORD;
+  await here.ct.sweepClosed(HELD);
+  assert.equal(here.ct.isOpen("s-a"), false, "its window answers");
+  x.w.away = true;
+  present = false;
+  await here.ct.sweepClosed(HELD);
+  assert.equal(here.ct.isOpen("s-a"), false, "this window does not answer itself");
+  present = true;
+  for (const held of [new Map(), new Map([["s-a", { by: "someone", state: "held" }]]), new Map([["s-a", { by: "me", state: "free" }]])]) await here.ct.sweepClosed(held);
+  assert.equal(here.ct.isOpen("s-a"), false, "not this person's take");
+  x.files["other"] = { "s-a": { pid: 700, mark: "c0ffee", start: "5" } };
+  await here.ct.sweepClosed(HELD);
+  assert.equal(here.ct.isOpen("s-a"), false, "a terminal is no chat");
+  x.files["other"] = RECORD;
+  await here.ct.sweepClosed(HELD);
+  await settle();
+  assert.equal(here.ct.openAt("s-a"), "cut-off", "at the next read, not a minute later");
+  await here.ct.sweepClosed(HELD);
+  assert.equal(here.logs.filter((l) => l.includes("watched here too")).length, 1);
+  await here.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  await settle();
+  assert.deepEqual([x.w.calls.includes("lanes: end 700"), x.w.handed.length, here.warned], [true, 1, []]);
+});

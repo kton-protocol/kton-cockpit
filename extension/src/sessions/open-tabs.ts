@@ -909,6 +909,27 @@ export class OpenTabs {
     await this.sweepClosed(held, true);
   }
 
+  /**
+   * A conversation another window opened after this one started, whose own window lost its connection: this window's too from now on, as at
+   * a start (releaseStale), so its row offers the way back in. Not in a window that does not answer itself: it may be that very one.
+   */
+  private adoptCutOff(held: ReadonlyMap<string, { by?: string; state: string }>): void {
+    const rec = this.host.records;
+    if (!rec?.earlier || !this.host.viewAway || this.host.presence?.().present === false) return;
+    const me = this.identity();
+    for (const { from, key: session, value: r } of rec.earlier()) {
+      const h = held.get(session);
+      if (!r.chat || h?.state !== "held" || h.by !== me || this.open.has(session) || this.asked.has(session) || this.opening.has(session) || !this.host.viewAway(r.pid)) continue;
+      const tab = this.host.adoptChat?.(r.mark, r.pid, r.start);
+      if (!tab) continue;
+      this.host.log(`session ${session}: the window of its conversation (process ${r.pid}, opened by window ${from}) lost its connection: watched here too`);
+      this.leftRunning.delete(session);
+      rec.dropEarlier?.(from, session);
+      this.watch(session, session, tab, r.mark, true, true);
+      void this.startRefresh(session, me);
+    }
+  }
+
   /** the takes the start left alone because no window record shows them (logged once each) */
   private readonly leftAlone = new Set<string>();
   /** the recorded conversations have each been adopted or not (their adoption window passed) */
@@ -930,6 +951,7 @@ export class OpenTabs {
   async sweepClosed(held: ReadonlyMap<string, { by?: string; state: string }>, now = false): Promise<void> {
     const rec = this.host.records;
     if (!rec?.earlier || !this.adoptionOver || this.sweeping) return;
+    this.adoptCutOff(held);
     const t = this.now();
     if (!now && this.sweptAt !== undefined && t - this.sweptAt < (this.host.lookMs?.() ?? SWEEP_MS)) return;
     this.sweptAt = t;
