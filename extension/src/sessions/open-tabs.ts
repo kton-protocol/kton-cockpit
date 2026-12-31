@@ -689,7 +689,7 @@ export class OpenTabs {
         if (this.open.get(session) !== tab || this.closing.has(session) || !due(session)) continue;
         if (!nobody()) {
           this.host.log(`session ${session}: the window of its conversation has not answered for ${Math.round(limit / 60_000)} min: ending the conversation (process ${p.pid})`);
-          if (await this.endView(session, tab, p, "in a window that lost its connection", "terminal")) this.host.status(`${session} is back in its terminal: its conversation window did not answer for ${Math.round(limit / 60_000)} min`);
+          if (await this.endView(session, tab, p, "in a window that lost its connection", "terminal")) this.host.status(`${session} is back in its terminal: its conversation window stopped answering`);
           continue;
         }
         this.host.log(`session ${session}: no window client for ${Math.round(away() / 60_000)} min: ending the conversation view (process ${p.pid})`);
