@@ -49,6 +49,8 @@ export interface OpenedTab {
 export interface TabExit {
   readonly code?: number | undefined;
   readonly by: "process" | "closed" | "unstarted";
+  /** unstarted: its window had shown the tab and waited for the person's message, and none came */
+  readonly waited?: true;
 }
 
 /** What ending a remembered process did: ended it, it was gone already, or the pid now runs something else (left alone). */
@@ -771,11 +773,12 @@ export class OpenTabs {
       const seconds = Math.round((this.now() - (this.since.get(session) ?? this.now())) / 1000);
       const code = exit.code;
       if (exit.by === "unstarted") {
-        this.host.log(`session ${session}: the chat did not start in the second window (no process resumed its conversation within ${seconds} s)`);
-        const say = `${lane}'s chat did not start in the second window: it is back in tmux. The kton log has the details.`;
+        this.host.log(`session ${session}: ${exit.waited ? "its window waited for a message, and none came before its tab or the window was closed" : "the chat did not start in the second window"} (no process resumed its conversation within ${seconds} s)`);
+        const say = exit.waited ? `${lane} is back in its terminal: no message was sent in its conversation window.` : `${lane}'s chat did not start in the second window: it is back in tmux. The kton log has the details.`;
         if (this.host.info) this.host.info(say);
         else this.host.warn(say);
-        if (this.handedOld.has(session)) this.host.notice?.(oldWindowText(lane));
+        // one that waited is the old window itself, or was seen to work
+        if (this.handedOld.has(session) && !exit.waited) this.host.notice?.(oldWindowText(lane));
       } else this.host.log(`session ${session}: the ${this.chats.has(session) ? "chat" : "tab"} ${exit.by === "process" ? "ended by itself" : "was closed"} (exit ${code ?? "unknown"}, ${seconds} s open)`);
       // the program ended with an error at once and took the terminal with it: say so, or a tab that never started looks like nothing happened
       if (exit.by === "process" && code !== undefined && code !== 0 && seconds < QUICK_EXIT_S) this.host.warn(`${lane}'s tab ended right after it opened (exit ${code}): it is back in tmux. The kton log has the details.`);

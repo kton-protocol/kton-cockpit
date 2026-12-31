@@ -214,7 +214,7 @@ test("the first window does not give a chat up while the window that shows its t
   w.stop();
   now += 120_001;
   tick();
-  assert.deepEqual(ended, [{ by: "unstarted" }]);
+  assert.deepEqual(ended, [{ by: "unstarted", waited: true }]);
 });
 
 test("the new window waits for the hand-off (every second, up to 120 s): found after a delay, it is used; a stale one on the way is ignored", async () => {

@@ -138,15 +138,15 @@ test("an old window that may still be open is said where the person looks next: 
   // the new window's chat does not start: it could not say it
   let end: (e: TabExit) => void = () => undefined;
   const never: OpenedTab = { pid: new Promise((r) => setImmediate(() => r(undefined))), close: () => undefined, onClosed: (f) => void (end = f) };
-  for (const cut of [true, false]) {
+  for (const [cut, waited] of [[true, false], [false, false], [true, true]] as const) {
     const z = await both({}, { chat: () => ({ openWindow: async () => undefined, watch: () => never, handOff: () => undefined, released: () => undefined }) });
     if (!cut) await z.now.ct.freeCutOff("s-a", "lane-a");
     z.now.noticed.length = 0;
     await z.now.ct.openTab("s-a", "lane-a");
     assert.deepEqual(z.now.noticed, []);
-    end({ by: "unstarted" });
+    end({ by: "unstarted", ...(waited ? { waited: true as const } : {}) });
     await settle();
-    assert.deepEqual(z.now.noticed, cut ? [text] : []);
+    assert.deepEqual(z.now.noticed, cut && !waited ? [text] : []);
   }
   const tab: OpenedTab = { pid: Promise.resolve(900), close: () => undefined, onClosed: () => undefined };
   const y = await both({}, { openTab: () => tab, chat: () => ({ openWindow: async () => { throw new Error("no window"); }, watch: () => tab, handOff: () => assert.fail(), released: () => undefined }) });

@@ -181,5 +181,5 @@ test("a chat whose window shows its tab and waits for the person's message is no
   assert.deepEqual(ended, []);
   now += 1;
   tick();
-  assert.deepEqual(ended, [{ by: "unstarted" }]);
+  assert.deepEqual(ended, [{ by: "unstarted", waited: true }]);
 });

@@ -699,6 +699,12 @@ test("the chat never starts: handed back without a pid and one info line says so
   assert.deepEqual(f.infos, ["lane-a's chat did not start in the second window: it is back in tmux. The kton log has the details."]);
   assert.deepEqual(f.warned, []);
   assert.ok(f.logs.includes("session s-a: the chat did not start in the second window (no process resumed its conversation within 121 s)"));
+  const g = fake({ chat: "window", chatPid: undefined, info: true });
+  await g.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  g.tabs[0]?.exit({ by: "unstarted", waited: true });
+  await settle();
+  await settle();
+  assert.deepEqual(g.infos, ["lane-a is back in its terminal: no message was sent in its conversation window."]);
 });
 
 test("no chat set (or its window did not open): the terminal tab, as before", async () => {
