@@ -1,0 +1,30 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { STATUS_MS, StatusLine } from "../src/ui/status-line.js";
+
+test("a message for a person who is away stands in the status bar until the window is in front, then for the usual time", () => {
+  let front = false;
+  const did: string[] = [];
+  const s = new StatusLine({ show: (t, ms) => (did.push(`${t} ${ms ?? "stays"}`), { dispose: () => did.push(`gone ${t}`) }), front: () => front });
+  s.set("a", { untilFront: true });
+  s.focused(false);
+  assert.deepEqual(did, ["a stays"]);
+  front = true;
+  s.focused(true);
+  s.focused(true);
+  assert.deepEqual(did.splice(0), ["a stays", "gone a", `a ${STATUS_MS}`], "counted once");
+  s.set("b", { untilFront: true });
+  assert.deepEqual(did.splice(0), ["gone a", `b ${STATUS_MS}`], "somebody is here");
+  front = false;
+  s.set("c");
+  assert.deepEqual(did.splice(0), ["gone b", `c ${STATUS_MS}`]);
+  s.set("d", { untilFront: true });
+  s.set("e", { sticky: true });
+  s.focused(true);
+  assert.deepEqual(did.splice(0), ["gone c", "d stays", "gone d", "e stays"], "replaced meanwhile: a sticky one stays as it is");
+  s.set("", { onlyIf: "x" });
+  assert.deepEqual(did, []);
+  s.set("", { onlyIf: "e", untilFront: true });
+  s.focused(true);
+  assert.deepEqual(did, ["gone e"]);
+});

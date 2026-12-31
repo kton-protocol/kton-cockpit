@@ -159,8 +159,8 @@ export interface UiHost {
   /** Run `work` while a visible, non-blocking "working" notice shows `title` (VS Code: a progress notification). */
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
   /** A short message in the status bar, gone after a few seconds; no toast. A new one replaces it; an empty text clears it. */
-  /** a status bar message; a new one replaces it, "" clears it. sticky: kept until replaced or cleared (else a few seconds). onlyIf: clears or replaces only while that text is shown */
-  statusMessage?(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void;
+  /** a status bar message; a new one replaces it, "" clears it. sticky: kept until replaced or cleared (else a few seconds). onlyIf: clears or replaces only while that text is shown. untilFront: kept until the window is in front, a few seconds from then */
+  statusMessage?(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string; readonly untilFront?: boolean }): void;
   /** a notice the window can close again (a progress notification): for a wait that ends by itself */
   waitNotice?(text: string): { close(): void };
   /** A warning message (a refused act the person should read). */
@@ -197,6 +197,8 @@ export interface UiHost {
   viewAway?(pid: number): boolean;
   /** Claim the end of a conversation's process: false when another window ends it and hands its session back. */
   claimEnd?(pid: number, start?: string, ended?: import("../sessions/window-marks.js").EndedChat): boolean;
+  /** where the session of a conversation went that another window ended */
+  endedTo?(pid: number, start: string): "window" | "terminal" | undefined;
   /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */
   sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("../sessions/attach.js").AttachedTerminal;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */

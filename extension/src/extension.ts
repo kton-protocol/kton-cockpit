@@ -58,6 +58,7 @@ import { activationRecords, HEARTBEAT_MS } from "./sessions/record-file.js";
 import { attachShell } from "./sessions/attach.js";
 import { eventsLog } from "./sessions/events-log.js";
 import { linuxProc, sampleTree } from "./sessions/activity.js";
+import { StatusLine } from "./ui/status-line.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
@@ -403,9 +404,7 @@ class VsHost implements UiHost {
     this.quietAs = quietWindow(session);
     this.quietFor = session;
     this.indexGate = undefined;
-    this.statusMsg?.dispose();
-    this.statusMsg = undefined;
-    this.statusText = "";
+    this.statusLine.set("");
     for (const t of Object.values(this.trees)) t.set([]);
     for (const p of [...this.panels.values()]) p.dispose();
     this.applyQuiet();
@@ -887,13 +886,9 @@ class VsHost implements UiHost {
     return Promise.resolve(vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, () => work()));
   }
   /** the status bar message shown now: a new one replaces it, an empty text clears it */
-  private statusMsg: vscode.Disposable | undefined;
-  private statusText = "";
-  statusMessage(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string }): void {
-    if (this.quietAs || (o?.onlyIf !== undefined && this.statusText !== o.onlyIf)) return;
-    this.statusMsg?.dispose();
-    this.statusText = text;
-    this.statusMsg = text ? (o?.sticky ? vscode.window.setStatusBarMessage(text) : vscode.window.setStatusBarMessage(text, 8000)) : undefined;
+  readonly statusLine = new StatusLine({ show: (text, ms) => (ms === undefined ? vscode.window.setStatusBarMessage(text) : vscode.window.setStatusBarMessage(text, ms)), front: () => vscode.window.state.focused });
+  statusMessage(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string; readonly untilFront?: boolean }): void {
+    if (!this.quietAs) this.statusLine.set(text, o);
   }
   waitNotice(text: string): { close(): void } {
     if (this.quietAs) return { close: () => undefined };
@@ -976,6 +971,9 @@ class VsHost implements UiHost {
   }
   claimEnd(pid: number, start?: string, ended?: EndedChat): boolean {
     return claimEnd(join(this.ctx.globalStorageUri.fsPath, "chat-handoff"), pid, start, ended);
+  }
+  endedTo(pid: number, start: string): EndedChat["to"] | undefined {
+    return endedChat(chatHandoffs(this.ctx), pid, start)?.to;
   }
   private readonly endedChats = new EndedChats({
     chats: () => ownChats(undefined).map((pid) => ({ pid, start: startOf(pid), id: resumedId(linuxProcs.argv(pid) ?? []) })),
@@ -1363,7 +1361,7 @@ class VsHost implements UiHost {
 }
 
 /** The session-terminal members the controller binds only when present: a member lost here would switch its part off silently. */
-const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["answerPresence", "okNotice", "viewAway", "claimEnd", "sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
+const SESSION_HOST_MEMBERS: ReadonlyArray<keyof VsHost> = ["answerPresence", "okNotice", "viewAway", "claimEnd", "endedTo", "sessionTerminal", "sessionTab", "endOwnAttach", "attachTerminalState", "reconnectedTerminal", "reconnectedTab", "tabProcessState", "attachRecords", "tabRecords", "windowMark", "tabProcessStart", "trace", "sampleActivity"];
 void SESSION_HOST_MEMBERS;
 /** The events log of the session records (set at activate): deactivate writes its steps to it. */
 let traceNow: ((line: string) => void) | undefined;
@@ -1762,7 +1760,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       return v;
     })(),
     ...workbenchCommands(() => wb).map(([id, run]) => vscode.commands.registerCommand(id, run as (...args: unknown[]) => unknown)),
-    vscode.window.onDidChangeWindowState((st) => wb?.setFocused(st.focused, st.active)),
+    vscode.window.onDidChangeWindowState((st) => (host.statusLine.focused(st.focused), wb?.setFocused(st.focused, st.active))),
     ...statusTab((l) => host.log(l)),
     // an approved file edited, created or deleted: the approval markers are asked again once the changes stop (.kton/ and .git/ are the controller's to ignore)
     ...((): vscode.Disposable[] => {
