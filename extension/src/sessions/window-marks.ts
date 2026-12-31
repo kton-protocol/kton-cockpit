@@ -233,7 +233,7 @@ export function tabToClose<T>(then: T, now: readonly T[], closedSince: boolean):
  * another one may be live: with several chat tabs, or one closed since the ended chat was last seen running (`closes`), the text is about the
  * window and the button closes none. A text about "this tab" that still stands then (`standing`) would be wrong: to the bell with it first.
  */
-export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; /** the conversation was opened here again meanwhile */ live?(): boolean; /** the sessions whose text about "this tab" stands on the screen */ standing: Set<string>; /** the messages on the screen go to the bell */ hide(): PromiseLike<unknown>; log(line: string): void }): Promise<void> {
+export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; /** the conversation was opened here again meanwhile */ live?(): boolean; /** the sessions whose text about "this tab" stands on the screen */ standing: Map<string, object>; /** the messages on the screen go to the bell */ hide(): PromiseLike<unknown>; log(line: string): void }): Promise<void> {
   const chats = o.chats();
   const [only] = chats;
   if (only === undefined) return o.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
@@ -242,9 +242,10 @@ export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): r
     if (o.standing.delete(e.session)) await o.hide();
     return void (await o.ask(endedHereText(e.session), "OK"));
   }
-  o.standing.add(e.session);
+  const mine = {}; // the same text said again closes the older message: only the newest one's answer ends the standing
+  o.standing.set(e.session, mine);
   const answer = await o.ask(endedText(e.session), CLOSE_TAB);
-  o.standing.delete(e.session);
+  if (o.standing.get(e.session) === mine) o.standing.delete(e.session);
   if (answer !== CLOSE_TAB) return;
   if (o.live?.()) return o.log(`session ${e.session}: open here again: its tab stays`);
   const tab = tabToClose(only, o.chats(), o.closes() !== closes);

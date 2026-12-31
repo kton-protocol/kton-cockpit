@@ -328,7 +328,7 @@ test("the message in the old window: one chat tab, its button closes that tab; s
       ask: async (text, button) => (assert.equal(text, button === "OK" ? endedHereText("lane-a") : endedText("lane-a")), got.asked.push(button), (now = meanwhile(() => closes++)), answer),
       close: async (t) => void got.closed.push(t),
       live: () => live,
-      standing: new Set(),
+      standing: new Map(),
       hide: async () => assert.fail("nothing stands"),
       log: () => void got.logs++,
     });
@@ -346,7 +346,7 @@ test("the message in the old window: one chat tab, its button closes that tab; s
 
 test("the text about this tab still stands when the window is not sure any more: it goes to the bell before the one about the window comes", async () => {
   const did: string[] = [];
-  const standing = new Set<string>();
+  const standing = new Map<string, object>();
   const answers: Array<(x: string | undefined) => void> = [];
   let closes = 0;
   const tell = (session: string) =>
@@ -381,4 +381,28 @@ test("the text about this tab still stands when the window is not sure any more:
   await settle();
   assert.deepEqual(did, ["tab lane-a", "window lane-a"], "answered: it does not stand any more");
   assert.equal(endedHereText("lane-a"), "lane-a is no longer live in this window: its conversation runs in another window or in its terminal. Go on there. If its tab is still open here, a message sent in it may be missing there: copy any text you still need, then close that tab.");
+});
+
+test("said again before it was answered: VS Code closes the older message, and the newer one still counts as standing", async () => {
+  const did: string[] = [];
+  const standing = new Map<string, object>();
+  let closes = 0;
+  let older: (() => void) | undefined;
+  const tell = async () => {
+    void tellEnded<string>({ session: "lane-a", to: "terminal" }, 0, {
+      chats: () => ["tab"],
+      closes: () => closes,
+      ask: (text) => new Promise((r) => (did.push(text === endedText("lane-a") ? "tab" : "window"), text === endedText("lane-a") && (older?.(), (older = () => r(undefined))))),
+      close: async () => assert.fail("closed"),
+      standing,
+      hide: async () => void did.push("hide"),
+      log: () => undefined,
+    });
+    await new Promise((r) => setImmediate(r));
+  };
+  await tell();
+  await tell();
+  closes++;
+  await tell();
+  assert.deepEqual(did, ["tab", "tab", "hide", "window"]);
 });
