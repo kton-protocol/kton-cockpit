@@ -17,15 +17,17 @@
   is as before. A step run in a subfolder is not found yet: its record holds paths relative to that folder.
   Checked by `recorder/recordermod/resultshere_test.go`.
 
-- **Over SSH or in a container, a conversation whose window does not answer opens again with one click.** A session whose
-  conversation window was closed or lost its connection says *window not answering* in the Sessions list, and *Open
-  conversation* opens it again, in this window's place or on another computer. An idle conversation is ended and handed
-  over; one that works on is left alone, and that is said. The old window says so when it is back: its tab is no longer
-  live. A second copy that a message there starts is ended at once, and that is said; the message may be missing in the
-  conversation that goes on. *Open conversation* makes the tab live again there while that window is still open. A window
-  that was open before the conversation was opened elsewhere shows the same and can open it again too. After a lost
-  connection VS Code can come back without its extensions: if the buttons of the kton views do nothing then, use
-  *Developer: Reload Window*. In a browser and in a window of this machine it is as before.
+- **Over SSH or in a container, a conversation whose window does not answer opens again with one click.** A session
+  whose conversation window was closed or lost its connection says *window not answering* in the Sessions list, and
+  *Open conversation* opens it again, in this window's place or on another computer. An idle conversation is ended and
+  handed over; one that works on is left alone, and that is said. The old window says so when it is back: its tab is no
+  longer live. It speaks of *this tab* only when it is sure which one that was. With several chat tabs, or one closed
+  since, it speaks of the window, so that nobody closes another conversation by mistake. A second copy that a message
+  there starts is ended at once, and that is said; the message may be missing in the conversation that goes on. *Open
+  conversation* makes the tab live again there while that window is still open. A window that was open before the
+  conversation was opened elsewhere shows the same and can open it again too. After a lost connection VS Code can come
+  back without its extensions: if the buttons of the kton views do nothing then, use *Developer: Reload Window*. In a
+  browser and in a window of this machine it is as before.
 
 ### Changed
 
