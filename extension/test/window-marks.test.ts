@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handoffFiles } from "../src/sessions/chat-handoff.js";
-import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedText, endsAtStart, liveAgainText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, WAITS_EVERY_MS, WaitsForMessage, windowAway, windowWaits } from "../src/sessions/window-marks.js";
+import { AWAY_FRESH_MS, AwayMark, claimEnd, endedChat, EndedChats, EndedGuard, endedHereText, endedText, endsAtStart, liveAgainText, OPENS_ELSEWHERE_MS, type KeptEnds, type RanHere, MARKS_KEPT_MS, pruneMarks, tabToClose, tellEnded, WAITS_EVERY_MS, WaitsForMessage, windowAway, windowWaits } from "../src/sessions/window-marks.js";
 
 const folder = (): string => mkdtempSync(join(tmpdir(), "marks-"));
 
@@ -325,9 +325,11 @@ test("the message in the old window: one chat tab, its button closes that tab; s
     await tellEnded<string>({ session: "lane-a", to: "window" }, 3, {
       chats: () => now,
       closes: () => closes,
-      ask: async (text, button) => (assert.match(text, /^This tab of lane-a is no longer live/), got.asked.push(button), (now = meanwhile(() => closes++)), answer),
+      ask: async (text, button) => (assert.equal(text, button === "OK" ? endedHereText("lane-a") : endedText("lane-a")), got.asked.push(button), (now = meanwhile(() => closes++)), answer),
       close: async (t) => void got.closed.push(t),
       live: () => live,
+      standing: new Map(),
+      hide: async () => assert.fail("nothing stands"),
       log: () => void got.logs++,
     });
     return [got.asked, got.closed];
@@ -340,4 +342,67 @@ test("the message in the old window: one chat tab, its button closes that tab; s
   assert.deepEqual(await run([], "OK"), [[], []], "no chat tab: nothing is said");
   live = true;
   assert.deepEqual(await run(["old"], "Close this tab"), [["Close this tab"], []], "it was opened here again while the message was there");
+});
+
+test("the text about this tab still stands when the window is not sure any more: it goes to the bell before the one about the window comes", async () => {
+  const did: string[] = [];
+  const standing = new Map<string, object>();
+  const answers: Array<(x: string | undefined) => void> = [];
+  let closes = 0;
+  const tell = (session: string) =>
+    tellEnded<string>({ session, to: "terminal" }, 0, {
+      chats: () => ["tab"],
+      closes: () => closes,
+      ask: (text) => (did.push(text === endedText(session) ? `tab ${session}` : text === endedHereText(session) ? `window ${session}` : text), new Promise((r) => answers.push(r))),
+      close: async () => void did.push("close"),
+      standing,
+      hide: async () => void did.push("hide"),
+      log: () => undefined,
+    });
+  const settle = () => new Promise((r) => setImmediate(r));
+  void tell("lane-a");
+  closes++;
+  void tell("lane-b");
+  await settle();
+  assert.deepEqual(did.splice(0), ["tab lane-a", "window lane-b"], "another session's says nothing of it");
+  void tell("lane-a");
+  await settle();
+  assert.deepEqual(did.splice(0), ["hide", "window lane-a"]);
+  void tell("lane-a");
+  await settle();
+  assert.deepEqual(did.splice(0), ["window lane-a"], "the same text: VS Code puts it in its place");
+  closes = 0;
+  void tell("lane-a");
+  await settle();
+  answers.at(-1)?.(undefined);
+  await settle();
+  closes++;
+  void tell("lane-a");
+  await settle();
+  assert.deepEqual(did, ["tab lane-a", "window lane-a"], "answered: it does not stand any more");
+  assert.equal(endedHereText("lane-a"), "lane-a is no longer live in this window: its conversation runs in another window or in its terminal. Go on there. If its tab is still open here, a message sent in it may be missing there: copy any text you still need, then close that tab.");
+});
+
+test("said again before it was answered: VS Code closes the older message, and the newer one still counts as standing", async () => {
+  const did: string[] = [];
+  const standing = new Map<string, object>();
+  let closes = 0;
+  let older: (() => void) | undefined;
+  const tell = async () => {
+    void tellEnded<string>({ session: "lane-a", to: "terminal" }, 0, {
+      chats: () => ["tab"],
+      closes: () => closes,
+      ask: (text) => new Promise((r) => (did.push(text === endedText("lane-a") ? "tab" : "window"), text === endedText("lane-a") && (older?.(), (older = () => r(undefined))))),
+      close: async () => assert.fail("closed"),
+      standing,
+      hide: async () => void did.push("hide"),
+      log: () => undefined,
+    });
+    await new Promise((r) => setImmediate(r));
+  };
+  await tell();
+  await tell();
+  closes++;
+  await tell();
+  assert.deepEqual(did, ["tab", "tab", "hide", "window"]);
 });

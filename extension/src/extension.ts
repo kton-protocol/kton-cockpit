@@ -1071,6 +1071,7 @@ class VsHost implements UiHost {
     this.counting = vscode.window.tabGroups.onDidChangeTabs((c) => void (this.chatsClosed += c.closed.length ? c.closed.filter((t) => isChatTab(t, chatTypes(chatSettings()))).length : 0));
     this.ctx.subscriptions.push(this.counting);
   }
+  private readonly tabTexts = new Map<string, object>();
   /** Said in a quiet window too (src/sessions/window-marks.ts tellEnded). */
   private tellEnded(e: EndedChat, closes: number): Promise<void> {
     const types = chatTypes(chatSettings());
@@ -1080,6 +1081,8 @@ class VsHost implements UiHost {
       ask: (text, button) => vscode.window.showErrorMessage(text, button),
       close: (tab) => vscode.window.tabGroups.close(tab),
       live: () => !this.endedGuard.watches(e.session),
+      standing: this.tabTexts,
+      hide: () => within(vscode.commands.executeCommand("notifications.hideToasts"), 10_000),
       log: (l) => this.log(l),
     });
   }

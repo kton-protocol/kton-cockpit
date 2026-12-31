@@ -32,7 +32,7 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
     const host: TabHost = {
       openTab: () => assert.fail("no terminal tab"),
       warn: (x) => void warned.push(x),
-      status: (x, o) => void (status.push(x), o?.untilFront && kept.push(x), o?.many && assert.equal(o.many, manyStopped)),
+      status: (x, o) => void (status.push(x), o?.untilFront && kept.push(x), x.endsWith("stopped answering") && assert.equal(o?.many, manyStopped)),
       endedTo: (pid, start) => (pid === 700 && start === "5" ? (w.said.at(-1) as { to?: "window" | "terminal" } | undefined)?.to : undefined),
       notice: (x) => void (noticed.push(x), call("notice")),
       log: (x) => void logs.push(x),
