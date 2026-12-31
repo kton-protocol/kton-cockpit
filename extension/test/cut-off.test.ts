@@ -2,7 +2,7 @@
 // watch the conversation, and both act as the same person.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ASK_WINDOW_MS, AnswerPresence, OpenTabs, type OpenedTab, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
+import { ASK_WINDOW_MS, AnswerPresence, manyStopped, OpenTabs, type OpenedTab, type TabExit, type TabHost, type TabRecords } from "../src/sessions/open-tabs.js";
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
@@ -32,7 +32,7 @@ function world(o: { busy?: () => boolean; onSample?: () => void } = {}) {
     const host: TabHost = {
       openTab: () => assert.fail("no terminal tab"),
       warn: (x) => void warned.push(x),
-      status: (x, o) => void (status.push(x), o?.untilFront && kept.push(x)),
+      status: (x, o) => void (status.push(x), o?.untilFront && kept.push(x), o?.many && assert.equal(o.many, manyStopped)),
       endedTo: (pid, start) => (pid === 700 && start === "5" ? (w.said.at(-1) as { to?: "window" | "terminal" } | undefined)?.to : undefined),
       notice: (x) => void (noticed.push(x), call("notice")),
       log: (x) => void logs.push(x),

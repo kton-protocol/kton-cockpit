@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { manyStopped } from "../src/sessions/open-tabs.js";
 import { STATUS_MS, StatusLine } from "../src/ui/status-line.js";
 
 test("a message for a person who is away stands in the status bar until the window is in front, then for the usual time", () => {
@@ -24,7 +25,44 @@ test("a message for a person who is away stands in the status bar until the wind
   assert.deepEqual(did.splice(0), ["gone c", "d stays", "gone d", "e stays"], "replaced meanwhile: a sticky one stays as it is");
   s.set("", { onlyIf: "x" });
   assert.deepEqual(did, []);
-  s.set("", { onlyIf: "e", untilFront: true });
+  s.set("", { onlyIf: "e", sticky: true });
   s.focused(true);
-  assert.deepEqual(did, ["gone e"]);
+  assert.deepEqual(did.splice(0), ["gone e"]);
+  front = true;
+  s.set("f", { untilFront: true });
+  assert.deepEqual(did, [`f ${STATUS_MS}`], "nothing sticky stands any more");
+});
+
+test("several of one kind while nobody is here are one message with their number; one that asks the person to do something is not replaced by them", () => {
+  let front = false;
+  const did: string[] = [];
+  const s = new StatusLine({ show: (t, ms) => (did.push(`${t} ${ms ?? "stays"}`), { dispose: () => undefined }), front: () => front });
+  const many = (n: number): string => `${n} lanes`;
+  s.set("a", { untilFront: true, many });
+  s.set("b", { untilFront: true, many });
+  s.set("c", { untilFront: true, many });
+  assert.deepEqual(did.splice(0), ["a stays", "2 lanes stays", "3 lanes stays"]);
+  s.set("other", { untilFront: true });
+  s.set("d", { untilFront: true, many });
+  assert.deepEqual(did.splice(0), ["other stays", "d stays"], "another kind came between");
+  s.set("e", { untilFront: true, many });
+  front = true;
+  s.focused(true);
+  s.set("f", { untilFront: true, many });
+  s.set("g", { untilFront: true, many });
+  assert.deepEqual(did.splice(0), ["2 lanes stays", `2 lanes ${STATUS_MS}`, `f ${STATUS_MS}`, `g ${STATUS_MS}`], "read: counted anew");
+  front = false;
+  s.set("k", { untilFront: true, many });
+  front = true;
+  s.set("l", { untilFront: true, many });
+  assert.deepEqual(did.splice(0), ["k stays", `2 lanes ${STATUS_MS}`], "in front this moment: the first one was not read yet");
+  s.set("sign again", { sticky: true });
+  s.set("h", { untilFront: true, many });
+  front = false;
+  s.set("i", { untilFront: true, many });
+  assert.deepEqual(did.splice(0), ["sign again stays"]);
+  s.set("");
+  s.set("j", { untilFront: true, many });
+  assert.deepEqual(did, ["j stays"]);
+  assert.equal(manyStopped(3), "3 lanes are back in their terminals: their conversation windows stopped answering");
 });

@@ -53,6 +53,9 @@ export interface TabExit {
   readonly waited?: true;
 }
 
+/** Several sessions while nobody was here: their number, as the status bar cuts a long text; the rows say which. */
+export const manyStopped = (n: number): string => `${n} lanes are back in their terminals: their conversation windows stopped answering`;
+
 /** What ending a remembered process did: ended it, it was gone already, or the pid now runs something else (left alone). */
 export type Ended = "ended" | "gone" | "other";
 
@@ -65,7 +68,7 @@ export interface TabHost {
   openTab(o: { title: string; tooltip: string; cwd: string; program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }): OpenedTab;
   warn(text: string): void;
   /** untilFront: it happens with nobody here, so it stays until the window is in front */
-  status(text: string, o?: { readonly untilFront: true }): void;
+  status(text: string, o?: { readonly untilFront: true; readonly many?: (n: number) => string }): void;
   log(line: string): void;
   /** End a process if its command line still contains `mark` (the conversation id); never another program on a reused pid. */
   endProcess?(pid: number, mark: string, start?: string): Ended;
@@ -724,7 +727,7 @@ export class OpenTabs {
     }
   }
   private sayStopped(session: string): void {
-    this.host.status(`${session} is back in its terminal: its conversation window stopped answering`, { untilFront: true });
+    this.host.status(`${session} is back in its terminal: its conversation window stopped answering`, { untilFront: true, many: manyStopped });
   }
   private endedElsewhere(session: string): void {
     this.host.log(`session ${session}: another window ends its conversation and hands it back: nothing is handed back or released here`);

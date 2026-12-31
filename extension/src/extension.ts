@@ -58,7 +58,7 @@ import { activationRecords, HEARTBEAT_MS } from "./sessions/record-file.js";
 import { attachShell } from "./sessions/attach.js";
 import { eventsLog } from "./sessions/events-log.js";
 import { linuxProc, sampleTree } from "./sessions/activity.js";
-import { StatusLine } from "./ui/status-line.js";
+import { StatusLine, type StatusOptions } from "./ui/status-line.js";
 import { runStatus, statusArgv, statusRun, statusText, type StatusCockpit } from "./sessions/status-command.js";
 const STATUS_SCHEME = "kton-status";
 import { execFile } from "node:child_process";
@@ -887,7 +887,7 @@ class VsHost implements UiHost {
   }
   /** the status bar message shown now: a new one replaces it, an empty text clears it */
   readonly statusLine = new StatusLine({ show: (text, ms) => (ms === undefined ? vscode.window.setStatusBarMessage(text) : vscode.window.setStatusBarMessage(text, ms)), front: () => vscode.window.state.focused });
-  statusMessage(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string; readonly untilFront?: boolean }): void {
+  statusMessage(text: string, o?: StatusOptions): void {
     if (!this.quietAs) this.statusLine.set(text, o);
   }
   waitNotice(text: string): { close(): void } {

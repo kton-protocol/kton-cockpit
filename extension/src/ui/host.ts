@@ -160,7 +160,7 @@ export interface UiHost {
   progress?<T>(title: string, work: () => Promise<T>): Promise<T>;
   /** A short message in the status bar, gone after a few seconds; no toast. A new one replaces it; an empty text clears it. */
   /** a status bar message; a new one replaces it, "" clears it. sticky: kept until replaced or cleared (else a few seconds). onlyIf: clears or replaces only while that text is shown. untilFront: kept until the window is in front, a few seconds from then */
-  statusMessage?(text: string, o?: { readonly sticky?: boolean; readonly onlyIf?: string; readonly untilFront?: boolean }): void;
+  statusMessage?(text: string, o?: import("./status-line.js").StatusOptions): void;
   /** a notice the window can close again (a progress notification): for a wait that ends by itself */
   waitNotice?(text: string): { close(): void };
   /** A warning message (a refused act the person should read). */
