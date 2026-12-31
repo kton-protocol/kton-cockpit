@@ -390,8 +390,13 @@ test("a conversation whose window is gone for good goes back to its terminal aft
   await look(180_000);
   assert.deepEqual(x.w.calls, ["new: end 700", "new: release", "new: handover", "new: close 700"]);
   assert.deepEqual(x.now.status, ["s-a is back in its terminal: its conversation window stopped answering"]);
-  assert.ok(x.now.logs.includes("session s-a: the window of its conversation has not answered for 3 min: ending the conversation (process 700)"));
+  assert.ok(x.now.logs.includes("session s-a: the window of its conversation does not answer for 3 min: ending the conversation (process 700)"));
   assert.deepEqual(x.w.said, [{ session: "s-a", to: "terminal" }]);
+  // this window lay in the background meanwhile: the same words
+  const z = await both({}, { ...here, presence: () => ({ present: false, since: clock - 300_000 }) });
+  await z.now.ct.presenceLook();
+  assert.deepEqual([z.w.calls[0], z.now.status], ["new: end 700", ["s-a is back in its terminal: its conversation window stopped answering"]]);
+  assert.ok(z.now.logs.includes("session s-a: the window of its conversation does not answer, and no client here for 5 min: ending the conversation (process 700)"));
   // nobody was here, and the person comes back during the look
   let present = false;
   const y = await both({ onSample: () => void (present = true) }, { ...here, presence: () => ({ present, since: present ? clock : 0 }) });
