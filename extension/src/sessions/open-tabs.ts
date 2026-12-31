@@ -319,11 +319,13 @@ export class OpenTabs {
   /** the sessions open here in a chat view (not a terminal tab) */
   private readonly chats = new Set<string>();
   /** a chat's second window and folder: told when the session is released, so a chat not opened yet never opens */
-  private readonly chatWindows = new Map<string, { cw: ChatWindow; dir: string }>();
+  private readonly chatWindows = new Map<string, { cw: ChatWindow; dir: string; id: string }>();
   /** the chats another window shows (a second window's, and one adopted after a reload) */
   private readonly elsewhere = new Set<string>();
   /** those whose window had lost its connection at the last look */
   private readonly cutOff = new Set<string>();
+  /** those whose window waited for the person's first message at the last look */
+  private readonly waiting = new Set<string>();
   private readonly since = new Map<string, number>();
   /** the takes refreshed now, by session: the owner they were taken as, the timer's stop, a refresh still running */
   private readonly refreshing = new Map<string, Refresh>();
@@ -344,6 +346,21 @@ export class OpenTabs {
     if (!this.elsewhere.has(session)) return "here";
     const p = this.procs.get(session);
     return p && this.host.viewAway?.(p.pid) ? "cut-off" : "elsewhere";
+  }
+
+  /** Whether its window shows the conversation, opened again there, with no program yet: the person's next message starts it. */
+  waits(session: string): boolean {
+    const w = this.chatWindows.get(session);
+    return w !== undefined && !this.procs.has(session) && (w.cw.waits?.(w.id) ?? false);
+  }
+
+  /** Its row says why it has no buttons: drawn again when the wait begins or ends. */
+  private lookWaits(session: string): void {
+    const waits = this.waits(session);
+    if (waits === this.waiting.has(session)) return;
+    if (waits) this.waiting.add(session);
+    else this.waiting.delete(session);
+    this.changed();
   }
 
   /** The row says where a conversation is shown: drawn again when its window lost its connection or has it back. */
@@ -544,7 +561,7 @@ export class OpenTabs {
         const chat = cw.watch(o.id);
         cw.handOff({ session, id: o.id, dir: o.dir, ...(this.oldWindows.has(session) ? { old: true as const } : {}) });
         if (this.oldWindows.delete(session)) this.handedOld.add(session);
-        this.chatWindows.set(session, { cw, dir: o.dir });
+        this.chatWindows.set(session, { cw, dir: o.dir, id: o.id });
         this.host.log(`session ${session}: open in a second window (chat on ${o.id} in ${o.dir})`);
         return this.watch(session, lane, chat, o.id, true, true);
       } catch (e) {
@@ -693,6 +710,7 @@ export class OpenTabs {
     this.chatWindows.delete(session);
     this.elsewhere.delete(session);
     this.cutOff.delete(session);
+    this.waiting.delete(session);
     this.handedOld.delete(session);
     this.procs.delete(session);
     this.since.delete(session);
@@ -1198,6 +1216,7 @@ export class OpenTabs {
       this.refreshing.set(session, r);
       r.stop = (this.host.every ?? every)(REFRESH_MS, () => {
         this.lookCutOff(session);
+        this.lookWaits(session);
         void this.refreshOnce(session, r);
       });
       this.host.log(`session ${session}: refreshing its take every ${REFRESH_MS / 1000} s (ttl ${this.starting.has(session) ? `${STARTING_TTL_S} s until its conversation runs, then ` : ""}${TAKE_TTL_S} s, as ${as})`);

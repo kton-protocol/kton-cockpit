@@ -292,3 +292,28 @@ test("a window that was open before the conversation: once that one's window los
   await settle();
   assert.deepEqual([x.w.calls.includes("lanes: end 700"), x.w.handed.length, here.warned], [true, 1, []]);
 });
+
+test("a conversation opened again in its old window waits for the first message there: the row is drawn again when that begins, and it is over once the program runs", async () => {
+  const x = world();
+  let waits = false;
+  const asked: string[] = [];
+  let runs: (pid: number) => void = () => undefined;
+  const pid = new Promise<number>((r) => (runs = r));
+  const here = x.win("lanes", { chat: () => ({ openWindow: async () => undefined, watch: () => ({ pid, close: () => undefined, onClosed: () => undefined }), waits: (id) => (asked.push(id), waits), handOff: () => undefined, released: () => undefined }) });
+  await here.ct.openTab("s-a", "lane-a", "/work/lane-a");
+  await settle();
+  assert.deepEqual([here.ct.waits("s-a"), here.ct.waits("s-b")], [false, false]);
+  assert.ok(asked.every((id) => id === "c0ffee"));
+  const before = here.changes();
+  waits = true;
+  here.tick();
+  assert.deepEqual([here.ct.waits("s-a"), here.changes()], [true, before + 1]);
+  here.tick();
+  assert.equal(here.changes(), before + 1, "drawn once");
+  runs(900);
+  await settle();
+  assert.equal(here.ct.waits("s-a"), false, "a mark that is still there says nothing any more");
+  const ran = here.changes();
+  here.tick();
+  assert.equal(here.changes(), ran + 1);
+});

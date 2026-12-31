@@ -341,6 +341,7 @@ export function stateOf(row: Row): string {
 /** The row's words from a click that opens its session until it did, or did not. */
 export const OPENING = "opening…";
 /** What a row's tooltip says while the window of its conversation does not answer. */
+export const WAITS_MEANING = "Open in its conversation window. It goes on with the first message there; close its tab to hand it back.";
 export const CUT_OFF_MEANING = "The conversation still runs in a window that was closed or lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes.";
 /** A running lane whose session a closed window's conversation still holds: the row says so beside its state. */
 export const LEFT_HELD = "held by a closed window's conversation";
@@ -543,7 +544,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const desc = state?.text ?? (tabHere ? (openSaid ? cols : [cols, openWords].filter(Boolean).join(" · ")) : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);
       const click = clickLine(session, { tabHere, at, attach: clickAttaches, stopped: isStopped(row), taken: hold?.state === "held" ? holdText(hold, ctx.scope?.isMe) : undefined, machine });
       const lines = [
-        ...(cutOff ? [CUT_OFF_MEANING] : []),
+        ...(cutOff ? [CUT_OFF_MEANING] : ctx.tabs?.waits?.(session) ? [WAITS_MEANING] : []),
         ...fields,
         ...(lane && (row["state"] ?? "") !== "" ? [`state: ${row["state"]}`] : []),
         ...(hasStatus ? [`status: ${statusOf(row)}`] : []),
@@ -704,6 +705,8 @@ export interface SessionTabs {
   isOpen(session: string): boolean;
   /** where the conversation it has open is shown; absent: here */
   openAt?(session: string): OpenAt | undefined;
+  /** its window shows it, opened again there, and waits for the person's next message */
+  waits?(session: string): boolean;
   /** before an open: a conversation whose window lost its connection is ended when idle (true); busy, the person is told (false) */
   freeCutOff?(session: string, lane: string): Promise<boolean>;
   /** bring its tab to the front; false when it cannot be shown from here */

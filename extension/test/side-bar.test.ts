@@ -1639,6 +1639,11 @@ test("a conversation another window shows, and one whose window lost its connect
   assert.equal(node()?.description, "● open in another window · 1 new");
   assert.equal(node()?.contextValue, "session open-terminal stop click");
   assert.ok(node()?.tooltip?.endsWith("Click: says that it is open in another window"));
+  let waits = true;
+  tabs.waits = () => waits;
+  assert.ok(node()?.tooltip?.startsWith("Open in its conversation window. It goes on with the first message there; close its tab to hand it back."));
+  waits = false;
+  assert.doesNotMatch(node()?.tooltip ?? "", /first message/);
   const b = bar({ rows: () => rows, bySurface: "name", attach: { ...at_.a, attach: async (s) => void did.push(`attach ${s}`) }, tabs, acts: SESSION_ACTS, mapped: MAPPED, columns: ["name", "state", "status", "pending"] });
   await b.sb.sync();
   await tick();
