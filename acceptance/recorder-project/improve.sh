@@ -8,7 +8,10 @@
 # From the environment, as acceptance/recorder-checkout/improve.sh (README.md there): IMPROVE_URL,
 # IMPROVE_PARENT, IMPROVE_USER_A_TOKEN_FILE, IMPROVE_USER_B_TOKEN_FILE, IMPROVE_CLI, IMPROVE_TOOLS (Rscript
 # and nmfe75), optionally IMPROVE_COCKPIT or IMPROVE_MODULE. The project's sh, python3, quarto and static_tool steps are labelled with the
-# Rscript tool (a published step's run is pushed, the tool is its label). The run's root stays in improve.
+# Rscript tool (a published step's run is pushed, the tool is its label) unless IMPROVE_TOOLS names them. P1.8
+# runs the report's step in improve, so its program must map to a tool that can run it: name sh with the run
+# server's bash tool, e.g. "sh":{"runserver":"default","tool":"bash"} (robert1) or
+# "sh":{"runserver":"runserver","tool":"bash"} (a 4.4.6 server with a SLURM bash tool). The run's root stays in improve.
 
 # improve_cockpit: the one cockpit the cases run, with the recorder and the improve module; core verbs plainly
 # (cockpit publish, say, recorder), the module's as cockpit improve <verb>. IMPROVE_COCKPIT when given (a build of
@@ -47,6 +50,9 @@ for u in user-a user-b; do
   chmod +x "$WORK/bin/as-$u"
 done
 printf '#!/bin/sh\nu=$1; shift; exec "as-$u" "$@"\n' > "$WORK/bin/ci"; chmod +x "$WORK/bin/ci"
+
+# user-b's improve user name: the reviewer a hand-over names (--to); a review nobody is invited to is refused
+bname() { ci user-b improve whoami --server "$IMPROVE_URL" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("user",""))' 2>/dev/null; }
 settings() {
   python3 -I -c '
 import json, sys
@@ -178,8 +184,30 @@ begin P1.7 "a fresh folder of another person checks out the report: every step i
   iinv "$A2" user-b --story report/report.html --produced $PRODUCED
 end_
 begin P1.8 "reproduce the report bottom-up in improve, same hashes (improve is the reference, MH)" "reproduce (MH 14.12.)"
-  then_ "$IMP (reproduce)" "cockpit improve reproduce <report> --json: every step of the chain reproduces" sh -c "cd '$A2' && ci user-b improve reproduce '$REP' --json > '$WORK/r.json'"
-  then_ "$IMP (reproduce)" "  (every step: reproduces, none differs or failed)" json "$WORK/r.json" "'reproduces' in json.dumps(j) and 'differs' not in json.dumps(j) and '\"failed\"' not in json.dumps(j)"
+  # Each run's answer is kept in its own file (.reproduce/, not committed). A step whose program has no tool
+  # on this server is named and skipped, never counted; any other failed or differing step fails P1.8, and
+  # at least one step must really reproduce with the same bytes (cockpit-runtime, 30.12.).
+  then_ "$IMP (reproduce)" "cockpit improve reproduce <report> --json answers" sh -c "cd '$A2' && { ci user-b improve reproduce '$REP' --json > '$WORK/r.json' || true; } && mkdir -p '$HERE/.reproduce' && cp '$WORK/r.json' \"$HERE/.reproduce/\$(date -u +%Y%m%dT%H%M%SZ)-P1.8.json\" && grep -q '\"steps\"' '$WORK/r.json' || { cat '$WORK/r.json'; exit 1; }"
+  then_ "$IMP (reproduce)" "  (at least one step reproduces with the same bytes; none differs or failed but for a missing tool, named)" python3 -I -c '
+import json, re, sys
+steps = json.load(open(sys.argv[1]))["steps"]
+notool = re.compile(r"^(no tool for \S+ in repo\.improve\.tools|tool .+ on .+: )")
+bad, skipped, ok = [], [], 0
+for s in steps:
+    st, why = s.get("state"), s.get("detail", "")
+    if st == "reproduces" and s.get("outputs") and all(o.get("same") for o in s["outputs"]):
+        ok += 1
+    elif st == "failed" and notool.search(why):
+        skipped.append("skipped, not reproducible here: %s %s" % (s.get("foton", "")[:19], why))
+    else:
+        bad.append("%s %s: %s" % (s.get("foton", "")[:19], st, why))
+open(sys.argv[2], "w").write("".join(x + "\n" for x in skipped))
+for b in bad:
+    print("FAIL", b)
+if not ok:
+    print("FAIL no step reproduced with the same bytes")
+sys.exit(1 if bad or not ok else 0)' "$WORK/r.json" "$WORK/r18.skip"
+  if [ -s "$WORK/r18.skip" ]; then sed "s/^/   ~ /" "$WORK/r18.skip"; fi
   then_ recorder "the story of the report shows the reproduction" sh -c "cd '$A2' && $RB story report/report.html | grep -qi 'reproduced'"
 end_
 fi
@@ -210,9 +238,13 @@ begin P2.3 "parallel: user-a revises the derivation and reruns run2; user-b trie
   iinv "$A" user-a; iinv "$B" user-b
 end_
 begin P2.4 "user-b checks out run2 v2: the dataset clashes, refused, nothing changes" T7
+  # user-a published run2 v2 after B was rebuilt (P2.1): B is brought up to date first, as a person does
+  then_ "$IMP" "B is brought up to date: improve rebuild --no-files" sh -c "cd '$B' && ci user-b improve rebuild --no-files > '$WORK/rebuild.out' 2>&1 || { cat '$WORK/rebuild.out'; exit 1; }"
   isnap "$B"
   then_ recorder "checkout of run2 v2 with no choice is refused" refuses "$B" $RB checkout "$RUN2V2"
-  then_ recorder "it names the dataset with --take and --keep" sh -c "grep -q 'data/derived/pk.csv' '$WORK/out' && grep -q -- '--keep' '$WORK/out'"
+  # the reason first: an unknown step is refused too, and must not pass for the clash
+  then_ recorder "  (for the clash: the refusal names data/derived/pk.csv)" sh -c "grep -q 'data/derived/pk.csv' '$WORK/out' || { cat '$WORK/out'; exit 1; }"
+  then_ recorder "it names the dataset with --take and --keep" sh -c "grep -q -- '--take' '$WORK/out' && grep -q -- '--keep' '$WORK/out' || { cat '$WORK/out'; exit 1; }"
   iinv "$B" user-b --snapshot "$WORK/snap"
 end_
 begin P2.5 "user-b keeps the dataset and takes run2 v2's outputs" T7
@@ -238,7 +270,8 @@ end_
 begin P3.2 "checkout --list and the report's story name every step resting on v1" T18
   then_ recorder "story report/report.html --json" sh -c "cd '$A' && $RA story report/report.html --json > '$WORK/s3.json'"
   then_ recorder "  (derive, every model, VPC, compare, report in the story)" json "$WORK/s3.json" "all(x in json.dumps(j) for x in ['$DERIVE','$RUN1','$RUN2','$RUN3','$RUN10','$RUN11','$RUN20','$VPC','$CMP','$REP'])"
-  then_ recorder "checkout --list --json names QC and EDA too (they read the derived data)" sh -c "cd '$A' && $RA checkout --list --json > '$WORK/l3.json' && grep -q '$QC' '$WORK/l3.json' && grep -q '$EDA' '$WORK/l3.json' && grep -q '$DERIVE' '$WORK/l3.json'"
+  # A's derive is P2.3's revision (DERIVE2), which rests on the v1 delivery too; derive v1 is no longer here.
+  then_ recorder "checkout --list --json names QC and EDA too (they read the derived data)" sh -c "cd '$A' && $RA checkout --list --json > '$WORK/l3.json' && grep -q '$QC' '$WORK/l3.json' && grep -q '$EDA' '$WORK/l3.json' && grep -q '$DERIVE2' '$WORK/l3.json'"
 end_
 begin P3.3 "rerun derive on v2 and publish: downstream shows input newer, one level at a time" T12
   DERIVEV2=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
@@ -274,7 +307,7 @@ fi
 if wanted P4; then
 if [ -z "${REP:-}" ]; then skip P4 "starts from the end of P1 (and P2): run P1 P2 P4 together" P4; else
 begin P4.1 "user-a hands the report over for review in improve" F10
-  then_ "recorder ($IMP: F10 hand-over)" "review --hand-over <report> is accepted and names the report's improve step" sh -c "cd '$A' && $RA review --hand-over '$REP' > '$WORK/out' 2>&1 && grep -q '$(step_of "$REP")' '$WORK/out' || { cat '$WORK/out'; exit 1; }"
+  then_ "recorder ($IMP: F10 hand-over)" "review --hand-over <report> is accepted and names the report's improve step" sh -c "cd '$A' && $RA review --hand-over '$REP' --to '$(bname)' > '$WORK/out' 2>&1 && grep -q '$(step_of "$REP")' '$WORK/out' || { cat '$WORK/out'; exit 1; }"
 end_
 begin P4.2 "user-b reviews: reads the story, comments, refuses" F5
   B4="$WORK/b4"; fresh_bi "$B4"
@@ -287,7 +320,7 @@ begin P4.3 "user-a fixes the VPC, reruns VPC and report, hands over again; user-
   VPC4=$(ipub user-a "$A" "sh R/04_vpc.R" R/04_vpc.R,data/derived/pk.csv,models/run20.ext figures/vpc/vpc.csv)
   REP4=$(ipub user-a "$A" "sh bin/quarto render report/report.qmd" report/report.qmd,bin/quarto,tables/compare.csv,figures/vpc/vpc.csv report/report.html)
   then_ "$IMP" "the new report is a version of the report in improve" descends "$A" user-a "$(step_of "$REP4")" "$(step_of "$REP")"
-  then_ "recorder ($IMP: F10)" "hand over the new report, user-b approves" sh -c "cd '$A' && $RA review --hand-over '$REP4' >/dev/null && cd '$B4' && ci user-b improve rebuild --no-files >/dev/null && $RB review --approve '$REP4' >/dev/null"
+  then_ "recorder ($IMP: F10)" "hand over the new report, user-b approves" sh -c "cd '$A' && $RA review --hand-over '$REP4' --to '$(bname)' >/dev/null && cd '$B4' && ci user-b improve rebuild --no-files >/dev/null && $RB review --approve '$REP4' >/dev/null"
   then_ "recorder ($IMP: F10)" "the story shows both rounds in order: refused, then approved" sh -c "cd '$A' && $RA story report/report.html > '$WORK/s4' && grep -n -i 'refus' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l1' && grep -n -i 'approv' '$WORK/s4' | head -1 | cut -d: -f1 > '$WORK/l2' && [ \$(cat '$WORK/l1') -lt \$(cat '$WORK/l2') ]"
   then_ "$IMP" "the reporting tree is released in improve (no release in the improve module yet)" false
   then_ recorder "the story shows the description" sh -c "cd '$A' && ci user-a say describes '$REP4' value='the report, VPC fixed' >/dev/null && $RA story report/report.html | grep -q 'the report, VPC fixed'"
