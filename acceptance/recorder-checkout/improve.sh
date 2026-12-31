@@ -30,8 +30,8 @@ improve_cockpit() {
         --with "improve=${IMPROVE_MODULE:-github.com/gitmick/kton-cockpit-improve/improvemod@main}" --from . -o "$ICOCKPIT" ) \
       >"$WORK/build-improve.out" 2>&1 || { echo "the cockpit with the improve module does not build: $(tail -3 "$WORK/build-improve.out")"; return 1; }
   fi
-  "$ICOCKPIT" recorder help >/dev/null 2>&1 || { echo "the cockpit has no recorder module"; return 1; }
-  "$ICOCKPIT" improve help >/dev/null 2>&1 || { echo "the cockpit has no improve module"; return 1; }
+  "$ICOCKPIT" recorder help 2>/dev/null | grep -q '^cockpit recorder ' || { echo "the cockpit has no recorder module"; return 1; }
+  "$ICOCKPIT" improve help 2>/dev/null | grep -q '^cockpit improve ' || { echo "the cockpit has no improve module"; return 1; }
 }
 
 improve_ready() {
@@ -54,6 +54,9 @@ for u in user-a user-b; do
   chmod +x "$WORK/bin/as-$u"
 done
 printf '#!/bin/sh\nu=$1; shift; exec "as-$u" "$@"\n' > "$WORK/bin/ci"; chmod +x "$WORK/bin/ci" # ci <user> <args...>
+
+# user-b's improve user name: the reviewer a hand-over names (--to); a review nobody is invited to is refused
+bname() { ci user-b improve whoami --server "$IMPROVE_URL" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("user",""))' 2>/dev/null; }
 settings() {
   python3 -I -c 'import json,sys; print(json.dumps({"steps": "per-foton", "tree": "pk", "cli": sys.argv[1], "tools": json.loads(sys.argv[2])}))' \
     "$IMPROVE_CLI" "$IMPROVE_TOOLS"
@@ -571,7 +574,7 @@ fi
 
 if wanted T30; then begin T30 "hand over for review (improve: into improve's own review)"
   fresh_ai
-  then_ "recorder ($IMP: F10 hand-over)" "review --hand-over run1 is accepted on improve" runs "$AA" $RA review --hand-over "$RUN1"
+  then_ "recorder ($IMP: F10 hand-over)" "review --hand-over run1 is accepted on improve" runs "$AA" $RA review --hand-over "$RUN1" --to "$(bname)"
   then_ "$IMP (F10)" "it names run1's improve step" says "$(step_of "$A" "$RUN1")"
   end_
 fi

@@ -56,7 +56,7 @@ Nothing about the server is in this repository; it comes from the environment:
 | `IMPROVE_PARENT` | an existing folder; each run creates a fresh root below it, which stays afterwards |
 | `IMPROVE_USER_A_TOKEN_FILE`, `IMPROVE_USER_B_TOKEN_FILE` | improve-login token files of two people; each refreshes itself, so one process at a time |
 | `IMPROVE_CLI` | the improve CLI (`imp.sh`) |
-| `IMPROVE_TOOLS` | `repo.improve.tools` as JSON, mapping `Rscript` and `nmfe75` to run-server tools; a NONMEM tool with a `dataset` variable needs `"variables": {"dataset": "$DATA"}` on `nmfe75` |
+| `IMPROVE_TOOLS` | `repo.improve.tools` as JSON, mapping `Rscript` and `nmfe75` to run-server tools; a NONMEM tool with a `dataset` variable needs `"variables": {"dataset": "$DATA"}` on `nmfe75`. recorder-project's P1.8 reproduces the report's `sh` step in improve: map `sh` to the run server's bash tool too, e.g. `"sh": {"runserver": "default", "tool": "bash"}` |
 | `IMPROVE_COCKPIT` | optional: a cockpit with the recorder and improve modules (`cockpit build --preset recorder --with improve=…`); without it the run builds one with buildgen from this tree |
 | `IMPROVE_MODULE` | optional: the improve module that build takes (default `github.com/gitmick/kton-cockpit-improve/improvemod@main`; a private repository, fetched with your git credentials) |
 
