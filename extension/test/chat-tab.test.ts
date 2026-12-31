@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, LATE_MORE_MS, endLateChat, ownChats, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
+import { CHAT_POLL_MS, CHAT_START_MS, LATE_CHAT_MS, LATE_MORE_MS, endLateChat, ownChats, resumedId, runsElsewhere, processOf, resumes, watchChat, type ProcList, type Ticks } from "../src/sessions/chat-tab.js";
 import type { TabExit } from "../src/sessions/open-tabs.js";
 
 const ID = "0b5e1d2c-0000-4000-8000-00000000c0de";
@@ -159,4 +159,27 @@ test("this window's own chats on a conversation: below its process, not another 
   const parents: Record<number, number> = { 2: 150, 150: 100, 1: 100, 3: 200, 4: 100, 5: 300, 300: 100 };
   const procs: ProcList = { self: 100, pids: () => [5, 4, 3, 2, 1, 100, 150, 200, 300], argv: (p) => argv[p], parent: (p) => parents[p] };
   assert.deepEqual(ownChats("c0ffee", procs), [1, 2]);
+  assert.deepEqual(ownChats(undefined, procs), [1, 2, 4], "on any conversation");
+  assert.equal(runsElsewhere("c0ffee", procs), true);
+  const only = (...pids: number[]): ProcList => ({ ...procs, pids: () => pids });
+  assert.equal(runsElsewhere("c0ffee", only(1, 2, 4, 100, 150)), false, "this window's own, and another conversation");
+  assert.equal(runsElsewhere("c0ffee", only(1, 3)), true);
+  assert.deepEqual([["x", "--resume", "a"], ["x", "--resume=b"], ["x"], ["x", "--resume"], ["tmux", "--resume", "a"]].map(resumedId), ["a", "b", undefined, undefined, undefined]);
+});
+
+test("a chat whose window shows its tab and waits for the person's message is not given up; the time to start runs from when nobody waits", async () => {
+  let now = 0;
+  let waits = true;
+  let tick = (): void => undefined;
+  const ended: unknown[] = [];
+  watchChat({ id: "c0ffee", tabGone: () => false, closeTab: () => false, kill: () => undefined, waits: () => waits, procs: { pids: () => [], argv: () => undefined }, ticks: { every: (_ms, f) => ((tick = f), { stop: () => undefined }), now: () => now } }).onClosed((e) => void ended.push(e));
+  now = CHAT_START_MS * 5;
+  tick();
+  waits = false;
+  now += CHAT_START_MS;
+  tick();
+  assert.deepEqual(ended, []);
+  now += 1;
+  tick();
+  assert.deepEqual(ended, [{ by: "unstarted" }]);
 });

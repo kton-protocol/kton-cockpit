@@ -1082,7 +1082,7 @@ test("Open in terminal on a session a closed window's busy conversation holds: n
   const f = fake({ window: "now", files, states: { 6225: "runs" }, alive: { gone: OLD }, busy: ["s-left"] });
   await f.ct.releaseStale(new Map());
   assert.equal(await f.ct.freeLeft("s-left", "lane-x"), false);
-  const say = "lane-x is finishing a turn in a conversation a closed window left; open it again when the turn ends";
+  const say = "lane-x is finishing a turn. Open it again when it ends.";
   assert.deepEqual(f.warned, [say]);
   assert.ok(f.logs.includes(`session s-left: ${say}`));
   assert.deepEqual(f.ended, []);
@@ -1156,7 +1156,7 @@ test("Open in terminal on a taken lane while the start still looks for its conve
   const busy = fake({ window: "now", files: { gone: { "s-left": { pid: 6225, mark: "c0ffee" } } }, states: { 6225: "runs" }, alive: { gone: OLD }, busy: ["s-left"] });
   await busy.ct.releaseStale(new Map([["s-left", { by: "window-a", state: "held" }]]));
   assert.equal(await busy.ct.freeLeft("s-left", "lane-x", "taken by you"), false);
-  assert.deepEqual(busy.warned, ["lane-x is finishing a turn in a conversation a closed window left; open it again when the turn ends"]);
+  assert.deepEqual(busy.warned, ["lane-x is finishing a turn. Open it again when it ends."]);
   assert.deepEqual(busy.ended, []);
 });
 
@@ -1189,7 +1189,7 @@ test("Open conversation while a closed window's busy conversation process, or a 
   assert.deepEqual(busy.calls.filter((c) => !c.startsWith("busy?")), []);
   assert.deepEqual(busy.ended, []);
   assert.equal(busy.tabs.length, 0);
-  assert.deepEqual(busy.warned, ["lane-a is finishing a turn in a conversation a closed window left; open it again when the turn ends"]);
+  assert.deepEqual(busy.warned, ["lane-a is finishing a turn. Open it again when it ends."]);
   const live = fake({ window: "now", files: { other: { "s-a": { pid: 6831, mark: "c0ffee" } } }, states: { 6831: "runs" }, alive: { other: NOW } });
   await live.ct.openTab("s-a", "lane-a");
   assert.deepEqual(live.calls, []);

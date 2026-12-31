@@ -68,6 +68,15 @@ export function quietWindow(session: string): QuietWindow {
   };
 }
 
+/** A conversation window whose conversation another window ended: closing the tab hands nothing back any more. */
+export function endedWindow(e: { readonly session: string; readonly to: "window" | "terminal" }): QuietWindow {
+  return {
+    statusText: `${e.session} conversation · no longer live`,
+    statusTooltip: e.to === "window" ? "It was opened in another window." : "It went back to its terminal.",
+    viewLine: `This conversation of ${e.session} is no longer live. Copy any text you still need, then close this window.`,
+  };
+}
+
 /** A conversation window whose conversation did not open: it says so, and why, instead of naming a conversation it does not have. */
 export function refusedWindow(session: string, why: string): QuietWindow {
   const name = session.trim() || "This";

@@ -99,10 +99,12 @@ export function watchChat(o: {
   adopt?: number;
   /** pids that resumed this conversation before the chat opened (never the chat's own) */
   before?: ReadonlySet<number>;
+  /** a window shows its tab and waits for the person's next message, which starts it: the time to start does not run meanwhile */
+  waits?: () => boolean;
 }): OpenedTab {
   const procs = o.procs ?? linuxProcs;
   const ticks = o.ticks ?? realTicks;
-  const started = ticks.now();
+  let started = ticks.now();
   let pid: number | undefined = o.adopt;
   let done = false;
   const closed: Array<(e: TabExit) => void> = [];
@@ -120,6 +122,7 @@ export function watchChat(o: {
     if (pid === undefined) {
       pid = processOf(o.id, procs, o.before);
       if (pid !== undefined) resolvePid(pid);
+      else if (o.waits?.()) started = ticks.now();
       else if (ticks.now() - started > CHAT_START_MS) return finish({ by: "unstarted" });
       if (o.tabGone()) finish({ by: "closed" });
       return;
@@ -139,11 +142,18 @@ export function watchChat(o: {
   };
 }
 
+/** The conversation a command line resumes; undefined: none. */
+export function resumedId(argv: readonly string[]): string | undefined {
+  if (isTmux(argv[0])) return undefined;
+  const i = argv.findIndex((a) => a === "--resume" || a.startsWith("--resume="));
+  return i < 0 ? undefined : argv[i] === "--resume" ? argv[i + 1] : argv[i]?.slice("--resume=".length);
+}
+
 /**
- * The processes of this window that resume the conversation: a chat it opened, or one of a tab VS Code restored, which starts by
- * itself. Another window's chat on it is that window's own.
+ * The processes of this window that resume the conversation (`id` undefined: any): a chat it opened, or one of a tab VS Code
+ * restored, which starts by itself. Another window's chat on it is that window's own.
  */
-export function ownChats(id: string, procs: ProcList = linuxProcs): number[] {
+export function ownChats(id: string | undefined, procs: ProcList = linuxProcs): number[] {
   const mine = (pid: number): boolean => {
     const seen = new Set<number>();
     for (let p: number | undefined = pid; p !== undefined && p > 0 && !seen.has(p); p = procs.parent?.(p)) {
@@ -152,7 +162,13 @@ export function ownChats(id: string, procs: ProcList = linuxProcs): number[] {
     }
     return false;
   };
-  return procs.pids().filter((pid) => resumes(procs.argv(pid) ?? [], id) && !sessionsOwn(pid, procs) && mine(pid)).sort((a, b) => a - b);
+  return procs.pids().filter((pid) => ((argv) => (id === undefined ? resumedId(argv) !== undefined : resumes(argv, id)))(procs.argv(pid) ?? []) && !sessionsOwn(pid, procs) && mine(pid)).sort((a, b) => a - b);
+}
+
+/** Whether a process that is not this window's resumes the conversation: another window's chat, or the session in its terminal. */
+export function runsElsewhere(id: string, procs: ProcList = linuxProcs): boolean {
+  const own = new Set(ownChats(id, procs));
+  return procs.pids().some((pid) => !own.has(pid) && resumes(procs.argv(pid) ?? [], id));
 }
 
 /** After a window that was cut off is back, how long a chat asked for before the cut may still start. */

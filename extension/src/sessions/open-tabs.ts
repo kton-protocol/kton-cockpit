@@ -19,6 +19,7 @@
 import type { Outcome, SessionOpened } from "../transport/port.js";
 import { SESSION_OPEN_UNAVAILABLE } from "../transport/port.js";
 import { NO_ANSWER, within, type ChatWindow } from "./chat-handoff.js";
+import type { EndedChat } from "./window-marks.js";
 import { windowGone, windowLeft } from "./record-file.js";
 import { activityBetween, SAMPLE_GAP_MS, type ActivitySample } from "./activity.js";
 import { statSync } from "node:fs";
@@ -115,6 +116,8 @@ export interface TabHost {
   every?(ms: number, f: () => void): () => void;
   /** An information message (a chat that did not start). */
   info?(text: string): void;
+  /** An information message with an OK button, which stays among the notifications until it is answered. */
+  notice?(text: string): void;
   /** Whether the window runs in a browser (code-server): a second window is then a second browser tab, and a window on the session's folder opens its chat here. */
   web?(): boolean;
   /** This window's folder: in a browser, a session in it opens its conversation in the chat here. */
@@ -129,7 +132,14 @@ export interface TabHost {
   endOwnChat?(id: string): number | undefined;
   /** The session went back while the window did not answer: end a chat on `id` that starts here when the window is back (chat-tab.ts endLateChat), until `stop`. */
   endLateChat?(id: string, session: string, stop: () => boolean): void;
+  /** Whether the window that shows the conversation of process `pid` says it lost its connection (src/sessions/window-marks.ts). Absent: never. */
+  viewAway?(pid: number): boolean;
+  /** Claim the end of a conversation's process: false when another window ends it and hands its session back. `ended`: this window ends a live one, and where the session goes. Absent: always this one. */
+  claimEnd?(pid: number, start?: string, ended?: EndedChat): boolean;
 }
+
+/** Where a conversation this window watches is shown: here, in another window, or in one that lost its connection. */
+export type OpenAt = "here" | "elsewhere" | "cut-off";
 
 /** The closed windows' conversations are looked at again at most this often (on session tree reads). */
 export const SWEEP_MS = 60_000;
@@ -239,6 +249,8 @@ export class AnswerPresence {
     private readonly answers: () => Promise<boolean>,
     private readonly now: () => number = Date.now,
     repeat: (ms: number, f: () => void) => () => void = every,
+    /** told after every question whether the window answered */
+    private readonly told: (present: boolean) => void = () => undefined,
   ) {
     repeat(ASK_WINDOW_MS, () => void this.look());
   }
@@ -251,6 +263,7 @@ export class AnswerPresence {
       this.missed++;
     } finally {
       this.asking = false;
+      this.told(this.missed === 0);
     }
   }
   presence(): ClientPresence {
@@ -290,6 +303,13 @@ export const AFTER_HANDBACK_MS = 1500;
 
 /** The held state on the row, in this window (ui-design): "<state> · open in a tab here". */
 export const OPEN_HERE = "open in a tab here";
+/** The same for a conversation another window shows, and for one whose window does not answer (cut off, or closed over SSH). */
+export const OPEN_ELSEWHERE = "open in another window";
+export const WINDOW_CUT_OFF = "window not answering";
+/** Said here once a click ended the conversation of a window that does not answer (closed, or cut off). */
+export const oldWindowText = (lane: string): string => `An old window of ${lane} may still be open. What you type there does not arrive. Copy any text you still need, then close it.`;
+/** An open or an attach that waits for a turn: a closed or cut-off window's conversation works on. */
+export const finishingTurn = (lane: string): string => `${lane} is finishing a turn. Open it again when it ends.`;
 
 export class OpenTabs {
   private readonly open = new Map<string, OpenedTab>();
@@ -300,6 +320,10 @@ export class OpenTabs {
   private readonly chats = new Set<string>();
   /** a chat's second window and folder: told when the session is released, so a chat not opened yet never opens */
   private readonly chatWindows = new Map<string, { cw: ChatWindow; dir: string }>();
+  /** the chats another window shows (a second window's, and one adopted after a reload) */
+  private readonly elsewhere = new Set<string>();
+  /** those whose window had lost its connection at the last look */
+  private readonly cutOff = new Set<string>();
   private readonly since = new Map<string, number>();
   /** the takes refreshed now, by session: the owner they were taken as, the timer's stop, a refresh still running */
   private readonly refreshing = new Map<string, Refresh>();
@@ -314,7 +338,28 @@ export class OpenTabs {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Bring the session's tab to the front: false when it is not open here, or its tab cannot be shown from this window (a chat). */
+  /** Where the conversation this window has open is shown (asked now); undefined when none is open. */
+  openAt(session: string): OpenAt | undefined {
+    if (!this.open.has(session)) return undefined;
+    if (!this.elsewhere.has(session)) return "here";
+    const p = this.procs.get(session);
+    return p && this.host.viewAway?.(p.pid) ? "cut-off" : "elsewhere";
+  }
+
+  /** The row says where a conversation is shown: drawn again when its window lost its connection or has it back. */
+  private lookCutOff(session: string): void {
+    const cut = this.openAt(session) === "cut-off";
+    if (cut === this.cutOff.has(session)) return;
+    if (cut) this.cutOff.add(session);
+    else this.cutOff.delete(session);
+    this.host.log(`session ${session}: the window of its conversation ${cut ? "lost its connection" : "answers again"}`);
+    this.changed();
+  }
+
+  /**
+   * Bring the session's tab to the front: false when it is not open here, or its tab cannot be shown from this window (a chat). The
+   * window of a chat is never asked for by its folder: were it just closed, VS Code would open a new one and start the chat a second time.
+   */
   focus(session: string): boolean {
     const t = this.open.get(session);
     if (!t?.show) return false;
@@ -352,6 +397,9 @@ export class OpenTabs {
    * session's folder opens it in the chat here, as a browser window does (never a second window).
    */
   async openTab(session: string, lane: string, dir?: string, surface?: string, heldAs?: string, opts: { readonly here?: boolean } = {}): Promise<void> {
+    // a conversation whose window lost its connection: ended when idle, then opened anew
+    const freed = this.openAt(session) === "cut-off";
+    if (freed && !(await this.freeCutOff(session, lane, "window"))) return;
     // this window's own tab of it: shown, never a second process
     if (this.open.has(session)) {
       this.focus(session);
@@ -365,17 +413,23 @@ export class OpenTabs {
     }
     this.opening.add(session);
     try {
-      await this.openTabNow(session, lane, dir, surface, heldAs, opts.here === true);
+      await this.openTabNow(session, lane, dir, surface, freed ? undefined : heldAs, opts.here === true, freed);
     } finally {
       this.opening.delete(session);
+      // no new window says it
+      if (this.oldWindows.delete(session)) this.host.notice?.(oldWindowText(lane));
     }
   }
+  /** the sessions whose old window may still be open, not said yet */
+  private readonly oldWindows = new Set<string>();
+  /** those whose new window was asked to say it: said here when its chat does not start */
+  private readonly handedOld = new Set<string>();
   /** the sessions taken here whose conversation does not run yet: their takes lapse sooner */
   private readonly starting = new Set<string>();
   /** the sessions an open is under way for */
   private readonly opening = new Set<string>();
 
-  private async openTabNow(session: string, lane: string, dir?: string, surface?: string, heldAs?: string, requested = false): Promise<void> {
+  private async openTabNow(session: string, lane: string, dir?: string, surface?: string, heldAs?: string, requested = false, freed = false): Promise<void> {
     const c = this.calls();
     if (!c.sessionTake || !c.sessionOpen || !c.sessionRelease) return this.host.warn(`Can't open ${lane} in a tab: this cockpit has no session open`);
     // in a browser (code-server) a second window is a second browser tab on the session's folder, as on the desktop (the agent
@@ -406,7 +460,7 @@ export class OpenTabs {
     // a conversation process of this session an earlier window left still runs: never a second one beside it. Idle and its window
     // closed, it is ended and handed back first; busy, or its window still alive, nothing starts
     const left = await this.settleLeft(session, lane, " (asked to open its conversation)");
-    const handedBack = left.is === "ended";
+    const handedBack = freed || left.is === "ended";
     if (left.is === "stop") return refused(left.say ?? "it is open here already");
     if (left.is === "alive") {
       const say = `Can't open ${lane} now: its conversation already runs in another window (process ${left.pid}); open it there, or hand it back first`;
@@ -488,10 +542,11 @@ export class OpenTabs {
         }
         if (early === undefined) await cw.openWindow(o.dir, session);
         const chat = cw.watch(o.id);
-        cw.handOff({ session, id: o.id, dir: o.dir });
+        cw.handOff({ session, id: o.id, dir: o.dir, ...(this.oldWindows.has(session) ? { old: true as const } : {}) });
+        if (this.oldWindows.delete(session)) this.handedOld.add(session);
         this.chatWindows.set(session, { cw, dir: o.dir });
         this.host.log(`session ${session}: open in a second window (chat on ${o.id} in ${o.dir})`);
-        return this.watch(session, lane, chat, o.id, true);
+        return this.watch(session, lane, chat, o.id, true, true);
       } catch (e) {
         this.host.log(`session ${session}: the chat did not open, a terminal tab instead: ${e instanceof Error ? e.message : String(e)}`);
         if (early !== undefined) refused("it opened in a terminal tab in the first window");
@@ -537,8 +592,9 @@ export class OpenTabs {
   }
 
   /** Keep a tab open here: its process remembered once known, its end handed back. */
-  private watch(session: string, lane: string, tab: OpenedTab, mark: string, chat: boolean): void {
+  private watch(session: string, lane: string, tab: OpenedTab, mark: string, chat: boolean, elsewhere = false): void {
     this.open.set(session, tab);
+    if (elsewhere) this.elsewhere.add(session);
     if (chat) this.chats.add(session);
     this.since.set(session, this.now());
     void tab.pid.then((pid) => {
@@ -597,28 +653,80 @@ export class OpenTabs {
         const again = this.host.presence?.() ?? seen;
         if (this.open.get(session) !== tab || this.closing.has(session) || again.present || this.now() - again.since < limit) continue;
         this.host.log(`session ${session}: no window client for ${Math.round(away() / 60_000)} min: ending the conversation view (process ${p.pid})`);
-        this.closing.add(session);
-        try {
-          await this.endLeft(session, [p], "", "of this window's view (no window client)");
-          // said where a person who comes back looks, not only in the log
-          this.host.status(`${session}: its conversation view was closed after ${Math.round(limit / 60_000)} min without a window client; open it again with a click`);
-        } finally {
-          this.forget(session);
-          this.open.delete(session);
-          this.chats.delete(session);
-          this.chatWindows.delete(session);
-          this.procs.delete(session);
-          this.since.delete(session);
-          this.closing.delete(session);
-          // its terminal shows the ended process: closed too (its close hands nothing back: it is no longer this window's view)
-          tab.close();
-          this.changed();
-        }
+        // said where a person who comes back looks, not only in the log
+        if (await this.endView(session, tab, p, "of this window's view (no window client)", "terminal")) this.host.status(`${session}: its conversation view was closed after ${Math.round(limit / 60_000)} min without a window client; open it again with a click`);
       }
     } finally {
       this.watchdogBusy = false;
     }
     if (this.open.size === 0) this.stopWatchdog();
+  }
+
+  /** End an idle view this window watches, hand its session back and drop the view; false when another window does that already. */
+  private async endView(session: string, tab: OpenedTab, p: { pid: number; mark: string; start?: string }, whose: string, to: EndedChat["to"]): Promise<boolean> {
+    this.closing.add(session);
+    const ours = this.host.claimEnd?.(p.pid, p.start, { session, to }) ?? true;
+    try {
+      if (ours) await this.endLeft(session, [p], "", whose);
+      else this.endedElsewhere(session);
+      return ours;
+    } finally {
+      this.stopRefresh(session, "its conversation view ended");
+      this.forget(session);
+      this.drop(session);
+      // its terminal shows the ended process: closed too (its close hands nothing back: it is no longer this window's view)
+      if (ours) tab.close();
+      this.changed();
+    }
+  }
+  private endedElsewhere(session: string): void {
+    this.host.log(`session ${session}: another window ends its conversation and hands it back: nothing is handed back or released here`);
+  }
+  /** Forget everything of a view that is no longer open here. */
+  private drop(session: string): void {
+    this.open.delete(session);
+    this.chats.delete(session);
+    this.chatWindows.delete(session);
+    this.elsewhere.delete(session);
+    this.cutOff.delete(session);
+    this.handedOld.delete(session);
+    this.procs.delete(session);
+    this.since.delete(session);
+    this.closing.delete(session);
+  }
+
+  /** the sessions whose conversation in a cut-off window a click looks at now */
+  private readonly freeing = new Set<string>();
+  /**
+   * Before a session opens here whose conversation runs on in a window that lost its connection: idle, it is ended and handed back
+   * (true); busy, nothing opens and the person is told (false). `to`: where the click opens it. True as well when it is not such a conversation (any more).
+   */
+  async freeCutOff(session: string, lane: string, to: EndedChat["to"] = "terminal"): Promise<boolean> {
+    const tell = (say: string): false => {
+      this.host.log(`session ${session}: ${say}`);
+      this.host.warn(say);
+      return false;
+    };
+    // a second click while the first one looks: that one opens it, or says why not
+    if (this.freeing.has(session)) return false;
+    const tab = this.open.get(session);
+    const p = this.procs.get(session);
+    if (!tab || !p || this.openAt(session) !== "cut-off") return true;
+    this.freeing.add(session);
+    try {
+      if (await this.looksBusy(session, p.pid, " (asked to open)", "in a window that lost its connection")) return tell(finishingTurn(lane));
+      // it ended, or its window is back, during the look: nothing is ended
+      if (this.open.get(session) !== tab || this.closing.has(session)) return tell(`${lane} is being handed back; open it again in a moment`);
+      if (this.openAt(session) !== "cut-off") return tell(`${lane} is ${OPEN_ELSEWHERE}.`);
+      if (!(await this.endView(session, tab, p, "in a window that lost its connection", to))) return tell(`${lane} is being handed back; open it again in a moment`);
+      // that window can often not say it itself: VS Code may give up its connection to the extensions for good while the rest of it is
+      // back. Said where the person looks next: here for a terminal, in the conversation's new window else (openTab)
+      if (to === "terminal") this.host.notice?.(oldWindowText(lane));
+      else this.oldWindows.add(session);
+      return true;
+    } finally {
+      this.freeing.delete(session);
+    }
   }
 
   /** Hand back to tmux (the act): closing the tab does the rest. */
@@ -632,6 +740,12 @@ export class OpenTabs {
     if (this.closing.has(session) || this.open.get(session) !== tab) return;
     this.closing.add(session);
     try {
+      const p = this.procs.get(session);
+      if (p && this.host.claimEnd?.(p.pid, p.start) === false) {
+        this.endedElsewhere(session);
+        this.forget(session);
+        return;
+      }
       const seconds = Math.round((this.now() - (this.since.get(session) ?? this.now())) / 1000);
       const code = exit.code;
       if (exit.by === "unstarted") {
@@ -639,6 +753,7 @@ export class OpenTabs {
         const say = `${lane}'s chat did not start in the second window: it is back in tmux. The kton log has the details.`;
         if (this.host.info) this.host.info(say);
         else this.host.warn(say);
+        if (this.handedOld.has(session)) this.host.notice?.(oldWindowText(lane));
       } else this.host.log(`session ${session}: the ${this.chats.has(session) ? "chat" : "tab"} ${exit.by === "process" ? "ended by itself" : "was closed"} (exit ${code ?? "unknown"}, ${seconds} s open)`);
       // the program ended with an error at once and took the terminal with it: say so, or a tab that never started looks like nothing happened
       if (exit.by === "process" && code !== undefined && code !== 0 && seconds < QUICK_EXIT_S) this.host.warn(`${lane}'s tab ended right after it opened (exit ${code}): it is back in tmux. The kton log has the details.`);
@@ -649,12 +764,7 @@ export class OpenTabs {
       this.host.status(kept > 0 ? `${lane} handed back · ${kept} ${kept === 1 ? "post" : "posts"} waited, it wakes once` : `${lane} handed back`);
     } finally {
       this.stopRefresh(session, "the tab closed");
-      this.open.delete(session);
-      this.chats.delete(session);
-      this.chatWindows.delete(session);
-      this.procs.delete(session);
-      this.since.delete(session);
-      this.closing.delete(session);
+      this.drop(session);
       if (this.open.size === 0) this.stopWatchdog();
       this.changed();
     }
@@ -735,7 +845,7 @@ export class OpenTabs {
       if (kept) {
         this.host.log(`session ${session}: the chat a reload kept (process ${r.pid}) is open here again`);
         if (rec?.dropEarlier) rec.dropEarlier(from, session);
-        this.watch(session, session, kept, r.mark, true);
+        this.watch(session, session, kept, r.mark, true, true);
         void this.startRefresh(session, me);
         moved = true;
         continue;
@@ -976,7 +1086,7 @@ export class OpenTabs {
             this.leftHeld.add(session);
             this.changed();
           }
-          return tell(`${lane} is finishing a turn in a conversation a closed window left; open it again when the turn ends`);
+          return tell(finishingTurn(lane));
         }
       }
       this.host.log(`session ${session}: idle: ending (process ${runs.map((x) => x.value.pid).join(", ")})${why}`);
@@ -1060,7 +1170,10 @@ export class OpenTabs {
       if (!ok) return undefined;
       const r: Refresh = { as, stop: () => undefined as void, busy: false, lapsed: false, unsure: false };
       this.refreshing.set(session, r);
-      r.stop = (this.host.every ?? every)(REFRESH_MS, () => void this.refreshOnce(session, r));
+      r.stop = (this.host.every ?? every)(REFRESH_MS, () => {
+        this.lookCutOff(session);
+        void this.refreshOnce(session, r);
+      });
       this.host.log(`session ${session}: refreshing its take every ${REFRESH_MS / 1000} s (ttl ${this.starting.has(session) ? `${STARTING_TTL_S} s until its conversation runs, then ` : ""}${TAKE_TTL_S} s, as ${as})`);
       // a cockpit that is busy for a moment is asked once more
       const why = await this.refreshOnce(session, r);

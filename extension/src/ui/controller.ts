@@ -474,6 +474,7 @@ export class Workbench {
           warn: (x) => (host.warning ? host.warning(x) : host.error(x)),
           status: (x) => host.statusMessage?.(x),
           info: (x) => host.info(x),
+          ...(host.okNotice ? { notice: host.okNotice.bind(host) } : {}),
           log: (l) => {
             host.trace?.(l);
             host.log(l);
@@ -497,6 +498,8 @@ export class Workbench {
           ...(host.windowAnswers ? { windowAnswers: host.windowAnswers.bind(host) } : {}),
           ...(host.endOwnChat ? { endOwnChat: host.endOwnChat.bind(host) } : {}),
           ...(host.endLateChat ? { endLateChat: host.endLateChat.bind(host) } : {}),
+          ...(host.viewAway ? { viewAway: host.viewAway.bind(host) } : {}),
+          ...(host.claimEnd ? { claimEnd: host.claimEnd.bind(host) } : {}),
           busy: (session: string) => this.sessionBusy(session),
           lookMs: () => this.orphanLookMs(),
           ...(host.sampleActivity ? { sampleActivity: host.sampleActivity.bind(host) } : {}),
@@ -564,7 +567,7 @@ export class Workbench {
     const terminals = this.terminals;
     const sessionAttach = terminals ? { available: () => terminals.available(), isAttached: (s: string, machine?: string) => terminals.isAttached(s, machine), attach: (s: string, lane: string, title?: string, machine?: string) => terminals.attach(s, lane, title, machine), detach: (s: string, machine?: string) => terminals.detach(s, machine) } : undefined;
     const tabs = this.tabs;
-    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string, surface?: string, taken?: string) => tabs.openTab(s, lane, dir, surface, taken), sendBack: (s: string) => tabs.sendBack(s), orphan: (s: string) => tabs.orphan(s), heldByLeft: (s: string, taken?: boolean) => tabs.heldByLeft(s, taken), freeLeft: (s: string, lane: string, taken?: string) => tabs.freeLeft(s, lane, taken) } : undefined;
+    const sessionTabs = tabs ? { available: () => this.tabsAvailable, isOpen: (s: string) => tabs.isOpen(s), openAt: (s: string) => tabs.openAt(s), freeCutOff: (s: string, lane: string) => tabs.freeCutOff(s, lane), focus: (s: string) => tabs.focus(s), open: (s: string, lane: string, dir?: string, surface?: string, taken?: string) => tabs.openTab(s, lane, dir, surface, taken), sendBack: (s: string) => tabs.sendBack(s), orphan: (s: string) => tabs.orphan(s), heldByLeft: (s: string, taken?: boolean) => tabs.heldByLeft(s, taken), freeLeft: (s: string, lane: string, taken?: string) => tabs.freeLeft(s, lane, taken) } : undefined;
     if (host.sideBar) this.sideBar = new SideBar({ source: this.packages, port: host.sideBar, ...(host.hostActions ? { host: host.hostActions } : {}), ...(sessionTabs ? { tabs: sessionTabs } : {}), ...(sessionAttach ? { attach: sessionAttach } : {}), status: (x: string) => host.statusMessage?.(x), openFor: (session: string, label: string) => this.openFor(session, label), ...(cfg.hostName ? { here: cfg.hostName } : {}), identityName: () => this.identity.hintName, surface: () => this.surfaceScope(), log: (l) => host.log(l), notice: (t: string) => host.info(t), tells: () => this.cfg.notifyNewMessages ?? true, error: (t: string) => host.error(t), ...(host.waitNotice ? { waitNotice: host.waitNotice.bind(host) } : {}), ...(host.extensionInstalled && host.openRemoteFolder ? { remote: { installed: host.extensionInstalled.bind(host), open: host.openRemoteFolder.bind(host) } } : {}), ...(this.t.sessionOpenRequest ? { openRequest: withSessionHome((session, machine, env) => (this.t.sessionOpenRequest as NonNullable<Transport["sessionOpenRequest"]>)(session, machine, env), () => host.hostActions?.config()) } : {}), hidden: () => this.cfg.sideBarHide ?? [] });
     // the window's host.json changed: a tree whose source became mapped appears, one whose source is unmapped goes
     if (host.sideBar) host.hostActions?.onChange(() => void this.sideBar?.sync());

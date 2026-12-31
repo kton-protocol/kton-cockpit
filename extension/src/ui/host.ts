@@ -139,6 +139,8 @@ export interface UiHost {
   /** Whether a run artifact's bytes hash to the sha256 its claim names: "ok", "no-folder" (no artifacts folder in this window), or why not. */
   verifyArtifact?(t: import("./artifacts.js").ArtifactTarget): Promise<"ok" | "no-folder" | { readonly why: string }>;
   info(text: string): void;
+  /** An information message with an OK button: it stays among the notifications until it is answered. */
+  okNotice?(text: string): void;
   /** A warning toast (the warning colour's place); absent on a host without it: the controller says it with info. */
   warn?(text: string): void;
   error(text: string): void;
@@ -191,6 +193,10 @@ export interface UiHost {
   endOwnChat?(id: string): number | undefined;
   /** End a chat on a conversation that starts here late, after its session was handed back, until `stop`. */
   endLateChat?(id: string, session: string, stop: () => boolean): void;
+  /** Whether the window that shows the conversation of process `pid` says it lost its connection (src/sessions/window-marks.ts). */
+  viewAway?(pid: number): boolean;
+  /** Claim the end of a conversation's process: false when another window ends it and hands its session back. */
+  claimEnd?(pid: number, start?: string, ended?: import("../sessions/window-marks.js").EndedChat): boolean;
   /** A terminal of this window showing a session (its attach line, src/sessions/attach.ts); its first error line is reported when it ends. */
   sessionTerminal?(o: { readonly name: string; readonly argv: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }): import("../sessions/attach.js").AttachedTerminal;
   /** End a session tab's process a reload left, only while its command line names the conversation (src/sessions/end-process.ts). */

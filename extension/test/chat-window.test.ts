@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAT_WINDOW_LOG, NO_HANDOFF_LOG, OPENING_NO_HANDOFF_LOG, cockpitConfigFound, quietWindow, workbenchAtStart, workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
+import { CHAT_WINDOW_LOG, NO_HANDOFF_LOG, OPENING_NO_HANDOFF_LOG, cockpitConfigFound, endedWindow, quietWindow, workbenchAtStart, workbenchAtWaitEnd } from "../src/sessions/chat-window.js";
 
 test("a chat window: a hand-off found at the start, the workbench never starts here (whatever the configuration)", () => {
   for (const cockpitConfig of [true, false]) {
@@ -43,6 +43,15 @@ test("a quiet window: the status bar and every workbench view name the session's
     viewLine: "s-q conversation. The workbench runs in your first tab; close this tab to hand it back.",
   });
   assert.equal(quietWindow("  ").viewLine, "This conversation. The workbench runs in your first tab; close this tab to hand it back.");
+});
+
+test("a conversation window whose conversation another window ended does not say any more that closing the tab hands it back", () => {
+  assert.deepEqual(endedWindow({ session: "s-q", to: "window" }), {
+    statusText: "s-q conversation · no longer live",
+    statusTooltip: "It was opened in another window.",
+    viewLine: "This conversation of s-q is no longer live. Copy any text you still need, then close this window.",
+  });
+  assert.equal(endedWindow({ session: "s-q", to: "terminal" }).statusTooltip, "It went back to its terminal.");
 });
 
 test("the end of the hand-off wait: a hand-off keeps the window quiet; none starts the workbench in a window quiet by its opening marker alone, or one that waited", () => {
