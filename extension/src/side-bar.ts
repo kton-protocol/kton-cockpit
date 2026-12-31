@@ -342,6 +342,8 @@ export function stateOf(row: Row): string {
 export const OPENING = "opening…";
 /** What a row's tooltip says while the window of its conversation does not answer. */
 export const CUT_OFF_MEANING = "The conversation still runs in a window that was closed or lost the connection. Open conversation opens it here. Otherwise it goes back to its terminal by itself after a few minutes.";
+/** On a row whose conversation was opened again in its old window: no program runs until the first message there. */
+export const WAITS_MEANING = "Open in its conversation window. It goes on with the first message there; close its tab to hand it back.";
 /** A running lane whose session a closed window's conversation still holds: the row says so beside its state. */
 export const LEFT_HELD = "held by a closed window's conversation";
 /** A conversation process an earlier window left that still runs while the module says stopped: the tooltip says so (never ended). */
@@ -521,8 +523,9 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const clickAttaches = ctx.attach?.available() ?? false;
       const ours = ctx.attach?.isAttached(session, machine) ?? false;
       const buttons = sessionButtons(offered, { session, row, clickAttaches, ours, tabs: tabOffered, tabHere, cutOff, who: ctx.me, machine })
-        // while it opens, neither way to open it: they change places when its state does, and a double click would hit the other one
-        .filter((b) => !opening || (b.token !== "conversation" && b.token !== "open-terminal"));
+        // while it opens, neither way to open it nor Start: they change places when its state does (it is stopped for a moment on the
+        // way), and a double click would hit another one
+        .filter((b) => !opening || !["conversation", "open-terminal", "start"].includes(b.token));
       // a terminal attached (here, or elsewhere as the module's list says) holds the lane's wakes: the row says so
       const attached = attachedOnRow(row) || ours;
       // a session the list says is taken: its records say before any look whether a closed window's conversation holds it
@@ -542,7 +545,7 @@ export function buildTree(slot: number, p: PlacedTree, read: TreeRows, ctx: { me
       const desc = state?.text ?? (tabHere ? (openSaid ? cols : [cols, openWords].filter(Boolean).join(" · ")) : hold ? [cols, holdText(hold, ctx.scope?.isMe)].filter(Boolean).join(" · ") : cols);
       const click = clickLine(session, { tabHere, at, attach: clickAttaches, stopped: isStopped(row), taken: hold?.state === "held" ? holdText(hold, ctx.scope?.isMe) : undefined, machine });
       const lines = [
-        ...(cutOff ? [CUT_OFF_MEANING] : []),
+        ...(cutOff ? [CUT_OFF_MEANING] : ctx.tabs?.waits?.(session) ? [WAITS_MEANING] : []),
         ...fields,
         ...(lane && (row["state"] ?? "") !== "" ? [`state: ${row["state"]}`] : []),
         ...(hasStatus ? [`status: ${statusOf(row)}`] : []),
@@ -703,6 +706,8 @@ export interface SessionTabs {
   isOpen(session: string): boolean;
   /** where the conversation it has open is shown; absent: here */
   openAt?(session: string): OpenAt | undefined;
+  /** its window shows it, opened again there, and waits for the person's next message */
+  waits?(session: string): boolean;
   /** before an open: a conversation whose window lost its connection is ended when idle (true); busy, the person is told (false) */
   freeCutOff?(session: string, lane: string): Promise<boolean>;
   /** bring its tab to the front; false when it cannot be shown from here */

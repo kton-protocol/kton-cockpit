@@ -281,6 +281,8 @@ export interface ChatWindow {
    * opens in this window, so one of this window that runs already is it: a tab VS Code restored starts its chat by itself.
    */
   watch(id: string, here?: boolean): OpenedTab;
+  /** Whether a window shows `id`'s tab and waits for the person's next message, which starts its program (window-marks.ts WaitsForMessage). */
+  waits?(id: string): boolean;
   /** Leave the hand-off: the conversation to open, or why the session was not opened. */
   handOff(h: { session: string; dir: string } & ({ id: string; old?: true } | { refused: string })): void;
   /** The session was handed back or released: the second window must not open its chat any more. */
@@ -312,6 +314,7 @@ export function chatWindow(o: {
       }
       o.log(`session ${session}: opening marker for the second window written (chat-handoff/${name})`);
     },
+    waits: (id) => windowWaits(o.files, id, o.now()),
     watch: (id, here = false) => {
       // the processes that resume this conversation already (none, after session open): never taken for the chat's own
       const own = new Set(here ? ownChats(id, procs) : []);

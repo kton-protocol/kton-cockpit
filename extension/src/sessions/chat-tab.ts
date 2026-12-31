@@ -105,6 +105,7 @@ export function watchChat(o: {
   const procs = o.procs ?? linuxProcs;
   const ticks = o.ticks ?? realTicks;
   let started = ticks.now();
+  let waited = false;
   let pid: number | undefined = o.adopt;
   let done = false;
   const closed: Array<(e: TabExit) => void> = [];
@@ -122,8 +123,8 @@ export function watchChat(o: {
     if (pid === undefined) {
       pid = processOf(o.id, procs, o.before);
       if (pid !== undefined) resolvePid(pid);
-      else if (o.waits?.()) started = ticks.now();
-      else if (ticks.now() - started > CHAT_START_MS) return finish({ by: "unstarted" });
+      else if (o.waits?.()) (started = ticks.now()), (waited = true);
+      else if (ticks.now() - started > CHAT_START_MS) return finish({ by: "unstarted", ...(waited ? { waited: true as const } : {}) });
       if (o.tabGone()) finish({ by: "closed" });
       return;
     }

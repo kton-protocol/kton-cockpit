@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HANDOFF_FRESH_MS, HANDOFF_POLL_MS, REFUSED_CLOSE_MS, awaitHandedChat, carriedOf, chatViewTypes, chatWindow, resolveSettings, settingsReader, WindowSettings, handoffFiles, LateHandoffs, handoffName, openChatWhenReady, openingName, releasedName, releasedSince, takeHandoff, takeOpening, writeHandoff, writeOpening, writeReleased, type HandoffFiles } from "../src/sessions/chat-handoff.js";
-import { WaitsForMessage } from "../src/sessions/window-marks.js";
+import { EndedGuard, WaitsForMessage } from "../src/sessions/window-marks.js";
 import type { ProcList, Ticks } from "../src/sessions/chat-tab.js";
 
 /** a window that carries no settings */
@@ -157,6 +157,47 @@ test("a conversation window that is open already takes a hand-off written in its
   assert.equal(did.length, 3);
 });
 
+test("another chat tab closed while a conversation opened again waits: handed back with no message, and the next message in its tab is ended and told", () => {
+  const { f } = mem();
+  let now = 1_000_000;
+  let closes = 0;
+  let own: number[] = [];
+  const did: string[] = [];
+  let look = (): void => undefined;
+  let kept = {};
+  const g = new EndedGuard({ own: () => own, elsewhere: () => true, end: (pid) => void did.push(`end ${pid}`), again: (e, c) => void did.push(`say ${e.session} ${c}`), every: (l) => ((look = l), { stop: () => undefined }), log: () => undefined, store: { get: () => kept, set: (v) => void (kept = v) }, now: () => now });
+  const late = new LateHandoffs({
+    folder: "/work/lane-a",
+    files: f,
+    by: () => "desk-1",
+    listens: () => true,
+    answers: async () => true,
+    closes: () => closes,
+    now: () => now,
+    open: (h) => g.wanted(h.id),
+    released: (h, tabThere) => {
+      if (tabThere) did.push("say at once");
+      g.watch(h.id, { session: h.session, to: "terminal" }, -1);
+    },
+    log: () => undefined,
+  });
+  const h = { session: "s-a", id: "c0ffee", dir: "/work/lane-a" };
+  g.watch(h.id, { session: "s-a", to: "terminal" }, 0);
+  chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now, by: () => "desk-1" }).handOff(h);
+  return late.look().then(async () => {
+    assert.equal(g.watches("s-a"), false);
+    closes++;
+    now += 130_000;
+    writeReleased(f, h, now);
+    await late.look();
+    assert.deepEqual(did, [], "which tab was closed is not known");
+    now += 600_000;
+    own = [901];
+    look();
+    assert.deepEqual(did, ["end 901", "say s-a -1"]);
+  });
+});
+
 test("the first window does not give a chat up while the window that shows its tab says that it waits for a message", async () => {
   const { f } = mem();
   let now = 1_000_000;
@@ -165,7 +206,7 @@ test("the first window does not give a chat up while the window that shows its t
   const cw = chatWindow({ files: f, settings: noSettings, openFolder: async () => undefined, kill: () => undefined, log: () => undefined, now: () => now, procs: { pids: () => [], argv: () => undefined }, ticks: { every: (_ms, g) => ((tick = g), { stop: () => undefined }), now: () => now } });
   cw.watch("c0ffee").onClosed((e) => void ended.push(e));
   const w = new WaitsForMessage({ files: f, now: () => now, over: () => false, closes: () => 0, there: () => true });
-  w.start("c0ffee");
+  w.start("c0ffee", 0);
   now += 1_000_000;
   w.look();
   tick();
@@ -173,7 +214,7 @@ test("the first window does not give a chat up while the window that shows its t
   w.stop();
   now += 120_001;
   tick();
-  assert.deepEqual(ended, [{ by: "unstarted" }]);
+  assert.deepEqual(ended, [{ by: "unstarted", waited: true }]);
 });
 
 test("the new window waits for the hand-off (every second, up to 120 s): found after a delay, it is used; a stale one on the way is ignored", async () => {

@@ -1639,6 +1639,11 @@ test("a conversation another window shows, and one whose window lost its connect
   assert.equal(node()?.description, "● open in another window · 1 new");
   assert.equal(node()?.contextValue, "session open-terminal stop click");
   assert.ok(node()?.tooltip?.endsWith("Click: says that it is open in another window"));
+  let waits = true;
+  tabs.waits = () => waits;
+  assert.ok(node()?.tooltip?.startsWith("Open in its conversation window. It goes on with the first message there; close its tab to hand it back."));
+  waits = false;
+  assert.doesNotMatch(node()?.tooltip ?? "", /first message/);
   const b = bar({ rows: () => rows, bySurface: "name", attach: { ...at_.a, attach: async (s) => void did.push(`attach ${s}`) }, tabs, acts: SESSION_ACTS, mapped: MAPPED, columns: ["name", "state", "status", "pending"] });
   await b.sb.sync();
   await tick();
@@ -1693,4 +1698,8 @@ test("from the click on, the row says opening, for Open conversation and for Ope
   const p = placed({ acts: SESSION_ACTS, tree: { label: "name", description: "state", bySurface: "name" } });
   const far = buildTree(0, p, ok([{ name: "a", state: "idle", machine: "m2", local: "false", stale: "false" }] as never), { me: "me", tabs: tabsOf([]), opening: new Set(["a"]) });
   assert.ok(!JSON.stringify(far.nodes).includes("opening…"));
+  // on the way from its terminal into a window it is stopped for a moment
+  const value = (opening: Set<string>) => buildTree(0, p, ok([{ name: "a", state: "stopped", status: "stopped" }] as never), { me: "me", host: hostOf(cfgOf(...MAPPED)), tabs: tabsOf([]), opening }).nodes[0]?.contextValue;
+  assert.equal(value(new Set()), "session start");
+  assert.equal(value(new Set(["a"])), undefined, "no button at all");
 });

@@ -90,12 +90,12 @@ export function endedChat(files: Pick<HandoffFiles, "read">, pid: number, start:
   }
 }
 
-/** What the tab of an ended conversation cannot say itself. */
-export const endedText = (e: EndedChat): string =>
-  `This tab of ${e.session} is no longer live: the conversation ${e.to === "window" ? "was opened in another window" : "went back to its terminal"}. What you send here does not arrive. Copy any text you still need, then close the tab.`;
-/** Said when a chat here started an ended conversation again (the chat extension's own button offers it) and was ended. */
-export const notOpenedText = (e: EndedChat): string =>
-  `${e.session} was not opened here: its conversation already runs in another window or in its terminal. Go on there, and check whether your last message arrived. Copy any text you still need, then close this tab.`;
+/**
+ * What the tab of an ended conversation cannot say itself, and said again when a chat here started it again and was ended. One text, true
+ * in both cases: VS Code puts a message in place of the same one still on the screen, so it never stands there twice.
+ */
+export const endedText = (session: string): string =>
+  `This tab of ${session} is no longer live: its conversation runs in another window or in its terminal. Go on there. A message sent here may be missing there. Copy any text you still need, then close this tab.`;
 /** Said in a window that is open already, when its session is opened there again: the chat extension starts its program with the next message. */
 export const liveAgainText = (session: string): string => `${session} is live here again. Send a message to go on.`;
 export const CLOSE_TAB = "Close this tab";
@@ -116,7 +116,8 @@ export class EndedChats {
   }
   look(present: boolean): void {
     const now = new Set<string>();
-    for (const { pid, start, id } of this.o.chats()) {
+    const chats = this.o.chats();
+    for (const { pid, start, id } of chats) {
       if (start === undefined) continue;
       now.add(`${pid} ${start}`);
       this.seen.set(`${pid} ${start}`, { pid, start, id, closes: this.o.closes() });
@@ -128,7 +129,8 @@ export class EndedChats {
       if (now.has(k)) continue;
       this.seen.delete(k);
       const e = this.o.ended(c.pid, c.start);
-      if (e) this.o.tell(e, c.closes, c.id);
+      // another conversation runs here: the only chat tab may be that one's (the ended chat can be in the side bar), so none is closed
+      if (e) this.o.tell(e, chats.some((x) => x.id !== c.id) ? -1 : c.closes, c.id);
     }
   }
 }
@@ -140,7 +142,7 @@ export const OPENS_ELSEWHERE_MS = 120_000;
 export type KeptEnds = Readonly<Record<string, EndedChat & { readonly at: number }>>;
 
 /**
- * What makes "What you send here does not arrive" true: the chat extension starts a conversation again when a message is sent in the tab
+ * What keeps a conversation in one program: the chat extension starts a conversation again when a message is sent in the tab
  * of an ended one, beside the program that runs it elsewhere now. So a chat of this window that resumes an ended conversation is ended
  * (one signal each) and its person is told, until the conversation is opened here again (`wanted`). Only while it runs elsewhere: a
  * session stopped meanwhile may go on here, and a chat found so is left alone for good (it may be at work when the session starts again). Kept over a reload of the
@@ -227,13 +229,13 @@ export function tabToClose<T>(then: T, now: readonly T[], closedSince: boolean):
  * button stays until it is answered. The tab is closed by the person only (text still needed). A tab does not tell its conversation, and
  * another one may be live: with several chat tabs, or one closed since the ended chat was last seen running (`closes`), the button closes none.
  */
-export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; /** the conversation was opened here again meanwhile */ live?(): boolean; log(line: string): void }, text = endedText(e)): Promise<void> {
+export async function tellEnded<T>(e: EndedChat, closes: number, o: { chats(): readonly T[]; closes(): number; ask(text: string, button: string): PromiseLike<string | undefined>; close(tab: T): PromiseLike<unknown>; /** the conversation was opened here again meanwhile */ live?(): boolean; log(line: string): void }): Promise<void> {
   const chats = o.chats();
   const [only] = chats;
   if (only === undefined) return o.log(`session ${e.session}: its conversation was ended by another window; no chat tab is open here`);
   o.log(`session ${e.session}: its conversation was ended by another window (${e.to}): said here`);
-  if (chats.length > 1 || o.closes() !== closes) return void (await o.ask(text, "OK"));
-  if ((await o.ask(text, CLOSE_TAB)) !== CLOSE_TAB) return;
+  if (chats.length > 1 || o.closes() !== closes) return void (await o.ask(endedText(e.session), "OK"));
+  if ((await o.ask(endedText(e.session), CLOSE_TAB)) !== CLOSE_TAB) return;
   if (o.live?.()) return o.log(`session ${e.session}: open here again: its tab stays`);
   const tab = tabToClose(only, o.chats(), o.closes() !== closes);
   if (tab === undefined) return o.log(`session ${e.session}: the tab of its ended conversation is gone: none closed`);
@@ -254,11 +256,12 @@ export class WaitsForMessage {
   private last = 0;
   private closed = 0;
   constructor(private readonly o: { files: HandoffFiles; now(): number; /** the chat runs, or its tab is gone */ over(id: string): boolean; /** how many chat tabs were closed in this window so far: a tab does not tell its conversation, so with one closed since the start it may be this one's */ closes(): number; /** the window answers */ there(): boolean }) {}
-  start(id: string): void {
+  /** `closes`: the number when the conversation was asked for; looking for its program first takes seconds */
+  start(id: string, closes: number): void {
     this.stop();
     this.id = id;
     this.last = -Infinity;
-    this.closed = this.o.closes();
+    this.closed = closes;
     this.look();
   }
   stop(): void {
