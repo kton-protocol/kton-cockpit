@@ -10,7 +10,7 @@
 # and nmfe75), optionally IMPROVE_COCKPIT or IMPROVE_MODULE. The project's sh, python3, quarto and static_tool steps are labelled with the
 # Rscript tool (a published step's run is pushed, the tool is its label) unless IMPROVE_TOOLS names them. P1.8
 # runs the report's step in improve, so its program must map to a tool that can run it: name sh with the run
-# server's bash tool, e.g. "sh":{"runserver":"default","tool":"bash"} (robert1) or
+# server's bash tool, e.g. "sh":{"runserver":"default","tool":"bash"} (a 5.0 server) or
 # "sh":{"runserver":"runserver","tool":"bash"} (a 4.4.6 server with a SLURM bash tool). The run's root stays in improve.
 
 # improve_cockpit: the one cockpit the cases run, with the recorder and the improve module; core verbs plainly
@@ -191,7 +191,7 @@ begin P1.8 "reproduce the report bottom-up in improve, same hashes (improve is t
   then_ "$IMP (reproduce)" "  (at least one step reproduces with the same bytes; none differs or failed but for a missing tool, named)" python3 -I -c '
 import json, re, sys
 steps = json.load(open(sys.argv[1]))["steps"]
-notool = re.compile(r"^(no tool for \S+ in repo\.improve\.tools|tool .+ on .+: )")
+notool = re.compile(r"^(no tool for \S+ in repo\.improve\.tools|tool .+ on .+: ResolveTool: no tool \x22[^\x22]*\x22( on runserver \x22[^\x22]*\x22)? found)$")
 bad, skipped, ok = [], [], 0
 for s in steps:
     st, why = s.get("state"), s.get("detail", "")
@@ -270,8 +270,8 @@ end_
 begin P3.2 "checkout --list and the report's story name every step resting on v1" T18
   then_ recorder "story report/report.html --json" sh -c "cd '$A' && $RA story report/report.html --json > '$WORK/s3.json'"
   then_ recorder "  (derive, every model, VPC, compare, report in the story)" json "$WORK/s3.json" "all(x in json.dumps(j) for x in ['$DERIVE','$RUN1','$RUN2','$RUN3','$RUN10','$RUN11','$RUN20','$VPC','$CMP','$REP'])"
-  # A's derive is P2.3's revision (DERIVE2), which rests on the v1 delivery too; derive v1 is no longer here.
-  then_ recorder "checkout --list --json names QC and EDA too (they read the derived data)" sh -c "cd '$A' && $RA checkout --list --json > '$WORK/l3.json' && grep -q '$QC' '$WORK/l3.json' && grep -q '$EDA' '$WORK/l3.json' && grep -q '$DERIVE2' '$WORK/l3.json'"
+  # A's derive is P2.3's revision (DERIVE2), which rests on the v1 delivery too; without P2 it is derive v1.
+  then_ recorder "checkout --list --json names QC and EDA too (they read the derived data)" sh -c "cd '$A' && $RA checkout --list --json > '$WORK/l3.json' && grep -q '$QC' '$WORK/l3.json' && grep -q '$EDA' '$WORK/l3.json' && grep -q '${DERIVE2:-$DERIVE}' '$WORK/l3.json'"
 end_
 begin P3.3 "rerun derive on v2 and publish: downstream shows input newer, one level at a time" T12
   DERIVEV2=$(ipub user-a "$A" "sh R/01_derive.R" data/raw/pk.csv,R/01_derive.R data/derived/pk.csv)
