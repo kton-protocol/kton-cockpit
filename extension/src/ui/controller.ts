@@ -6,6 +6,7 @@ import { SessionTerminals } from "../sessions/attach.js";
 import { LaneNotices } from "../sessions/lane-notices.js";
 import { LaneRoutes, laneMessages } from "../sessions/lane-routes.js";
 import { LaneOfKey } from "../sessions/lane-of-key.js";
+import { LaneClaims } from "../sessions/lane-claims.js";
 import { PersonKeys } from "./person-keys.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { StartLog } from "../transport/start-log.js";
@@ -290,6 +291,8 @@ const UNREF_CLOCK = { ...realClock, setTimeout: (fn: () => void, ms: number): un
  * waits for are days old, not months; an older one that still waits is in the thread, which stays open in the Inbox.
  */
 export const SINCE_DAYS = 30;
+/** An answers-since that failed (on a large registry it can run into its time limit) is asked again after this long, not at each read. */
+export const SINCE_RETRY_MS = 10 * 60_000;
 const XSD_DATETIME = "http://www.w3.org/2001/XMLSchema#dateTime";
 
 const NO_WAITS: ClickWaits = { wait: (_what, p) => p, shown: () => undefined, end: () => undefined };
@@ -321,10 +324,12 @@ export class Workbench {
     tells: () => this.cfg.notifyNewMessages ?? true,
     log: (l) => this.host.log(l),
   });
+  /** every current lane claim in one ask (the lane package's lanes query), for both of the next two; a package without it is asked each time */
+  private readonly laneClaims = new LaneClaims({ lanes: () => this.packages.askQuery("lane", "lanes", {}, 20), now: () => Date.now() });
   /** the lane of a key (the lane package's lane query, KEY bound): a proposal signer's session */
   private readonly laneOfKey = new LaneOfKey({
     available: () => this.packages.hasQuery("lane", "lane"),
-    lane: (key) => this.packages.askQuery("lane", "lane", { KEY: { type: "literal", value: key } }, 20),
+    lane: (key) => this.packages.hasQuery("lane", "lanes") ? this.laneClaims.ofKey(key) : this.packages.askQuery("lane", "lane", { KEY: { type: "literal", value: key } }, 20),
     changed: () => this.render(),
     log: (l) => this.host.log(l),
     now: () => Date.now(),
@@ -346,7 +351,7 @@ export class Workbench {
   /** which lane an area routes to (the lane package's routes query) */
   private readonly laneRoutes = new LaneRoutes({
     available: () => this.packages.hasQuery("lane", "routes"),
-    routes: (area) => this.packages.askQuery("lane", "routes", { AREA: { type: "literal", value: area } }, 20),
+    routes: (area) => this.packages.hasQuery("lane", "lanes") ? this.laneClaims.ofArea(area) : this.packages.askQuery("lane", "routes", { AREA: { type: "literal", value: area } }, 20),
     changed: () => this.render(),
     log: (l) => this.host.log(l),
     now: () => Date.now(),
@@ -917,9 +922,9 @@ export class Workbench {
   }
 
   /** A named query's rows, and whether the cockpit cut its answer at the limit (`truncated`, under sparql or at the top). */
-  private async namedAnswer(name: string, bindTerms?: Readonly<Record<string, BoundTerm>>): Promise<{ rows: Row[]; truncated: boolean }> {
+  private async namedAnswer(name: string, bindTerms?: Readonly<Record<string, BoundTerm>>, background = false): Promise<{ rows: Row[]; truncated: boolean }> {
     this.host.log(`ask sparql --name ${name}${bindTerms ? ` (${Object.keys(bindTerms).join(", ")} bound)` : ""}`);
-    const out = await this.t.ask({ query: "sparql", name, ...(bindTerms ? { bindTerms } : {}) });
+    const out = await this.t.ask({ query: "sparql", name, ...(bindTerms ? { bindTerms } : {}) }, background ? { background } : undefined);
 
     if (!out.ok) {
       const hint = out.refusal.code === "query.unknown" ? " (no admitted package brings it: install the vocabulary package with --allow)" : "";
@@ -944,10 +949,10 @@ export class Workbench {
    * packages are named; which package a row came from is kept (provider). A query no admitted package brings is named in
    * `missing`, under the view that needs it: never an empty answer that would read as "nothing open".
    * A package that brings the open threads (threads@1 revision 5: `open`, newest first, only what no closes is about) is
-   * read through them instead of its messages and answers, and the answers to this window's requests through its
-   * `answers-since`; a package without them keeps the old path, and an answer the cockpit cut at its limit is a problem.
+   * read through them instead of its messages and answers (the answers to this window's requests come later, from its
+   * `answers-since`: readSince); a package without them keeps the old path, and an answer the cockpit cut at its limit is a problem.
    */
-  private async readInbox(): Promise<{ proposals: Row[]; decides: Row[]; messages: Row[]; answers: Row[]; missing: { decisions: string[]; messages: string[] }; openPkgs: Set<string>; since: Array<{ pkg: string; by: "person" | "agent"; rows: Row[] }> }> {
+  private async readInbox(): Promise<{ proposals: Row[]; decides: Row[]; messages: Row[]; answers: Row[]; missing: { decisions: string[]; messages: string[] }; openPkgs: Set<string> }> {
     const q = this.cfg.queries;
     const providers = (name: string): string[] => {
       const pkgs = this.packages.queryProviders(name);
@@ -998,29 +1003,63 @@ export class Workbench {
     });
     // the open threads stop at the cockpit's default limit too: a cut is said, never silent (a window with more open messages than that)
     const open = Promise.all([...openPkgs].map((pkg) => ask(pkg, "open", { cut: true, newestFirst: true }))).then((r) => r.flat());
-    const since = this.readSince(openPkgs, ask);
-    const [proposals, decides, msgs, answers, gone, byDecider, openRows, sinceRows] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, msgMissing, openPkgs, true), read(q.answers, msgMissing, openPkgs, true), withdrawals, decided, open, since]);
+    const [proposals, decides, msgs, answers, gone, byDecider, openRows] = await Promise.all([read(q.proposals, decisions), read(q.decides, decisions), read(q.messages, msgMissing, openPkgs, true), read(q.answers, msgMissing, openPkgs, true), withdrawals, decided, open]);
     this.problems.sync("cut:", cut);
-    return { ...withdrawnLeftOut(proposals, [...openRows, ...msgs], gone), decides: this.withByDecider(decides, byDecider), answers, missing: { decisions, messages }, openPkgs, since: sinceRows };
+    return { ...withdrawnLeftOut(proposals, [...openRows, ...msgs], gone), decides: this.withByDecider(decides, byDecider), answers, missing: { decisions, messages }, openPkgs };
   }
 
   /**
    * answers-since of every open-threads package that brings it, asked once per key of this window (ME: the key id) for the last
-   * SINCE_DAYS days. A package whose answers-since fails is logged and left out: its answers are then found in its open rows.
+   * SINCE_DAYS days. It looks through every answer of that time, so nothing waits for it: it is asked in the background, one key
+   * after the other, and drawn when it is there; until then the rows of the read before stand (at the start the open threads are
+   * looked through). A package whose answers-since fails is logged and left out: its answers are then found in its open rows, and
+   * it is asked again after SINCE_RETRY_MS or when the person refreshes. One reading at a time; one due meanwhile follows it.
    */
-  private async readSince(openPkgs: ReadonlySet<string>, ask: (pkg: string, name: string, opts: { binds: Readonly<Record<string, BoundTerm>> }) => Promise<Row[]>): Promise<Array<{ pkg: string; by: "person" | "agent"; rows: Row[] }>> {
-    const pkgs = (this.packages.queryProviders("answers-since") ?? []).filter((p) => openPkgs.has(p));
-    const since = new Date(Date.now() - SINCE_DAYS * 86_400_000).toISOString();
-    const keys = (["person", "agent"] as const).filter((by) => this.identity[by].keyId !== "");
-    const all = await Promise.all(pkgs.map(async (pkg) => {
-      try {
-        return await Promise.all(keys.map(async (by) => ({ pkg, by, rows: await ask(pkg, "answers-since", { binds: { ME: { type: "literal", value: this.identity[by].keyId }, SINCE: { type: "literal", value: since, datatype: XSD_DATETIME } } }) })));
-      } catch (e) {
-        this.host.log(`answers-since of ${pkg}: not read (${describe(e)}); its answers to your requests are looked for in its open threads`);
-        return [];
+  private async readSince(explicit = false): Promise<void> {
+    if (this.sinceReading) return void (this.sinceDue = true);
+    this.sinceReading = true;
+    try {
+      const pkgs = (this.packages.queryProviders("answers-since") ?? []).filter((p) => this.openPkgs.has(p));
+      const since = new Date(Date.now() - SINCE_DAYS * 86_400_000).toISOString();
+      const keys = (["person", "agent"] as const).filter((by) => this.identity[by].keyId !== "");
+      const all: Array<{ pkg: string; by: "person" | "agent"; rows: Row[] }> = [];
+      for (const pkg of pkgs) {
+        if (!explicit && Date.now() - (this.sinceFailed.get(pkg) ?? -Infinity) < SINCE_RETRY_MS) continue;
+        const read: typeof all = [];
+        try {
+          for (const by of keys) {
+            const { rows } = await this.namedAnswer(this.packages.queryNameFor(pkg, "answers-since"), { ME: { type: "literal", value: this.identity[by].keyId }, SINCE: { type: "literal", value: since, datatype: XSD_DATETIME } }, true);
+            read.push({ pkg, by, rows: rows.map((r) => this.relay(r)) });
+          }
+          for (const r of read.flatMap((x) => x.rows)) this.provider.set(r, pkg);
+          all.push(...read);
+          this.sinceFailed.delete(pkg);
+        } catch (e) {
+          this.sinceFailed.set(pkg, Date.now());
+          this.host.log(`answers-since of ${pkg}: not read (${describe(e)}); its answers to your requests are looked for in its open threads`);
+        }
       }
-    }));
-    return all.flat();
+      if (this.stopped) return;
+      this.since = all;
+      this.render();
+    } finally {
+      this.sinceReading = false;
+      if (this.sinceDue) {
+        this.sinceDue = false;
+        if (!this.stopped) void this.readSince();
+      }
+    }
+  }
+  private sinceReading = false;
+  private sinceDue = false;
+  /** the packages whose answers-since failed, and when */
+  private readonly sinceFailed = new Map<string, number>();
+  /** A copy re-signed by a configured relay names its sender in its text: shown as the sender; nobody else's text is. */
+  private relay(r: Row): Row {
+    const out = relayed(r, this.cfg.relayKeys ?? []);
+    const pkg = this.provider.get(r);
+    if (pkg !== undefined) this.provider.set(out, pkg);
+    return out;
   }
 
   /**
@@ -1419,17 +1458,11 @@ export class Workbench {
       }));
       const [tpl, index] = await Promise.all([this.cfg.startup ? this.keptTemplates() : this.t.templates(), indexRead ? inbox() : Promise.resolve(undefined)]);
       if (!tpl.ok) throw new Error(`the cockpit refused its template listing: ${tpl.refusal.reason}`);
-      // a copy re-signed by a configured relay names its sender in its text: shown as the sender; nobody else's text is
-      const relay = (r: Row) => {
-        const out = relayed(r, this.cfg.relayKeys ?? []);
-        const pkg = this.provider.get(r);
-        if (pkg !== undefined) this.provider.set(out, pkg);
-        return out;
-      };
+      const relay = (r: Row) => this.relay(r);
       Object.assign(this, { templates: tpl.value });
       const take = (read: NonNullable<typeof index>): void => {
-        const { proposals, decides, messages, answers, missing, openPkgs, since } = read;
-        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing, openPkgs, since: since.map((x) => ({ ...x, rows: x.rows.map(relay) })) });
+        const { proposals, decides, messages, answers, missing, openPkgs } = read;
+        Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing, openPkgs });
       };
       if (index) take(index);
       if (first && index && !this.packages.loaded && !this.packages.error) {
@@ -1487,6 +1520,7 @@ export class Workbench {
     // after the first view's asks, in the background lane: what the window kept from its last start is read again
     this.probeArchitecture();
     void this.templatesReady();
+    if (indexRead) void this.readSince(explicit);
     this.noteClaims();
     try {
       if ((this.cfg.openOnStart || this.cfg.openViewOnStart) && !this.startOpened) {
