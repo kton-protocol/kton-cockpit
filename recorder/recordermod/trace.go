@@ -573,7 +573,11 @@ func (l *logFile) steps(root string) []*traceStep {
 		parts = []*logFile{l}
 	}
 	for _, p := range parts {
-		if f := toolcall.SplitCmdline(p.first.Extra); p.unseen && !marked && l.kind != shellTyped && len(f) > 0 {
+		if !p.unseen || l.kind == shellTyped {
+			continue
+		}
+		p.starts() // finds out whether it is a console: what a person types there is recorded
+		if f := toolcall.SplitCmdline(p.first.Extra); !p.console && len(f) > 0 {
 			for _, s := range steps {
 				if name := filepath.Base(f[0]); !slices.Contains(s.unseen, name) {
 					s.unseen = append(s.unseen, name)

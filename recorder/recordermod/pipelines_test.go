@@ -298,7 +298,7 @@ func TestAStepSaysThatWhatCameThroughAPipeWasNotRecorded(t *testing.T) {
 func TestCheckInSaysThatWhatCameThroughAPipeWasNotRecorded(t *testing.T) {
 	typedIn(t, true, map[string]string{"a": "3\n1\n"}, "echo 1 | sort > out", "sort a > out2")
 	for file, want := range map[string]string{
-		"out":  "sort was given input through a pipe, and what wrote into the pipe was not recorded; this record does not name that input",
+		"out":  "sort was started with a pipe as its input, and what wrote into the pipe was not recorded; if sort read from it, this record does not name that input",
 		"out2": "",
 	} {
 		a := checkInJSON(t, file)
@@ -336,7 +336,9 @@ func TestWhenAPipesWriterIsUnseen(t *testing.T) {
 		"a later round after a short one":     {map[int][]string{11: prog(1, 11, 2, "cat", write, "fd=1"), 12: prog(2, 12, 30_000, "fit", read, "fd=0"), 14: prog(3, 14, 4, "ls", read, "fd=0"), 13: prog(30_001, 13, 60_000, "fit2", read, "fd=0")}, ""},
 		"a silent one of a recorded shell":    {map[int][]string{10: shell(60_001), 12: prog(60_000, 12, 60_001, "sort", read, "fd=0")}, ""},
 		"that of a shell that ended long ago": {map[int][]string{10: shell(2), 12: prog(60_000, 12, 60_001, "sort", read, "fd=0")}, "sort"},
-		"a console":                           {map[int][]string{12: append(prog(2, 12, 3, "R", read, "fd=0"), ev(5, 12, 10, "open", "w", "/p/b", "new=1"), ev(5, 12, 10, "closew", "w", "/p/b", "sha256=bb"), ev(6, 12, 0, "TASK", "ok", "1", "f()"))}, ""},
+		// with the R profile that recorder env sets, a script's lines are marked as a console's are
+		"Rscript":   {map[int][]string{12: append(prog(2, 12, 3, `Rscript -e 'readLines(file("stdin"))'`, read, "fd=0"), ev(4, 12, 10, "closew", "w", "/p/b", "sha256=bb"), ev(6, 12, 0, "TASK", "ok", "1", "f()"))}, "Rscript"},
+		"a console": {map[int][]string{12: append(prog(2, 12, 3, "R", read, "fd=0"), ev(5, 12, 10, "open", "w", "/p/b", "new=1"), ev(5, 12, 10, "closew", "w", "/p/b", "sha256=bb"), ev(6, 12, 0, "TASK", "ok", "1", "f()"))}, ""},
 		"a recorded shell's own work": {map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash"), ev(0, 10, 1, "ends", read, "pipe:[7]", "fd=0"),
 			ev(1, 14, 10, "spawn", "q", "/bin/x", "cwd=/p;argv=touch b"), ev(2, 14, 10, "closew", "w", "/p/b", "sha256=aa")}}, ""},
 	} {
