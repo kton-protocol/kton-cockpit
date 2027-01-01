@@ -14,8 +14,9 @@
   had brought. Status now also looks at every step whose results are in the folder, so after new source data it names the
   step that read the old data, and after that step's rerun the ones that read its result. `checkout --list` names each
   such file with its step, in lines that start with `result`; in `--json` they are in a new list `results`, and `files`
-  is as before. A step run in a subfolder is not found yet: its record holds paths relative to that folder.
-  Checked by `recorder/recordermod/resultshere_test.go`.
+  is as before. A step run in a subfolder is found when it was checked in here with this version or a later one: its
+  record does not say the folder, so check-in notes it beside the recordings. The same work in two folders is looked at
+  in both. Checked by `recorder/recordermod/resultshere_test.go`.
 
 - **Over SSH or in a container, a conversation whose window does not answer opens again with one click.** A session
   whose conversation window was closed or lost its connection says *window not answering* in the Sessions list, and
@@ -109,6 +110,11 @@
   lane that a person stopped stays stopped. *Open conversation* opens a session only when the cockpit can bring it back
   by itself; else the session stays as it is and the reason is said. The machine the lane runs on needs the new cockpit.
   Checked by `cockpit/sessionmod/openclosed_test.go`.
+- **Status stays fast when many inputs are missing**, as in a clone without the files between: the steps that made them
+  are read at once, not file by file.
+- **`checkout --remove` and `--list` on improve no longer ask git** when the folder lies inside a git repository that has
+  nothing to do with it. Removed files could be left out of what was saved, and that repository's branch was taken for the
+  project's.
 - **On a decision's page, a new condition no longer takes over the owner of the one before.**
 - **Text fields and lists have the colours of the theme.** The field you type in has a visible line around it, and a
   field that is switched off looks switched off.

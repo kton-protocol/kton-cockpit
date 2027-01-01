@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -117,44 +118,43 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 			brought[e.Path] = true
 		}
 	}
-	read := map[string]*cockpit.Foton{} // the steps the feed gave already
-	for _, r := range resultsHere(ctx, &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}, root, brought) {
-		if !seen[r.Version] {
-			seen[r.Version] = true
-			ids = append(ids, r.Version)
-			read[r.Version] = r.foton
+	var fotons []*cockpit.Foton
+	for _, id := range ids {
+		if f, err := fotonOf(ctx, c, id); err == nil { // else not readable here: said with the unread sources
+			fotons = append(fotons, f)
 		}
 	}
-	sort.Strings(ids)
+	// A step that ran in a folder below is looked at there, in each one: the same work in two folders is one record.
+	below := map[*cockpit.Foton]bool{}
+	taken := map[*cockpit.Foton]bool{}
+	known := &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}
+	for _, r := range resultsHere(ctx, known, root, brought) {
+		own := r.foton == known.fromFeed(r.Version)
+		if taken[r.foton] || own && seen[r.Version] {
+			continue
+		}
+		taken[r.foton], below[r.foton] = true, !own
+		fotons = append(fotons, r.foton)
+	}
+	sort.SliceStable(fotons, func(i, j int) bool { return fotons[i].ID < fotons[j].ID })
 	ans := &statusAnswer{Steps: []statusStep{}, Missing: []statusMissing{}}
 	missing := map[string]*statusMissing{}
-	madeBy := map[string]*cockpit.Foton{} // by hash, asked once
+	var makers map[string]*cockpit.Foton // from the feed: asked for one by one, many missing files take seconds
 	maker := func(hash string) *cockpit.Foton {
-		if f, ok := madeBy[hash]; ok {
-			return f
+		if makers == nil {
+			makers = known.makers(ctx)
 		}
-		var f *cockpit.Foton
-		for _, pid := range producers(ctx, c, hash) {
-			if up, err := fotonOf(ctx, c, pid); err == nil {
-				f = up
-				break
-			}
-		}
-		madeBy[hash] = f
-		return f
+		return makers[strings.TrimPrefix(hash, "sha256:")]
 	}
-	for _, id := range ids {
-		f := read[id]
-		if f == nil {
-			var err error
-			if f, err = fotonOf(ctx, c, id); err != nil {
-				continue // not readable here: said with the unread sources
-			}
+	for _, f := range fotons {
+		var kept []mark
+		if !below[f] { // a mark names a file where the record says, not in a folder below
+			kept = marked[f.ID]
 		}
-		if len(marked[f.ID]) == 0 && !ranHere(root, f) {
+		if len(kept) == 0 && !ranHere(root, f) {
 			continue // another version's files are here (a select): this one is not
 		}
-		st := statusStep{Step: f.ID, Cmd: f.Cmd, State: "inputs as read", Inputs: []statusInput{}, KeptAsIs: marked[f.ID]}
+		st := statusStep{Step: f.ID, Cmd: f.Cmd, State: "inputs as read", Inputs: []statusInput{}, KeptAsIs: kept}
 		changed, gone := len(st.KeptAsIs) > 0, false
 		for _, in := range f.Files {
 			if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
@@ -171,7 +171,11 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 			}
 			if si.Here != "same" {
 				if up := maker(in.Hash); up != nil {
-					si.MadeBy, si.MadeByCmd, si.Restore = up.ID, up.Cmd, restoreCmd(in.Path)
+					si.MadeBy, si.MadeByCmd = up.ID, up.Cmd
+					// restore puts a file where its record says: for work that ran in a folder below, not here
+					if !below[f] || writes(up, in.Path) {
+						si.Restore = restoreCmd(in.Path)
+					}
 				}
 			}
 			if si.Here == "missing" {
@@ -200,6 +204,10 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 	return ans, nil
 }
 
+func writes(f *cockpit.Foton, path string) bool {
+	return slices.ContainsFunc(f.Files, func(x cockpit.FotonFile) bool { return x.Role == cockpit.RoleOut && x.Path == path })
+}
+
 func printStatus(ans *statusAnswer) {
 	n := 0
 	for _, s := range ans.Steps {
@@ -213,7 +221,10 @@ func printStatus(ans *statusAnswer) {
 			case "missing":
 				l := "  missing: " + in.Path
 				if in.MadeBy != "" {
-					l += " · made by " + short(in.MadeBy) + " (" + in.MadeByCmd + ") · " + in.Restore
+					l += " · made by " + short(in.MadeBy) + " (" + in.MadeByCmd + ")"
+					if in.Restore != "" {
+						l += " · " + in.Restore
+					}
 				}
 				fmt.Println(l)
 			case "changed":

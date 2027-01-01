@@ -926,6 +926,7 @@ type fotonsHere struct {
 	read map[string]*cockpit.Foton
 	reg  map[string]string          // id -> the registry the feed read it from (own, or a federation source's name)
 	env  map[string]json.RawMessage // id -> its signed envelope, as the feed handed it out
+	fed  map[string]*cockpit.Foton  // id -> the foton in that envelope, nil for none (fromFeed)
 }
 
 // registry is the registry the feed read id from; "" when the feed did not list it.
@@ -956,6 +957,9 @@ func sourceBranches(ctx context.Context, c *cockpit.Cockpit) map[string]string {
 func currentBranch(ctx context.Context, c *cockpit.Cockpit, root string) string {
 	if cfg, err := c.Config(ctx); err == nil && cfg.Raw.Repo.Branch != "" {
 		return cfg.Raw.Repo.Branch
+	}
+	if !keptInGit(ctx, c) {
+		return ""
 	}
 	out, err := exec.CommandContext(ctx, "git", "-C", root, "branch", "--show-current").Output()
 	if err != nil {
@@ -1212,7 +1216,9 @@ func putBack(ctx context.Context, c *cockpit.Cockpit, ids []string, leaveChanged
 	}
 	// Only what git tracks can be committed as removed: a file the check-out never committed (or that was
 	// already gone from the index) just goes.
-	removed = tracked(ctx, root, removed)
+	if keptInGit(ctx, c) {
+		removed = tracked(ctx, root, removed)
+	}
 	if len(removed) == 0 {
 		fmt.Printf("put back %s: nothing to commit\n", strings.Join(ids, ", "))
 		return nil
@@ -1231,6 +1237,17 @@ func shorts(ids []string) []string {
 		out[i] = short(id)
 	}
 	return out
+}
+
+// keptInGit says whether git keeps this folder's files. A folder of another store (improve) can lie inside a git
+// repository that has nothing to do with it: what git says there is about that repository.
+func keptInGit(ctx context.Context, c *cockpit.Cockpit) bool {
+	cfg, err := c.Config(ctx)
+	if err != nil {
+		return true // as before: the git call itself says what is wrong
+	}
+	mode := cfg.Raw.Repo.ModeOrDefault()
+	return mode == "git" || mode == "github"
 }
 
 // tracked keeps the paths git's index holds.

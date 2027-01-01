@@ -3,6 +3,7 @@ package recordermod
 import (
 	"context"
 	"encoding/json"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,7 +21,7 @@ type result struct {
 	Step    string `json:"step"`    // the backend's step (ST-n), or the version where the step is the record
 	Version string `json:"version"` // the step's record
 
-	foton *cockpit.Foton // the record as the feed gave it (feedFoton)
+	foton *cockpit.Foton // the record as the feed gave it (feedFoton), its paths from the checkout
 }
 
 // corpusName is how the core names the file a publish keeps its based-on in (cockpit/foton.go).
@@ -52,10 +53,57 @@ func feedFoton(id string, envelope json.RawMessage) *cockpit.Foton {
 	return out
 }
 
+// fromFeed is the foton of a record the feed listed, read once; nil when it holds none.
+func (k *fotonsHere) fromFeed(id string) *cockpit.Foton {
+	f, ok := k.fed[id]
+	if !ok {
+		if k.fed == nil {
+			k.fed = map[string]*cockpit.Foton{}
+		}
+		f = feedFoton(id, k.env[id])
+		k.fed[id] = f
+	}
+	return f
+}
+
+// makers is every foton the feed listed by the hash of each file it wrote, the first one listed.
+func (k *fotonsHere) makers(ctx context.Context) map[string]*cockpit.Foton {
+	out := map[string]*cockpit.Foton{}
+	for _, id := range k.all(ctx) {
+		f := k.fromFeed(id)
+		if f == nil {
+			continue
+		}
+		for _, x := range f.Files {
+			if h := strings.TrimPrefix(x.Hash, "sha256:"); x.Role == cockpit.RoleOut && out[h] == nil {
+				out[h] = f
+			}
+		}
+	}
+	return out
+}
+
+// under is the foton with its paths from the checkout, for work that ran in folder; the same one for "".
+func under(f *cockpit.Foton, folder string) *cockpit.Foton {
+	if folder == "" {
+		return f
+	}
+	g := *f
+	g.Files = make([]cockpit.FotonFile, len(f.Files))
+	for i, x := range f.Files {
+		x.Path = path.Join(folder, x.Path)
+		g.Files[i] = x
+	}
+	if f.CorpusFile != "" {
+		g.CorpusFile = path.Join(folder, f.CorpusFile)
+	}
+	return &g
+}
+
 // resultsHere answers, for each path a step here wrote, the step whose bytes are here now. It reads the records from
 // the feed, so only those a trusted key signed count, and none is read one by one. When several steps wrote the same
 // bytes, the one whose inputs are here as it read them is taken (a rerun that gave the same result), else the last.
-// brought are the paths to leave out.
+// brought are the paths to leave out. A step checked in here that ran in a folder below is looked for there too.
 func resultsHere(ctx context.Context, known *fotonsHere, root string, brought map[string]bool) []result {
 	hashes := map[string]string{} // path -> the hash here, "" when it cannot be read
 	here := func(path string) string {
@@ -82,14 +130,8 @@ func resultsHere(ctx context.Context, known *fotonsHere, root string, brought ma
 		asRead bool
 	}
 	by := map[string]found{}
-	for _, id := range known.all(ctx) {
-		if p := publisherID(id); p != id && known.env[p] != nil {
-			continue // rebuilt from a step whose own record is here too
-		}
-		f := feedFoton(id, known.env[id])
-		if f == nil {
-			continue
-		}
+	ranIn := openCheckInState(root).Folders
+	consider := func(f *cockpit.Foton) {
 		var paths []string
 		for _, o := range f.Files {
 			if o.Role != cockpit.RoleOut || o.Path == "" || brought[o.Path] || strings.HasPrefix(o.Path, ".kton/") {
@@ -100,13 +142,25 @@ func resultsHere(ctx context.Context, known *fotonsHere, root string, brought ma
 			}
 		}
 		if len(paths) == 0 {
-			continue
+			return
 		}
 		ok := asRead(f)
 		for _, p := range paths {
 			if ok || !by[p].asRead {
 				by[p] = found{f, ok}
 			}
+		}
+	}
+	for _, id := range known.all(ctx) {
+		if p := publisherID(id); p != id && known.env[p] != nil {
+			continue // rebuilt from a step whose own record is here too
+		}
+		fed := known.fromFeed(id)
+		if fed == nil {
+			continue
+		}
+		for _, folder := range append([]string{""}, ranIn[id]...) {
+			consider(under(fed, folder))
 		}
 	}
 	steps := map[string]string{}
