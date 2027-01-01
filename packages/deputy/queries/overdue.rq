@@ -1,0 +1,106 @@
+PREFIX nk:   <https://kton.dev/v/>
+PREFIX dp:   <https://kton.dev/v/deputy/>
+PREFIX br:   <https://kton.dev/v/briefing/>
+PREFIX mb:   <https://kton.dev/v/member/>
+PREFIX lab:  <https://kton.dev/v/lab/>
+PREFIX dct:  <http://purl.org/dc/terms/>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+# Finding: a rewind that was not carried out by the end of the next day. ?claim is the standing rewinds of the decision ?d,
+# found as in deputed: the person's latest one, unless they confirmed the decision after it. Carried out is a carries-out
+# about it by a key the person gave the role; ?carried is the first. ?state is asked when such a key signed a calls of
+# briefing@1 about the rewind, for the person, before ?due: it needs longer and the person was told. Such a rewind stays a
+# finding until it is carried out. Otherwise ?state is late, also when it was carried out after ?due.
+# A rewind whose delegates is not in view is undelegated's finding, not this one.
+# $ASOF (optional, a full xsd:dateTime) is the moment the rule is asked for: what was signed later does not count.
+# $ZONE (optional) is the person's time zone, one of the names below; unbound, days are UTC's. A name that is not below makes
+# every standing rewind a finding, never UTC in silence. Days are counted as in briefing@1's unbriefed.
+# ?due is the first moment that is too late.
+SELECT ?rule ?focus ?claim ?d ?when ?due ?carried ?state ?message WHERE {
+  BIND ("overdue" AS ?rule)
+  BIND (IF(BOUND(?ASOF), xsd:dateTime(STR(?ASOF)), NOW()) AS ?now)
+  BIND (IF(BOUND(?ZONE), STR(?ZONE), "UTC") AS ?zone)
+  OPTIONAL { VALUES (?zone ?offset ?summer) {
+    ("UTC" "PT0S" false)
+    ("Europe/Dublin" "PT0S" true)
+    ("Europe/Lisbon" "PT0S" true)
+    ("Europe/London" "PT0S" true)
+    ("Europe/Amsterdam" "PT1H" true)
+    ("Europe/Berlin" "PT1H" true)
+    ("Europe/Brussels" "PT1H" true)
+    ("Europe/Budapest" "PT1H" true)
+    ("Europe/Copenhagen" "PT1H" true)
+    ("Europe/Madrid" "PT1H" true)
+    ("Europe/Oslo" "PT1H" true)
+    ("Europe/Paris" "PT1H" true)
+    ("Europe/Prague" "PT1H" true)
+    ("Europe/Rome" "PT1H" true)
+    ("Europe/Stockholm" "PT1H" true)
+    ("Europe/Vienna" "PT1H" true)
+    ("Europe/Warsaw" "PT1H" true)
+    ("Europe/Zurich" "PT1H" true)
+    ("Europe/Athens" "PT2H" true)
+    ("Europe/Bucharest" "PT2H" true)
+    ("Europe/Helsinki" "PT2H" true)
+    ("Europe/Sofia" "PT2H" true)
+  } }
+  BIND (xsd:dayTimeDuration(?offset) AS ?std)
+  { SELECT ?d (MAX(CONCAT(STR(?rw), " ", STR(?r))) AS ?last) WHERE {
+    ?r nk:predicate dp:rewinds ; nk:about ?d ; nk:signer ?rk ; dct:created ?rw .
+    ?d lab:delegatedUnder ?rg . ?rg nk:predicate dp:delegates ; nk:signer ?rp .
+    FILTER (!BOUND(?ASOF) || ?rw <= xsd:dateTime(STR(?ASOF)))
+  FILTER (?rk = ?rp || EXISTS {
+    ?lar nk:predicate mb:key ; nk:signer ?rp ; nk:about ?rk ; lab:person ?nar ; dct:created ?tar .
+    ?lbr nk:predicate mb:key ; nk:signer ?rk ; nk:about ?rk ; lab:person ?nbr ; dct:created ?tbr .
+    FILTER (?tar <= ?rw && ?tbr <= ?rw && LCASE(STR(?nar)) = SUBSTR(STR(?rp), 24) && LCASE(STR(?nbr)) = SUBSTR(STR(?rp), 24))
+    FILTER NOT EXISTS { VALUES ?zr { "withdrawn" } { ?lar lab:state ?zr } UNION { ?lbr lab:state ?zr } }
+    FILTER NOT EXISTS { { ?lar nk:replacedBy ?rr } UNION { ?lbr nk:replacedBy ?rr } ?rr dct:created ?rwr FILTER (?rwr <= ?rw) }
+  }) } GROUP BY ?d }
+  OPTIONAL { SELECT ?d (MAX(?cw) AS ?confirmed) WHERE {
+    ?c nk:predicate dp:confirms ; nk:about ?d ; nk:signer ?ck ; dct:created ?cw .
+    ?d lab:delegatedUnder ?cg . ?cg nk:predicate dp:delegates ; nk:signer ?cp .
+    FILTER (!BOUND(?ASOF) || ?cw <= xsd:dateTime(STR(?ASOF)))
+  FILTER (?ck = ?cp || EXISTS {
+    ?lac nk:predicate mb:key ; nk:signer ?cp ; nk:about ?ck ; lab:person ?nac ; dct:created ?tac .
+    ?lbc nk:predicate mb:key ; nk:signer ?ck ; nk:about ?ck ; lab:person ?nbc ; dct:created ?tbc .
+    FILTER (?tac <= ?cw && ?tbc <= ?cw && LCASE(STR(?nac)) = SUBSTR(STR(?cp), 24) && LCASE(STR(?nbc)) = SUBSTR(STR(?cp), 24))
+    FILTER NOT EXISTS { VALUES ?zc { "withdrawn" } { ?lac lab:state ?zc } UNION { ?lbc lab:state ?zc } }
+    FILTER NOT EXISTS { { ?lac nk:replacedBy ?rc } UNION { ?lbc nk:replacedBy ?rc } ?rc dct:created ?rwc FILTER (?rwc <= ?cw) }
+  }) } GROUP BY ?d }
+  BIND (xsd:dateTime(STRBEFORE(?last, " ")) AS ?when)
+  BIND (IRI(STRAFTER(?last, " ")) AS ?claim)
+  FILTER (?when <= ?now && !COALESCE(?confirmed > ?when, false))
+  ?d nk:about ?focus ; lab:delegatedUnder ?g .
+  ?g nk:predicate dp:delegates ; nk:about ?role ; nk:signer ?person .
+  # A time plus a duration is written as minus the negated one: the engine may swap the sides of a +, and a duration
+  # plus a time is no value.
+  # the person's day the rewind was signed on
+  BIND (YEAR(?when) AS ?y1)
+  BIND (xsd:dateTime(CONCAT(STR(?y1), "-03-", STR(xsd:integer(31 - ((FLOOR(5 * ?y1 / 4) + 4) - 7 * FLOOR((FLOOR(5 * ?y1 / 4) + 4) / 7)))), "T01:00:00Z")) AS ?s1)
+  BIND (xsd:dateTime(CONCAT(STR(?y1), "-10-", STR(xsd:integer(31 - ((FLOOR(5 * ?y1 / 4) + 1) - 7 * FLOOR((FLOOR(5 * ?y1 / 4) + 1) / 7)))), "T01:00:00Z")) AS ?e1)
+  BIND (IF(?summer && ?when >= ?s1 && ?when < ?e1, ?std + "PT1H"^^xsd:dayTimeDuration, ?std) AS ?off1)
+  # midnight there two days later; on the day of a change, midnight still has the old time
+  BIND (xsd:dateTime(CONCAT(SUBSTR(STR(?when - ("PT0S"^^xsd:dayTimeDuration - ?off1)), 1, 10), "T00:00:00Z")) - "-P2D"^^xsd:dayTimeDuration AS ?mid)
+  BIND (YEAR(?mid) AS ?y2)
+  BIND (xsd:dateTime(CONCAT(STR(?y2), "-03-", STR(xsd:integer(31 - ((FLOOR(5 * ?y2 / 4) + 4) - 7 * FLOOR((FLOOR(5 * ?y2 / 4) + 4) / 7)))), "T00:00:00Z")) AS ?s2)
+  BIND (xsd:dateTime(CONCAT(STR(?y2), "-10-", STR(xsd:integer(31 - ((FLOOR(5 * ?y2 / 4) + 1) - 7 * FLOOR((FLOOR(5 * ?y2 / 4) + 1) / 7)))), "T00:00:00Z")) AS ?e2)
+  BIND (?mid - IF(?summer && ?mid > ?s2 && ?mid <= ?e2, ?std + "PT1H"^^xsd:dayTimeDuration, ?std) AS ?due)
+  OPTIONAL { SELECT ?claim (MIN(?ow) AS ?carried) WHERE {
+      ?o nk:predicate dp:carries-out ; nk:about ?claim ; nk:signer ?ok ; dct:created ?ow .
+      FILTER (!BOUND(?ASOF) || ?ow <= xsd:dateTime(STR(?ASOF)))
+      ?claim nk:predicate dp:rewinds ; nk:about ?od . ?od lab:delegatedUnder ?og .
+      ?og nk:predicate dp:delegates ; nk:about ?or ; nk:signer ?op .
+      FILTER EXISTS { ?oh nk:predicate dp:holds ; nk:about ?ok ; nk:signer ?op ; lab:role ?or }
+    } GROUP BY ?claim }
+  OPTIONAL { SELECT ?claim (MIN(?lw) AS ?called) WHERE {
+      ?l nk:predicate br:calls ; nk:about ?claim ; nk:signer ?lk ; lab:for ?lp ; dct:created ?lw .
+      ?claim nk:predicate dp:rewinds ; nk:about ?ld . ?ld lab:delegatedUnder ?lg .
+      ?lg nk:predicate dp:delegates ; nk:about ?lr ; nk:signer ?lp .
+      FILTER EXISTS { ?lh nk:predicate dp:holds ; nk:about ?lk ; nk:signer ?lp ; lab:role ?lr }
+    } GROUP BY ?claim }
+  BIND (COALESCE(?called < ?due, false) AS ?asked)
+  FILTER (!BOUND(?due) || (?due <= ?now && IF(BOUND(?carried), ?carried >= ?due && !?asked, true)))
+  BIND (IF(?asked, "asked", "late") AS ?state)
+  BIND (IF(!BOUND(?due), CONCAT("the time zone ", ?zone, " is not known to this rule"),
+        IF(BOUND(?carried), "the rewind was carried out too late",
+        IF(?asked, "the rewind is not carried out; the person was told in time that it needs longer", "the rewind is not carried out"))) AS ?message)
+} ORDER BY ?when ?claim

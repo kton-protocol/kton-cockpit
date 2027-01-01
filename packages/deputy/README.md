@@ -27,6 +27,9 @@ reader of a person's own decisions cannot take a delegated one for theirs.
   second a rewind wins. Only the person's key counts, or a key linked to it by member@1 when it signed.
 - **A rewind is a message, a sign-off is not.** `rewinds` names the thread and the key that decided, so lane@1's `new-for`
   lists it for that key's lane. `confirms` names no thread.
+- **A rewind is carried out by the end of the next day.** That is the rule of this package, so nobody has to ask the person
+  when. The role that decided does it and says so with `carries-out`. If it needs longer, the role tells the person before
+  then, with a `calls` of briefing@1 about the `rewinds`. `overdue` finds the ones that are late.
 - **Decided is not done.** `carries-out` says done, for the decision or for its rewind. It counts from a key the person
   gave the role.
 
@@ -40,6 +43,7 @@ reader of a person's own decisions cannot take a delegated one for theirs.
 |---|---|---|
 | `deputed` | none | d, thread, role, person, kind, title, text, why, undo, reach, ref, state (`waiting`, `confirmed`, `rewound`, `undone`), done, rewind (the standing `rewinds`), s, by, when, type: every deputy decision, newest first |
 | `undelegated` | `PERSON` (16 hex, optional) | rule, focus (the thread), claim, message: a finding for each decision that rests on no delegation in force when it was signed. Bind `PERSON` in an audit: unbound, a delegation a key gave itself passes |
+| `overdue` | `ZONE` (the person's time zone, for example `Europe/Vienna`; else days are UTC's), `ASOF` (a full `xsd:dateTime`), both optional | rule, focus (the thread), claim (the `rewinds`), d, when, due, carried, state (`late`, or `asked` when the role told the person in time), message: a finding for each standing rewind not carried out by the end of the next day. One carried out too late stays a finding; an `asked` one is none once it is carried out |
 | `outward` | none | rule, focus, claim, message: a finding for each decision whose `reach` is `outside`. It sees only what the signer wrote |
 
 A finding query returns one row per finding; no row is no finding among the claims in view.

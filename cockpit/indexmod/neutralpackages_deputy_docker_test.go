@@ -169,6 +169,100 @@ func TestNeutralPackages_DeputyUndelegatedAndOutward(t *testing.T) {
 	want(t, "outward", out, []string{"outside"})
 }
 
+// deputy@1's overdue: a standing rewind is carried out by the last second of the next day, in the days of ZONE, by a key
+// with the role; told in time that it needs longer it is asked, not late; what was signed after ASOF does not count.
+func TestNeutralPackages_DeputyOverdue(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newDeputyRepo(t, oxigraphImage)
+	type m = map[string]string
+	root := n.say(t, "lead", "opens", publishOne(t, n.r).FotonID, m{"title": "q", "area": "build"})
+	n.at(t, "", "2026-01-01T00:00:00Z", "deputy", "holds", n.peerAg, m{"role": deputyRole})
+	del := n.at(t, "", "2026-01-01T00:00:00Z", "deputy", "delegates", deputyRole, m{"may": "fix"})
+	d := m{}
+	rewind := func(who, when, title string) string {
+		if d[title] == "" {
+			d[title] = n.deputy(t, "peer", "2026-03-01T00:00:00Z", root, del, title)
+		}
+		return n.at(t, who, when, "deputy", "rewinds", d[title], m{"text": "back", "thread": root, "to": n.peer})
+	}
+	out := func(who, when, about string) {
+		n.at(t, who, when, "deputy", "carries-out", about, m{"text": "done"})
+	}
+	call := func(who, when, about, person string) {
+		n.at(t, who, when, "briefing", "calls", about, m{"for": person, "title": "t", "why": "y", "otherwise": "z"})
+	}
+	const noon, first, next, after = "2026-03-02T12:00:00Z", "2026-03-02T00:00:00Z", "2026-03-03T23:59:59Z", "2026-03-04T00:00:00Z"
+	out("peer", next, rewind("", first, "last second"))
+	out("peer", after, rewind("", "2026-03-02T23:59:59Z", "too late"))
+	rewind("", noon, "never")
+	out("lead", noon, rewind("", noon, "by another key"))
+	rewind("peer", noon, "not the person's word")
+	rewind("", noon, "confirmed after")
+	n.at(t, "", "2026-03-05T12:00:00Z", "deputy", "confirms", d["confirmed after"], nil)
+	n.at(t, "", "2026-03-02T11:00:00Z", "deputy", "confirms", n.deputy(t, "peer", "2026-03-01T00:00:00Z", root, del, "only confirmed"), nil)
+	call("peer", next, rewind("", noon, "asked"), n.ownAgent)
+	call("peer", after, rewind("", noon, "asked too late"), n.ownAgent)
+	call("lead", noon, rewind("", noon, "asked by another key"), n.ownAgent)
+	call("peer", noon, rewind("", noon, "asked somebody else"), n.peerAg)
+	r := rewind("", noon, "asked and done")
+	call("peer", noon, r, n.ownAgent)
+	out("peer", "2026-03-06T12:00:00Z", r)
+	out("peer", noon, rewind("", noon, "said again")) // the later rewind is a new word, with a day of its own
+	rewind("", "2026-03-05T12:00:00Z", "said again")
+	// Vienna turns its clocks on 29.03.2026: said on the 28th at 00:30 there, due by the end of the 29th there, 22:00 UTC
+	out("peer", "2026-03-29T21:59:59Z", rewind("", "2026-03-27T23:30:00Z", "summer in time"))
+	out("peer", "2026-03-29T22:00:00Z", rewind("", "2026-03-27T23:30:00Z", "summer late"))
+
+	titles := byTitleOf(n.ask(t, "deputed", nil, nil))
+	find := func(bind m, col string) m {
+		got := m{}
+		for _, r := range n.ask(t, "overdue", bind, nil) {
+			if got[titles[r["d"]]] = r[col]; r["focus"] == "" || r["claim"] == "" || r["rule"] != "overdue" {
+				t.Errorf("overdue's row lacks a column: %v", r)
+			}
+		}
+		return got
+	}
+	same := func(what string, got, exp m) {
+		if !sameJSON(t, got, exp) {
+			t.Errorf("%s:\n got  %v\n want %v", what, got, exp)
+		}
+	}
+	const april = "2026-04-10T00:00:00Z"
+	late := m{"too late": "late", "never": "late", "by another key": "late", "asked": "asked", "asked too late": "late",
+		"asked by another key": "late", "asked somebody else": "late", "said again": "late"}
+	with := func(more m, drop ...string) m {
+		x := m{}
+		for k, v := range late {
+			x[k] = v
+		}
+		for k, v := range more {
+			x[k] = v
+		}
+		for _, k := range drop {
+			delete(x, k)
+		}
+		return x
+	}
+	same("overdue, days in UTC", find(m{"ASOF": april}, "state"), with(m{"summer in time": "late", "summer late": "late"}))
+	// in Vienna 'last second' was said at 01:00 on the 2nd and done at 00:59:59 on the 4th; 'too late' was said on the 3rd;
+	// 'asked' was told at 00:59:59 on the 4th
+	vienna := m{"ASOF": april, "ZONE": "Europe/Vienna"}
+	same("overdue, days in Vienna", find(vienna, "state"), with(m{"last second": "late", "summer late": "late", "asked": "late"}, "too late"))
+	if due := find(vienna, "due"); due["never"] != "2026-03-03T23:00:00Z" || due["summer late"] != "2026-03-29T22:00:00Z" {
+		t.Errorf("due in Vienna: %v", due)
+	}
+	said := find(m{"ASOF": april}, "message")
+	if said["too late"] != "the rewind was carried out too late" || said["never"] != "the rewind is not carried out" || !strings.Contains(said["asked"], "needs longer") {
+		t.Errorf("overdue's messages: %v", said)
+	}
+	same("overdue as of the last second in time", find(m{"ASOF": next}, "state"), m{})
+	same("overdue before the later words", find(m{"ASOF": "2026-03-04T12:00:00Z"}, "state"), with(m{"confirmed after": "late", "asked and done": "asked"}, "said again"))
+	if g := find(m{"ASOF": april, "ZONE": "Mars/Base"}, "message"); len(g) != 12 || !strings.Contains(g["last second"], "Mars/Base") {
+		t.Errorf("an unknown zone: want every standing rewind a finding, got %d %v", len(g), g)
+	}
+}
+
 // byTitleOf is each deputed row's title under its claim.
 func byTitleOf(rows []map[string]string) map[string]string {
 	out := map[string]string{}
