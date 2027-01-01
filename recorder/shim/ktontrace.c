@@ -32,8 +32,8 @@
  *                                       program got as stdin, stdout, stderr or on its command line, for a shell
  *                                       that is not recorded and so says none; of: the outermost of the
  *                                       processes above it that have the pipe as their own stdin, stdout or stderr;
- *                                       fed=1: the process that started it holds the end that writes into it, or
- *                                       its handles cannot be read
+ *                                       fed=1: the process that started it, or the shell that lends it its own stdin,
+ *                                       holds the end that writes into it, or its handles cannot be read
  *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
  *
  * What a program looks up below /proc is not logged (a monitor does so every second).
@@ -72,7 +72,7 @@
 /* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
  * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
  * TestShimSourceID gives the value to put here after a change. */
-__attribute__((used)) static const char shim_source[] = "kton-shim-source:f2379e18a8832145a592643cc22d3696464ab93445e2a19eac7d38d849935668";
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:c7cc83e306063d19684f7f9d6e2329a80f9576d2f3638fcc85549c8772656e20";
 
 static int log_fd = -1;
 static dev_t log_dev;
@@ -249,7 +249,12 @@ static void emit_ends(int fd) {
     for (pid_t p = getppid(); p > 1 && has_pipe(p, to); p = parent_of(p)) of = p;
     int l = snprintf(extra, sizeof extra, "fd=%d", fd);
     if (of) l += snprintf(extra + l, sizeof extra - (size_t)l, ";of=%d", (int)of);
-    if (*mode == 'r' && feeds(getppid(), to)) snprintf(extra + l, sizeof extra - (size_t)l, ";fed=1");
+    if (*mode == 'r') {
+        pid_t from = getppid(); /* or what started the shell that lends its own stdin: docker run -i, ssh, a runner */
+        int fed = feeds(from, to);
+        while (!fed && from > 0 && has_pipe(from, to)) fed = feeds(from = parent_of(from), to);
+        if (fed) snprintf(extra + l, sizeof extra - (size_t)l, ";fed=1");
+    }
     write_line("ends", mode, to, 0, 0, 0, extra);
 }
 /* the handle an argument names, /dev/fd/63 as <(a) and >(a) are given; 0 when it names none */

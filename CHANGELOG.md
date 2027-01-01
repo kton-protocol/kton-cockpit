@@ -115,8 +115,8 @@
 - **Check-in says when a program was started with a pipe as its input and what wrote into it was not recorded.** In
   `while read x; do echo $x | sort > b; done` the shell's own `echo` feeds `sort`, and a static program in a pipeline
   records nothing; the step of `b` then lacked that input without a word about it. Now the step has a note that names the
-  program, in the list and in `--json`. It says nothing where the program that started this one feeds it itself, as an
-  editor does, and nothing when at least one of several programs that write into the pipe was recorded. This needs the
+  program, in the list and in `--json`. It says nothing where the program that started this one, or its shell, feeds it itself, as
+  an editor or `docker run -i` does, and nothing when at least one of several programs that write into the pipe was recorded. This needs the
   new shim: run `cockpit recorder install` after the update and open new terminals. Checked by
   `recorder/recordermod/pipelines_test.go` and `recorder/shimtest/shim_test.go`.
 - **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
