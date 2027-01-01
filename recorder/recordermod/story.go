@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -160,6 +162,7 @@ func cmdStory(ctx context.Context, args []string) error {
 	}
 	s := story{Path: rel, Hash: h, Steps: []storyStep{}}
 	seen := map[string]bool{}
+	var fotons []*cockpit.Foton // of s.Steps
 	add := func(id, role string) {
 		if seen[id] {
 			return
@@ -169,7 +172,8 @@ func cmdStory(ctx context.Context, args []string) error {
 		if err != nil {
 			return
 		}
-		s.Steps = append(s.Steps, step(ctx, c, root, f, role))
+		fotons = append(fotons, f)
+		s.Steps = append(s.Steps, stepFiles(ctx, c, root, f, role))
 	}
 	for _, id := range checkedOutFirst(ctx, c, root, s.Path, h, producers(ctx, c, h)) {
 		add(id, "made")
@@ -184,6 +188,14 @@ func cmdStory(ctx context.Context, args []string) error {
 	}
 	for _, id := range users(ctx, c, h, false) {
 		add(id, "read")
+	}
+	var ids []string
+	for _, f := range fotons {
+		ids = append(ids, f.ID)
+	}
+	askAhead(ctx, root, ids)
+	for i, f := range fotons {
+		stepSaid(ctx, c, root, f, &s.Steps[i])
 	}
 	s.NotRead = notRead()
 	s.PublishedAs = publishedAs(ctx, root, s.Steps)
@@ -299,8 +311,42 @@ const (
 )
 
 func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
+	st := stepFiles(ctx, c, root, f, role)
+	stepSaid(ctx, c, root, f, &st)
+	return st
+}
+
+// stepFiles is a step with what its record holds: the command, and the files it read with the steps that made them. It
+// asks no backend, so a story finds all its steps before it asks for their words.
+func stepFiles(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
 	st := storyStep{ID: f.ID, Role: role, Cmd: f.Cmd, Signer: f.SignerKeyID, BasedOn: append([]string{}, f.Corpus...),
 		Description: []string{}, Rationale: []string{}, Inputs: []storyInput{}}
+	for _, in := range f.Files {
+		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
+			continue
+		}
+		si := storyInput{Path: in.Path, Hash: in.Hash}
+		if ps := producers(ctx, c, in.Hash); len(ps) > 0 {
+			si.Used = ps[0]
+		}
+		if h, err := fileHash(filepath.Join(root, in.Path)); err == nil {
+			si.HereHash = h
+			if !sameHash(h, in.Hash) {
+				if ps := producers(ctx, c, h); len(ps) > 0 {
+					si.Here = ps[0]
+				}
+			} else {
+				si.Here = si.Used
+			}
+		}
+		st.Inputs = append(st.Inputs, si)
+	}
+	return st
+}
+
+// stepSaid adds what was said about the step: who signed it, descriptions, notes, reviews, reproductions, and the words the
+// backend keeps.
+func stepSaid(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, st *storyStep) {
 	rec, err := c.Ask(ctx, cockpit.AskRequest{Query: "record", Ref: f.ID})
 	if err != nil {
 		rec = nil
@@ -364,27 +410,6 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	// each marked with the version it is on
 	vn := versionNotes(ctx, c, f, append(append(append([]string{}, st.BasedOn...), st.StepBasedOn), st.SaidBasedOn...))
 	st.Notes, st.EarlierNotes, st.SignedReviews = append(st.Notes, vn.Notes...), append(st.EarlierNotes, vn.Earlier...), append(st.SignedReviews, vn.Reviews...)
-	for _, in := range f.Files {
-		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
-			continue
-		}
-		si := storyInput{Path: in.Path, Hash: in.Hash}
-		if ps := producers(ctx, c, in.Hash); len(ps) > 0 {
-			si.Used = ps[0]
-		}
-		if h, err := fileHash(filepath.Join(root, in.Path)); err == nil {
-			si.HereHash = h
-			if !sameHash(h, in.Hash) {
-				if ps := producers(ctx, c, h); len(ps) > 0 {
-					si.Here = ps[0]
-				}
-			} else {
-				si.Here = si.Used
-			}
-		}
-		st.Inputs = append(st.Inputs, si)
-	}
-	return st
 }
 
 func isCorpus(f *cockpit.Foton, path string) bool {
@@ -452,6 +477,8 @@ func publishedAsIDs(ctx context.Context, root string, ids map[string]bool) map[s
 	if _, ok := currentResolver().(StoryReader); !ok {
 		return nil
 	}
+	ctx = askOnce(ctx)
+	askAhead(ctx, root, slices.Collect(maps.Keys(ids)))
 	out := map[string]string{}
 	for id := range ids {
 		if id == "" {

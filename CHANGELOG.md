@@ -140,7 +140,8 @@
   shim: run `cockpit recorder install` after the update and open new terminals. Checked by
   `recorder/recordermod/pipelines_test.go` and `recorder/shimtest/shim_test.go`.
 - **`cockpit recorder story` asks improve about each step once.** It asked twice, each time with several requests to the
-  server; the story of one file with four steps took about 25 seconds in a trial run. Checked by
+  server; the story of one file with four steps took about 25 seconds in a trial run. It also asks about up to four
+  steps at the same time now. A backend's `Story` must allow that (`StoryReader`). Checked by
   `recorder/recordermod/storyasks_test.go`.
 - **A story on improve no longer names the reader as the one who signed somebody else's step.** The records improve
   rebuilds in a folder are signed with that folder's key, so a colleague's story said *signed by* and the reader's own
