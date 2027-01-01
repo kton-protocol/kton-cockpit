@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kton-protocol/kton-cockpit/recorder/watch"
 )
 
 // clockAhead moves every wall-clock time of a log on by d, as if the clock had stepped back by d after that run.
@@ -82,6 +84,19 @@ func TestStraighten(t *testing.T) {
 			if got[i].Start != want[i].Start {
 				t.Errorf("%s: step %d starts at %d, want %d", name, i, got[i].Start, want[i].Start)
 			}
+		}
+	}
+}
+
+// A console's command that starts when Positron says so has that start, not the time since the boot its program had.
+func TestACommandWithPositronsStartHasNoTimeSinceTheBoot(t *testing.T) {
+	for at, want := range map[int64]int64{200: 0, 50: 7} { // later than the program's start: taken; earlier: not
+		c := newStepState(watch.Event{Op: "exec", TS: 100, Mtime: 7, Ino: 1})
+		s := c.consoleStep(&watch.Task{ID: "t", Origins: []watch.Origin{{TS: at}}},
+			watch.Draft{Cmd: "x", Outputs: []watch.DraftFile{{Path: "a.csv", Use: true}}},
+			func(p string) (string, bool) { return p, true }, "")
+		if s == nil || s.Start != max(at, 100) || s.up != want {
+			t.Errorf("Positron's start %d: %+v, want the time since the boot %d", at, s, want)
 		}
 	}
 }

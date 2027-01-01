@@ -68,12 +68,14 @@ const WHY = "Pre-dose concentrations are kept and flagged, as the data order ask
   assert.ok(roles.includes('made by <code>Rscript gof.R') && roles.includes('upstream: made an input, by <code>Rscript qc.R') &&
     roles.includes('read by <code>quarto render') && !roles.includes('read by <code>Rscript qc.R'), roles);
   const html = ss.cliStoryHtml({ path: 'run1.lst', hash: RUN, steps: [{ id: RUN, role: 'made', cmd: 'nmfe75 run1.mod run1.lst', description: ['<b>run1</b>'], rationale: [WHY], inputs: [{ path: 'nm_data.csv', hash: 'h', hereHash: 'h', used: ID }] }] }, 'no recording');
+  const whose = (owner) => ss.cliStoryHtml({ path: 'a', hash: RUN, steps: [{ id: RUN, role: 'made', cmd: 'x', owner }] }, 'x').includes('Step of</span> user-a');
+  assert.ok(whose({ id: '7', name: 'user-a', mine: false }) && whose({ id: 'user-a', mine: false }) && !whose({ name: 'user-a', mine: true }) && !whose(undefined), 'whose step it is, when it is a colleague\'s');
   assert.ok(html.includes('&lt;b&gt;run1&lt;/b&gt;') && !html.includes('<b>run1'), 'escaped');
   assert.ok(html.includes('it&#39;s &lt;documented&gt;') && html.includes('nm_data.csv') && html.includes('(same here)'), html);
 }
 
 // ---- in the extension: the story view of a step checked in on the CLI, and of a file without a recording
-const { config, panels } = require('./testvscode').install();
+const { config, panels, shown } = require('./testvscode').install();
 const ext = require('./extension')._test;
 ext.setOut({ appendLine: () => {}, append: () => {}, show: () => {} });
 
@@ -87,7 +89,11 @@ for (const f of ['nm_data.csv', 'run1.lst']) fs.writeFileSync(path.join(repo, f)
 // CLI's check-in); check-in and story say what kton holds
 const cockpit = path.join(dir, 'cockpit');
 const storyJSON = (file, id, cmd, d, r) => JSON.stringify({ path: file, hash: 'sha256:x', steps: [{ id, role: 'made', cmd, description: [d], rationale: r ? [r] : [], inputs: [] }] });
+const asked = path.join(dir, 'asked');
+const chain = { file: 'fit.csv', new: [], checkedIn: [{ id: RUN, path: 'run1.lst' }, { id: ID, path: 'nm_data.csv' }, { id: 'sha256:f1', path: 'fit.csv' }] };
+const made = (id, role) => ({ id, role, cmd: 'c', description: ['d ' + id], inputs: [] });
 fs.writeFileSync(cockpit, `#!/bin/sh
+echo "$*" >> '${asked}'
 case "$*" in
   "version --json") echo '{"features":["improve.backend","improve.login","recorder.story","recorder.checkin"]}';;
   "improve whoami --json") echo '{"signedIn":true}';;
@@ -96,6 +102,8 @@ case "$*" in
   "recorder check-in nm_data.csv --json") echo '${JSON.stringify({ file: 'nm_data.csv', new: [], checkedIn: [{ id: ID, command: 'Rscript qc.R', path: 'nm_data.csv' }] })}';;
   "recorder story nm_data.csv --json") echo '${storyJSON('nm_data.csv', ID, 'Rscript qc.R', DESC, WHY).replace(/'/g, "'\\''")}';;
   "recorder story run1.lst --json") echo '${storyJSON('run1.lst', RUN, 'nmfe75 run1.mod run1.lst', 'run1 - base: 1-cmt oral')}';;
+  "recorder check-in fit.csv --json") echo '${JSON.stringify(chain)}';;
+  "recorder story fit.csv --json") echo '${JSON.stringify({ path: 'fit.csv', steps: [made('sha256:f1', 'made'), made(RUN, 'upstream')] })}';;
   *) echo '{}';;
 esac
 `, { mode: 0o755 });
@@ -105,6 +113,8 @@ config.cockpitPath = cockpit;
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const send = (o) => res.end(JSON.stringify(o));
+  if (u.pathname === '/api/projects') return send([{ path: repo }]);
+  if (u.pathname === '/api/files') return send([{ path: path.join(repo, 'nm_data.csv'), sha256: 'abc', produced_by: 's1/t1' }]);
   if (u.pathname === '/api/config') return send({ web: '' });
   if (u.pathname === '/api/story' && u.searchParams.get('path').endsWith('nm_data.csv')) {
     return send({ repo, target: { path: path.join(repo, 'nm_data.csv') }, gaps: [], steps: [{ session: 's1', task: 't1', where: 'terminal', sentence: 'Rscript qc.R', writes: ['nm_data.csv'], hashes: [sha('nm_data.csv\n')], in_hashes: [], on_path: true }] });
@@ -144,6 +154,25 @@ server.listen(0, '127.0.0.1', async () => {
     const html = await until(() => (q.webview.html.includes('nmfe75') ? q.webview.html : null), 'the story of run1.lst');
     assert.ok(html.includes('run1 - base: 1-cmt oral') && html.includes(short(RUN)), html);
     assert.ok(!html.includes('No story for'), 'it opens');
+    // "Story of this file" opens both: the recorded one, and the one only kton knows (a colleague's, checked out)
+    for (const [f, want] of [['run1.lst', 'nmfe75'], ['notes.txt', 'No story for notes.txt']]) {
+      fs.writeFileSync(path.join(repo, f), f + '\n');
+      const n = panels.length;
+      await ext.storyOfFile({ extensionPath: dir }, { fsPath: path.join(repo, f), toString: () => f });
+      assert.strictEqual(panels.length, n + 1, f + ': a story tab opens');
+      panels[n].handlers.forEach((h) => h({ type: 'ready' }));
+      await until(() => panels[n].webview.html.includes(want), f);
+      assert.ok(!/404|http:/.test(panels[n].webview.html), f + ': said in words: ' + panels[n].webview.html);
+    }
+    fs.writeFileSync(path.join(dir, 'outside.txt'), 'x');
+    await ext.storyOfFile({ extensionPath: dir }, { fsPath: path.join(dir, 'outside.txt'), toString: () => '' });
+    assert.ok(/no observations for/.test(shown.warnings.pop()), 'a file in no kton folder: said as before');
+    // one story for the file and the steps behind it; only the step it lacks is asked for
+    fs.writeFileSync(asked, '');
+    const st = { repo, steps: [] };
+    Object.defineProperty(st, '_where', { value: { project: repo, file: { path: path.join(repo, 'fit.csv') } } });
+    await ext.recorderState(st);
+    assert.deepStrictEqual(fs.readFileSync(asked, 'utf8').split('\n').filter((l) => l.startsWith('recorder story')), ['recorder story fit.csv --json', 'recorder story nm_data.csv --json']);
     // two lines of one script run wrote files: ktonwatch gives each the run's draft; improve is asked about the run
     // once and both lines show its answer, and the run is published once
     const both = { repo, steps: ['3', '4', '5'].map((t) => ({ session: t === '5' ? 'other' : 'run', task: t, where: 'script fit.R', sentence: 'line ' + t, writes: [t + '.csv'] })) };

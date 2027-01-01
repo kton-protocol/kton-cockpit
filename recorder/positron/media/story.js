@@ -240,8 +240,8 @@
       };
       const outs = bad.length ? bad.map(finding).join("")
         : (x.outputs || []).length ? `<div class="muted">${esc([...new Set((x.outputs || []).map((o) => how[o.how] || "same bytes"))].join(", "))}</div>` : "";
-      return `<tr class="${esc(x.state || "")}"><td>${icon[x.state] || "·"}</td><td><code>${esc(x.call || "")}</code> ${rerun}${why}${env}${ofv}${outs}${x.detail ? `<div class="muted">${esc(x.detail)}</div>` : ""}</td>
-        <td>${link(x.step)}</td><td>${link(x.original)}</td></tr>`;
+      return `<tr class="${esc(x.state || "")}"><td>${icon[x.state] || "·"}</td><td><code>${esc(x.call || (x.outputs || []).map((o) => o.path).join(", "))}</code> ${rerun}${why}${env}${ofv}${outs}${x.detail ? `<div class="muted">${esc(x.detail)}</div>` : ""}</td>
+        <td>${link(typeof x.step === "object" ? x.step : x.entity ? {entity: x.entity} : null)}</td><td>${link(x.original)}</td></tr>`;
     };
     return `<section class="wfrepro">
       <h2>${r.local ? "Reproduced locally" : "Reproduced in improve"} <span class="muted">· ${r.local ? "" : "tree "}${esc(r.tree || "")}${r.target === "all" || (!r.target && r.all) ? " · everything published" : ""}${r.finishedAt || r.when ? " · " + esc(stamp(r.finishedAt || r.when)) : ""}${r.treeUrl ? ` · <a href="${esc(r.treeUrl)}">open in improve</a>` : ""}</span></h2>
