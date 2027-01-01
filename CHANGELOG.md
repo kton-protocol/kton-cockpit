@@ -82,6 +82,15 @@
   that repository's files. Now the folder's own store says which files it does not hold as they are here. Folders of
   tools (`node_modules`, `renv`, `.venv`, `__pycache__`) are left out, and a deleted file is not listed. When it cannot
   be known, `notPartNote` says why. Nothing changes in git. Checked by `recorder/recordermod/notpart_test.go`.
+- **Check in in the recorder's extension signs the whole story or says what is missing.** In a git project it went on after
+  a step that failed, signed the later ones and ended with *kton: done*; and a step with an input or a result that had
+  changed since was signed without that file. A step that cannot be signed, because one of its files is not as it was or
+  its command is not known, now stops the check-in before anything is signed, and the message names it and what to do. A
+  file that a correction in the story had ticked, or that came in through an R object, was signed with its new content;
+  now it counts as changed too. When the cockpit refuses a step, the ones after it are not signed, and the terminal says
+  how many were. The question before the check-in also names changes by hand, which are not signed. It needs the
+  `ktonwatch` of this version. Checked by `words.test.js` and `runsteps.test.js` in `recorder/positron` and by
+  `recorder/watch/draft_test.go`.
 - **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a terminal was two
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`
@@ -127,6 +136,11 @@
   opens the page for reading only. The page says whose it is too.
 - **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
   the new cockpit; it keeps running the old program until it is started again.
+- **A push over SSH no longer hangs for two minutes on an address that does not answer.** A host such as Bitbucket has
+  several addresses. When one did not answer, ssh waited longer than the two minutes the cockpit gives a push, so the push
+  was ended (`signal: killed`) before the next address was tried. Now ssh goes on after 10 seconds, and after 8 where
+  the cockpit reads other registries unattended. An ssh command you set yourself, in `GIT_SSH_COMMAND` or git's
+  `core.sshCommand`, is used as it is. Checked by `TestRemoteGit_SSHLeavesAnAddressThatDoesNotAnswer`.
 
 ## v0.5.48 — 2026-12-28
 

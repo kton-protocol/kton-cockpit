@@ -354,7 +354,7 @@ func remoteGit(ctx context.Context, cfg Git, args ...string) (string, error) {
 		}
 	}
 	if token == "" {
-		return run(ctx, cfg.Root, "git", args...)
+		return runEnv(ctx, cfg.Root, remoteEnv(ctx, cfg.Root), args...)
 	}
 	header := "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
 	// Both the raw token and the constructed header are passed to runRedacted: the header (which
@@ -362,6 +362,24 @@ func remoteGit(ctx context.Context, cfg Git, args ...string) (string, error) {
 	// substring — see runRedacted's doc comment. The raw token is included too as defense in
 	// depth in case it ever surfaces some other way.
 	return runRedacted(ctx, cfg.Root, "git", append([]string{"-c", "http.extraheader=" + header}, args...), token, header)
+}
+
+// connectWait is how long ssh tries one address of the remote's host, in seconds. Without it Linux gives up on an
+// address that does not answer after about 127 s, later than pushWait, so a push was killed before ssh tried the
+// host's next address. It bounds the connecting only, not the transfer.
+const connectWait = "10"
+
+// remoteEnv is the environment of a git that talks to the remote: ssh with connectWait, unless somebody chose an ssh
+// command, in the environment or as git's core.sshCommand (git prefers GIT_SSH_COMMAND and would drop that one).
+func remoteEnv(ctx context.Context, root string) []string {
+	env := literalPathspecs()
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return env
+	}
+	if own, err := run(ctx, root, "git", "config", "--get", "core.sshCommand"); err == nil && strings.TrimSpace(own) != "" {
+		return env
+	}
+	return append(env, "GIT_SSH_COMMAND=ssh -o ConnectTimeout="+connectWait)
 }
 
 // RemoteBranchHeads reads the branch's head at every URL a push to origin goes to (ADR-029): one entry per

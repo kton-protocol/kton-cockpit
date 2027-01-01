@@ -364,10 +364,12 @@ func (sv *Service) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		out.compare(check)
 		// read through the person's corrections (the story editor): every reader sees the corrected step
 		if sv.Edits != nil {
 			if ed, ok := sv.Edits.Step(session + "/" + task); ok {
 				d := ApplyEdit(*out, ed)
+				d.compare(check)
 				out = &d
 			}
 		}
