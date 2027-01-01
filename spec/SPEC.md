@@ -2050,7 +2050,7 @@ in: `deputy@1` (templates `holds`, `delegates`, `deputes`, `confirms`, `rewinds`
 `undelegated`, `overdue`, `outward`; controls `confirms`, `rewinds`), `briefing@1` (`item`, `briefs`, `calls`, `hears`; `latest`, `items`, `calling`,
 `left-out`, `unbriefed`; control `hears`) and `risk@1` (`assesses`, `risk`; `verdicts`, `unsound`; no controls). Their sources are in
 `packages/<name>/`, whose READMEs are normative for fields and columns; the builds sealed with the package key
-`f0e3240cff7089ab` are in `packages/<name>@1/`: deputy@1 package `sha256:66255fb3c100ab2023aa31ddf53c9e0b21dbd6f1a938e2107f6578c9b0f7c657`, revision 1 `sha256:6c82e511dedee3990e1a2f80cf12f4ff3dd585d436af5dfcdf8e0beec586ae70`; briefing@1
+`f0e3240cff7089ab` are in `packages/<name>@1/`: deputy@1 package `sha256:66255fb3c100ab2023aa31ddf53c9e0b21dbd6f1a938e2107f6578c9b0f7c657`, revision 1 `sha256:6c82e511dedee3990e1a2f80cf12f4ff3dd585d436af5dfcdf8e0beec586ae70`, revision 2 `sha256:109abfdfed58276c299de4423b943280cd34227cb9698b8a9c833259c941851d`; briefing@1
 package `sha256:6bc3c0b3b48c2894545e4514fdcbe1c0257e3b49131bf4323daff8c660479447`, revision 1 `sha256:e8bc412b5510933bc0373aa2f39339e5a48f6d646ddd25e757cda9f618732f19`; risk@1 package `sha256:d6eaf132be6f6649a17109e3de4de67ed88809cf0a81ab18819f5bac2ebbf678`, revision 1 `sha256:c419e634d852af56812742c0939b07738122933fabe65932f95990d6543cb646`.
 What §8.11 requires of its packages' builds, predicates and names holds for these. Each template MUST sign, and a
 missing required field or a value outside an enum MUST be refused.

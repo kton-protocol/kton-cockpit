@@ -29,6 +29,12 @@
   back without its extensions: if the buttons of the kton views do nothing then, use *Developer: Reload Window*. In a
   browser and in a window of this machine it is as before.
 
+- **A rewind is carried out by the end of the next day.** deputy@1 says so now (revision 2), in its words and its README,
+  so nobody has to ask the person when. Its new query `overdue` lists each rewind that the role did not carry out by then,
+  in the person's time zone (`ZONE`). When the role told the person in time that it needs longer, the row says `asked` in
+  place of `late`, until it is carried out. Install `packages/deputy@1` again to get it; what is signed already stays as
+  it is. Checked by `TestNeutralPackages_DeputyOverdue`.
+
 ### Changed
 
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
