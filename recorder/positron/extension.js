@@ -1223,7 +1223,7 @@ async function openStory(context, project, file) {
       const cli = await cliStory(file.path);
       const none = /^404\b/.test(e.message); // ktonwatch answered that it has none; anything else is a fault to name
       w.html = cli ? storystate.cliStoryHtml(cli, none ? '' : `ktonwatch did not give its recording (${e.message})`)
-        : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${none ? 'no step recorded here wrote it, and kton has none that made or read it as it is now' : String(e.message).replace(/</g, '&lt;')}</body>`;
+        : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${storystate.esc(path.basename(file.path))}: ${none ? 'no step recorded here wrote it, and kton has none that made or read it as it is now' : storystate.esc(e.message)}</body>`;
       return;
     }
     // notes are kept per line of the story: session/task, or hand/<file>@<hash>
