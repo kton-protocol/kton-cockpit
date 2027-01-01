@@ -38,6 +38,13 @@
 
 ### Changed
 
+- **`cockpit init` no longer chooses who signs.** When the key folder held exactly one key, `init` bound the checkout to
+  it and put its public keys into tier `self`. In a second party's repository on the same computer that was the first
+  party's key, and the `keygen` after it did not change that. `init` now names the key it finds; `cockpit keygen <name>`
+  binds that key, or makes and binds a new one. Who relied on `init` alone runs `keygen` with the key's name once.
+  The same after a `keygen` before `init`, which makes the keys only and says so. A checkout that signs already is as
+  before. SPEC §5.6. Checked by `TestInitScaffold_ChoosesNoIdentity`, `TestKeygen_BeforeInitSaysToRunItAgain` and
+  `TestInit_ASecondRepositorySignsAsTheKeyMadeThere`.
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
   after the options and the recommendation.
 - **The buttons on a claim's page are secondary**, and the words beside them stand clear of the focus ring.
@@ -45,6 +52,9 @@
   option with more than the list can show keeps its whole value.
 - **Two notices say what matters first**, because VS Code cuts long ones: *Waiting for the cockpit to open <session> on
   <machine>* and *Read only, for another to decide: <title>*.
+- **The workbench names a proposal's decider instead of showing the key**, when the name is certain; the key is in the
+  tooltip. The status bar text for a window that stopped answering is shorter, and Remove stands apart from its condition
+  on the decision page.
 - **On improve, the recorder shows the id a step was published under.** A folder set up from improve holds records
   rebuilt from the steps, each with an id nobody else has, and check-in, check-out, status, restore and the story showed
   those. Now they show the published id, which its publisher and everybody else use, in text and in `--json`. In `--json`
@@ -113,6 +123,9 @@
   older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
   deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
   one is missing, says so and what to do; `record on` says it too. Checked by `recorder/recordermod/servicefolder_test.go`.
+- **A check-out that stops at a file it cannot fetch names `restore`.** A check-out brings a step with the steps it rests
+  on, so it stops when one of those read a file that was kept out with `--hash-only`. When the files the step itself read
+  can be had, the message now names the command that brings only them. Checked by `recorder/recordermod/review_test.go`.
 - **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
   lane's terminal program before the view starts. A window closed in between left the lane stopped until someone started
   it. Now the host's sweep starts it again when the window's hold on the lane has lapsed, after about 2 to 3 minutes. A
@@ -154,6 +167,10 @@
   was ended (`signal: killed`) before the next address was tried. Now ssh goes on after 10 seconds, and after 8 where
   the cockpit reads other registries unattended. An ssh command you set yourself, in `GIT_SSH_COMMAND` or git's
   `core.sshCommand`, is used as it is. Checked by `TestRemoteGit_SSHLeavesAnAddressThatDoesNotAnswer`.
+- **A command that runs in an image works in a git worktree.** `publish` with an image, `recorder reproduce --sign` and
+  what else runs a step in one failed there with *error mounting tmpfs … /work/.git: not a directory*: in a worktree
+  `.git` is a file, not a folder. The command sees that file empty now, as it sees the folder in a clone. A submodule has
+  such a file too. Checked by `TestContainer_PublishRunsInAWorktree`.
 
 ## v0.5.48 — 2026-12-28
 

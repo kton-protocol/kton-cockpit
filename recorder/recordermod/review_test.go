@@ -54,6 +54,38 @@ func TestReview_ARefusedStepLeavesTheEarlierStepsFiles(t *testing.T) {
 	}
 }
 
+// A check-out that stops at a file further back, one kept out with --hash-only, names the command that brings what the
+// step itself read; where that one would stop too, it is not named.
+func TestACheckOutThatStopsFurtherBackNamesRestore(t *testing.T) {
+	r := testrepo.New(t)
+	r.Use(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { w.Write([]byte("a\n")) }))
+	defer srv.Close()
+	r.Write(t, "priv.txt", "private\n")
+	r.Write(t, "a.txt", "a\n")
+	r.Write(t, "b.txt", "b\n")
+	first := author(t, r, []string{"priv.txt"}, []string{"a.txt"}, "make a", "a.txt="+srv.URL+"/a")
+	second := author(t, r, []string{"a.txt"}, []string{"b.txt"}, "make b", "a.txt="+srv.URL+"/a", "b.txt="+srv.URL+"/b")
+	for _, p := range []string{"priv.txt", "a.txt", "b.txt"} {
+		if err := os.Remove(filepath.Join(r.Root, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := cmdCheckout(context.Background(), []string{second, "--inputs-only"})
+	if err == nil || !strings.Contains(err.Error(), "priv.txt of "+short(first)) || !strings.HasSuffix(err.Error(), "to bring only what this one read: cockpit recorder restore "+second) {
+		t.Errorf("the second step: %v", err)
+	}
+	if err := cmdCheckout(context.Background(), []string{first}); err == nil || strings.Contains(err.Error(), "recorder restore") {
+		t.Errorf("the step that read the file: %v", err)
+	}
+	if err := cmdRestore(context.Background(), []string{second}); err != nil {
+		t.Errorf("the command it names: %v", err)
+	}
+	if h, err := fileHash(filepath.Join(r.Root, "a.txt")); err != nil || h == "" {
+		t.Errorf("restore did not bring a.txt: %v", err)
+	}
+}
+
 // kton-review on #564 (F2): two check-outs that rest on the same step bring the same file; putting one back
 // must not take the file the other still rests on.
 func TestReview_RemovingOneCheckoutKeepsAFileTheOtherBrought(t *testing.T) {

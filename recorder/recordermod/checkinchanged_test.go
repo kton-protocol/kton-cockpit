@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -293,7 +294,6 @@ func TestWhatChangedAFileWhenTheClockSteppedBack(t *testing.T) {
 // A program that logs nothing (pandoc is static) may have written what a later step read: that is no edit by hand, and
 // check-in says what it does not know. An edit long after it is one.
 func TestAProgramThatLogsNothingIsNoEditByHand(t *testing.T) {
-	// in a console, what is written within 2 s of a command's end still counts as its own
 	const silent = `env -u LD_PRELOAD sh -c "echo html > rep.html"`
 	for name, c := range map[string]struct {
 		cmds    []string
@@ -303,15 +303,21 @@ func TestAProgramThatLogsNothingIsNoEditByHand(t *testing.T) {
 		"in the step that wrote the file":         {cmds: []string{"cat raw.txt > rep.html; " + silent}},
 		"and the step goes on":                    {cmds: []string{"cat raw.txt > rep.html; " + silent + "; cat raw.txt > z.txt"}},
 		"as a step of its own":                    {cmds: []string{"cat raw.txt > rep.html", silent}},
-		"as a console's command":                  {cmds: []string{asConsole("cat raw.txt > rep.html", "sleep 2.1", silent, "cat raw.txt > z.txt")}},
+		"as a console's command":                  {cmds: []string{asConsole("cat raw.txt > rep.html", silent, "cat raw.txt > z.txt")}},
 		"the file edited long after":              {cmds: []string{"cat raw.txt > rep.html; " + silent + "; cat raw.txt > z.txt"}, edited: true, refused: true},
-		"edited long after the console's command": {cmds: []string{asConsole("cat raw.txt > rep.html", "sleep 2.1", silent, "cat raw.txt > z.txt")}, edited: true, refused: true},
+		"edited long after the console's command": {cmds: []string{asConsole("cat raw.txt > rep.html", silent, "cat raw.txt > z.txt")}, edited: true, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, rec := shimWorld(t, map[string]string{"raw.txt": "1\n"})
 			for _, l := range c.cmds {
 				rec(l)
 			}
+			// a write counts as the first command's when the clock says it came before that command's end
+			d, err := traceCache()
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstCommandEarlier(t, filepath.Join(d, "kton-cockpit", "trace", "run1.tsv"), 10*time.Second)
 			if c.edited {
 				r.Write(t, "rep.html", "by hand\n")
 				late := time.Now().Add(time.Minute)
@@ -332,6 +338,27 @@ func TestAProgramThatLogsNothingIsNoEditByHand(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// firstCommandEarlier puts what a console's log holds of its first command d earlier. Waiting between the commands
+// instead leaves the distance to the machine's clock, which can step by seconds.
+func firstCommandEarlier(t *testing.T, log string, d time.Duration) {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(b), "\n")
+	end := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "\tTASK\t") })
+	for i := range lines[:end+1] { // none when it is no console's
+		ts, rest, _ := strings.Cut(lines[i], "\t")
+		if ns, err := strconv.ParseInt(ts, 10, 64); err == nil {
+			lines[i] = strconv.FormatInt(ns-int64(d), 10) + "\t" + rest
+		}
+	}
+	if err := os.WriteFile(log, []byte(strings.Join(lines, "")), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
