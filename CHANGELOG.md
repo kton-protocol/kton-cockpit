@@ -125,6 +125,11 @@
   opens the page for reading only. The page says whose it is too.
 - **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
   the new cockpit; it keeps running the old program until it is started again.
+- **A push over SSH no longer hangs for two minutes on an address that does not answer.** A host such as Bitbucket has
+  several addresses. When one did not answer, ssh waited longer than the two minutes the cockpit gives a push, so the push
+  was ended (`signal: killed`) before the next address was tried. Now ssh goes on after 10 seconds, and after 8 where
+  the cockpit reads other registries unattended. An ssh command you set yourself, in `GIT_SSH_COMMAND` or git's
+  `core.sshCommand`, is used as it is. Checked by `TestRemoteGit_SSHLeavesAnAddressThatDoesNotAnswer`.
 
 ## v0.5.48 — 2026-12-28
 
