@@ -149,7 +149,7 @@ func TestEdits_DeclareHashesNowAndTheDraftSeesChanges(t *testing.T) {
 	}
 	// the output changed since it was picked: not signed with other bytes
 	os.WriteFile(filepath.Join(repo, "data", "derived.csv"), []byte("other"), 0o644)
-	if dr := DeclaredDraft(d); dr.Outputs[0].Use || !strings.Contains(dr.Outputs[0].Note, "changed since it was picked") {
+	if dr := DeclaredDraft(d); dr.Outputs[0].Use || dr.Outputs[0].Now != NowChanged || !strings.Contains(dr.Outputs[0].Note, "changed since it was picked") {
 		t.Fatalf("changed output still used: %+v", dr.Outputs)
 	}
 	// a second store over the same folder reads it back; replacing keeps the id

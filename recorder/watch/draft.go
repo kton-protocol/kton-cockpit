@@ -30,6 +30,10 @@ type DraftFile struct {
 	Path string `json:"path"` // repo-relative
 	Use  bool   `json:"use"`
 	Note string `json:"note,omitempty"`
+	// Now is "changed" or "gone" for a file that belongs in the step's record and is not as the step met it: the
+	// record cannot be made without leaving it out or naming other bytes. Never set for a file that is left out for
+	// another reason (a work file of the tool, a file outside the repository); its Note says that one.
+	Now string `json:"now,omitempty"`
 	// SHA256 is the version the step met, "" when the recorder did not see it; not in the JSON.
 	SHA256 string `json:"-"`
 }
@@ -321,13 +325,28 @@ func draftCmd(t *Task, repo string) string {
 
 // nowNote: publish hashes the file as it is today. A file that changed or vanished since it
 // was observed would register other bytes than the ones that took part, so it is not
-// preselected.
+// preselected. A file left out for another reason keeps the note that says it.
 func nowNote(f *DraftFile, now string) {
+	if !f.Use {
+		return
+	}
 	switch now {
 	case NowChanged:
-		f.Use, f.Note = false, "changed since it was observed: publish would register the new content"
+		f.Use, f.Now, f.Note = false, now, "changed since it was observed: publish would register the new content"
 	case NowGone:
-		f.Use, f.Note = false, "no longer there"
+		f.Use, f.Now, f.Note = false, now, "no longer there"
+	}
+}
+
+// compare looks at each used file the recorder saw: one reached through an object, or taken in by a correction, was
+// not compared with the disk yet.
+func (d *Draft) compare(check *Checker) {
+	for _, fs := range [][]DraftFile{d.Inputs, d.Outputs} {
+		for i := range fs {
+			if fs[i].Use && fs[i].SHA256 != "" {
+				nowNote(&fs[i], check.State(filepath.Join(d.Repo, filepath.FromSlash(fs[i].Path)), fs[i].SHA256))
+			}
+		}
 	}
 }
 

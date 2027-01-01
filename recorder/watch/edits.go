@@ -367,15 +367,15 @@ func DeclaredDraft(d DeclaredStep) Draft {
 		x := DraftFile{Path: f.Path, Use: true}
 		abs, err := inRepo(repo, f.Path)
 		if err != nil {
-			x.Use, x.Note = false, err.Error()
+			x.Use, x.Now, x.Note = false, NowGone, err.Error()
 			return x
 		}
 		now, err := hashOf(abs)
 		switch {
 		case err != nil:
-			x.Use, x.Note = false, "gone since it was picked"
+			x.Use, x.Now, x.Note = false, NowGone, "gone since it was picked"
 		case now != f.SHA256:
-			x.Use, x.Note = false, "changed since it was picked: pick it again"
+			x.Use, x.Now, x.Note = false, NowChanged, "changed since it was picked: pick it again"
 		}
 		return x
 	}

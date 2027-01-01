@@ -41,12 +41,19 @@ function call(c, o) {
   });
 }
 
+// checkedIn: how many of the steps to publish were. '' when there are none, or only one (its own lines say it all).
+const checkedIn = (steps, done) => {
+  const all = steps.filter((x) => x.kind === 'publish').length;
+  return all > 1 ? `${done} of ${all} steps checked in` : '';
+};
+
 // run: the steps one after the other. o: {cwd, env, say(text), onProgress({i, n, kind, cmd}), stopOnFailure,
 // closed(), onChild(child), execFile}. {ok, code, at, n}: ok when every step that ran exited with 0; with
-// stopOnFailure the first that did not ends it.
+// stopOnFailure the first that did not ends it; 'publish': only a step that was not published does, since the steps
+// after it rest on it.
 async function run(steps, o) {
   const n = steps.filter((x) => x.kind !== 'comment').length;
-  let answer = '', at = 0, failed = null;
+  let answer = '', at = 0, failed = null, done = 0;
   for (const st of steps) {
     if (o.closed && o.closed()) return { ok: false, closed: true, at, n };
     if (st.kind === 'comment') { o.say(`$ ${st.text}\n`); continue; }
@@ -62,6 +69,7 @@ async function run(steps, o) {
       const r = await call(c, o);
       if (st.kind === 'publish') {
         answer = r.code === 0 ? r.stdout.trim() : '';
+        if (r.code === 0) done++;
         // the parent sent with the publish (parentStep, improve): the step is under its parent, but the claim was refused
         try { const j = JSON.parse(answer); if (j && j.parentStepError) o.say(`kton: the step is under its parent in improve, but the parent-step claim was not signed: ${j.parentStepError}\n`); }
         catch (e) { /* not JSON: nothing to read */ }
@@ -69,12 +77,17 @@ async function run(steps, o) {
       code = st.mayFail ? 0 : r.code;
     }
     if (code !== 0) {
-      if (o.stopOnFailure) { o.say(`kton: stopped, that line exited with ${code}\n`); return { ok: false, code, at, n }; }
+      if (o.stopOnFailure === true || (o.stopOnFailure === 'publish' && st.kind === 'publish')) {
+        const sum = checkedIn(steps, done);
+        o.say(`kton: stopped, that line exited with ${code}${sum ? `; ${sum}` : ''}\n`);
+        return { ok: false, code, at, n };
+      }
       o.say(`kton: that line exited with ${code}\n`);
       failed = failed || { code, at };
     }
   }
-  o.say('kton: done\n');
+  const sum = checkedIn(steps, done);
+  o.say(failed ? `kton: not complete, see the lines that failed above${sum ? `; ${sum}` : ''}\n` : 'kton: done\n');
   return failed ? { ok: false, ...failed, n } : { ok: true, at, n };
 }
 
