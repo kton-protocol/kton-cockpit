@@ -557,7 +557,6 @@ func isHashArg(a string) bool {
 	return true
 }
 
-// notKnownLine says that no step made or read these bytes: the file is not known here, by its content.
 // notCheckedInLine is for a file that a step recorded here made and that is not checked in: the story tells what is in
 // kton, and there is nothing yet. "" when no recorded step made these bytes.
 func notCheckedInLine(root, path, hash string) string {
@@ -575,6 +574,7 @@ func notCheckedInLine(root, path, hash string) string {
 	return fmt.Sprintf("%s (%s): made here by %s, and not checked in yet: cockpit recorder check-in %s", path, short(hash), by.Command, toolcall.ShellJoin([]string{path}))
 }
 
+// notKnownLine says that no step made or read these bytes: the file is not known here, by its content.
 func notKnownLine(path, hash string) string {
 	if path == "" {
 		return fmt.Sprintf("%s: not known here: no step in this checkout or its federation sources made or read these bytes", hash)

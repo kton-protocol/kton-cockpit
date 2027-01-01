@@ -3,6 +3,7 @@ package watch
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,5 +144,29 @@ func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
 			}
 		}
 		check("two old ones", "Rscript fit.R on "+newest, "report.html two.csv ")
+	}
+}
+
+// The command line of a run as the story names it works from the project, also when it was typed outside of it.
+func TestTheTypedCommandWorksFromTheProject(t *testing.T) {
+	top := t.TempDir()
+	repo, away, dir := filepath.Join(top, "p"), filepath.Join(top, "my notes"), filepath.Join(top, "logs")
+	for _, d := range []string{repo, away, dir} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(repo, "fit.R"), "x\n")
+	out := filepath.Join(repo, "a.csv")
+	b := (&logb{}).ev(100, "exec", "q", away, "Rscript ../p/fit.R run1").
+		ev(100, "ENV", "-", "/usr/lib/R", "project="+repo).
+		ev(100, "open", "r", filepath.Join(repo, "fit.R"), "sha256="+sha("x\n")).
+		ev(100, "open", "w", out, "new=1").ev(100, "closew", "w", out, "sha256=a").task(1, "ok", "one")
+	writeFile(t, filepath.Join(dir, "s1.tsv"), "#ktontrace v1\thash="+repo+"\n"+strings.Join(b.lines, "\n")+"\n")
+	sv := &Service{Dir: dir, Store: t.TempDir(), Idle: time.Hour, NewClassifier: func() *Classifier { return &Classifier{} }}
+	sv.Poll(time.Now())
+	r := sv.Recipe(repo, out, "")
+	if want := "cd '" + away + "' && Rscript ../p/fit.R run1"; r == nil || r.Verdict.Command != want {
+		t.Errorf("got %+v, want %q", r, want)
 	}
 }

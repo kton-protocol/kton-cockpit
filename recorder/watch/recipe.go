@@ -48,6 +48,12 @@ func (sv *Service) projectTasks(check *Checker, project string) []*Task {
 		typed := ""
 		if len(s.Tasks) > 0 {
 			typed = scriptRun(s, s.Tasks[0], project).run
+			if typed != "" {
+				at := s.Tasks[0].Commands[0].Cwd
+				if d, err := filepath.Rel(project, at); err != nil || !filepath.IsLocal(d) { // its relative names hold there only
+					typed = "cd " + toolcall.ShellJoin([]string{at}) + " && " + typed
+				}
+			}
 		}
 		for _, t := range sv.annotated(check, s, f.View(s)) {
 			t.Session, t.typed = id, typed
@@ -226,9 +232,28 @@ func verdictOf(r *Recipe, rel func(string) string) Verdict {
 		}
 	}
 	if v.Kind == "scripts" || v.Kind == "scripts-with-gaps" {
-		v.Command = strings.Join(cmds, " && ")
+		v.Command = oneAfterTheOther(cmds)
 	}
 	return v
+}
+
+// oneAfterTheOther is one shell line that runs cmds. One that changes the folder, or has more lines (a here-document), is
+// put in parentheses, so the next one starts where it did.
+func oneAfterTheOther(cmds []string) string {
+	if len(cmds) == 1 {
+		return cmds[0]
+	}
+	out := make([]string, len(cmds))
+	for i, c := range cmds {
+		switch {
+		case strings.Contains(c, "\n"):
+			c = "(" + c + "\n)"
+		case strings.HasPrefix(c, "cd "):
+			c = "(" + c + ")"
+		}
+		out[i] = c
+	}
+	return strings.Join(out, " && ")
 }
 
 func stepKey(t *Task) string { return t.Session + "\x00" + t.ID }

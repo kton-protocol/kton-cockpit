@@ -149,11 +149,19 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 	if st.Verdict.Command != "" { // the recorded scripts alone start from files that these steps made
 		var cmds []string
 		for _, p := range steps {
+			if consoleLine.MatchString(p.Cmd) {
+				st.Verdict.Kind, st.Verdict.Command = "scripts-with-gaps", ""
+				st.Gaps = append(st.Gaps, "a step before the recorded ones was typed in a console: "+p.Cmd)
+				return
+			}
 			cmds = append(cmds, p.Cmd)
 		}
-		st.Verdict.Command = strings.Join(append(cmds, st.Verdict.Command), " && ")
+		st.Verdict.Command = oneAfterTheOther(append(cmds, st.Verdict.Command))
 	}
 }
+
+// consoleLine is R or Python code where a published step has its command, a call or an assignment: no shell runs it.
+var consoleLine = regexp.MustCompile(`^[A-Za-z._][\w.:$]*\s*(\(|<-|= )`)
 
 // corpusName is the name publish gives the file that says which fotons a run is based on.
 var corpusName = regexp.MustCompile(`(^|/)corpus/[^/]+-[0-9]+\.json$`)

@@ -159,8 +159,9 @@
   `storyowner_test.go`.
 - **The editor's story says how a result can be computed again with the arguments and the steps before.** *Recomputable
   with* left out a script's arguments (`run1 run2`), and the steps that came from kton. A run based on another stands
-  below that one, and the file in which kton notes it is no longer shown as an input. Checked by
-  `recorder/watch/published_test.go` and `scriptrun_test.go`.
+  below that one, and the file in which kton notes it is no longer shown as an input. The line runs as it stands, from
+  the project; when a step before was typed in a console, there is none and the story names that gap. Checked by
+  `recorder/watch/published_test.go`, `recomputable_test.go` and `scriptrun_test.go`.
 - **The editor's story opens for a file a colleague recorded, and on improve sooner.** *kton: Story of this file* said
   *no recorded step wrote …* for a file that came with a check-out, though kton had its story. It shows that story now,
   with whose step each one is. On improve the editor no longer waits for one answer before it asks for the next, and it
