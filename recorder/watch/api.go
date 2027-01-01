@@ -367,7 +367,7 @@ func (sv *Service) Handler() http.Handler {
 		out.compare(check)
 		// read through the person's corrections (the story editor): every reader sees the corrected step
 		if sv.Edits != nil {
-			if ed, ok := sv.Edits.Step(session + "/" + task); ok {
+			if ed, ok := sv.Edits.newest(sv.draftKeys(session, task)); ok {
 				d := ApplyEdit(*out, ed)
 				d.compare(check)
 				out = &d
@@ -404,6 +404,17 @@ func (sv *Service) Handler() http.Handler {
 		if err := sv.Edits.PutStep(in.Key, in.StepEdit); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		// one draft, one correction: an earlier one made on another line of the same script run goes
+		if session, task, ok := strings.Cut(in.Key, "/"); ok {
+			for _, k := range sv.draftKeys(session, task) {
+				if _, has := sv.Edits.Step(k); has && k != in.Key {
+					if err := sv.Edits.PutStep(k, StepEdit{}); err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
+				}
+			}
 		}
 		writeJSON(w, map[string]bool{"ok": true})
 	})
@@ -521,4 +532,23 @@ func (sv *Service) annotated(check *Checker, s *Session, tasks []*Task) []*Task 
 	v := check.Annotate(tasks)
 	sv.linkAcross(s, v)
 	return v
+}
+
+// draftKeys are the keys (<session>/<task>) of the recorded steps that have the draft of this one: every line of a script
+// run, else the step alone.
+func (sv *Service) draftKeys(session, task string) []string {
+	keys := []string{session + "/" + task}
+	sv.With(session, func(s *Session) {
+		for _, t := range s.Tasks {
+			if t.ID != task || scriptRun(s, t, RepoRoot(s.Project)) == t {
+				continue
+			}
+			for _, x := range s.Tasks {
+				if x != t {
+					keys = append(keys, session+"/"+x.ID)
+				}
+			}
+		}
+	})
+	return keys
 }

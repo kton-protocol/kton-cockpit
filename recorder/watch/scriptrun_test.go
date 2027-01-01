@@ -1,9 +1,12 @@
 package watch
 
 import (
+	"encoding/json"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A script run under the R profile has a marker after each of its lines. Each line's draft is the whole run: the command
@@ -64,5 +67,78 @@ func TestDraft_ALineOfAScriptRunIsTheRun(t *testing.T) {
 				t.Errorf("another line gives another step: %+v", e)
 			}
 		})
+	}
+}
+
+// A correction made on one line of a script run is the run's: every line's draft is read through it, so the run is not
+// published a second time as recorded. A later one on another line takes its place, and going back takes it away.
+func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
+	repo, dir, store := editsRepo(t), t.TempDir(), t.TempDir()
+	pk, rep, two := filepath.Join(repo, "data", "pk.csv"), filepath.Join(repo, "report.html"), filepath.Join(repo, "two.csv")
+	writeFile(t, two, "2\n")
+	writeFile(t, filepath.Join(repo, "fit.R"), "x\n")
+	b := (&logb{}).ev(100, "exec", "q", repo, "Rscript fit.R").
+		ev(100, "ENV", "-", "/usr/lib/R", "project="+repo).
+		ev(100, "open", "r", filepath.Join(repo, "fit.R"), "sha256="+sha("x\n")).
+		ev(100, "open", "r", pk, "sha256="+sha("id,conc\n1,2\n")).
+		ev(100, "open", "w", rep, "new=1").
+		ev(100, "closew", "w", rep, "sha256="+sha("<p>report</p>")).
+		task(1, "ok", "one").
+		ev(100, "open", "w", two, "new=1").
+		ev(100, "closew", "w", two, "sha256="+sha("2\n")).
+		task(2, "ok", "two")
+	writeFile(t, filepath.Join(dir, "s1.tsv"), "#ktontrace v1\thash="+repo+"\n"+strings.Join(b.lines, "\n")+"\n")
+	sv := &Service{Dir: dir, Store: store, Idle: time.Hour, NewClassifier: func() *Classifier { return &Classifier{} }}
+	sv.Edits = OpenEdits(filepath.Join(store, "edits"))
+	sv.Poll(time.Now())
+	h := sv.Handler()
+	put := func(body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("PUT", "/api/edits", strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+	check := func(what, cmd, outs string) {
+		t.Helper()
+		for _, line := range []string{"1", "2"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/api/draft?session=s1&task="+line, nil))
+			var d Draft
+			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, f := range d.Outputs {
+				if f.Use {
+					got += f.Path + " "
+				}
+			}
+			if d.Cmd != cmd || got != outs {
+				t.Errorf("%s, line %s: %q makes %q, want %q makes %q", what, line, d.Cmd, got, cmd, outs)
+			}
+		}
+	}
+	check("as recorded", "Rscript fit.R", "report.html two.csv ")
+	put(`{"key":"s1/1","outputs":["report.html"]}`)
+	check("corrected on line 1", "Rscript fit.R", "report.html ")
+	put(`{"key":"s1/2","cmd":"Rscript fit.R again"}`)
+	check("then on line 2", "Rscript fit.R again", "report.html two.csv ")
+	put(`{"key":"s1/2"}`)
+	check("back to the recording", "Rscript fit.R", "report.html two.csv ")
+
+	// two kept from before a run was one step: the newest counts, whichever line it is on
+	for _, newest := range []string{"1", "2"} {
+		for _, line := range []string{"1", "2"} {
+			cmd, when := "Rscript fit.R on "+line, int64(1)
+			if line == newest {
+				when = 2
+			}
+			if err := sv.Edits.PutStep("s1/"+line, StepEdit{Cmd: &cmd, When: when}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check("two old ones", "Rscript fit.R on "+newest, "report.html two.csv ")
 	}
 }
