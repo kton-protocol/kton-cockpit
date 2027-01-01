@@ -78,12 +78,15 @@
   that repository's files. Now the folder's own store says which files it does not hold as they are here. Folders of
   tools (`node_modules`, `renv`, `.venv`, `__pycache__`) are left out, and a deleted file is not listed. When it cannot
   be known, `notPartNote` says why. Nothing changes in git. Checked by `recorder/recordermod/notpart_test.go`.
-- **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
+- **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a terminal was two
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`
   in a pipeline and for a loop that reads from one; what the shell did itself there stands in the command as
   `(shell commands)`. A loop is one step with all its rounds, so each of its results has the inputs of every round. What
-  a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. This
+  a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. It works
+  where the shell itself is recorded, as in Positron's terminals. In a terminal where recording was switched on with
+  `eval "$(cockpit recorder env)"`, or by `install --profile`, the shell started before that, and a pipe is still
+  several steps, of which the last is signed without its input. There, start a new shell after it (`exec bash`). This
   needs the new shim: run `cockpit recorder install` after the update and open new terminals. What was recorded before
   stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
 - **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
