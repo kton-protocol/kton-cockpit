@@ -2326,7 +2326,7 @@ export class Workbench {
     this.host.showPanel(
       `decision:${msg}`,
       row["title"] ?? "Decision",
-      decisionPage({ ...row, ...(this.nameOfKey(row["decider"]) ? { decider: this.nameOfKey(row["decider"]) as string } : {}) }, nonce(), {
+      decisionPage({ ...row, ...(this.nameOfKey(row["decider"]) ? { decider: this.nameOfKey(row["decider"]) as string, deciderKey: (row["decider"] ?? "").replace("https://kton.dev/agent/", "") } : {}) }, nonce(), {
         records: this.records(msg),
         ...(cannot ? { cannotSign: cannot } : {}),
         decidesWith: choice.cannot !== undefined ? { cannot: choice.cannot } : { template: tpl?.name ?? choice.control.template, why: choice.why },
@@ -2437,12 +2437,18 @@ export class Workbench {
     return (row["decider"] ?? "").trim().replaceAll("https://kton.dev/agent/", "") || undefined;
   }
 
-  /** The name the claims this window read give a key (the label of their signer); undefined when none was read from it, or two names were. */
+  /** The name the claims this window read give a key (the label of their signer); undefined when none was read from it, two names were, or another key has that name too. */
   private nameOfKey(key: string | undefined): string | undefined {
     const id = (key ?? "").trim().replace("https://kton.dev/agent/", "").toLowerCase();
     if (!/^[0-9a-f]{16}$/.test(id)) return undefined;
-    const names = new Set([this.proposals, this.messages, this.decides, this.answers, ...this.since.map((x) => x.rows)].flat().filter((r) => signerKeyId(r["s"]) === id).map((r) => r["from"] || r["by"] || "").filter(Boolean));
-    return names.size === 1 ? [...names][0] : undefined;
+    const keysOf = new Map<string, Set<string>>();
+    for (const r of [this.proposals, this.messages, this.decides, this.answers, ...this.since.map((x) => x.rows)].flat()) {
+      const k = signerKeyId(r["s"]);
+      const name = r["from"] || r["by"];
+      if (k && name) keysOf.set(name, (keysOf.get(name) ?? new Set()).add(k));
+    }
+    const names = [...keysOf].filter(([, keys]) => keys.has(id));
+    return names.length === 1 && names[0]?.[1].size === 1 ? names[0][0] : undefined;
   }
 
   /** How long the search for a claim by id may take before it says so (cross-scope reads can take a minute). */

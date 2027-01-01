@@ -5748,6 +5748,7 @@ test("the decider of a proposal is named where the claims this window read name 
     ["one name", [by("c", "<lead>"), by("d", "<lead>")], `<b title="key ${K}">&lt;lead&gt;</b>`],
     ["two names", [by("c", "lead"), by("d", "other")], `<span class="mono">${K}</span>`],
     ["nobody's claim", [], `<span class="mono">${K}</span>`],
+    ["another key of that name", [by("c", "lead"), { ...by("d", "lead"), s: agentIri(HELPER), fromTier: "leads" }], `<span class="mono">${K}</span>`],
   ] as const) {
     const t = new FakeTransport();
     t.answers["N proposals"] = [{ msg: iri("a"), area: "qa", title: "T", text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: "2026-11-18T10:00:00Z", decider: agentIri(K) }];
@@ -5768,4 +5769,5 @@ test("the decider of a proposal is named where the claims this window read name 
   const { h, wb } = await setup({}, t);
   wb.openDecision(iri("a"));
   assert.match(h.panels.at(-1)?.html ?? "", /some-agent is not a person key, and not the-person or a key linked to it\./);
+  assert.ok(h.panels.at(-1)?.html.includes(`not withdrawn; the-person = key ${PKID}"`), "its key in the tooltip");
 });

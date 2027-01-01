@@ -195,7 +195,7 @@ export function decisionPage(row: Row, nonce: string, view: DecisionView = {}): 
 <div class="cond-new"><input id="cond-text" data-testid="condition-text" placeholder="Condition" aria-label="Condition"> <input id="cond-owner" data-testid="condition-owner" placeholder="Owner (lane or person)" aria-label="Owner"> <select id="cond-when" data-testid="condition-when" aria-label="When">${view.conditions.when.map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join("")}</select> <button id="cond-add" class="secondary" data-testid="condition-add">Add condition</button></div></div>` : "";
   const choice = view.answer ? answerForm(opts, rec, view.answer, off, conditions, advice) : "";
   const records = (view.records ?? [])
-    .map((r) => `<div class="box" data-testid="agent-record">Recorded by ${esc(signerLabel(r["by"], r["byTier"]))}: <b>${esc(r["choice"] ?? r["outcome"] ?? "")}</b>. <span class="muted" title="${esc(LINKED_TOOLTIP)}">${esc(notADecision(r["by"], row["decider"]))}</span></div>`)
+    .map((r) => `<div class="box" data-testid="agent-record">Recorded by ${esc(signerLabel(r["by"], r["byTier"]))}: <b>${esc(r["choice"] ?? r["outcome"] ?? "")}</b>. <span class="muted" title="${esc(LINKED_TOOLTIP + (row["deciderKey"] ? `; ${row["decider"] ?? ""} = key ${row["deciderKey"]}` : ""))}">${esc(notADecision(r["by"], row["decider"]))}</span></div>`)
     .join("");
   // information only
   const info = `<div class="box" data-testid="guard"><b>Rules</b><div class="muted">${esc(RULES_LABEL)}</div></div>
