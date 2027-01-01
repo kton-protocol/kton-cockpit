@@ -166,7 +166,8 @@
   with whose step each one is. On improve the editor no longer waits for one answer before it asks for the next, and it
   asks once for the story of a file and the steps behind it, where it asked for each step's file. The table of a
   reproduction in improve names the files and the reproduction's step when one step was run again; both places were
-  empty. kton-recorder 0.7.5. Checked by `recorder/positron/storystate.test.js`.
+  empty. A tab without a story looks again when *Story of this file* is chosen again. kton-recorder 0.7.5. Checked by
+  `recorder/positron/storystate.test.js`.
 - **Check in, in the editor's story, signs a script run as the run.** In a terminal set up with `recorder env` each
   line of an R script is marked. The editor took the last line for the step: for `Rscript summary.R` it would have
   signed `write.csv(…)` as the command, without the files earlier lines read, and on improve it said *no tool for
