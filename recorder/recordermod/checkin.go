@@ -204,12 +204,8 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			return
 		}
 		seen[k] = true
-		// published says the published steps that made these bytes, as checked in; false when there are none
-		published := func() bool {
-			if hash == "" {
-				return false
-			}
-			ids := producers(ctx, c, hash)
+		// published says the published steps ids, which made these bytes, as checked in; false when there are none
+		published := func(ids []string) bool {
 			if len(ids) == 0 {
 				return false
 			}
@@ -248,14 +244,18 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 				return
 			}
 			// published already, by another way than a check-in from here (a `cockpit improve` call publishes
-			// itself): a published step of another command holds this file as it is now, so the recorded run is
-			// no new step. The same command publishing the same bytes is a rerun (it signs the same record): it
+			// itself): a published step of another command holds this file, by path, as it is now, so the recorded
+			// run is no new step. The same command publishing the same bytes is a rerun (it signs the same record): it
 			// stays new, so its description and its agent can still be given. A published step that read another
 			// file than the run (the same script on a renamed copy of its input) is another step, not this run. A
 			// step that a tool ran elsewhere
 			// and logged itself (the improve module's nmfe75: the command it logs is the one it publishes) is
 			// that published record, not a rerun of it.
-			if (made.Remote != "" || publishedElsewhere(ctx, c, made, p, hash)) && published() {
+			ids := publishedElsewhere(ctx, c, made, p, hash)
+			if len(ids) == 0 && made.Remote != "" {
+				ids = producers(ctx, c, hash)
+			}
+			if published(ids) {
 				return
 			}
 			from[k] = made.ID
@@ -267,7 +267,7 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 			}
 			return
 		}
-		if published() {
+		if published(producers(ctx, c, hash)) {
 			return
 		}
 		origins = append(origins, stepFile{Path: p, Hash: hash})
@@ -522,12 +522,10 @@ func rerunAdvice(n newStep) string {
 		" and writes a new file, and use that file from there on; then rerun this step and the ones after it, and check in"
 }
 
-// publishedElsewhere says whether a published step whose command is not the recorded step's, and whose inputs the
-// recorded step read by path and hash, made path's bytes (hash) under the same file name.
-func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, path, hash string) bool {
-	if hash == "" {
-		return false
-	}
+// publishedElsewhere are the published steps whose command is not the recorded step's, whose inputs the recorded step
+// read by path and hash, and which made path with these bytes (hash). The same bytes in another folder are another file.
+func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, path, hash string) []string {
+	var ids []string
 	for _, id := range producers(ctx, c, hash) {
 		f, err := fotonOf(ctx, c, id)
 		if err != nil || f == nil || strings.TrimSpace(f.Cmd) == strings.TrimSpace(s.Command) {
@@ -536,13 +534,18 @@ func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, p
 		if !readAll(s, f.Files) {
 			continue
 		}
-		for _, file := range f.Files {
-			if sameHash(file.Hash, hash) && filepath.Base(file.Path) == filepath.Base(path) {
-				return true
-			}
+		if slices.ContainsFunc(f.Files, func(file cockpit.FotonFile) bool {
+			return file.Role != cockpit.RoleIn && sameHash(file.Hash, hash) && namesPath(s, file.Path, path)
+		}) {
+			ids = append(ids, id)
 		}
 	}
-	return false
+	return ids
+}
+
+// namesPath says whether named, a file of a published step, is path: from the project's folder, or from the one s ran in.
+func namesPath(s *traceStep, named, path string) bool {
+	return named == path || filepath.ToSlash(filepath.Join(s.Cwd, named)) == path
 }
 
 // readAll says whether the recorded step read every input of a published step, by path and hash: a foton names
@@ -554,7 +557,7 @@ func readAll(s *traceStep, files []cockpit.FotonFile) bool {
 		}
 		read := false
 		for _, in := range s.Reads {
-			if (in.Path == file.Path || filepath.ToSlash(filepath.Join(s.Cwd, file.Path)) == in.Path) && sameHash(in.Hash, file.Hash) {
+			if namesPath(s, file.Path, in.Path) && sameHash(in.Hash, file.Hash) {
 				read = true
 				break
 			}

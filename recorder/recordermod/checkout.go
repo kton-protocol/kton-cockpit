@@ -199,6 +199,9 @@ func notReadLine(u unreadSource) string {
 
 // producers is the union's answer to "which steps produced these bytes".
 func producers(ctx context.Context, c *cockpit.Cockpit, hash string) []string {
+	if hash == "" {
+		return nil
+	}
 	res, err := c.Ask(ctx, cockpit.AskRequest{Query: "producer", Ref: hash})
 	noteUnread(res)
 	if err != nil || res == nil {
