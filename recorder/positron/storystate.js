@@ -24,10 +24,13 @@ function fromCheckIn(steps, project, repo, checkIn, made) {
   const done = {}, plan = {};
   const byPath = new Map();
   for (const c of (checkIn && checkIn.checkedIn) || []) byPath.set(c.path, c);
-  if (!byPath.size) return { done, plan };
   for (const s of steps || []) {
     if (s.hand) continue;
     const key = s.session + '/' + s.task;
+    if (s.published && s.published.foton) { // taken from kton's record, not from a recording: check-in's list need not reach up to it
+      done[key] = true;
+      plan[key] = { action: 'exists', text: `checked in as ${short(s.published.foton)} (${s.published.cmd || ''})`, foton: s.published.foton };
+    }
     for (const [i, w] of (s.writes || []).entries()) {
       const rel = path.relative(repo, path.resolve(project, w)).split(path.sep).join('/');
       const c = byPath.get(rel);
@@ -46,6 +49,12 @@ function fromCheckIn(steps, project, repo, checkIn, made) {
   }
   return { done, plan };
 }
+
+// reproductionsFor: of the kept reproductions in improve ({tree, target, steps: [{outputs: [{path}]}]}), those about the
+// file rel: of its lineage, of everything ("all"), or, where one step was run again and no target is named, of a step
+// that made it.
+const reproductionsFor = (all, rel) => all.filter((r) => (r.target ? r.target === rel || r.target === 'all'
+  : r.all || (r.steps || []).some((s) => (s.outputs || []).some((o) => o.path === rel))));
 
 // mergePlan: the backend's preview (improve: cockpit improve plan) with what the CLI says is checked in; a step the
 // preview does not know as published takes the CLI's entry, so it shows as in kton with its words.
@@ -82,4 +91,4 @@ ${rows || '<p>No published step made or read it as it is now.</p>'}
 </body></html>`;
 }
 
-module.exports = { fromCheckIn, mergePlan, cliStoryHtml };
+module.exports = { fromCheckIn, reproductionsFor, mergePlan, cliStoryHtml };

@@ -355,7 +355,7 @@ func (sv *Service) Handler() http.Handler {
 		ok := sv.With(session, func(s *Session) {
 			for _, t := range s.Tasks {
 				if t.ID == task {
-					d := MakeDraft(s, sv.annotated(check, s, []*Task{t})[0])
+					d := MakeDraft(s, sv.annotated(check, s, []*Task{scriptRun(s, t, RepoRoot(s.Project))})[0])
 					out = &d
 				}
 			}
