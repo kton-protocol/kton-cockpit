@@ -145,7 +145,7 @@ func (c *stepState) consoleStep(t *watch.Task, d watch.Draft, rel func(string) (
 		s.Cwd = cwd // a line holds where it was typed; a script's name is the draft's, from the checkout
 	}
 	if o := t.Origin(); o != nil && o.TS > s.Start {
-		s.Start = o.TS // before that the console waited, while Positron read its files
+		s.Start, s.up = o.TS, 0 // before that the console waited, while Positron read its files
 	}
 	path := func(f watch.DraftFile) (string, bool) {
 		if !f.Use {

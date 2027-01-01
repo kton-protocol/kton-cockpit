@@ -13,7 +13,9 @@
  *     mode q; a line without it (an older shim, another writer) is joined by spaces.
  *
  *   op        mode      path            extra
- *   exec      q         cwd             command line              (once per process image)
+ *   exec      q         cwd             command line              (once per process image); mtime_ns is the time since
+ *                                       the boot, ino names the boot (0: not known): the wall clock can step back
+ *                                       between two programs, this one does not
  *   open      r|w|rw[d] file or dir     k=v;… (sha256, new, trunc, unhashed)
  *   open      r         file            inherited=1;…  the file this process received as its stdin (`< f`);
  *                                       unhashed=later: too large to be hashed by each program that receives it
@@ -72,7 +74,7 @@
 /* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
  * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
  * TestShimSourceID gives the value to put here after a change. */
-__attribute__((used)) static const char shim_source[] = "kton-shim-source:c7cc83e306063d19684f7f9d6e2329a80f9576d2f3638fcc85549c8772656e20";
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:e84ce46eecc978668c61fd003c688d0c57fc58e968a8421ab17035479ae74c53";
 
 static int log_fd = -1;
 static dev_t log_dev;
@@ -527,8 +529,7 @@ static int exists_at(int dirfd, const char *p) {
 /* ------------------------------------------------------------------ */
 /* setup: open log, record the exec of this process image              */
 
-/* self_start_ns: when this process started (wall clock, ns; tick resolution), from
- * /proc/self/stat field 22 and the boot time in /proc/stat; 0 if unknown. An exec keeps it. */
+/* read_small: the start of a small file, without the hooks. */
 static long long read_small(const char *path, char *buf, size_t n) {
     int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
     if (fd < 0) return -1;
@@ -539,6 +540,30 @@ static long long read_small(const char *path, char *buf, size_t n) {
     return got;
 }
 
+/* since_boot: nanoseconds since the machine started, which no change of the wall clock moves. */
+static long long since_boot(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return 0;
+    return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+/* boot_name: the first 15 hex digits of this boot's id as a number, 0 when it cannot be read. */
+static unsigned long long boot_name(void) {
+    char id[64];
+    if (read_small("/proc/sys/kernel/random/boot_id", id, sizeof id) <= 0) return 0;
+    unsigned long long v = 0;
+    int digits = 0;
+    for (const char *c = id; *c && digits < 15; c++) {
+        int d = *c >= '0' && *c <= '9' ? *c - '0' : *c >= 'a' && *c <= 'f' ? *c - 'a' + 10 : -1;
+        if (d < 0) continue;
+        v = v * 16 + (unsigned)d;
+        digits++;
+    }
+    return digits == 15 ? v : 0;
+}
+
+/* self_start_ns: when this process started (wall clock, ns; tick resolution), from
+ * /proc/self/stat field 22 and the boot time in /proc/stat; 0 if unknown. An exec keeps it. */
 static long long self_start_ns(void) {
     char st[1024], ps[8192];
     if (read_small("/proc/self/stat", st, sizeof st) <= 0) return 0;
@@ -678,7 +703,7 @@ __attribute__((constructor)) static void kton_init(void) {
     if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "-");
     in_hook = 1;
     image_pid = getpid();
-    emit_line("exec", "q", cwd, 0, 0, 0, cmd);
+    emit_line("exec", "q", cwd, 0, since_boot(), boot_name(), cmd);
     if (begins && !is_paused()) {
         for (int i = 0; i < 3; i++) emit_ends(i);
         for (ssize_t i = 0; i < n; i += (ssize_t)strlen(raw + i) + 1) {

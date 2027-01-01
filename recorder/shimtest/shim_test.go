@@ -704,6 +704,7 @@ func TestShim_AProgramThatClosesTheLogsHandle(t *testing.T) {
 
 // A here-document too large for a pipe comes as a file bash has deleted already: no input.
 func TestShim_AHereDocumentIsNoInput(t *testing.T) {
+	build(t) // the command below names the library
 	doc := strings.Repeat("0123456789abcde\n", 6000)
 	_, evs := run(t, func(p string) {
 		write(t, filepath.Join(p, "run.sh"), "read x <<EOF\n"+doc+"EOF\nexec "+opsPath(t)+" read none <<EOF\n"+doc+"EOF\n")
