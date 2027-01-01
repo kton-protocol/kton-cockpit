@@ -33,7 +33,8 @@ type Task struct {
 	EnvFiles   int         `json:"environment_files"`
 	PIDs       []int       `json:"pids"`
 
-	run string // scriptRun: the command of the script run this task stands for
+	run   string // scriptRun: the command of the script run this task stands for
+	typed string // projectTasks: the command of the script run this task is a line of
 }
 
 // Input is one version of a file a task read.

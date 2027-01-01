@@ -151,6 +151,16 @@
   checkout signs with, not for a colleague's key that is trusted as well. `signerName` is as before. A check-out of
   several steps names the same owner. The name needs an improve module that gives it (`StepWords.Owner`). Checked by
   `recorder/recordermod/storyowner_test.go`.
+- **A file that is not checked in, and one changed by hand: the recorder says more.** `cockpit recorder story` said *not
+  known here* for a result that a recorded step had just made; it names that step now, and the command that checks the
+  file in. When check-in refuses a result that was changed by hand, it names the step that wrote it, and how to keep the
+  change or drop it. In the text, a record that improve rebuilt in this folder says *record here rebuilt and signed by*;
+  *signed by* under a colleague's step was easily misread. Checked by `recorder/recordermod/notcheckedin_test.go` and
+  `storyowner_test.go`.
+- **The editor's story says how a result can be computed again with the arguments and the steps before.** *Recomputable
+  with* left out a script's arguments (`run1 run2`), and the steps that came from kton. A run based on another stands
+  below that one, and the file in which kton notes it is no longer shown as an input. Checked by
+  `recorder/watch/published_test.go` and `scriptrun_test.go`.
 - **The editor's story opens for a file a colleague recorded, and on improve sooner.** *kton: Story of this file* said
   *no recorded step wrote …* for a file that came with a check-out, though kton had its story. It shows that story now,
   with whose step each one is. On improve the editor no longer waits for one answer before it asks for the next, and it

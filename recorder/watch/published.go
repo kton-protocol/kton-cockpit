@@ -2,7 +2,12 @@ package watch
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -17,6 +22,7 @@ import (
 type PublishedStep struct {
 	Foton   string     `json:"foton"`
 	Cmd     string     `json:"cmd"`
+	BasedOn []string   `json:"basedOn,omitempty"` // the fotons its run was based on
 	Tier    string     `json:"tier,omitempty"`
 	Inputs  []FileHash `json:"inputs"`
 	Outputs []FileHash `json:"outputs"`
@@ -108,6 +114,10 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 			continue
 		}
 		for _, i := range a.Record.Inputs {
+			if on, ok := basedOn(st.Repo, i.Path, bare(i.Hash)); ok {
+				p.BasedOn = append(p.BasedOn, on...) // kton's own note of it, no file the person gave the step
+				continue
+			}
 			p.Inputs = append(p.Inputs, FileHash{i.Path, bare(i.Hash)})
 		}
 		steps = append(steps, p)
@@ -136,6 +146,32 @@ func (pl *Placer) addPublished(ctx context.Context, st *Story) {
 		out = append(out, ss)
 	}
 	st.Steps = append(out, st.Steps...)
+	if st.Verdict.Command != "" { // the recorded scripts alone start from files that these steps made
+		var cmds []string
+		for _, p := range steps {
+			cmds = append(cmds, p.Cmd)
+		}
+		st.Verdict.Command = strings.Join(append(cmds, st.Verdict.Command), " && ")
+	}
+}
+
+// corpusName is the name publish gives the file that says which fotons a run is based on.
+var corpusName = regexp.MustCompile(`(^|/)corpus/[^/]+-[0-9]+\.json$`)
+
+// basedOn are the fotons that file names; false for another file, and for one that is not here as the record has it.
+func basedOn(repo, path, sum string) ([]string, bool) {
+	if !corpusName.MatchString(path) || !filepath.IsLocal(filepath.FromSlash(path)) {
+		return nil, false
+	}
+	b, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(path)))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != sum {
+		return nil, false
+	}
+	var c struct{ Corpus []string }
+	if json.Unmarshal(b, &c) != nil || len(c.Corpus) == 0 {
+		return nil, false
+	}
+	return c.Corpus, true
 }
 
 // checkedIn names record id on every recorded step that wrote one of its outputs as they are in it.
@@ -157,14 +193,17 @@ func checkedIn(st *Story, id string, outs []FileHash) {
 	}
 }
 
-// upstreamFirst orders fotons so a step comes after those that made its inputs (lineage lists the
-// target's producer first)
+// upstreamFirst orders fotons so a step comes after those that made its inputs and those it is based on (lineage lists
+// the target's producer first)
 func upstreamFirst(steps []PublishedStep) []PublishedStep {
 	by := map[string]int{}
 	for i, s := range steps {
 		for _, o := range s.Outputs {
 			by[o.SHA256] = i
 		}
+	}
+	for i, s := range steps {
+		by[s.Foton] = i
 	}
 	done := make([]bool, len(steps))
 	var out []PublishedStep
@@ -176,6 +215,11 @@ func upstreamFirst(steps []PublishedStep) []PublishedStep {
 		done[i] = true
 		for _, in := range steps[i].Inputs {
 			if j, ok := by[in.SHA256]; ok && j != i {
+				visit(j, depth+1)
+			}
+		}
+		for _, id := range steps[i].BasedOn {
+			if j, ok := by[id]; ok && j != i {
 				visit(j, depth+1)
 			}
 		}

@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -44,8 +45,12 @@ func (sv *Service) projectTasks(check *Checker, project string) []*Task {
 		if s.Project != project {
 			continue
 		}
+		typed := ""
+		if len(s.Tasks) > 0 {
+			typed = scriptRun(s, s.Tasks[0], project).run
+		}
 		for _, t := range sv.annotated(check, s, f.View(s)) {
-			t.Session = id
+			t.Session, t.typed = id, typed
 			all = append(all, t)
 		}
 	}
@@ -133,6 +138,8 @@ type ScriptRun struct {
 	SHA256 string `json:"sha256"` // as it was read when it ran
 	Now    string `json:"now"`
 	Step   int    `json:"step"` // 1-based index in Steps
+	typed  string // the command line, "" when it is not known
+	of     string // the session
 }
 
 // scriptOf: the R script a step ran, if it ran one.
@@ -177,10 +184,10 @@ func verdictOf(r *Recipe, rel func(string) string) Verdict {
 		if in := scriptOf(t); in != nil {
 			isScript[stepKey(t)] = true
 			// one session running one script is one run, however many commands it has
-			if n := len(v.Scripts); n > 0 && v.Scripts[n-1].Path == in.Path && v.Scripts[n-1].SHA256 == in.SHA256 && t.Script != "" {
+			if n := len(v.Scripts); n > 0 && v.Scripts[n-1].Path == in.Path && v.Scripts[n-1].SHA256 == in.SHA256 && v.Scripts[n-1].of == t.Session && t.Script != "" {
 				continue
 			}
-			v.Scripts = append(v.Scripts, ScriptRun{Path: in.Path, SHA256: in.SHA256, Now: in.Now, Step: i + 1})
+			v.Scripts = append(v.Scripts, ScriptRun{Path: in.Path, SHA256: in.SHA256, Now: in.Now, Step: i + 1, typed: t.typed, of: t.Session})
 		} else {
 			v.Interactive++
 		}
@@ -210,7 +217,7 @@ func verdictOf(r *Recipe, rel func(string) string) Verdict {
 	}
 	var cmds []string
 	for _, s := range v.Scripts {
-		cmds = append(cmds, "Rscript "+rel(s.Path))
+		cmds = append(cmds, cmp.Or(s.typed, "Rscript "+rel(s.Path)))
 		switch s.Now {
 		case NowChanged:
 			v.Notes = append(v.Notes, rel(s.Path)+" has changed since the run: run today, it computes something else")

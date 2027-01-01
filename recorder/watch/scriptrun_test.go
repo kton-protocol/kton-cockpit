@@ -77,7 +77,7 @@ func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
 	pk, rep, two := filepath.Join(repo, "data", "pk.csv"), filepath.Join(repo, "report.html"), filepath.Join(repo, "two.csv")
 	writeFile(t, two, "2\n")
 	writeFile(t, filepath.Join(repo, "fit.R"), "x\n")
-	b := (&logb{}).ev(100, "exec", "q", repo, "Rscript fit.R").
+	b := (&logb{}).ev(100, "exec", "q", repo, "Rscript fit.R run1").
 		ev(100, "ENV", "-", "/usr/lib/R", "project="+repo).
 		ev(100, "open", "r", filepath.Join(repo, "fit.R"), "sha256="+sha("x\n")).
 		ev(100, "open", "r", pk, "sha256="+sha("id,conc\n1,2\n")).
@@ -120,13 +120,16 @@ func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
 			}
 		}
 	}
-	check("as recorded", "Rscript fit.R", "report.html two.csv ")
+	if st := sv.Recipe(repo, two, ""); st == nil || st.Verdict.Command != "Rscript fit.R run1" {
+		t.Errorf("recomputable with %+v, want the command as typed", st)
+	}
+	check("as recorded", "Rscript fit.R run1", "report.html two.csv ")
 	put(`{"key":"s1/1","outputs":["report.html"]}`)
-	check("corrected on line 1", "Rscript fit.R", "report.html ")
+	check("corrected on line 1", "Rscript fit.R run1", "report.html ")
 	put(`{"key":"s1/2","cmd":"Rscript fit.R again"}`)
 	check("then on line 2", "Rscript fit.R again", "report.html two.csv ")
 	put(`{"key":"s1/2"}`)
-	check("back to the recording", "Rscript fit.R", "report.html two.csv ")
+	check("back to the recording", "Rscript fit.R run1", "report.html two.csv ")
 
 	// two kept from before a run was one step: the newest counts, whichever line it is on
 	for _, newest := range []string{"1", "2"} {
