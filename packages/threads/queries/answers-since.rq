@@ -13,23 +13,26 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 # ?kind is the row's predicate (posts or closes), ?thread the thread, ?area its area, ?text the row's text; ?s is the
 # signer's IRI, ?from its label, ?fromTier its tier. Every such row is listed, $ME's own included: which keys count
 # as the reader is the reader's call.
+# The signers and the time are read inside each branch: with them outside the UNION a registry of a few thousand claims
+# took longer than the limit of 30 s.
 SELECT ?d ?answers ?closes ?from ?fromTier ?s ?when ?text ?area ?thread ?kind WHERE {
   FILTER (BOUND(?ME) && BOUND(?SINCE))
   BIND (LCASE(STR(?ME)) AS ?me)
   {
-    ?d nk:predicate th:posts ; lab:kind ?pk ; nk:about ?answers .
+    ?d nk:predicate th:posts ; lab:kind ?pk ; nk:about ?answers ; nk:signer ?s ; dct:created ?when .
     FILTER (STR(?pk) = "answer")
-    ?answers nk:predicate th:opens .
+    ?answers nk:predicate th:opens ; nk:signer ?rs .
     BIND (?answers AS ?thread)
+    BIND (th:posts AS ?kind)
   } UNION {
-    ?d nk:predicate th:closes ; nk:about ?answers .
+    ?d nk:predicate th:closes ; nk:about ?answers ; nk:signer ?s ; dct:created ?when .
+    ?answers nk:signer ?rs .
     BIND (?answers AS ?closes)
+    BIND (th:closes AS ?kind)
     { ?answers nk:predicate th:opens . BIND (?answers AS ?thread) }
     UNION { VALUES ?k { th:posts th:waits } ?answers nk:predicate ?k ; nk:about ?thread . ?thread nk:predicate th:opens . }
   }
-  ?answers nk:signer ?rs .
   FILTER (LCASE(STR(?rs)) = ?me || LCASE(STR(?rs)) = CONCAT("https://kton.dev/agent/", ?me))
-  ?d nk:predicate ?kind ; nk:signer ?s ; dct:created ?when .
   FILTER (?when > xsd:dateTime(STR(?SINCE)))
   OPTIONAL { ?thread lab:area ?area }
   OPTIONAL { ?d lab:text ?text }
