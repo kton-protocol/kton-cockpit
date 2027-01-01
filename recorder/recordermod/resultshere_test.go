@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/backend"
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
 
@@ -235,5 +237,264 @@ func TestStatusTakesTheStepsHereFromTheFeed(t *testing.T) {
 	}
 	if n = fotonReads.Load() - n; n != 0 {
 		t.Errorf("status read %d record(s) by id", n)
+	}
+}
+
+// Work that ran in a folder below is checked in with paths from that folder. Check-in notes the folder, and status and
+// the list find its files there and name them from the checkout.
+func TestAStepThatRanInAFolderBelowIsFoundThere(t *testing.T) {
+	r := ownRepo(t)
+	for p, s := range map[string]string{"models/run.mod": "mod\n", "models/pk.csv": "1\n", "models/run.lst": "lst\n"} {
+		r.Write(t, p, s)
+	}
+	pub := func(cmd string, in, out []string) string {
+		t.Helper()
+		res, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{Cmd: cmd, Base: "models", Inputs: in, Outputs: out})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := openCheckInState(r.Root)
+		st.ranIn(res.FotonID, "models")
+		st.ranIn(res.FotonID, "models") // the same again: noted once
+		if err := st.save(); err != nil {
+			t.Fatal(err)
+		}
+		return res.FotonID
+	}
+	data := pub("sh data.sh", nil, []string{"pk.csv"})
+	run := pub("nmfe75 run.mod run.lst", []string{"run.mod", "pk.csv"}, []string{"run.lst"})
+	if f := openCheckInState(r.Root).Folders[run]; len(f) != 1 || f[0] != "models" {
+		t.Errorf("folders noted: %v", f)
+	}
+	if _, res := resultsListed(t); len(res) != 2 || res["models/run.lst"].Version != run || res["models/pk.csv"].Version != data {
+		t.Errorf("results %+v", res)
+	}
+	if got := statusHere(t); len(got) != 2 || got[run].State != "inputs as read" || got[run].Inputs[0].Path[:7] != "models/" {
+		t.Errorf("status %s", mustJSON(t, got))
+	}
+	if err := os.Remove(filepath.Join(r.Root, "models/pk.csv")); err != nil {
+		t.Fatal(err)
+	}
+	got := statusHere(t)[run]
+	for _, in := range got.Inputs {
+		// restore would put pk.csv beside models, so it is not offered
+		if in.Path == "models/pk.csv" && (in.Here != "missing" || in.MadeBy != data || in.Restore != "") {
+			t.Errorf("the missing input: %+v", in)
+		}
+	}
+	out := capture(t, func() error { return cmdStatus(context.Background(), nil) })
+	if got.State != "inputs missing" || !strings.Contains(out, "missing: models/pk.csv · made by "+short(data)+" (sh data.sh)\n") {
+		t.Errorf("status %s says:\n%s", mustJSON(t, got), out)
+	}
+}
+
+// Check-in itself notes the folder, and only one below the checkout.
+func TestCheckInNotesTheFolderTheWorkRanIn(t *testing.T) {
+	s := &checkInState{}
+	s.ranIn("a", "")
+	s.ranIn("a", ".")
+	if s.Folders != nil {
+		t.Errorf("the checkout itself is noted: %v", s.Folders)
+	}
+	r := ownRepo(t)
+	raw := r.Config(t).Raw
+	raw.Claims.AllowedTemplates = append(raw.Claims.AllowedTemplates, "describes", "rationale")
+	r.WriteConfig(t, raw)
+	r.Write(t, "models/run.mod", "mod\n")
+	r.Write(t, "models/run.lst", "lst\n")
+	l := &traceLog{root: r.Root}
+	l.add(100, 1, "exec", "q", r.Root+"/models", "sh fit.sh")
+	l.read(100, 1, "models/run.mod", "mod\n")
+	l.write(100, 1, "models/run.lst", "lst\n")
+	l.save(t)
+	capture(t, func() error { return cmdCheckIn(context.Background(), []string{"models/run.lst"}) })
+	_, res := resultsListed(t)
+	id := res["models/run.lst"].Version
+	if f := openCheckInState(r.Root).Folders[id]; len(res) != 1 || len(f) != 1 || f[0] != "models" {
+		t.Errorf("results %+v, folders %v", res, f)
+	}
+}
+
+// Which step made a missing input is read from the feed too, not asked for file by file.
+func TestTheMakersOfMissingInputsComeFromTheFeed(t *testing.T) {
+	r := ownRepo(t)
+	ins := []string{"a", "b", "c"}
+	for _, n := range ins {
+		r.Write(t, n, n+"\n")
+	}
+	r.Write(t, "sum", "abc\n")
+	sum := author(t, r, ins, []string{"sum"}, "sh sum.sh") // listed first: a step that read a file did not make it
+	for _, n := range ins {
+		author(t, r, nil, []string{n}, "sh "+n+".sh")
+	}
+	for _, n := range ins {
+		if err := os.Remove(filepath.Join(r.Root, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := openHere(t, r)
+	n := fotonReads.Load()
+	a, err := status(context.Background(), c, r.Root)
+	if err != nil || len(a.Steps) != 1 || a.Steps[0].Step != sum || len(a.Missing) != 3 {
+		t.Fatalf("%v %s", err, mustJSON(t, a))
+	}
+	for _, m := range a.Missing {
+		if m.MadeByCmd != "sh "+m.Path+".sh" || m.Restore != "cockpit recorder restore "+m.Path {
+			t.Errorf("missing %+v", m)
+		}
+	}
+	if n = fotonReads.Load() - n; n != 0 {
+		t.Errorf("status read %d record(s) by id", n)
+	}
+}
+
+// Only git's own folders are asked of git: a store's folder inside some other git repository is not that repository's.
+func TestAFolderOfAnotherStoreIsNotAskedOfGit(t *testing.T) {
+	ctx := context.Background()
+	g := ownRepo(t)
+	if c := openHere(t, g); !keptInGit(ctx, c) || currentBranch(ctx, c, g.Root) == "" {
+		t.Error("a git checkout is not taken as one")
+	}
+	r := checkInHeldFolder(t)
+	useHeld(t, r, `"mode": "local"`, `"mode": "test-held"`, func(string) (backend.State, error) { return backend.Durable, nil })
+	c := openHere(t, r)
+	if b := currentBranch(ctx, c, r.Root); b != "" {
+		t.Errorf("the branch %q of the repository around is taken as the folder's", b)
+	}
+	r.Write(t, "got.txt", "x\n")
+	h, err := fileHash(filepath.Join(r.Root, "got.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := pubID("ab")
+	if err := writeManifest(r.Root, []entry{{Path: "got.txt", Step: id, Version: id, Hash: h, By: []string{id}}}); err != nil {
+		t.Fatal(err)
+	}
+	out := capture(t, func() error { return remove(ctx, c, []string{id}) })
+	if !strings.Contains(out, "1 file(s)") || strings.Contains(out, "nothing to commit") {
+		t.Errorf("the store is not told of the removed file:\n%s", out)
+	}
+}
+
+// The same work in two folders is one record: status looks at both folders.
+func TestTheSameWorkInTwoFoldersIsLookedAtInBoth(t *testing.T) {
+	r := ownRepo(t)
+	for _, d := range []string{"a", "b"} {
+		for p, s := range map[string]string{"run.mod": "mod\n", "pk.csv": "1\n", "run.lst": "lst\n"} {
+			r.Write(t, d+"/"+p, s)
+		}
+		res, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{Cmd: "nmfe75 run.mod run.lst", Base: d,
+			Inputs: []string{"run.mod", "pk.csv"}, Outputs: []string{"run.lst"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := openCheckInState(r.Root)
+		st.ranIn(res.FotonID, d)
+		if err := st.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"a", "b"} {
+		r.Write(t, d+"/pk.csv", "2\n")
+		out := capture(t, func() error { return cmdStatus(context.Background(), nil) })
+		if !strings.Contains(out, "inputs changed") || !strings.Contains(out, "  changed: "+d+"/pk.csv") {
+			t.Errorf("new data in %s, status says:\n%s", d, out)
+		}
+		r.Write(t, d+"/pk.csv", "1\n")
+	}
+}
+
+// A version that is checked out here and also ran in a folder below: the check-out does not hide the folder.
+func TestACheckedOutStepIsAlsoLookedAtInAFolderBelow(t *testing.T) {
+	r, _, _, run := selectRepo(t)
+	c := openHere(t, r)
+	if err := checkout(context.Background(), c, run, &opts{}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := fotonOf(context.Background(), c, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range f.Files {
+		b, err := os.ReadFile(filepath.Join(r.Root, x.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Write(t, "b/"+x.Path, string(b))
+	}
+	st := openCheckInState(r.Root)
+	st.ranIn(run, "b")
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	r.Write(t, "b/models/run.mod", "other\n")
+	out := capture(t, func() error { return cmdStatus(context.Background(), nil) })
+	if strings.Count(out, "inputs changed") != 1 || !strings.Contains(out, "  changed: b/models/run.mod") {
+		t.Errorf("status says:\n%s", out)
+	}
+	r.Write(t, "models/run.mod", "other\n")
+	out = capture(t, func() error { return cmdStatus(context.Background(), nil) })
+	if strings.Count(out, "inputs changed") != 2 || !strings.Contains(out, "  changed: models/run.mod") {
+		t.Errorf("both changed, status says:\n%s", out)
+	}
+	// a mark of select names the file of the check-out, not the one below
+	if err := writeMarks(r.Root, []mark{{affected: affected{Path: "models/run.mod", Step: run, Here: "sha256:1", Brings: "sha256:2"}, Cause: run}}); err != nil {
+		t.Fatal(err)
+	}
+	out = capture(t, func() error { return cmdStatus(context.Background(), nil) })
+	if strings.Count(out, "kept as is by") != 1 {
+		t.Errorf("with a mark, status says:\n%s", out)
+	}
+}
+
+// A step stands once for each folder, whatever its number of results and however status came to know of it.
+func TestAStepStandsOnceForEachFolder(t *testing.T) {
+	r := ownRepo(t)
+	for p, s := range map[string]string{"run.mod": "mod\n", "run.lst": "lst\n", "run.ext": "ext\n"} {
+		r.Write(t, p, s)
+	}
+	run := author(t, r, []string{"run.mod"}, []string{"run.lst", "run.ext"}, "nmfe75 run.mod run.lst")
+	steps := func() []statusStep {
+		t.Helper()
+		ans, err := status(context.Background(), openHere(t, r), r.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ans.Steps
+	}
+	if got := steps(); len(got) != 1 {
+		t.Errorf("two results, status %s", mustJSON(t, got))
+	}
+	if err := writeMarks(r.Root, []mark{{affected: affected{Path: "run.mod", Step: run}, Cause: run}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := steps(); len(got) != 1 {
+		t.Errorf("with a mark, status %s", mustJSON(t, got))
+	}
+}
+
+// Work in a folder below read a file that a step of the whole project writes there: restore can bring that one back.
+func TestRestoreIsOfferedForAFileItsStepWritesInTheFolder(t *testing.T) {
+	r := ownRepo(t)
+	for p, s := range map[string]string{"raw.csv": "0\n", "models/pk.csv": "1\n", "models/run.lst": "lst\n"} {
+		r.Write(t, p, s)
+	}
+	author(t, r, []string{"raw.csv"}, []string{"models/pk.csv"}, "sh data.sh")
+	res, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{Cmd: "nmfe75 run.mod run.lst", Base: "models",
+		Inputs: []string{"pk.csv"}, Outputs: []string{"run.lst"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := openCheckInState(r.Root)
+	st.ranIn(res.FotonID, "models")
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(r.Root, "models/pk.csv")); err != nil {
+		t.Fatal(err)
+	}
+	got := statusHere(t)[res.FotonID]
+	if len(got.Inputs) != 1 || got.Inputs[0].Restore != "cockpit recorder restore models/pk.csv" {
+		t.Errorf("status %s", mustJSON(t, got))
 	}
 }

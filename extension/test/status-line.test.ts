@@ -64,5 +64,5 @@ test("several of one kind while nobody is here are one message with their number
   s.set("");
   s.set("j", { untilFront: true, many });
   assert.deepEqual(did, ["j stays"]);
-  assert.equal(manyStopped(3), "3 lanes are back in their terminals: their conversation windows stopped answering");
+  assert.equal(manyStopped(3), "3 lanes are back in their terminals: their windows stopped answering");
 });

@@ -707,6 +707,7 @@ func publishCheckIn(ctx context.Context, c *cockpit.Cockpit, root string, a *che
 			return fmt.Errorf("recorder check-in: %s (%s): %w", n.Key, n.Command, err)
 		}
 		local.Steps[n.ID] = res.FotonID
+		local.ranIn(res.FotonID, n.Cwd)
 		if err := local.save(); err != nil {
 			return err
 		}
@@ -1092,10 +1093,24 @@ func changedByStatus(ctx context.Context, c *cockpit.Cockpit, root string) ([]st
 	return list, nil
 }
 
-// checkInState is what this checkout checked in from its trace: step id -> foton.
+// checkInState is what this checkout checked in from its trace: step id -> foton. Folders holds, for a foton whose
+// work ran in folders below the checkout, those folders: its paths are relative to them, and the record does not say
+// where that was.
 type checkInState struct {
-	path  string
-	Steps map[string]string `json:"steps"`
+	path    string
+	Steps   map[string]string   `json:"steps"`
+	Folders map[string][]string `json:"folders,omitempty"`
+}
+
+// ranIn notes the folder a foton's work ran in, relative to the checkout; "" (the checkout itself) needs no note.
+func (s *checkInState) ranIn(foton, folder string) {
+	if folder = filepath.ToSlash(folder); folder == "" || folder == "." || slices.Contains(s.Folders[foton], folder) {
+		return
+	}
+	if s.Folders == nil {
+		s.Folders = map[string][]string{}
+	}
+	s.Folders[foton] = append(s.Folders[foton], folder)
 }
 
 func openCheckInState(root string) *checkInState {
