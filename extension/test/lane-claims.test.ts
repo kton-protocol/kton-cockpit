@@ -39,3 +39,13 @@ test("lane claims: a reading answers for a while from its answer on, then it is 
   void c.ofArea("qa");
   assert.equal(asks, 3, "asked again at once after a failure");
 });
+
+test("lane claims: a reading that takes longer than its time to live is still shared by those who ask meanwhile", () => {
+  let t = 0;
+  let asks = 0;
+  const c = new LaneClaims({ lanes: () => (asks++, new Promise(() => undefined)), now: () => t });
+  void c.ofArea("qa");
+  t = LANE_CLAIMS_TTL_MS + 1;
+  void c.ofKey("ab12");
+  assert.equal(asks, 1);
+});

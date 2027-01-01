@@ -23,9 +23,8 @@ export class LaneClaims {
   constructor(private readonly d: LaneClaimsDeps) {}
 
   private rows(): Promise<Rows> {
-    const t = this.d.now();
-    if (this.read && t - this.read.at < LANE_CLAIMS_TTL_MS) return this.read.rows;
-    const read = { rows: this.d.lanes(), at: t };
+    if (this.read && this.d.now() - this.read.at < LANE_CLAIMS_TTL_MS) return this.read.rows;
+    const read = { rows: this.d.lanes(), at: Infinity };
     this.read = read;
     // the age counts from the answer (those who ask meanwhile share it); a failed reading answers nobody later
     read.rows.then(() => (read.at = this.d.now()), () => void (this.read === read && (this.read = undefined)));

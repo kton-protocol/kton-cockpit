@@ -1018,6 +1018,7 @@ export class Workbench {
   private async readSince(explicit = false): Promise<void> {
     if (this.sinceReading) return void (this.sinceDue = true);
     this.sinceReading = true;
+    this.sinceEnded.clear();
     try {
       const pkgs = (this.packages.queryProviders("answers-since") ?? []).filter((p) => this.openPkgs.has(p));
       const since = new Date(Date.now() - SINCE_DAYS * 86_400_000).toISOString();
@@ -1040,7 +1041,7 @@ export class Workbench {
         }
       }
       if (this.stopped) return;
-      this.since = all;
+      this.since = this.sinceOpen(all);
       this.render();
     } finally {
       this.sinceReading = false;
@@ -1049,6 +1050,11 @@ export class Workbench {
         if (!this.stopped) void this.readSince();
       }
     }
+  }
+  /** the threads that were closed since the running (or last) answers-since was asked: its rows do not know it */
+  private readonly sinceEnded = new Set<string>();
+  private sinceOpen(since: typeof this.since): typeof this.since {
+    return since.map((x) => ({ ...x, rows: x.rows.filter((r) => !this.sinceEnded.has(idOf(r["thread"] || r["answers"] || ""))) }));
   }
   private sinceReading = false;
   private sinceDue = false;
@@ -1462,6 +1468,10 @@ export class Workbench {
       Object.assign(this, { templates: tpl.value });
       const take = (read: NonNullable<typeof index>): void => {
         const { proposals, decides, messages, answers, missing, openPkgs } = read;
+        // a thread that was open and is not any more was closed: an answer on it waits no more, also before answers-since says so
+        const still = new Set(messages.map((m) => this.threadOf(m)));
+        for (const m of this.messages) if (!still.has(this.threadOf(m))) this.sinceEnded.add(this.threadOf(m));
+        this.since = this.sinceOpen(this.since);
         Object.assign(this, { proposals: proposals.map(relay), decides, messages: messages.map(relay), answers, missing, openPkgs });
       };
       if (index) take(index);

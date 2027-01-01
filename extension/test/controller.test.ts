@@ -5802,3 +5802,52 @@ test("the side bar's wait for another machine shows in the window's closable not
   n?.close();
   assert.equal(h.notices[0]?.closed, true);
 });
+
+test("threads/answers-since: an answer on a thread that was closed waits no more at the next poll, also while answers-since still runs or answers from before", async () => {
+  const t = openThreadsTransport();
+  const open = [OPENS("a", PKID, { title: "My question" }), OPENS("c", PKID, { title: "Another" })];
+  const before = [SINCE_ROW("b", "a", HELPER, { text: "Here is how" }), SINCE_ROW("d", "c", HELPER, { text: "Still open" })];
+  t.answers["N threads/open"] = open;
+  const ask = t.ask.bind(t);
+  let hold = false;
+  let rows: Array<Record<string, string>> = before;
+  const held: Array<() => void> = [];
+  t.ask = (async (req: AskRequest) => {
+    if (req.name !== "answers-since") return ask(req);
+    const mine = req.bindTerms?.["ME"]?.value === PKID ? rows : [];
+    if (hold) await new Promise<void>((go) => held.push(go));
+    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: mine } } };
+  }) as typeof t.ask;
+  const { h, wb } = await setup({}, t);
+  const answers = () => (h.trees["home"] ?? []).find((n) => n.id === "answers")?.children?.map((c) => c.label) ?? [];
+  await afterPoll();
+  assert.equal(answers().length, 2);
+  hold = true;
+  await wb.refresh(); // a reading from before the close starts
+  await afterPoll();
+  t.answers["N threads/open"] = open.slice(1);
+  rows = [...before, SINCE_ROW("e", "a", PKID, { closes: iri("a"), kind: `${TH}closes`, when: ago(1000) })];
+  await wb.refresh();
+  await afterPoll();
+  assert.deepEqual(answers(), ["Still open (qa-decider)"], "at the poll that no longer finds it open");
+  for (let i = 0; i < 4; i++) {
+    held[i]?.();
+    await afterPoll();
+    assert.deepEqual(answers(), ["Still open (qa-decider)"], `after answer ${i + 1}`);
+  }
+  assert.equal(held.length, 4);
+});
+
+test("threads/answers-since: an old thread the open list no longer reaches (it is cut at its limit) keeps its waiting answer with the next answers-since", async () => {
+  const t = openThreadsTransport();
+  t.answers["N threads/open"] = [OPENS("c", HELPER, { title: "Newer" }), OPENS("a", PKID, { title: "My question" })];
+  t.answers["N answers-since"] = [SINCE_ROW("b", "a", HELPER, { text: "Here is how" })];
+  const { h, wb } = await setup({}, t, PERSON_ONLY);
+  await afterPoll();
+  const answers = () => (h.trees["home"] ?? []).find((n) => n.id === "answers")?.children?.map((c) => c.label) ?? [];
+  assert.deepEqual(answers(), ["Here is how"]);
+  t.answers["N threads/open"] = [OPENS("c", HELPER, { title: "Newer" })];
+  await wb.refresh();
+  await afterPoll();
+  assert.deepEqual(answers(), ["Here is how"], "no closes came with it: it still waits");
+});
