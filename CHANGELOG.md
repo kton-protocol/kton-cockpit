@@ -56,6 +56,10 @@
 
 ### Fixed
 
+- **A window no longer waits for slow queries at its start.** On a large registry the inbox waited for the query that looks
+  for the answers to your requests, up to 30 seconds for each key. It is now read in the background and its answers
+  appear when they are there; if it fails, it is asked again after ten minutes or on Refresh. Which lane an area or a
+  signer belongs to comes from one query instead of one for each.
 - **The answers to your requests are found in about a second in a large registry.** In a registry of a few thousand claims
   the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
   reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
@@ -88,6 +92,10 @@
   `install --profile`. There the shell itself is not recorded, so what it does itself in a pipeline
   (`while read x; do echo $x; done > b`) is not seen. This needs the new shim: run `cockpit recorder install` after the
   update and open new terminals. What was recorded before stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
+  older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
+  deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
+  one is missing, says so and what to do; `record on` says it too. Checked by `recorder/recordermod/servicefolder_test.go`.
 - **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
   lane's terminal program before the view starts. A window closed in between left the lane stopped until someone started
   it. Now the host's sweep starts it again when the window's hold on the lane has lapsed, after about 2 to 3 minutes. A
