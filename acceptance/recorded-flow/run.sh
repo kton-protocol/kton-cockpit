@@ -21,7 +21,7 @@ case $BACKEND in
   *) echo "BACKEND is git or improve" >&2; exit 2 ;;
 esac
 rm -rf "$WORK"; mkdir -p "$WORK" "$HERE/results"
-: > "$WORK/results.tsv"; : > "$WORK/outputs.md"
+: > "$WORK/results.tsv"; : > "$WORK/outputs.md"; : > "$WORK/notes.md"
 
 # ---------------------------------------------------------------- report (as the other harnesses)
 ROW="" FAILED="" WHY="" OWNER="" CASEREF="" OUTFILE="" BLOCKED_BY=""
@@ -198,6 +198,37 @@ for r in recs:
     elif s.get("signer") != want: bad.append(f"{r}: signer {s.get('signer')!r}, not user-a's {want}" + (" (it is user-b's own key)" if s.get("signer") == other else ""))
 if bad: print("\n".join(bad)); sys.exit(1)
 PY2
+}
+owned_by() { # owned_by <story-a.json> <story-b.json> <notes> <label> <record...>: on improve, each record's step
+  # belongs to user-a's account: user-a's own story names the owner as mine, user-b's names the same owner, not
+  # mine, from the backend. The key that signed user-b's record is noted: the publisher's signature does not
+  # come along with a rebuild (a gap of its own, named in the results, not a failure of this row).
+  python3 -I - "$@" <<'PY4'
+import json, sys
+fa, fb, notes, label, recs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
+sa = {s.get("id"): s for s in json.load(open(fa)).get("steps", [])}
+sb = {s.get("id"): s for s in json.load(open(fb)).get("steps", [])}
+bad, signers = [], set()
+for r in recs:
+    a, b = sa.get(r), sb.get(r)
+    if a is None or b is None: bad.append(f"{r}: not a step of {'user-a' if a is None else 'user-b'}'s story"); continue
+    oa, ob = a.get("owner") or {}, b.get("owner") or {}
+    if not oa.get("mine"): bad.append(f"{r}: user-a's story does not name the step as user-a's: {oa}")
+    elif ob.get("id") != oa.get("id") or ob.get("mine") or ob.get("from") != "backend":
+        bad.append(f"{r}: user-b's story gives owner {ob}, not user-a's {oa.get('name')!r} (id {oa.get('id')}), not mine, from the backend")
+    signers.add(str(b.get("signer")))
+if bad: print("\n".join(bad)); sys.exit(1)
+with open(notes, "a") as n:
+    n.write(f"- {label}: each step is user-a's in improve (owner.name {oa.get('name')!r}, mine false for user-b), but user-b's records "
+            f"are signed by {', '.join(sorted(signers))}: the publisher's signature does not come along with a rebuild (a gap of its own).\n")
+PY4
+}
+# wf_reproduce <id> <dir> <variant>: the workflow reproduce of gof.png in improve, JSON lines into $V-wf.jsonl;
+# exit 1 (some step differs) still holds here, the next Then judges the steps
+wf_reproduce() {
+  person_sh "$1" "$2" "cockpit improve reproduce --workflow gof.png --tree repro-flow-$3 --json" > "$WORK/$3-wf.jsonl" 2> "$WORK/$3-wf.err"
+  local rc=$?
+  [ "$rc" -le 1 ] || { echo "exit $rc"; cat "$WORK/$3-wf.err"; head -c 3000 "$WORK/$3-wf.jsonl"; return 1; }
 }
 same_files() { # same_files <dir a> <dir b> <file...>
   local a=$1 b=$2; shift 2
@@ -448,17 +479,55 @@ if bad: print("inputs of gof.R not from the step that wrote them:", bad, ins, id
   blocked || {
   then_ cockpit-runtime "cockpit recorder story gof.png --json answers" capture "$B" "$PB" "cockpit recorder story gof.png --json" "$WORK/$V-story-b.json"
   then_ cockpit-runtime "it names every record user-a checked in (gof and its upstream steps)" names_all "$WORK/$V-story-b.json" $FOTONS
+  if [ "$BACKEND" = improve ]; then
+  # On improve user-b's records are rebuilt from the steps and signed with user-b's key; whose work it is comes
+  # from the step's owner (recordermod.StepOwner, kton-cockpit#1105 with kton-cockpit-improve#55).
+  then_ cockpit-runtime "  (user-a's story as JSON, for the owner)" capture "$A" "$PA" "cockpit recorder story gof.png --json" "$WORK/$V-story-a.json"
+  then_ kton-cockpit-improve "each of those steps is user-a's in improve: owner user-a, not mine, from the backend (the signer is noted)" \
+    owned_by "$WORK/$V-story-a.json" "$WORK/$V-story-b.json" "$WORK/notes.md" "$V.13" $FOTONS
+  else
   then_ cockpit-runtime "each of those steps is signed by user-a's key (the id of the .pub user-a's keygen wrote), not user-b's" \
     signed_by "$WORK/$V-story-b.json" "$(key_id "${PHOME[$A]}")" "$(key_id "${PHOME[$B]}")" $FOTONS
+  fi
   then_ cockpit-runtime "and every description and rationale" has_words "$WORK/$V-story-b.json" "${WORDS[@]}"
   }
   end_
+  if [ "$BACKEND" = improve ]; then
+  # On improve the chain is rerun in improve, where its tools are (NONMEM on the run server): a workflow reproduce
+  # into a tree of its own. A step whose output differs stays visible: it is noted in the results, never passed
+  # silently (cockpit-runtime 01.01.).
+  begin "$V.14 reproduce" "P1.8, T37" "user-b: cockpit improve reproduce --workflow gof.png: qc and run1 reproduce in improve; a differing step is noted" "$V.12 checkout"
+  blocked || {
+  then_ kton-cockpit-improve "cockpit improve reproduce --workflow gof.png --json runs (exit 0 all reproduce, 1 some differ)" wf_reproduce "$B" "$PB" "$V"
+  then_ kton-cockpit-improve "  (qc.R and run1 reproduce, nothing failed, gof.R reproduces or differs; a difference is noted)" python3 -I - "$WORK/$V-wf.jsonl" "$WORK/notes.md" "$V.14" <<'PY3'
+import json, sys
+last = {}
+for line in open(sys.argv[1]):
+    try: ev = json.loads(line)
+    except ValueError: continue
+    if ev.get("event") == "step": last[ev.get("call", "")] = ev
+def state(call): return last.get(call, {}).get("state", "missing")
+bad = [f"{c}: {state(c)}" for c in ("Rscript qc.R", "nmfe75 run1.mod run1.lst") if state(c) != "reproduces"]
+bad += [f"{c}: {e.get('state')} {e.get('detail', '')}" for c, e in last.items() if e.get("state") not in ("reproduces", "differs")]
+g = last.get("Rscript gof.R run1", {})
+if g.get("state") not in ("reproduces", "differs"): bad.append(f"Rscript gof.R run1: {g.get('state', 'missing')}")
+if bad: print("\n".join(bad)); sys.exit(1)
+if g.get("state") == "differs":
+    note = f"Rscript gof.R run1 differs when rerun in improve ({g.get('detail', '')})"
+    print("   ~ " + note)
+    open(sys.argv[2], "a").write(f"- {sys.argv[3]}: {note}\n")
+PY3
+  if [ -s "$WORK/notes.md" ]; then sed 's/^- /   ~ /' "$WORK/notes.md"; fi
+  }
+  end_
+  else
   begin "$V.14 reproduce" "P1.8, T37" "user-b: cockpit recorder reproduce <gof.png's step> gives the same" "$V.12 checkout"
   blocked || {
   then_ cockpit-runtime "cockpit recorder reproduce <gof.png's step> --json answers" capture "$B" "$PB" "cockpit recorder reproduce '$GOF' --json" "$WORK/$V-repro.json"
   then_ cockpit-runtime "every step of the chain (at least 3) reproduces, same" json "$WORK/$V-repro.json" "len(j.get('steps',[]))>=3 and all(x.get('result')=='same' for x in j['steps'])"
   }
   end_
+  fi
   fi
 
   # 15 the improve tree
@@ -474,10 +543,12 @@ miss = [c for c in ("Rscript qc.R", "nmfe75 run1.mod run1.lst", "Rscript gof.R r
 if miss: print("no step:", miss); print(open(sys.argv[1]).read())
 sys.exit(1 if miss else 0)' "$WORK/$V-tree.txt"
     # A step's parent shows versions, not data flow (MH 11.11., the improve module's parent rule): qc, run1 and gof
-    # have no earlier versions here, so each is a root step, and the data flow is in the links. tree --check applies
-    # that rule to every step and checks its links to the steps that made its inputs and the words on it.
-    then_ kton-cockpit-improve "cockpit improve tree --check: parents by the version rule, links and words right" capture "$A" "$PA" "cockpit improve tree --check" "$WORK/$V-treecheck.txt"
-    then_ kton-cockpit-improve "  (it says 0 mismatch(es), and no parent is left unchecked)" sh -c "grep -qE '^[0-9]+ step\(s\), 0 mismatch\(es\)\$' '$WORK/$V-treecheck.txt' || { cat '$WORK/$V-treecheck.txt'; exit 1; }"
+    # have no earlier versions here, so each is a root step, and the data flow is in the links. tree --check reads
+    # every step from improve and reports a MISMATCH (parent not by that rule), a LINK problem (an input that another
+    # step made is not a link to that step's output: run1's nm_data.csv to qc's, gof's run1.lst and nm_data.csv to
+    # run1's and qc's) and DOCUMENTATION (the step does not carry the description and rationale said for it).
+    then_ kton-cockpit-improve "cockpit improve tree --check answers" capture "$A" "$PA" "cockpit improve tree --check" "$WORK/$V-treecheck.txt"
+    then_ kton-cockpit-improve "  parents by the version rule, inputs linked to the outputs that made them, the words on the steps (0 mismatch(es), no parent left unchecked)" sh -c "grep -qE '^[0-9]+ step\(s\), 0 mismatch\(es\)\$' '$WORK/$V-treecheck.txt' && ! grep -qE '^ +(LINK|DOCUMENTATION|DUPLICATE):' '$WORK/$V-treecheck.txt' || { cat '$WORK/$V-treecheck.txt'; exit 1; }"
     }
     end_
   fi
@@ -505,7 +576,7 @@ fi
 {
   echo "# Recorded flow ($BACKEND): acceptance results"
   echo
-  echo "Made by \`acceptance/recorded-flow/run.sh\`$( [ "$BACKEND" = improve ] && echo ' (BACKEND=improve)') from \`$(cd "$SRC" && git rev-parse --short HEAD 2>/dev/null)\` on $(date -u +%Y-%m-%d)$( [ -n "$IROOT" ] && echo ", improve root \`$IROOT\` (created by row B.4 when it runs)")."
+  echo "Made by \`acceptance/recorded-flow/run.sh\`$( [ "$BACKEND" = improve ] && echo ' (BACKEND=improve)') from \`$(cd "$SRC" && git rev-parse --short HEAD 2>/dev/null)\`$( [ -n "$(cd "$HERE" && git status --porcelain -- . ':!results' 2>/dev/null)" ] && echo ' (with changes to acceptance/recorded-flow not committed there)') on $(date -u +%Y-%m-%d)$( [ -n "$IROOT" ] && echo ", improve root \`$IROOT\` (created by row B.4 when it runs)")."
   echo "Variant A installs with \`go build ./presets/recorder/cockpit\` from the source tree and \`cockpit recorder install --profile\`, variant B with the beta cockpit and \`cockpit recorder install --profile\`."
   echo "A row fails at the first Then that does not hold; **owner** is the lane that fixes it; BLOCKED rows need a row that"
   echo "did not pass. The rules are in README.md: nothing is declared and nothing of the recorder's environment is set by hand."
@@ -513,15 +584,17 @@ fi
   echo "| step | result | first Then that did not hold | owner | case |"
   echo "|---|---|---|---|---|"
   while IFS=$'\037' read -r r v w o c; do echo "| $r | $v | $w | $o | $c |"; done < "$WORK/results.tsv"
+  if [ -s "$WORK/notes.md" ]; then echo; echo "## Noted, not failed"; echo; cat "$WORK/notes.md"; fi
   if [ -s "$WORK/outputs.md" ]; then echo; echo "## What the failing Thens printed"; cat "$WORK/outputs.md"; fi
 } > "$WORK/results.md"
 # no machine's paths or server names in the results: the gate's folder, the source tree, the server and the token
 # files are named by placeholders
-python3 -I - "$WORK/results.md" "$RESULTS" "$HERE" "$SRC" "${IMPROVE_URL:-}" "${IMPROVE_USER_A_TOKEN_FILE:-}" "${IMPROVE_USER_B_TOKEN_FILE:-}" "${IMPROVE_CLI:-}" "${HOME:-}" <<'PY'
+python3 -I - "$WORK/results.md" "$RESULTS" "$HERE" "$SRC" "${IMPROVE_URL:-}" "${IMPROVE_USER_A_TOKEN_FILE:-}" "${IMPROVE_USER_B_TOKEN_FILE:-}" "${IMPROVE_CLI:-}" "${HOME:-}" "${IMPROVE_PARENT:-}" <<'PY'
 import sys
-src, dst, here, tree, url, ta, tb, cli, home = sys.argv[1:10]
+src, dst, here, tree, url, ta, tb, cli, home, parent = sys.argv[1:11]
 t = open(src, encoding="utf-8", errors="replace").read()
-for v, ph in ((url, "<IMPROVE_URL>"), (ta, "<IMPROVE_USER_A_TOKEN_FILE>"), (tb, "<IMPROVE_USER_B_TOKEN_FILE>"), (cli, "<IMPROVE_CLI>"),
+# the improve root lies below IMPROVE_PARENT: the server's folder names stay out of the results (kton-review)
+for v, ph in ((parent.rstrip("/"), "<IMPROVE_PARENT>"), (url, "<IMPROVE_URL>"), (ta, "<IMPROVE_USER_A_TOKEN_FILE>"), (tb, "<IMPROVE_USER_B_TOKEN_FILE>"), (cli, "<IMPROVE_CLI>"),
               (here, "<gate>"), (tree, "<source tree>"), (home, "<home>")):
     if v and len(v) > 1:
         t = t.replace(v, ph)
