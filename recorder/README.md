@@ -195,8 +195,10 @@ sh recorder/demo/run_r_demo.sh   # needs R
   is logged and shown as "not recorded", what it reads and writes is not. bbi writes its own
   `bbi_config.json`, which is the place to take a declaration from.
 - Only processes started under the shim. Attaching to a running process is not possible.
-- Data that flows through R objects rather than files is not followed: `VARS` says which
-  variables a command left, not which ones it used.
+- Data that flows through objects rather than files is followed only between the commands of one R console, and by
+  name: `VARS` says which variables a command left, and a later command whose code names one of them gets the files the
+  earlier command read, in the editor's story and at check-in. An object reached by `get()` is missed, and a function's
+  own variable of the same name can give one file too many. In a Python console it is not followed.
 - `mmap` writes are not hashed at close.
 - Quarto **Render** runs outside the kernel and is not recorded yet.
 - Positron sends no lines for a Quarto cell; the chunk is found by matching the code, which fails

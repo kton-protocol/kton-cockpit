@@ -61,7 +61,7 @@ Needs go, git, python3, bash, curl, gcc (or cc) and Rscript. Writes below `.work
 | 12 checkout | user-b: git clone, own branch at the commit before user-a's check-in (so the files can only come from the checkout), `cockpit keygen user-b`, `cockpit federation add user-a <origin> --branch main`; improve: second account, `improve setup` + `rebuild --no-files`; then `cockpit recorder checkout <gof.png's step>` | before: none of gof.png, run1.lst, nm_data.csv is there; after: they are user-a's bytes |
 | 13 story (user-b) | `cockpit recorder story gof.png --json` | it names every record user-a checked in, each signed by user-a's key id (kton names signers by key: the id of the .pub user-a's keygen wrote, not user-b's), and every word |
 | 14 reproduce | `cockpit recorder reproduce <gof.png's step> --json` | every step of the chain, same |
-| 15 improve tree | improve only: `cockpit improve tree` | run1 is one step (not published twice); gof under run1 under qc; the words on the steps |
+| 15 improve tree | improve only: `cockpit improve tree`, `cockpit improve tree --check` | run1 is one step (not published twice); qc, run1 and gof are steps; `--check` finds no mismatch: parents by the version rule (MH 11.11.: a parent is an earlier version, not the step that made an input, so here all three are root steps), links to the steps that made the inputs, the words on the steps |
 
 A row fails at the first Then that does not hold; `results/RESULTS.md` (git) and `results/RESULTS-improve.md` list
 it with the **owner**, the lane that fixes it (cockpit-runtime: the recorder, its install, shim, ktonwatch and
@@ -93,7 +93,7 @@ the environment, as for `recorder-checkout/improve.sh`:
 |---|---|
 | `IMPROVE_URL` | the repository API root |
 | `IMPROVE_PARENT` | an existing folder; each run creates a new root `recorded-flow-<UTC time>` below it, which stays |
-| `IMPROVE_USER_A_TOKEN_FILE`, `IMPROVE_USER_B_TOKEN_FILE` | improve-login token files of two people, given to each person's shell as `IMPROVE_ACCESS_TOKEN_FILE`/`IMPROVE_TOKEN_FILE`; read in place, never copied, one run at a time. Without B's, rows 12-14 SKIP |
+| `IMPROVE_USER_A_TOKEN_FILE`, `IMPROVE_USER_B_TOKEN_FILE` | improve-login token files of two people, given to each person's shell as `IMPROVE_TOKEN_FILE` (refreshed as it ages; not as `IMPROVE_ACCESS_TOKEN_FILE`, which the module reads as an access token kept fresh by the Positron extension); read in place, never copied, one run at a time. Without B's, rows 12-14 SKIP |
 | `IMPROVE_CLI` | the improve CLI the server's version speaks |
 | `IMPROVE_TOOLS` | `repo.improve.tools` as JSON: `Rscript` and `nmfe75` to run-server tools (`nmfe75` with `"variables": {"dataset": "$DATA"}`) |
 | `IMPROVE_MODULE` | optional: the improve module to build in (default `github.com/gitmick/kton-cockpit-improve/improvemod@main`; private, fetched with your git credentials) |

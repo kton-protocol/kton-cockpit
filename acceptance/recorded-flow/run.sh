@@ -257,8 +257,8 @@ flow() {
   mkdir -p "$WORK/$V"
   new_person "$A" user-a; new_person "$B" user-b
   if [ "$BACKEND" = improve ]; then
-    PEXTRA[$A]="IMPROVE_ACCESS_TOKEN_FILE=$IMPROVE_USER_A_TOKEN_FILE IMPROVE_TOKEN_FILE=$IMPROVE_USER_A_TOKEN_FILE"
-    [ -n "${IMPROVE_USER_B_TOKEN_FILE:-}" ] && PEXTRA[$B]="IMPROVE_ACCESS_TOKEN_FILE=$IMPROVE_USER_B_TOKEN_FILE IMPROVE_TOKEN_FILE=$IMPROVE_USER_B_TOKEN_FILE"
+    PEXTRA[$A]="IMPROVE_TOKEN_FILE=$IMPROVE_USER_A_TOKEN_FILE"
+    [ -n "${IMPROVE_USER_B_TOKEN_FILE:-}" ] && PEXTRA[$B]="IMPROVE_TOKEN_FILE=$IMPROVE_USER_B_TOKEN_FILE"
   fi
   local install_cmd
   case $V in
@@ -463,24 +463,21 @@ if bad: print("inputs of gof.R not from the step that wrote them:", bad, ins, id
 
   # 15 the improve tree
   if [ "$BACKEND" = improve ]; then
-    begin "$V.15 improve tree" "T33, P1.3 (#770 double publish)" "cockpit improve tree: data -> run1 -> gof with parents and words; run1 once" "$V.10 check-in"
+    begin "$V.15 improve tree" "T33, P1.3 (#770 double publish)" "cockpit improve tree: qc, run1 and gof as steps, run1 once; tree --check: parents by the version rule, links, words" "$V.10 check-in"
     blocked || {
     then_ kton-cockpit-improve "cockpit improve tree answers" capture "$A" "$PA" "cockpit improve tree" "$WORK/$V-tree.txt"
     then_ "cockpit-runtime / kton-cockpit-improve (#770)" "run1 is one step, not published twice" sh -c "n=\$(grep -E '^ST-[0-9]+ +under ' '$WORK/$V-tree.txt' | grep -c 'run1.mod'); [ \"\$n\" = 1 ] || { echo \"run1 steps: \$n\"; cat '$WORK/$V-tree.txt'; exit 1; }"
-    then_ kton-cockpit-improve "gof.R's step is under run1's, run1's under qc.R's" python3 -I -c '
+    then_ kton-cockpit-improve "qc.R, run1 and gof.R are each a step of the tree" python3 -I -c '
 import re, sys
-up, cmd = {}, {}
-for line in open(sys.argv[1]):
-    m = re.match(r"^(ST-\d+)\s+under\s+(\S+)\s+(.*)$", line)
-    if m: up[m.group(1)] = m.group(2); cmd[m.group(1)] = m.group(3)
-def one(k):
-    s = [i for i, c in cmd.items() if k in c]
-    return s[-1] if s else None
-qc, run1, gof = one("qc.R"), one("run1.mod"), one("gof.R")
-ok = qc and run1 and gof and up.get(gof) == run1 and up.get(run1) == qc
-if not ok: print("qc", qc, "run1", run1, "gof", gof, "parents", up); print(open(sys.argv[1]).read())
-sys.exit(0 if ok else 1)' "$WORK/$V-tree.txt"
-    then_ kton-cockpit-improve "the tree shows each step's words" has_words "$WORK/$V-tree.txt" "$D_QC" "$D_RUN1" "$D_GOF"
+cmds = [m.group(1) for m in (re.match(r"^ST-\d+\s+under\s+\S+\s+(.*)$", l.rstrip("\n")) for l in open(sys.argv[1])) if m]
+miss = [c for c in ("Rscript qc.R", "nmfe75 run1.mod run1.lst", "Rscript gof.R run1") if c not in cmds]
+if miss: print("no step:", miss); print(open(sys.argv[1]).read())
+sys.exit(1 if miss else 0)' "$WORK/$V-tree.txt"
+    # A step's parent shows versions, not data flow (MH 11.11., the improve module's parent rule): qc, run1 and gof
+    # have no earlier versions here, so each is a root step, and the data flow is in the links. tree --check applies
+    # that rule to every step and checks its links to the steps that made its inputs and the words on it.
+    then_ kton-cockpit-improve "cockpit improve tree --check: parents by the version rule, links and words right" capture "$A" "$PA" "cockpit improve tree --check" "$WORK/$V-treecheck.txt"
+    then_ kton-cockpit-improve "  (it says 0 mismatch(es), and no parent is left unchecked)" sh -c "grep -qE '^[0-9]+ step\(s\), 0 mismatch\(es\)\$' '$WORK/$V-treecheck.txt' || { cat '$WORK/$V-treecheck.txt'; exit 1; }"
     }
     end_
   fi
