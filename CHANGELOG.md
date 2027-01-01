@@ -57,11 +57,10 @@
 
 ### Fixed
 
-- **Status stays fast when many inputs are missing**, as in a clone without the files between: the steps that made them
-  are read at once, not file by file.
-- **`checkout --remove` and `--list` on improve no longer ask git** when the folder lies inside a git repository that has
-  nothing to do with it. Removed files could be left out of what was saved, and that repository's branch was taken for the
-  project's.
+- **A window no longer waits for slow queries at its start.** On a large registry the inbox waited for the query that looks
+  for the answers to your requests, up to 30 seconds for each key. It is now read in the background and its answers
+  appear when they are there; if it fails, it is asked again after ten minutes or on Refresh. Which lane an area or a
+  signer belongs to comes from one query instead of one for each.
 - **The answers to your requests are found in about a second in a large registry.** In a registry of a few thousand claims
   the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
   reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
@@ -98,6 +97,11 @@
   lane that a person stopped stays stopped. *Open conversation* opens a session only when the cockpit can bring it back
   by itself; else the session stays as it is and the reason is said. The machine the lane runs on needs the new cockpit.
   Checked by `cockpit/sessionmod/openclosed_test.go`.
+- **Status stays fast when many inputs are missing**, as in a clone without the files between: the steps that made them
+  are read at once, not file by file.
+- **`checkout --remove` and `--list` on improve no longer ask git** when the folder lies inside a git repository that has
+  nothing to do with it. Removed files could be left out of what was saved, and that repository's branch was taken for the
+  project's.
 - **On a decision's page, a new condition no longer takes over the owner of the one before.**
 - **Text fields and lists have the colours of the theme.** The field you type in has a visible line around it, and a
   field that is switched off looks switched off.
