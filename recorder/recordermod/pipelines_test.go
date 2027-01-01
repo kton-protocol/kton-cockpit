@@ -1,6 +1,7 @@
 package recordermod
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -242,6 +243,116 @@ func TestWhichProgramsOfAShellWithoutALogAPipelineJoins(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := stepsOfLogs(t, c.logs); !slices.Equal(got, c.want) {
 				t.Errorf("got  %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A program that read from a pipe into which nothing recorded wrote: its step says so, and only then.
+func TestAStepSaysThatWhatCameThroughAPipeWasNotRecorded(t *testing.T) {
+	files := map[string]string{"a": "3\n1\n", "b": "2\n", "run.sh": "echo 1 | sort\n"}
+	// a static program loads no library, so no shim
+	silent := filepath.Join(t.TempDir(), "silent")
+	src := silent + ".c"
+	if err := os.WriteFile(src, []byte("#include <stdio.h>\nint main(void) { int c; while ((c = getchar()) != EOF) putchar(c); return 0; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("gcc", "-static", "-o", silent, src).CombinedOutput(); err != nil {
+		t.Fatalf("gcc -static: %v\n%s", err, out)
+	}
+	for name, c := range map[string]struct {
+		line string
+		want map[bool]string // by whether the shell is recorded: the commands that say it
+	}{
+		"both are recorded":           {"cat a | sort > out", map[bool]string{}},
+		"a group":                     {"(cat a; cat b) | sort > out", map[bool]string{}},
+		"no pipe":                     {"sort a > out", map[bool]string{}},
+		"a program that logs nothing": {"cat a | " + silent + " | sort > out", map[bool]string{false: "sort"}},
+		"the shell's echo":            {"echo 1 | sort > out", map[bool]string{false: "sort", true: "sort"}},
+		"in a loop":                   {"cat a | while read x; do echo $x | tr 1 9 > out$x; done", map[bool]string{false: "tr 1 9,tr 1 9", true: "tr 1 9,tr 1 9"}},
+		"given as a file":             {"sort b <(echo 1) > out", map[bool]string{false: "sort b /dev/fd/63", true: "sort b /dev/fd/63"}},
+		"twice in one step":           {"(cat a; echo 1 | sort; echo 2 | sort -r) | uniq > out", map[bool]string{false: "{ cat a; sort; sort -r; } | uniq", true: "{ cat a; sort; sort -r; } | uniq"}},
+		"within a script":             {"sh run.sh > out", map[bool]string{}},
+		"the shell's own output":      {"exec > >(tee log); sort a; exec > /dev/null; sleep 0.3", map[bool]string{}},
+	} {
+		for _, recorded := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: ", recorded shell", false: ""}[recorded], func(t *testing.T) {
+				var got []string
+				for _, s := range typedIn(t, recorded, files, c.line) {
+					if len(s.unseen) > 1 {
+						t.Errorf("%s: names %q, want one", s.Command, s.unseen)
+					}
+					if len(s.unseen) > 0 {
+						got = append(got, s.Command)
+					}
+				}
+				if g := strings.Join(got, ","); g != c.want[recorded] {
+					t.Errorf("said by %q, want %q", g, c.want[recorded])
+				}
+			})
+		}
+	}
+}
+
+// What a step does not know about its input is said where the person checks it in.
+func TestCheckInSaysThatWhatCameThroughAPipeWasNotRecorded(t *testing.T) {
+	typedIn(t, true, map[string]string{"a": "3\n1\n"}, "echo 1 | sort > out", "sort a > out2")
+	for file, want := range map[string]string{
+		"out":  "sort was started with a pipe as its input, and what wrote into the pipe was not recorded; if sort read from it, this record does not name that input",
+		"out2": "",
+	} {
+		a := checkInJSON(t, file)
+		if len(a.New) != 1 {
+			t.Fatalf("%s: %d steps, want 1", file, len(a.New))
+		}
+		if got := strings.Join(a.New[0].Notes, "|"); got != want {
+			t.Errorf("%s: notes %q, want %q", file, got, want)
+		}
+	}
+}
+
+// The same from written logs: how long a pipe's number means the same pipe, and what never says it.
+func TestWhenAPipesWriterIsUnseen(t *testing.T) {
+	const read, write = "r", "w"
+	prog := func(ms, pid, until int, cmd, mode, extra string) []string {
+		return []string{ev(ms, pid, 10, "exec", "q", "/p", cmd), ev(ms, pid, 10, "ends", mode, "pipe:[7]", extra),
+			ev(until, pid, 10, "closew", "w", "/p/"+cmd, "sha256=aa")}
+	}
+	// a recorded shell that ran until then, with a program that logs nothing at the writing end
+	shell := func(until int) []string {
+		return []string{ev(0, 10, 1, "exec", "q", "/p", "bash"), ev(1, 13, 10, "pipe", write, "pipe:[7]", "fd=1"), ev(1, 13, 10, "spawn", "q", "/bin/x", "cwd=/p;argv=silent"),
+			ev(until, 14, 10, "spawn", "q", "/bin/x", "cwd=/p;argv=true")}
+	}
+	for name, c := range map[string]struct {
+		logs map[int][]string
+		want string
+	}{
+		"nothing wrote":                       {map[int][]string{12: prog(2, 12, 3, "sort", read, "fd=0")}, "sort"},
+		"what started it may have":            {map[int][]string{12: prog(2, 12, 3, "sort", read, "fd=0;fed=1")}, ""},
+		"one wrote":                           {map[int][]string{11: prog(1, 11, 2, "cat", write, "fd=1"), 12: prog(2, 12, 3, "sort", read, "fd=0")}, ""},
+		"one that wrote long before":          {map[int][]string{11: prog(1, 11, 2, "cat", write, "fd=1"), 12: prog(60_000, 12, 60_001, "sort", read, "fd=0")}, "sort"},
+		"one that writes long after":          {map[int][]string{11: prog(60_000, 11, 60_001, "cat", write, "fd=1"), 12: prog(2, 12, 3, "sort", read, "fd=0")}, "sort"},
+		"a loop's later round":                {map[int][]string{11: prog(1, 11, 2, "cat", write, "fd=1"), 12: prog(2, 12, 30_000, "fit", read, "fd=0"), 13: prog(30_001, 13, 60_000, "fit2", read, "fd=0")}, ""},
+		"a later round after a short one":     {map[int][]string{11: prog(1, 11, 2, "cat", write, "fd=1"), 12: prog(2, 12, 30_000, "fit", read, "fd=0"), 14: prog(3, 14, 4, "ls", read, "fd=0"), 13: prog(30_001, 13, 60_000, "fit2", read, "fd=0")}, ""},
+		"a silent one of a recorded shell":    {map[int][]string{10: shell(60_001), 12: prog(60_000, 12, 60_001, "sort", read, "fd=0")}, ""},
+		"that of a shell that ended long ago": {map[int][]string{10: shell(2), 12: prog(60_000, 12, 60_001, "sort", read, "fd=0")}, "sort"},
+		// with the R profile that recorder env sets, a script's lines are marked as a console's are
+		"Rscript":   {map[int][]string{12: append(prog(2, 12, 3, `Rscript -e 'readLines(file("stdin"))'`, read, "fd=0"), ev(4, 12, 10, "closew", "w", "/p/b", "sha256=bb"), ev(6, 12, 0, "TASK", "ok", "1", "f()"))}, "Rscript"},
+		"a console": {map[int][]string{12: append(prog(2, 12, 3, "R", read, "fd=0"), ev(5, 12, 10, "open", "w", "/p/b", "new=1"), ev(5, 12, 10, "closew", "w", "/p/b", "sha256=bb"), ev(6, 12, 0, "TASK", "ok", "1", "f()"))}, ""},
+		"a recorded shell's own work": {map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash"), ev(0, 10, 1, "ends", read, "pipe:[7]", "fd=0"),
+			ev(1, 14, 10, "spawn", "q", "/bin/x", "cwd=/p;argv=touch b"), ev(2, 14, 10, "closew", "w", "/p/b", "sha256=aa")}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			steps := writtenSteps(t, c.logs)
+			if len(steps) == 0 {
+				t.Error("no step")
+			}
+			for _, s := range steps {
+				got = append(got, s.unseen...)
+			}
+			if g := strings.Join(got, ","); g != c.want {
+				t.Errorf("said of %q, want %q", g, c.want)
 			}
 		})
 	}

@@ -46,7 +46,8 @@ func pipeEndOf(e watch.Event) (pipeEnd, bool) {
 // gotEnd is an end a program had when it began.
 type gotEnd struct {
 	pipeEnd
-	of int // the outermost process above that has the pipe as its own stdin, stdout or stderr; 0: none
+	of  int  // the outermost process above that has the pipe as its own stdin, stdout or stderr; 0: none
+	fed bool // the process that started it writes into the pipe, or may
 }
 
 // named says whether the end is one a command line names, as <(…) and >(…) are given: /dev/fd/63.
@@ -226,6 +227,51 @@ func unsaidPipelines(logs []*logFile) []pipeline {
 		}
 		return 0
 	})
+}
+
+// holder is a process that holds ends of pipes, from first to until.
+type holder struct {
+	first, until int64
+	log          *logFile // nil: a process a recorded shell forked
+	ends         []gotEnd
+}
+
+// lastWrite is when the log was last written, which is when what it records ended.
+func (l *logFile) lastWrite() int64 {
+	if fi, err := os.Stat(l.path); err == nil {
+		return fi.ModTime().UnixNano()
+	}
+	return l.first.TS
+}
+
+// markUnseen marks the logs whose first process got a pipe to read from into which none of hs wrote: a program that
+// logs nothing did, or a shell's own echo. A program whose starter sends it its input (an editor) is not marked: most
+// of them have such a pipe and read nothing from it.
+func markUnseen(hs []holder) {
+	byPipe := map[string][]holder{}
+	for _, h := range hs {
+		for _, e := range h.ends {
+			byPipe[e.pipe] = append(byPipe[e.pipe], holder{h.first, h.until, h.log, []gotEnd{e}})
+		}
+	}
+	for _, hs := range byPipe {
+		slices.SortFunc(hs, func(a, b holder) int { return cmp.Compare(a.first, b.first) })
+		for len(hs) > 0 {
+			// a pipe's number comes again: those of one pipe ran at the same time, or one right after the other
+			n, until := 1, hs[0].until
+			for n < len(hs) && hs[n].first <= until+quietSlack {
+				until = max(until, hs[n].until)
+				n++
+			}
+			written := slices.ContainsFunc(hs[:n], func(h holder) bool { return h.ends[0].writes })
+			for _, h := range hs[:n] {
+				if h.log != nil && !written && !h.ends[0].fed {
+					h.log.unseen = true
+				}
+			}
+			hs = hs[n:]
+		}
+	}
 }
 
 // asLog is the pipeline as one log: that of the first program, with the others beside it. shell is the

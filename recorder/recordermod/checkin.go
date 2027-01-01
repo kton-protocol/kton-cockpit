@@ -298,6 +298,9 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 		for _, p := range s.Mixed {
 			n.Changed = append(n.Changed, p+" changed while it ran: it met two versions of it and a record names one")
 		}
+		for _, p := range s.unseen {
+			n.Notes = append(n.Notes, p+" was started with a pipe as its input, and what wrote into the pipe was not recorded; if "+p+" read from it, this record does not name that input")
+		}
 		for _, f := range s.Reads {
 			n.Inputs = append(n.Inputs, stepFile{Path: f.Path, Hash: f.Hash, NotCommitted: ignored[f.Path],
 				From: from[f.Path+"\x00"+strings.TrimPrefix(f.Hash, "sha256:")]})
