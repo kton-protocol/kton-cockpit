@@ -14,7 +14,9 @@
   had brought. Status now also looks at every step whose results are in the folder, so after new source data it names the
   step that read the old data, and after that step's rerun the ones that read its result. `checkout --list` names each
   such file with its step, in lines that start with `result`; in `--json` they are in a new list `results`, and `files`
-  is as before. A step run in a subfolder is not found yet: its record holds paths relative to that folder.
+  is as before. A step run in a subfolder is found when it was
+  checked in here with this version or a later one: its record does not say the folder, so check-in notes it beside the
+  recordings.
   Checked by `recorder/recordermod/resultshere_test.go`.
 
 - **Over SSH or in a container, a conversation whose window does not answer opens again with one click.** A session
@@ -56,6 +58,11 @@
 
 ### Fixed
 
+- **Status stays fast when many inputs are missing**, as in a clone without the files between: the steps that made them
+  are read at once, not file by file.
+- **`checkout --remove` and `--list` on improve no longer ask git** when the folder lies inside a git repository that has
+  nothing to do with it. Removed files could be left out of what was saved, and that repository's branch was taken for the
+  project's.
 - **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
   thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
   not be read.

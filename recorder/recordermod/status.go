@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -118,7 +119,8 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 		}
 	}
 	read := map[string]*cockpit.Foton{} // the steps the feed gave already
-	for _, r := range resultsHere(ctx, &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}, root, brought) {
+	known := &fotonsHere{c: c, read: map[string]*cockpit.Foton{}}
+	for _, r := range resultsHere(ctx, known, root, brought) {
 		if !seen[r.Version] {
 			seen[r.Version] = true
 			ids = append(ids, r.Version)
@@ -128,20 +130,12 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 	sort.Strings(ids)
 	ans := &statusAnswer{Steps: []statusStep{}, Missing: []statusMissing{}}
 	missing := map[string]*statusMissing{}
-	madeBy := map[string]*cockpit.Foton{} // by hash, asked once
+	var makers map[string]*cockpit.Foton // from the feed: asked for one by one, many missing files take seconds
 	maker := func(hash string) *cockpit.Foton {
-		if f, ok := madeBy[hash]; ok {
-			return f
+		if makers == nil {
+			makers = known.makers(ctx)
 		}
-		var f *cockpit.Foton
-		for _, pid := range producers(ctx, c, hash) {
-			if up, err := fotonOf(ctx, c, pid); err == nil {
-				f = up
-				break
-			}
-		}
-		madeBy[hash] = f
-		return f
+		return makers[strings.TrimPrefix(hash, "sha256:")]
 	}
 	for _, id := range ids {
 		f := read[id]
@@ -171,7 +165,11 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 			}
 			if si.Here != "same" {
 				if up := maker(in.Hash); up != nil {
-					si.MadeBy, si.MadeByCmd, si.Restore = up.ID, up.Cmd, restoreCmd(in.Path)
+					si.MadeBy, si.MadeByCmd = up.ID, up.Cmd
+					// restore puts a file where its record says: for work that ran in a folder below, not here
+					if f == known.fromFeed(f.ID) || read[id] == nil || writes(up, in.Path) {
+						si.Restore = restoreCmd(in.Path)
+					}
 				}
 			}
 			if si.Here == "missing" {
@@ -200,6 +198,10 @@ func status(ctx context.Context, c *cockpit.Cockpit, root string) (*statusAnswer
 	return ans, nil
 }
 
+func writes(f *cockpit.Foton, path string) bool {
+	return slices.ContainsFunc(f.Files, func(x cockpit.FotonFile) bool { return x.Role == cockpit.RoleOut && x.Path == path })
+}
+
 func printStatus(ans *statusAnswer) {
 	n := 0
 	for _, s := range ans.Steps {
@@ -213,7 +215,10 @@ func printStatus(ans *statusAnswer) {
 			case "missing":
 				l := "  missing: " + in.Path
 				if in.MadeBy != "" {
-					l += " · made by " + short(in.MadeBy) + " (" + in.MadeByCmd + ") · " + in.Restore
+					l += " · made by " + short(in.MadeBy) + " (" + in.MadeByCmd + ")"
+					if in.Restore != "" {
+						l += " · " + in.Restore
+					}
 				}
 				fmt.Println(l)
 			case "changed":
