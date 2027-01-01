@@ -37,10 +37,10 @@ what a person chose).
 
 ### Where rays live today: two implementations of the same four things
 
-| word | kton-cockpit (`cockpit/workflowmod`, module `packages`) | kton-cockpit-improve (`bridge`, improvego command registry) |
+| word | kton-cockpit (`cockpit/workflowmod`, module `packages`) | kton-cockpit-improve (`bridge`, the improve library's command registry) |
 |---|---|---|
 | propose | `ask {query: "ray"}` = `cockpit workflow propose <result>… [--cut]` (SPEC §9.7): end points are hashes or repo files; executions selected by `lineage`'s path, only records that verify against the trust tiers; numbered candidates under a fingerprint | `ray.propose {endSteps}` → `Client.ProposeRay`: end points are improve steps; `LoadWorkflow` backwards, every step turned into a foton by `FotonOfStep` (computed, **not** read from a signed record), then `ktonpkg.Propose` |
-| extract | `publish {kind: "ray"}` (SPEC §7.6) and `cockpit workflow extract … --proposal FP` → `WorkflowExtract`: scope format under `packages/<name>/`, reference runs, sealed with the repository's key; `derived-from` claim under an admitted template | `ray.extract` → `Client.ExtractRay`: old `Bundle` format (`kton-package/1`) into any directory; bytes from the steps' inventories (`FetchFromSteps`); the `wasDerivedFrom` claim signed with the bridge's own key (`~/.kton-keys/improvego.key`) |
+| extract | `publish {kind: "ray"}` (SPEC §7.6) and `cockpit workflow extract … --proposal FP` → `WorkflowExtract`: scope format under `packages/<name>/`, reference runs, sealed with the repository's key; `derived-from` claim under an admitted template | `ray.extract` → `Client.ExtractRay`: old `Bundle` format (`kton-package/1`) into any directory; bytes from the steps' inventories (`FetchFromSteps`); the `wasDerivedFrom` claim signed with the bridge's own key |
 | install | `cockpit install <dir> [--allow] [--as]` → `Install`: kept whole under `packages/<name>@<revision>/`, records into the repository's registries, a scope opened, an `installed` claim | `ray.install` → `Client.InstallPackage`: payload uploaded into an improve folder, an improve **template** wired to it, holes left open; nothing recorded |
 | export | — | `ray.export` → `Client.ExportPackage`: an improve template (a potential someone built in improve) written as a package, tool binding as a claim, test data, requirements |
 
@@ -48,7 +48,7 @@ Both call the same ktonpkg functions for the rule itself, which is why ADR-006's
 same runs give the same ray id on git and on improve). What differs, and should not, is everything around the
 rule: two package formats, two signing paths (one of them a private key the cockpit's identity does not know),
 two selection rules (verified records vs. fotons computed from mutable steps), and two surfaces (cockpit CLI/MCP
-vs. improvego registry commands that only cockpit-improve's runners reach). cockpit-improve-backend's own
+vs. the improve library's registry commands that only cockpit-improve's runners reach). cockpit-improve-backend's own
 architecture recap (23.10., MH's decisions there) already called the package lifecycle general and the improve
 part "a bridge for now, to explore"; only harvesting native improve work, provisioning and improve-native
 presentation were value-adds of improve.
@@ -241,9 +241,9 @@ section 2). (Open question 4.)
 
 | today in kton-cockpit-improve `bridge` | becomes |
 |---|---|
-| `ray.propose`, `ray.extract`, `ray.export`, `ray.install`, `ray.read` (improvego command registry, kton-cockpit-improve `bridge/groups.lock.json`) | `cockpit ray propose|extract|export|install` (`ray.read` = `ray install --dry-run`); the registry commands go one release after the module ships |
+| `ray.propose`, `ray.extract`, `ray.export`, `ray.install`, `ray.read` (the improve library's command registry, kton-cockpit-improve `bridge/groups.lock.json`) | `cockpit ray propose|extract|export|install` (`ray.read` = `ray install --dry-run`); the registry commands go one release after the module ships |
 | `ProposeRay`, `ExtractRay` (wrappers around `ktonpkg.Propose`/`Extract`) | into `raymod`, unchanged except the source call; merged with the cockpit's `rayExecutions`/`PublishRay` |
-| `ExtractRay`'s `wasDerivedFrom` claim and `Signer()` (`~/.kton-keys/improvego.key`) | signed through the core with the repository's identity, under an admitted template |
+| `ExtractRay`'s `wasDerivedFrom` claim and `Signer()` (the bridge's own key) | signed through the core with the repository's identity, under an admitted template |
 | `FotonOfStep` at propose time | gone from rays: an execution must be a signed record (section 3) |
 | `ExecutionOfFoton` (the `<command-file>` form, slots without `./`, environment from the first line), `ST-<n>` resolution | `ST-<n>`/entity-id resolution stays in cockpit-improve, as the improve `RaySource.Resolve`; `ExecutionOfFoton` stays there as the pure `RecordForm` for form (b) while that form is written; form (a) is read by the module's own reader; the walk upstream is `lineage`'s, not improve's workflow graph (section 3; section 8.2 points 1 and 2) |
 | `FetchFromSteps` (bytes from improve file versions) | stays, as the improve `RaySource.Fetch` |
@@ -287,7 +287,7 @@ backend), for repo mode `improve` and federation kind `improve`:
      native finished runs that way. It is harvesting, not a ray word, and it is not built yet. **For MH:** is
      native improve work a ray source at all before that exists?
    - **Runs made by `Realize` with `FotonRecorder`** (the `kreuz`/`rautevergleich`/`diamondtest` flows): these
-     are signed with the bridge's own key (`~/.kton-keys/improvego.key`), so the trust tiers refuse them.
+     are signed with the bridge's own key, so the trust tiers refuse them.
      `FotonRecorder` must sign through the core with the repository's identity. Point 6 does that when the
      programs move.
 
@@ -350,7 +350,7 @@ backend), for repo mode `improve` and federation kind `improve`:
 7. **Building and retiring.** cockpit-improve is built as ADR-033 says (`--preset full --with improve=…`). Its
    `version --json` lists `ray`, `ray.source.improve` and `ray.target.improve`. In the release after the module
    ships, `ray.propose|extract|export|install|read` and their entries in `bridge/groups.lock.json` (in
-   kton-cockpit-improve, not improvego) answer with the `cockpit ray …` line to use instead. One release later
+   kton-cockpit-improve, not the improve library) answer with the `cockpit ray …` line to use instead. One release later
    they are removed, with `Signer()` and the bridge key.
 
 **8.3 What stays improve's.**

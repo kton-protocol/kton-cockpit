@@ -230,7 +230,7 @@ building it is written into kton's inbox and becomes a public kton issue.
 - `cockpit-shim` (the shim), `cockpit shim serve --socket PATH` (the dispatcher on a held Cockpit),
   `Cockpit.Call` and `Cockpit.CallHandler`. Collectors `files` and `nonmem` (`$DATA`, `$INCLUDE`,
   `$MSFI`) in `internal/toolcall`.
-- One NONMEM 7.5.1 call (`scinteco/improve-docker-tool:nonmem751` by digest, its licence mounted
+- One NONMEM 7.5.1 call (in an image given by digest, its licence mounted
   read-only from the host): the first call ran in 11.3 s and was recorded as a `tool/nmfe75` foton;
   the same call again was answered from it in 0.39 s with the same outputs and OFV.
 - A shim run resets the image's entrypoint: improve's tool images call `nmfe` from theirs.

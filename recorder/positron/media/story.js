@@ -115,7 +115,7 @@
     const label = {"base-model": "BASE", base: "BASE", "final-model": "FINAL", final: "FINAL", "key-step": "KEY", key: "KEY", "not-followed": "NOT FOLLOWED"};
     const marks = (p.marks || []).map((m) => `<span class="mark ${esc((label[m] || m).toLowerCase().replace(/ /g, "-"))}">${esc(label[m] || m.toUpperCase())}</span>`).join(" ");
     const based = p.basedOn ? `<span class="muted">based on ${esc(p.basedOn.run || p.basedOn.path || "")}</span>` : "";
-    const id = (e) => String(e || "").split(":").pop(); // robert1…-10110:ST-292174 → ST-292174
+    const id = (e) => String(e || "").split(":").pop(); // <server>-<port>:ST-292174 → ST-292174
     const step = p.step ? (p.step.url ? `<a href="${esc(p.step.url)}" title="${esc(p.step.entity || "")}">${esc(p.step.name || "")} (${esc(id(p.step.entity))})</a>` : `${esc(p.step.name || "")} (${esc(id(p.step.entity))})`) : "";
     return `<div class="plan exists">${improve ? "improve" : "kton"}: ${step || esc(p.text)} ${based} ${marks}</div>${w(p.description, "Description")}${w(p.rationale, "Rationale")}`;
   }

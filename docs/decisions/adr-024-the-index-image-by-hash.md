@@ -11,11 +11,11 @@ tags: [architecture, index, oxigraph, environment, nix]
 
 ## Status
 
-**Withdrawn (MH 15.12.).** Accepted on 02.12. but never built; the text below is kept as it was.
+**Withdrawn (MH 15.12.).** Accepted on 02.12. but never built; the text below is kept as it was, without a company's name.
 
 Accepted by MH (02.12.: "yes"), proposed 2026-12-02. Asked by MH (02.12.): "use first kton package to build an
 image, ideally build it with nix and have a spectrum, therefore tests … as nix have a hash ident build we can use
-and reference. and just reference by hash", and "I cannot make kton things to depend on scinteco things".
+and reference. and just reference by hash", and that kton must not depend on a company's things.
 
 **Cut down by MH (02.12.):** the guard this ADR first put into the image (a proxy refusing requests without the
 index token) is **withdrawn**, together with the index token itself. MH: "it is better to have no security at all
@@ -51,7 +51,7 @@ The kernel already describes the shape (plankton SPEC §6.5): an environment as 
 locators? }]`, with `nix` as one kind, and a spectrum (Clause 10) defines an environment class by reference runs.
 `EnvData` is reserved at kernel 0.1: the kernel does not read it, and this ADR only borrows its shape for a
 cockpit setting. ktonpkg already builds `tool` packages with a spectrum and a Nix flake as build record
-(`spectra/nonmem`). Nothing here needs a new kernel concept (PRINCIPLES.md 5). kton names no scinteco image.
+(`spectra/nonmem`). Nothing here needs a new kernel concept (PRINCIPLES.md 5). kton names no company's image.
 
 ## Decision
 

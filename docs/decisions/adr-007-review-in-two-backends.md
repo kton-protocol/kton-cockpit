@@ -11,7 +11,7 @@ tags: [review, four-eyes, improve, nekton, federation, projection]
 
 ## Status
 
-**Withdrawn (MH 15.12.).** A proposal since 30.09. that was never taken up; the text below is kept as it was.
+**Withdrawn (MH 15.12.).** A proposal since 30.09. that was never taken up; the text below is kept as it was, without the internal names and the link to an internal test.
 
 Proposed (2026-09-30), on `jam-beta`.
 
@@ -39,7 +39,7 @@ Both backends can hold a review, but they hold it differently.
 Consequences:
 
 - **In improve a projected claim cannot outrank improve.** A projection is derived from a decided
-  entry (improvego `ReviewClaim`). An entry that is not decided has no projection, and a projection
+  entry (the improve library's `ReviewClaim`). An entry that is not decided has no projection, and a projection
   whose entry was later withdrawn is stale. The answer is to ask improve.
 - **In git, four-eyes is a matter of keys and tiers, not of cockpit logic.** The reviewer is another
   participant, with their own key, and their claim reaches this repository through the federation.
@@ -47,9 +47,8 @@ Consequences:
   tier it verified into. A review signed with the author's own key verifies into the author's own
   tier and nowhere else, so a filter on the reviewers' tier leaves it out. The cockpit adds no rule
   of its own (SPEC §13).
-- **Both sides use one predicate:** `https://scinteco.com/ns/qualification/v1#reviewed`, with the
-  outcome `accepted` or `rejected` and the finding. In git that is the template `reviewed`; in
-  improve it is the projection improvego already writes.
+- **Both sides use one predicate**, with the outcome `accepted` or `rejected` and the finding. In git
+  that is the template `reviewed`; in improve it is the projection the improve library already writes.
 - **Both sides review the same subject.** ADR-006 showed that the same executions yield the same
   package on either backend, down to its bundle id. A review names that bundle id, so the git review
   and the improve review are judgements on the same bytes and can be compared, and collected side by
@@ -57,7 +56,7 @@ Consequences:
 
 ## Checked in
 
-`acceptance/raute-zwei-backends` reviews the extracted Raute package on both sides. In git the
+An internal acceptance test, not in this repository, reviewed the extracted package on both sides. In git the
 reviewer is a second participant, and its claim is carried into the author's registry. In improve
 the reviewer is a second improve user, and the projection is carried into the git registry, where
-it verifies against a tier holding improve's system key. The result is in `REVIEW.md`.
+it verifies against a tier holding improve's system key.

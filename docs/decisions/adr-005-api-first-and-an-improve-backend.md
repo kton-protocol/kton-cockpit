@@ -21,7 +21,7 @@ Three things are wanted that the current shape cannot carry.
    **improve** repository — where execution already happens inside the repository, and a version of
    an entity has a long, stable id.
 2. **Potentials, rays and spectra** as first-class material, for both git and improve.
-3. **Use from R, Go and TypeScript**, the way improvego is used — not only as a binary.
+3. **Use from R, Go and TypeScript**, the way the improve library is used — not only as a binary.
 
 ### What the code looks like today
 
@@ -86,7 +86,7 @@ type Refusal struct {
 
 #### Use from R, Go and TypeScript
 
-The same pattern improvego already follows for `kton.dev/plankton/core` (libkton): one Go
+The same pattern the improve library already follows for `kton.dev/plankton/core` (libkton): one Go
 implementation, exposed through a thin C ABI with a `{value | error}` JSON envelope.
 
 | consumer | route |
@@ -96,7 +96,7 @@ implementation, exposed through a thin C ABI with a `{value | error}` JSON envel
 | TypeScript (Node, VS Code) | the same `libcockpit` through a Node FFI or an N-API addon |
 | any language, no FFI | the command line with `--json`, same request/result types |
 
-A browser WASM build, as improvego ships for the pure kernel, does **not** fit the cockpit as a
+A browser WASM build, as the improve library ships for the pure kernel, does **not** fit the cockpit as a
 whole: the verbs touch a filesystem, git, a container runtime or an improve server. Only the
 read-and-verify half of `ask` could run there. That is left out until someone needs it.
 
@@ -141,7 +141,7 @@ type Revision struct {
 | **Bind** | config owner/name ↔ `git remote get-url origin` | config `root` ↔ where it actually is | see "The guard in improve mode" below |
 | **Persist** | commit + push → sha | nothing | the repository's own check-in → entity version ids |
 | **Locate** | `https://raw.githubusercontent.com/<o>/<n>/<sha>/<path>` | none | `improve://<host>/<entityVersionId>` |
-| **Realize** | pinned container (ADR-003) | pinned container | the improve run server, via improvego |
+| **Realize** | pinned container (ADR-003) | pinned container | the improve run server, via the improve library |
 
 `IsLocal()` disappears from config, `init` and `doctor` in favour of `backend.For(cfg.Repo.Mode)`.
 
@@ -164,7 +164,7 @@ SPEC §5 and ADR-004 together ask five things of any binding, whatever the backe
 #### Applied to improve
 
 In improve mode the thing that can be wrong is no longer a directory, but **which improve server and
-which folder in it** the cockpit writes to. improvego works without a working copy, so there may be
+which folder in it** the cockpit writes to. The improve library works without a working copy, so there may be
 no local directory at all. The shape that fits is local mode's, moved to the server:
 
 ```json
@@ -186,7 +186,7 @@ root), a wrong server, a stale local copy. **What it does not catch:** a config 
 declare the new location after a copy. That is the same deliberate re-confirmation local mode
 already accepts. SPEC §5.4 gains an improve row.
 
-This needs nothing from improvego that is not already there: `ResolveID` and reading a file's
+This needs nothing from the improve library that is not already there: `ResolveID` and reading a file's
 content. It costs two REST calls per verb.
 
 Once improve V5 ships check-out, the check-out's own metadata is a third source, the exact analogue
@@ -201,14 +201,14 @@ of a git remote, and should be added then.
   cockpit side, since `kton fetch` knows only http(s) and file.
 - **There is no separate commit and push.** In improve, a run is `INITIAL → RUNNING → CHECKIN →
   FINISHED`. After check-in its outputs *are* versioned in the repository. `publish` in improve mode
-  runs a step (or takes one that already ran), builds the foton from it (improvego `FotonOfStep`),
+  runs a step (or takes one that already ran), builds the foton from it (the improve library's `FotonOfStep`),
   signs and registers it, and writes the changed registry files back. The registry already lives as
-  files in improve (improvego `store.go`).
+  files in improve (as the improve library does).
 - Writing the registry back is the one place a conflict can happen, like a rejected push. Until
   V5's check-in/check-out transaction exists, an open revision transaction is detected and refused
   (`store.transaction-open`), never overwritten.
-- Gap in improvego: `PutContent` does not return the new version id, so a write is followed by a
-  read. Worth fixing in improvego rather than working around.
+- Gap in the improve library: `PutContent` does not return the new version id, so a write is followed by a
+  read. Worth fixing in the improve library rather than working around.
 
 ### 5 Potentials, rays, spectra — without a fourth verb
 
@@ -223,13 +223,13 @@ SPEC §13 stays: three verbs. Everything maps onto them.
 | **reuse** | the kernel: action key plus `Registry.Reuse` | `ask {query: "reuse"}`; hits compete, they are not trusted |
 
 The same potential has the same id in both backends, because only the kernel computes it. In git it
-realises in the pinned container; in improve through `improvego.Realize`/`MakePlan` (run,
+realises in the pinned container; in improve through the improve library's `Realize`/`MakePlan` (run,
 rerun-in-place or reuse, each with a stated reason).
 
 **Rays go through the package format.** The kernel defines a ray only in its glossary and gives it
 no identity. The cockpit does not invent one. A ray is a `kton-package/1` package of kind `ray`, and
 its identity is the package's. That rule must exist exactly once: in `ktonpkg`, split out of
-improvego into its own repository, which the cockpit and improvego both link.
+the improve library into its own repository, which the cockpit and the improve library both link.
 
 ### 6 One package format: `kton-package/1`
 
@@ -239,7 +239,7 @@ Four verticle formats exist today:
 |---|---|---|---|
 | R `improVerticles` 4.4.0 | `descriptor.json` (schema 1.0.0) | sha256 of the zip, name@semver | the running system |
 | TypeScript `improve-verticles` | `descriptor.json` with `profile`, `bundle`, `accepts` | manifest root hash | prototype |
-| Go `improvego` | `verticle.json` inside `kton-package/1` | foton id / `Bundle.ID()` | the proposed successor |
+| Go, the improve library | `verticle.json` inside `kton-package/1` | foton id / `Bundle.ID()` | the proposed successor |
 | Go `toolsrc` | `tool.json` + `members.json` | `Bundle.ID()` | build side of a tool with a spectrum |
 
 The cockpit speaks **`kton-package/1` only**: `kton/package.json`, `kton/<entry>.json`,
@@ -261,7 +261,7 @@ is needed, except where the cockpit determines a field itself, as it already doe
 |---|---|---|---|
 | `describes` | `http://purl.org/dc/terms/description` | foton or potential | `Step.Description` / `Resource.Description` |
 | `rationale` | `https://w3id.org/ep-plan#hasRationale` | foton or potential | `Step.Rationale` |
-| `reviewed` | `https://scinteco.com/ns/qualification/v1#reviewed`, object accepted or rejected | the execution's claim id | the improve review (improvego `ReviewClaim`), with the review entry's hash as evidence |
+| `reviewed` | one predicate for both sides, object accepted or rejected | the execution's claim id | the improve review (the improve library's `ReviewClaim`), with the review entry's hash as evidence |
 
 "Bound" means that in improve mode the cockpit **reads the value from improve** and does not take the
 caller's word for it, as with `reproduces`. In git mode the caller supplies the text.
@@ -291,7 +291,7 @@ same claim. A trust tier can then require either one or both.
 | S0 | kernel v0.2.1 by `require`, re-vendor, CI green | no |
 | S1 | extract the `cockpit` API and `Refusal`; the command line and MCP on top; fix the citation in `main.go` of a test that does not exist | no |
 | S2 | `backend` interface; git and local behind it; `PushFailed` becomes `Revision.Stored` | no |
-| S3 | `ktonpkg` as its own repository; improvego on Go 1.25 with a real module path, no `replace`, same kernel | — |
+| S3 | `ktonpkg` as its own repository; the improve library on Go 1.25 with a real module path, no `replace`, same kernel | — |
 | S4 | `backend/improve`: bind, persist, locate, realise; SPEC §5 gets an improve clause | new |
 | S5 | potentials and realisation; templates `describes`, `rationale`, `reviewed` | new |
 | S6 | rays and spectra on `ktonpkg` (spectra after K3); R importer | new |
@@ -304,16 +304,16 @@ same claim. A trust tier can then require either one or both.
    by predicate. EP-Plan is a published PROV extension (`https://w3id.org/ep-plan`) whose
    `hasRationale` links a plan element to "some information on why such element was included in a
    plan" — which is what a step's rationale is.
-2. **`ktonpkg` becomes its own repository**, depended on by both the cockpit and improvego, so the
+2. **`ktonpkg` becomes its own repository**, depended on by both the cockpit and the improve library, so the
    package and ray identity rule exists once and the cockpit does not depend on an improve client
    in git mode.
-3. **improvego moves to Go 1.25**, the cockpit's version.
+3. **The improve library moves to Go 1.25**, the cockpit's version.
 
 ## Consequences
 
 - Git and local repos behave exactly as before through S0 to S2. The refactor is visible only as a
   new importable package.
-- The cockpit gains a dependency on improvego (S3). That is acceptable only if improvego builds
+- The cockpit gains a dependency on the improve library (S3). That is acceptable only if the improve library builds
   against the same kernel version, which is checked in CI.
 - Every refusal the cockpit had before S1 is still a refusal (exit 2), including failures underneath
   it — a kernel call, a commit — which carry codes such as `kernel` and `store` and no clause.
