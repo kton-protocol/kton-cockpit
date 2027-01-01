@@ -2,12 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 	"github.com/kton-protocol/kton-cockpit/internal/config"
 	"github.com/kton-protocol/kton-cockpit/internal/gitops"
 )
@@ -46,15 +48,10 @@ func scaffoldRaw() config.Raw {
 	}
 }
 
-// After init the .kton/ tree and the allowed templates exist, and the one identity in the machine's
-// key folder is the one that signs, so say works without a hand edit. The private keys stay where
-// they are, outside the repository (ADR-016). An existing template is the operator's and stays.
-func TestInitScaffold_TemplatesAndTheOneIdentity(t *testing.T) {
-	root, ring := t.TempDir(), t.TempDir()
-	t.Setenv("KTON_KEYS", ring)
-	for _, f := range []string{"alice.key", "alice.pub", "alice-claims.key", "alice-claims.pub"} {
-		must(t, os.WriteFile(filepath.Join(ring, f), []byte(f), 0o600))
-	}
+// After init the .kton/ tree and the allowed templates exist. An existing template is the operator's and stays.
+func TestInitScaffold_TheTreeAndTheTemplates(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("KTON_KEYS", t.TempDir())
 	tdir := filepath.Join(root, ".kton", "templates")
 	must(t, os.MkdirAll(tdir, 0o755))
 	must(t, os.WriteFile(filepath.Join(tdir, "working-on.json"), []byte("mine"), 0o644))
@@ -72,49 +69,68 @@ func TestInitScaffold_TemplatesAndTheOneIdentity(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tdir, "not-carried.json")); !os.IsNotExist(err) {
 		t.Errorf("a template this binary does not carry was invented")
 	}
-	// Both halves, or the repository's own claims do not verify here.
-	for _, f := range []string{"alice.pub", "alice-claims.pub"} {
-		if b, err := os.ReadFile(filepath.Join(root, ".kton", "keys", "self", f)); err != nil || string(b) != f {
-			t.Errorf("public key %s not in tier self: %v", f, err)
-		}
-	}
 	if _, err := os.Stat(filepath.Join(root, ".kton", ".gitignore")); err != nil {
 		t.Errorf(".kton/.gitignore not written: %v", err)
 	}
-	matches, _ := filepath.Glob(filepath.Join(root, ".kton", "*", "*.key"))
-	deeper, _ := filepath.Glob(filepath.Join(root, ".kton", "*", "*", "*.key"))
-	if len(matches)+len(deeper) != 0 {
-		t.Errorf("a private key was copied into the repository: %v %v", matches, deeper)
-	}
-	b, err := os.ReadFile(config.IdentityPath(root))
-	if err != nil {
-		t.Fatalf("identity not bound: %v", err)
-	}
-	var id config.Identity
-	must(t, json.Unmarshal(b, &id))
-	if id.SessionID != "alice" || id.PlanktonKey != filepath.Join(ring, "alice.key") || id.NektonKey != filepath.Join(ring, "alice-claims.key") {
-		t.Errorf("identity: %+v", id)
+}
+
+// init chooses no identity, however many the machine's key folder holds: one key there may be another party's. It
+// names what is there, and trusts nobody.
+func TestInitScaffold_ChoosesNoIdentity(t *testing.T) {
+	for _, names := range [][]string{nil, {"alice"}, {"alice", "bob"}} {
+		root, ring := t.TempDir(), t.TempDir()
+		t.Setenv("KTON_KEYS", ring)
+		for _, n := range names {
+			for _, s := range []string{".key", ".pub", "-claims.key", "-claims.pub"} {
+				must(t, os.WriteFile(filepath.Join(ring, n+s), []byte("x"), 0o600))
+			}
+		}
+		raw := scaffoldRaw()
+		notes, err := scaffold(root, &raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(config.IdentityPath(root)); !os.IsNotExist(err) {
+			t.Errorf("%v: an identity was chosen: %v", names, err)
+		}
+		if m, _ := filepath.Glob(filepath.Join(root, ".kton", "keys", "self", "*.pub")); len(m) != 0 {
+			t.Errorf("%v: keys were trusted without an identity: %v", names, m)
+		}
+		said := strings.Join(notes, "\n")
+		for _, n := range append([]string{"no signing identity yet", "cockpit keygen"}, names...) {
+			if !strings.Contains(said, n) {
+				t.Errorf("%v: the notes do not name %q:\n%s", names, n, said)
+			}
+		}
 	}
 }
 
-// The negative control: with two identities there is no telling which one signs, so none is chosen.
-func TestInitScaffold_TwoIdentitiesChooseNone(t *testing.T) {
-	root, ring := t.TempDir(), t.TempDir()
+// Two parties' repositories under one HOME: in the second one the new key signs, and the first party is not in its
+// tier self. The first party's key can be taken there too, by its name.
+func TestInit_ASecondRepositorySignsAsTheKeyMadeThere(t *testing.T) {
+	ring := t.TempDir()
 	t.Setenv("KTON_KEYS", ring)
-	for _, n := range []string{"alice", "bob"} {
-		for _, s := range []string{".key", ".pub", "-claims.key", "-claims.pub"} {
-			must(t, os.WriteFile(filepath.Join(ring, n+s), []byte("x"), 0o600))
+	for _, c := range []struct{ keygen, signs string }{{"alice", "alice"}, {"bob", "bob"}, {"alice", "alice"}} {
+		r := testrepo.New(t)
+		t.Chdir(r.Root)
+		must(t, os.Remove(config.IdentityPath(r.Root)))
+		must(t, os.RemoveAll(filepath.Join(r.Root, ".kton", "keys", "self")))
+		raw := scaffoldRaw()
+		if _, err := scaffold(r.Root, &raw); err != nil {
+			t.Fatal(err)
 		}
-	}
-	raw := scaffoldRaw()
-	if _, err := scaffold(root, &raw); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(config.IdentityPath(root)); !os.IsNotExist(err) {
-		t.Errorf("an identity was chosen among several: %v", err)
-	}
-	if m, _ := filepath.Glob(filepath.Join(root, ".kton", "keys", "self", "*.pub")); len(m) != 0 {
-		t.Errorf("keys were trusted without an identity: %v", m)
+		must(t, runKeygen(context.Background(), []string{c.keygen}))
+		b, err := os.ReadFile(config.IdentityPath(r.Root))
+		must(t, err)
+		var id config.Identity
+		must(t, json.Unmarshal(b, &id))
+		if id.SessionID != c.signs || id.PlanktonKey != filepath.Join(ring, c.signs+".key") {
+			t.Errorf("keygen %s: signs as %+v", c.keygen, id)
+		}
+		m, _ := filepath.Glob(filepath.Join(r.Root, ".kton", "keys", "self", "*.pub"))
+		if len(m) != 2 || filepath.Base(m[0]) != c.signs+"-claims.pub" {
+			t.Errorf("keygen %s: tier self holds %v", c.keygen, m)
+		}
 	}
 }
 

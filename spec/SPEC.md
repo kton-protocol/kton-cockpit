@@ -290,7 +290,9 @@ installation at either depth, and names it `<name>@<rev>`, publisher included.
   tracks it. `.gitignore` is a convenience, not the guard: tool-shim streams may hold licensed outputs.
 - **Private keys are never in a repository.** The identity (`.kton/local/identity.json`) names keys
   outside it (by default `~/.kton-keys`). A cockpit MUST refuse an identity that names a key inside
-  the repository, and `keygen` MUST refuse to write one there. A checkout without an identity can
+  the repository, and `keygen` MUST refuse to write one there. `init` MUST NOT choose an identity, also when the
+  machine's key folder holds one: it may be another party's. It names what is there, and `keygen <name>` binds that
+  key or a new one. A checkout without an identity can
   still ask; the verbs that sign say what is missing. `keygen` is a Go API first — `cockpit.Keygen`, which
   needs no repository and writes a private key through the kernel's `core.WriteKeyFile` (it refuses to
   overwrite one) — with the command line on top: it parses, calls and prints (`PRINCIPLES.md`, principle 3).
@@ -313,7 +315,7 @@ installation at either depth, and names it `<name>@<rev>`, publisher included.
   not even there). An operator SHOULD protect `.kton/keys/` and `.kton/cockpit.config.json` with the git
   host's branch protection and review (§13).
 - **Publish never writes `.kton/`**, and a container run sees it masked (§10.2).
-- **The public keys go with the first signed write.** `keygen` and `init` write tier `self`'s public keys into
+- **The public keys go with the first signed write.** `keygen` writes tier `self`'s public keys into
   the working tree only. Every persist, through any backend, MUST take with the paths it was given the regular
   files named `*.pub` directly in `.kton/keys/self/`, and nothing else in that folder (not a symlink so named), so the write that carries
   the first signature by a key also shares the key a peer's `trust add` reads. A private key in the folder is
@@ -323,7 +325,7 @@ installation at either depth, and names it `<name>@<rev>`, publisher included.
   naming the file, in the answer's `warnings` where the verb has them (`say`, the first claim of a batch,
   `scope seal`), else on stderr. A key git tracks already is taken as before.
 
-> **Checked by:** `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
+> **Checked by:** `TestInitScaffold_ChoosesNoIdentity`, `TestInit_ASecondRepositorySignsAsTheKeyMadeThere`, `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
 > `TestPersist_ASaySharesTheSelfPublicKeysAPeerTrusts`, `TestPersist_TakesOnlyTheSelfTiersPublicKeys`,
 > `TestPersist_AnIgnoredSelfPublicKeyIsLeftOutWithAWarning`, `TestPersist_ASymlinkedSelfPublicKeyIsNotTaken`,
 > `TestSync_RefusesWhileKtonLocalIsTracked`, `TestIdentity_AKeyInsideTheRepositoryIsRefused`,

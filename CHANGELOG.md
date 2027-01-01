@@ -37,6 +37,12 @@
 
 ### Changed
 
+- **`cockpit init` no longer chooses who signs.** When the key folder held exactly one key, `init` bound the checkout to
+  it and put its public keys into tier `self`. In a second party's repository on the same computer that was the first
+  party's key, and the `keygen` after it did not change that. `init` now names the key it finds; `cockpit keygen <name>`
+  binds that key, or makes and binds a new one. Who relied on `init` alone runs `keygen` with the key's name once.
+  A checkout that signs already is as before. SPEC §5.6. Checked by `TestInitScaffold_ChoosesNoIdentity` and
+  `TestInit_ASecondRepositorySignsAsTheKeyMadeThere`.
 - **A decision's page shows things in the order that helps to decide.** On a page with Sign…, the conditions stand
   after the options and the recommendation.
 - **The buttons on a claim's page are secondary**, and the words beside them stand clear of the focus ring.
