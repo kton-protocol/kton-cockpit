@@ -5,6 +5,10 @@ One cockpit binary with the recorder and the improve backend, nothing else (`coc
 and the features `improve.backend`, `improve.login`, `improve.publish.parent`, `improve.reproduce`,
 `improve.nmfe75` after the recorder preset's). It is a beta: work only in the test folder you were given.
 
+**Before you use data that is confidential:** a step in improve stores every file of the folder that it read, and none
+can be left out; `cockpit improve nmfe75` does this at once, also for the recorded step that made its dataset. A file
+read from outside the folder is not stored, and the step does not name it.
+
 ## What you get from the person running the beta
 
 1. **The build** for your platform, `cockpit-improve-<os>-<arch>[.exe]`, and its line of `SHA256SUMS`. On Linux
