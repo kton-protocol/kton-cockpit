@@ -92,4 +92,4 @@ ${rows || '<p>No published step made or read it as it is now.</p>'}
 </body></html>`;
 }
 
-module.exports = { fromCheckIn, reproductionsFor, mergePlan, cliStoryHtml };
+module.exports = { fromCheckIn, reproductionsFor, mergePlan, cliStoryHtml, esc };

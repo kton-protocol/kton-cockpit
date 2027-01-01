@@ -155,7 +155,7 @@ server.listen(0, '127.0.0.1', async () => {
     assert.ok(html.includes('run1 - base: 1-cmt oral') && html.includes(short(RUN)), html);
     assert.ok(!html.includes('No story for'), 'it opens');
     // "Story of this file" opens both: the recorded one, and the one only kton knows (a colleague's, checked out)
-    for (const [f, want] of [['run1.lst', 'nmfe75'], ['notes.txt', 'No story for notes.txt']]) {
+    for (const [f, want] of [['run1.lst', 'nmfe75'], ['notes.txt', 'No story for notes.txt'], ['<img src=x>.txt', 'No story for &lt;img src=x&gt;.txt']]) {
       fs.writeFileSync(path.join(repo, f), f + '\n');
       const n = panels.length;
       await ext.storyOfFile({ extensionPath: dir }, { fsPath: path.join(repo, f), toString: () => f });
