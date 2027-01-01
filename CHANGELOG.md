@@ -56,6 +56,12 @@
 
 ### Fixed
 
+- **Check in in the recorder's extension signs the whole story or says what is missing.** In a git project it went on after
+  a step that failed, signed the later ones and ended with *kton: done*. A step that cannot be signed, because its result
+  was changed since or its command is not known, now stops the check-in before anything is signed, and the message names
+  it. When the cockpit refuses a step, the ones after it are not signed, and the terminal says how many were. The
+  question before the check-in also names changes by hand, which are not signed. Checked by
+  `recorder/positron/words.test.js` and `runsteps.test.js`.
 - **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
   thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
   not be read.
