@@ -226,7 +226,8 @@ type Reproduction struct {
 }
 
 // StoryReader is optional on a Resolver: a backend that keeps a step's words on the step itself (improve)
-// reads them for the story of a record. The recorder asks it by type assertion; git needs none.
+// reads them for the story of a record. The recorder asks it by type assertion; git needs none. Story is called from
+// several goroutines at once.
 type StoryReader interface {
 	Story(ctx context.Context, repoRoot, id string) (StepWords, error)
 }
@@ -237,6 +238,9 @@ type wordsKept struct{}
 // askOnce is ctx for one command that needs a record's words more than once: stepWords asks the backend for them once,
 // also when it did not answer. Not for use by several goroutines.
 func askOnce(ctx context.Context) context.Context {
+	if ctx.Value(wordsKept{}) != nil {
+		return ctx
+	}
 	return context.WithValue(ctx, wordsKept{}, map[string]*StepWords{})
 }
 
@@ -258,6 +262,42 @@ func stepWords(ctx context.Context, root, id string) (StepWords, bool) {
 		kept[id] = nil
 	}
 	return w, ok
+}
+
+// askedAtOnce is how many records the backend is asked about at the same time.
+const askedAtOnce = 4
+
+// askAhead gets the words of ids that a ctx of askOnce does not hold yet, several at a time: a backend on a server takes
+// seconds for each.
+func askAhead(ctx context.Context, root string, ids []string) {
+	kept, ok := ctx.Value(wordsKept{}).(map[string]*StepWords)
+	if !ok {
+		return
+	}
+	var ask []string
+	for _, id := range ids {
+		if _, had := kept[id]; id != "" && !had {
+			kept[id] = nil
+			ask = append(ask, id)
+		}
+	}
+	got := make([]*StepWords, len(ask))
+	free := make(chan struct{}, askedAtOnce)
+	var all sync.WaitGroup
+	for i, id := range ask {
+		free <- struct{}{}
+		all.Add(1)
+		go func() {
+			defer func() { <-free; all.Done() }()
+			if w, ok := readWords(ctx, root, id); ok {
+				got[i] = &w
+			}
+		}()
+	}
+	all.Wait()
+	for i, id := range ask {
+		kept[id] = got[i]
+	}
 }
 
 func readWords(ctx context.Context, root, id string) (StepWords, bool) {
