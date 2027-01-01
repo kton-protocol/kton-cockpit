@@ -325,7 +325,7 @@ installation at either depth, and names it `<name>@<rev>`, publisher included.
   naming the file, in the answer's `warnings` where the verb has them (`say`, the first claim of a batch,
   `scope seal`), else on stderr. A key git tracks already is taken as before.
 
-> **Checked by:** `TestInitScaffold_ChoosesNoIdentity`, `TestInit_ASecondRepositorySignsAsTheKeyMadeThere`, `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
+> **Checked by:** `TestInitScaffold_ChoosesNoIdentity`, `TestKeygen_BeforeInitSaysToRunItAgain`, `TestInit_ASecondRepositorySignsAsTheKeyMadeThere`, `TestLayout_TheReservedNamesCoverTheLayout`, `TestPersist_NeverTakesKtonLocal`,
 > `TestPersist_ASaySharesTheSelfPublicKeysAPeerTrusts`, `TestPersist_TakesOnlyTheSelfTiersPublicKeys`,
 > `TestPersist_AnIgnoredSelfPublicKeyIsLeftOutWithAWarning`, `TestPersist_ASymlinkedSelfPublicKeyIsNotTaken`,
 > `TestSync_RefusesWhileKtonLocalIsTracked`, `TestIdentity_AKeyInsideTheRepositoryIsRefused`,

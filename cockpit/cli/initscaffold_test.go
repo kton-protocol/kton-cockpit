@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,34 @@ func TestInitScaffold_ChoosesNoIdentity(t *testing.T) {
 	}
 }
 
+// A keygen before init makes the keys and says that it must run again after init; that second run keeps them and binds.
+func TestKeygen_BeforeInitSaysToRunItAgain(t *testing.T) {
+	ring := t.TempDir()
+	t.Setenv("KTON_KEYS", ring)
+	t.Chdir(t.TempDir())
+	said := captureStdout(t, func() { must(t, runKeygen(context.Background(), []string{"alice"})) })
+	if !strings.Contains(said, "run `cockpit keygen alice` again") {
+		t.Errorf("keygen without a repository does not say what is left to do:\n%s", said)
+	}
+	made, err := os.ReadFile(filepath.Join(ring, "alice.key"))
+	must(t, err)
+
+	r := testrepo.New(t)
+	t.Chdir(r.Root)
+	must(t, os.Remove(config.IdentityPath(r.Root)))
+	raw := scaffoldRaw()
+	if _, err := scaffold(r.Root, &raw); err != nil {
+		t.Fatal(err)
+	}
+	said = captureStdout(t, func() { must(t, runKeygen(context.Background(), []string{"alice"})) })
+	if strings.Contains(said, "again") || !strings.Contains(said, "this checkout signs as alice") {
+		t.Errorf("keygen after init:\n%s", said)
+	}
+	if kept, _ := os.ReadFile(filepath.Join(ring, "alice.key")); string(kept) != string(made) {
+		t.Error("the second keygen replaced the key")
+	}
+}
+
 // Two parties' repositories under one HOME: in the second one the new key signs, and the first party is not in its
 // tier self. The first party's key can be taken there too, by its name.
 func TestInit_ASecondRepositorySignsAsTheKeyMadeThere(t *testing.T) {
@@ -190,4 +219,19 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// captureStdout is what f prints; for short text only, since the pipe is read after f.
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+	rd, wr, err := os.Pipe()
+	must(t, err)
+	orig := os.Stdout
+	os.Stdout = wr
+	defer func() { os.Stdout = orig }()
+	f()
+	must(t, wr.Close())
+	b, err := io.ReadAll(rd)
+	must(t, err)
+	return string(b)
 }

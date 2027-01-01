@@ -56,6 +56,9 @@ func runKeygen(ctx context.Context, args []string) error {
 	if res != nil {
 		printKeygen(res)
 	}
+	if err == nil && res.Agent == nil && res.Repo == nil {
+		fmt.Printf("\n  no checkout signs with it yet: in a repository that `cockpit init` has set up, run `cockpit keygen %s` again\n", res.Name)
+	}
 	return err
 }
 
