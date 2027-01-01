@@ -264,16 +264,21 @@ func TestAStepSaysThatWhatCameThroughAPipeWasNotRecorded(t *testing.T) {
 		line string
 		want map[bool]string // by whether the shell is recorded: the commands that say it
 	}{
-		"both are recorded":           {"cat a | sort > out", map[bool]string{}},
-		"a group":                     {"(cat a; cat b) | sort > out", map[bool]string{}},
-		"no pipe":                     {"sort a > out", map[bool]string{}},
-		"a program that logs nothing": {"cat a | " + silent + " | sort > out", map[bool]string{false: "sort"}},
-		"the shell's echo":            {"echo 1 | sort > out", map[bool]string{false: "sort", true: "sort"}},
-		"in a loop":                   {"cat a | while read x; do echo $x | tr 1 9 > out$x; done", map[bool]string{false: "tr 1 9,tr 1 9", true: "tr 1 9,tr 1 9"}},
-		"given as a file":             {"sort b <(echo 1) > out", map[bool]string{false: "sort b /dev/fd/63", true: "sort b /dev/fd/63"}},
-		"twice in one step":           {"(cat a; echo 1 | sort; echo 2 | sort -r) | uniq > out", map[bool]string{false: "{ cat a; sort; sort -r; } | uniq", true: "{ cat a; sort; sort -r; } | uniq"}},
-		"within a script":             {"sh run.sh > out", map[bool]string{}},
-		"the shell's own output":      {"exec > >(tee log); sort a; exec > /dev/null; sleep 0.3", map[bool]string{}},
+		"both are recorded":                     {"cat a | sort > out", map[bool]string{}},
+		"a group":                               {"(cat a; cat b) | sort > out", map[bool]string{}},
+		"no pipe":                               {"sort a > out", map[bool]string{}},
+		"a program that logs nothing":           {"cat a | " + silent + " | sort > out", map[bool]string{false: "sort"}},
+		"the shell's echo":                      {"echo 1 | sort > out", map[bool]string{false: "sort", true: "sort"}},
+		"in a loop":                             {"cat a | while read x; do echo $x | tr 1 9 > out$x; done", map[bool]string{false: "tr 1 9,tr 1 9", true: "tr 1 9,tr 1 9"}},
+		"given as a file":                       {"sort b <(echo 1) > out", map[bool]string{false: "sort b /dev/fd/63", true: "sort b /dev/fd/63"}},
+		"twice in one step":                     {"(cat a; echo 1 | sort; echo 2 | sort -r) | uniq > out", map[bool]string{false: "{ cat a; sort; sort -r; } | uniq", true: "{ cat a; sort; sort -r; } | uniq"}},
+		"a shell's commands":                    {"bash -s <<EOF\nsort a > out\nsort b > out2\nEOF", map[bool]string{}},
+		"commands from an echo":                 {"echo 'sort a > out' | bash -s x y", map[bool]string{}},
+		"commands for a shell that is one step": {"echo 'sort a > out' | dash -s x y", map[bool]string{false: "dash -s x y", true: "dash -s x y"}},
+		"a pipe within such commands":           {"echo 'echo 1 | sort > out' | bash", map[bool]string{false: "sort", true: "sort"}},
+		"a shell with a command":                {"echo 1 | bash -c 'sort > out'", map[bool]string{false: "sort > out", true: "sort > out"}},
+		"within a script":                       {"sh run.sh > out", map[bool]string{}},
+		"the shell's own output":                {"exec > >(tee log); sort a; exec > /dev/null; sleep 0.3", map[bool]string{}},
 	} {
 		for _, recorded := range []bool{true, false} {
 			t.Run(name+map[bool]string{true: ", recorded shell", false: ""}[recorded], func(t *testing.T) {
@@ -339,8 +344,14 @@ func TestWhenAPipesWriterIsUnseen(t *testing.T) {
 		// with the R profile that recorder env sets, a script's lines are marked as a console's are
 		"Rscript":   {map[int][]string{12: append(prog(2, 12, 3, `Rscript -e 'readLines(file("stdin"))'`, read, "fd=0"), ev(4, 12, 10, "closew", "w", "/p/b", "sha256=bb"), ev(6, 12, 0, "TASK", "ok", "1", "f()"))}, "Rscript"},
 		"a console": {map[int][]string{12: append(prog(2, 12, 3, "R", read, "fd=0"), ev(5, 12, 10, "open", "w", "/p/b", "new=1"), ev(5, 12, 10, "closew", "w", "/p/b", "sha256=bb"), ev(6, 12, 0, "TASK", "ok", "1", "f()"))}, ""},
+		"a later command of a shell that reads them": {map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash -s"), ev(0, 10, 1, "ends", read, "pipe:[7]", "fd=0"),
+			ev(1, 11, 10, "spawn", "q", "/bin/x", "cwd=/p;argv=silent"), ev(60_000, 12, 10, "spawn", "q", "/bin/sort", "cwd=/p;argv=sort")}, 12: prog(60_000, 12, 60_001, "sort", read, "fd=0;of=10")}, "bash"},
+		"beside a shell with a command": {map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash -c ls"), ev(0, 10, 1, "ends", read, "pipe:[7]", "fd=0")},
+			12: prog(2, 12, 3, "sort", read, "fd=0")}, "sort"},
+		"a shell given a file through a pipe": {map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash --rcfile /dev/fd/63"), ev(0, 10, 1, "ends", read, "pipe:[7]", "fd=63")},
+			12: prog(2, 12, 3, "sort", read, "fd=0")}, "sort"},
 		"a recorded shell's own work": {map[int][]string{10: {ev(0, 10, 1, "exec", "q", "/p", "bash"), ev(0, 10, 1, "ends", read, "pipe:[7]", "fd=0"),
-			ev(1, 14, 10, "spawn", "q", "/bin/x", "cwd=/p;argv=touch b"), ev(2, 14, 10, "closew", "w", "/p/b", "sha256=aa")}}, ""},
+			ev(1, 14, 10, "spawn", "q", "/bin/x", "cwd=/p;argv=touch b"), ev(2, 14, 10, "closew", "w", "/p/b", "sha256=aa")}}, "bash"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string
