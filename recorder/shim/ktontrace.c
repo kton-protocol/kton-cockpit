@@ -28,6 +28,10 @@
  *                                       pipe as stdin, stdout or stderr, or (N > 2) its command line names it
  *                                       (/dev/fd/63); not one that the other has as its own stdin, stdout or
  *                                       stderr; before its first event, and before its spawn when it changed
+ *   ends      r|w       pipe:[inode]    fd=N;of=PID    right after the exec line a log begins with: the pipes this
+ *                                       program got as stdin, stdout, stderr or on its command line, for a shell
+ *                                       that is not recorded and so says none; of: the outermost of the
+ *                                       processes above it that have the pipe as their own stdin, stdout or stderr
  *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
  *
  * What a program looks up below /proc is not logged (a monitor does so every second).
@@ -66,7 +70,7 @@
 /* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
  * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
  * TestShimSourceID gives the value to put here after a change. */
-__attribute__((used)) static const char shim_source[] = "kton-shim-source:20068a391816f1a446b622a994fb6f567086182e1d2d2514022535580270528f";
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:d04d6a765d761164db3ad3f8b04c4fc493ce11aec326110a0d61532c571bcb04";
 
 static int log_fd = -1;
 static dev_t log_dev;
@@ -161,28 +165,73 @@ static void write_line(const char *op, const char *mode, const char *path,
 static pid_t image_pid;               /* the process that wrote the exec line */
 static pid_t piped_pid;               /* the fork whose pipes were said last */
 static unsigned long long piped[3];   /* and which they were, by handle */
-static void emit_pipe(int fd) {
+/* the pipe a handle is an end of: "r" or "w", and its name in to; NULL when it is none */
+static const char *pipe_end(int fd, char to[64], unsigned long long *ino) {
     struct stat st;
     long fl = syscall(SYS_fcntl, fd, F_GETFL);
-    if (fl < 0 || (fl & O_ACCMODE) == O_RDWR || fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) return;
-    char link[64], to[64], extra[32];
+    if (fl < 0 || (fl & O_ACCMODE) == O_RDWR || fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) return NULL;
+    char link[64];
     snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-    ssize_t len = readlink(link, to, sizeof to - 1);
-    if (len <= 0) return;
+    ssize_t len = readlink(link, to, 63);
+    if (len <= 0) return NULL;
     to[len] = 0;
-    if (strncmp(to, "pipe:[", 6) != 0) return; /* a named one is a file's name */
-    for (int own = 0; own < 3; own++) { /* `exec > >(tee log)`: every later command has it from the shell */
+    if (strncmp(to, "pipe:[", 6) != 0) return NULL; /* a named one is a file's name */
+    *ino = (unsigned long long)st.st_ino;
+    return (fl & O_ACCMODE) == O_RDONLY ? "r" : "w";
+}
+/* whether process pid has the pipe as its own stdin, stdout or stderr: `exec > >(tee log)`, then every later
+ * command has it from the shell */
+static int has_pipe(pid_t pid, const char *to) {
+    for (int own = 0; own < 3; own++) {
         char its[64], is[64];
-        snprintf(its, sizeof its, "/proc/%d/fd/%d", (int)image_pid, own);
+        snprintf(its, sizeof its, "/proc/%d/fd/%d", (int)pid, own);
         ssize_t n = readlink(its, is, sizeof is);
-        if (n == len && memcmp(is, to, (size_t)n) == 0) return;
+        if (n == (ssize_t)strlen(to) && memcmp(is, to, (size_t)n) == 0) return 1;
     }
+    return 0;
+}
+static void emit_pipe(int fd) {
+    char to[64], extra[32];
+    unsigned long long ino;
+    const char *mode = pipe_end(fd, to, &ino);
+    if (!mode || has_pipe(image_pid, to)) return;
     if (fd < 3) {
-        if (piped[fd] == (unsigned long long)st.st_ino) return;
-        piped[fd] = (unsigned long long)st.st_ino;
+        if (piped[fd] == ino) return;
+        piped[fd] = ino;
     }
     snprintf(extra, sizeof extra, "fd=%d", fd);
-    write_line("pipe", (fl & O_ACCMODE) == O_RDONLY ? "r" : "w", to, 0, 0, 0, extra);
+    write_line("pipe", mode, to, 0, 0, 0, extra);
+}
+/* the process that started pid, 0 when unknown */
+static pid_t parent_of(pid_t pid) {
+    char path[64], st[512];
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = syscall(SYS_read, fd, st, sizeof st - 1);
+    syscall(SYS_close, fd);
+    if (n <= 0) return 0;
+    st[n] = 0;
+    const char *at = strrchr(st, ')'); /* the name before it can hold anything */
+    return at && strlen(at) > 4 ? (pid_t)strtol(at + 4, NULL, 10) : 0;
+}
+static void emit_ends(int fd) {
+    char to[64], extra[48];
+    unsigned long long ino;
+    const char *mode = pipe_end(fd, to, &ino);
+    if (!mode) return;
+    pid_t of = 0; /* the outermost of the processes above that have it as their own */
+    for (pid_t p = getppid(); p > 1 && has_pipe(p, to); p = parent_of(p)) of = p;
+    if (of) snprintf(extra, sizeof extra, "fd=%d;of=%d", fd, (int)of);
+    else snprintf(extra, sizeof extra, "fd=%d", fd);
+    write_line("ends", mode, to, 0, 0, 0, extra);
+}
+/* the handle an argument names, /dev/fd/63 as <(a) and >(a) are given; 0 when it names none */
+static int fd_named(const char *arg) {
+    const char *fd = strstr(arg, "/fd/");
+    char *end;
+    long n = fd ? strtol(fd + 4, &end, 10) : 0;
+    return n > 2 && n < 1024 && !*end ? (int)n : 0;
 }
 static void emit_pipes(void) {
     for (int fd = 0; fd < 3; fd++) emit_pipe(fd);
@@ -573,9 +622,11 @@ __attribute__((constructor)) static void kton_init(void) {
             hash_prefixes[end] = 0;
         }
     } else if (hp) snprintf(hash_prefixes, sizeof hash_prefixes, "%s", hp);
+    int begins = 0; /* this process begins the log */
     if (fstat(log_fd, &st) == 0) {
         log_dev = st.st_dev; log_ino = st.st_ino;
         if (st.st_size == 0) {
+            begins = pp != NULL;
             static char hdr[HASH_LIST + 32];
             int n = snprintf(hdr, sizeof hdr, "#ktontrace v3\thash=%s\n", hash_prefixes);
             if (n > 0) raw_write(hdr, (size_t)n < sizeof hdr ? (size_t)n : sizeof hdr - 1);
@@ -586,8 +637,9 @@ __attribute__((constructor)) static void kton_init(void) {
 
     char raw[2048] = {0}, cmd[2048] = {0}, cwd[4096] = "-";
     int fd = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    ssize_t n = 0;
     if (fd >= 0) {
-        ssize_t n = syscall(SYS_read, fd, raw, sizeof raw - 1);
+        n = syscall(SYS_read, fd, raw, sizeof raw - 1);
         syscall(SYS_close, fd);
         size_t l = 0;
         for (ssize_t i = 0; i < n; i += (ssize_t)strlen(raw + i) + 1) append_arg(cmd, sizeof cmd, &l, raw + i, i == 0);
@@ -596,6 +648,13 @@ __attribute__((constructor)) static void kton_init(void) {
     in_hook = 1;
     image_pid = getpid();
     emit_line("exec", "q", cwd, 0, 0, 0, cmd);
+    if (begins && !is_paused()) {
+        for (int i = 0; i < 3; i++) emit_ends(i);
+        for (ssize_t i = 0; i < n; i += (ssize_t)strlen(raw + i) + 1) {
+            int named = fd_named(raw + i);
+            if (named) emit_ends(named);
+        }
+    }
     /* $KTON_AGENT: an assistant's session runs this (its shell sets it); the recorder marks the step
      * "agent of <person>" until the person checks it in */
     const char *agent = env("KTON_AGENT");
@@ -898,11 +957,9 @@ static void emit_spawn(const char *path, char *const argv[], pid_t child) {
     in_hook = 1;
     if (child == 0 && getpid() != image_pid && !is_paused()) {
         if (getpid() == piped_pid) emit_pipes(); /* a redirect since its first event: `a < in > >(b)` */
-        for (int i = 0; argv && argv[i]; i++) { /* <(a) and >(a) are given as /dev/fd/63 */
-            const char *fd = strstr(argv[i], "/fd/");
-            char *end;
-            long n = fd ? strtol(fd + 4, &end, 10) : 0;
-            if (n > 2 && n < 1024 && !*end) emit_pipe((int)n);
+        for (int i = 0; argv && argv[i]; i++) {
+            int fd = fd_named(argv[i]);
+            if (fd) emit_pipe(fd);
         }
     }
     char extra[2048] = "";

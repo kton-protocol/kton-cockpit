@@ -102,14 +102,16 @@
   how many were. The question before the check-in also names changes by hand, which are not signed. It needs the
   `ktonwatch` of this version. Checked by `words.test.js` and `runsteps.test.js` in `recorder/positron` and by
   `recorder/watch/draft_test.go`.
-- **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
+- **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a terminal was two
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`
   in a pipeline and for a loop that reads from one; what the shell did itself there stands in the command as
   `(shell commands)`. A loop is one step with all its rounds, so each of its results has the inputs of every round. What
-  a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. This
-  needs the new shim: run `cockpit recorder install` after the update and open new terminals. What was recorded before
-  stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+  a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. It works
+  in Positron's terminals and where recording was switched on with `eval "$(cockpit recorder env)"` or by
+  `install --profile`. There the shell itself is not recorded, so what it does itself in a pipeline
+  (`while read x; do echo $x; done > b`) is not seen. This needs the new shim: run `cockpit recorder install` after the
+  update and open new terminals. What was recorded before stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
 - **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
   older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
   deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
