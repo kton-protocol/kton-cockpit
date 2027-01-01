@@ -118,6 +118,9 @@
   `install --profile`. There the shell itself is not recorded, so what it does itself in a pipeline
   (`while read x; do echo $x; done > b`) is not seen. This needs the new shim: run `cockpit recorder install` after the
   update and open new terminals. What was recorded before stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **`cockpit recorder story` asks improve about each step once.** It asked twice, each time with several requests to the
+  server; the story of one file with four steps took about 25 seconds in a trial run. Checked by
+  `recorder/recordermod/storyasks_test.go`.
 - **Check-in says when a program was started with a pipe as its input and what wrote into it was not recorded.** In
   `while read x; do echo $x | sort > b; done` the shell's own `echo` feeds `sort`, and a static program in a pipeline
   records nothing; the step of `b` then lacked that input without a word about it. Now the step has a note that names the

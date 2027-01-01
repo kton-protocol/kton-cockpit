@@ -134,6 +134,7 @@ func cmdStory(ctx context.Context, args []string) error {
 		return err
 	}
 	defer c.Close()
+	ctx = askOnce(ctx)
 	root, err := repoRoot(ctx, c)
 	if err != nil {
 		return err
