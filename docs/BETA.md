@@ -13,6 +13,9 @@ dataset and the results of the run. `cockpit recorder record off` does not stop 
 checked in. A file read from outside the folder is not stored and not listed as an input. But its path is kept when it
 stands in the command, and what a step made from it is stored like any other result.
 
+If a file is in improve that should not be there, do not delete it: deleting only hides it, and the folder can stop
+working for others. Tell the person running the beta which folder it is in.
+
 ## What you get from the person running the beta
 
 1. **The build** for your platform, `cockpit-improve-<os>-<arch>[.exe]`, and its line of `SHA256SUMS`. On Linux
