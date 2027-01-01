@@ -82,6 +82,8 @@ func TestAScriptRunKeepsItsArgumentsAndFolder(t *testing.T) {
 		"Rscript fit.R run1 'run 2'":              {"/p", "Rscript fit.R run1 'run 2'", []string{"run1", "run 2"}},
 		"Rscript --vanilla ../fit.R a.csv --fast": {"/p/sub", "cd sub && Rscript /p/fit.R a.csv --fast", []string{"a.csv", "--fast"}},
 		"R -q -f fit.R --args run1":               {"/p", "Rscript fit.R run1", []string{"run1"}},
+		"Rscript fit.R -f in.R --file=b.R":        {"/p", "Rscript fit.R -f in.R --file=b.R", []string{"-f", "in.R", "--file=b.R"}},
+		"R -f fit.R --args --file=b.R":            {"/p", "Rscript fit.R --file=b.R", []string{"--file=b.R"}},
 		"Rscript fit.R other.R":                   {"/p", "Rscript fit.R other.R", []string{"other.R"}},
 		"Rscript fit.R":                           {"/p", "Rscript fit.R", nil},
 	} {

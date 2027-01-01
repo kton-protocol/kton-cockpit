@@ -478,14 +478,31 @@ async function baseOnFile(uri) {
   vscode.window.showInformationMessage(`kton: ${r.said}`);
 }
 
-// an argument that names the project names the copy instead: a reproduction never writes into the project
+// an argument that names a path in the project names the copy's instead: a reproduction must not write over the
+// original. In doubt it is the copy's: only a name that goes on (/project-old, /else/project) is another path.
+const NAME = /[\p{L}\p{N}_.-]/u;
 function inCopy(arg, project, dir) {
-  let to = '', at = 0;
-  for (let i = arg.indexOf(project); i >= 0; i = arg.indexOf(project, i + project.length)) {
-    const before = arg[i - 1], after = arg[i + project.length];
-    if ((i === 0 || '=:,;'.includes(before)) && (after === undefined || '/\\:,;'.includes(after))) { to += arg.slice(at, i) + dir; at = i + project.length; }
+  const real = realPath(project);
+  for (const root of new Set([project, real])) {
+    let to = '', at = 0;
+    for (let i = arg.indexOf(root); i >= 0; i = arg.indexOf(root, i + root.length)) {
+      const before = arg.slice(at, i), after = arg[i + root.length];
+      const other = NAME.test(before.slice(-1)) && !/(^|[^\p{L}\p{N}_.-])-[A-Za-z]$/u.test(before); // -o/project/x is an option's
+      if (arg.startsWith(dir, i) || other || (after !== undefined && NAME.test(after))) continue;
+      to += before + dir; at = i + root.length;
+    }
+    arg = to + arg.slice(at);
   }
-  return to + arg.slice(at);
+  // the project by another name: a link to it, or a path with ..
+  return arg.replace(/(?<![\p{L}\p{N}_.-])\/[^\s'"`(),;:=]+/gu, (p) => {
+    const r = realPath(p);
+    return p.startsWith(dir) ? p : r === real ? dir : r.startsWith(real + path.sep) && !r.startsWith(realPath(dir)) ? dir + r.slice(real.length) : p;
+  });
+}
+// realPath: p without links, also when its last parts do not exist yet
+function realPath(p) {
+  p = path.resolve(p);
+  try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(realPath(path.dirname(p)), path.basename(p)); }
 }
 
 async function reproduce(project, target, sum) {
@@ -2231,4 +2248,4 @@ function activate(context) {
 }
 
 function deactivate() {}
-module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, recorderState, cliStory, openStory, storyOfFile, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
+module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, inCopy, publishedSteps, recorderState, cliStory, openStory, storyOfFile, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
