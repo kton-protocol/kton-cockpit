@@ -14,10 +14,9 @@
   had brought. Status now also looks at every step whose results are in the folder, so after new source data it names the
   step that read the old data, and after that step's rerun the ones that read its result. `checkout --list` names each
   such file with its step, in lines that start with `result`; in `--json` they are in a new list `results`, and `files`
-  is as before. A step run in a subfolder is found when it was
-  checked in here with this version or a later one: its record does not say the folder, so check-in notes it beside the
-  recordings.
-  Checked by `recorder/recordermod/resultshere_test.go`.
+  is as before. A step run in a subfolder is found when it was checked in here with this version or a later one: its
+  record does not say the folder, so check-in notes it beside the recordings. The same work in two folders is looked at
+  in both. Checked by `recorder/recordermod/resultshere_test.go`.
 
 - **Over SSH or in a container, a conversation whose window does not answer opens again with one click.** A session
   whose conversation window was closed or lost its connection says *window not answering* in the Sessions list, and
