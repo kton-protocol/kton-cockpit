@@ -2326,7 +2326,7 @@ export class Workbench {
     this.host.showPanel(
       `decision:${msg}`,
       row["title"] ?? "Decision",
-      decisionPage(row, nonce(), {
+      decisionPage({ ...row, ...(this.nameOfKey(row["decider"]) ? { decider: this.nameOfKey(row["decider"]) as string } : {}) }, nonce(), {
         records: this.records(msg),
         ...(cannot ? { cannotSign: cannot } : {}),
         decidesWith: choice.cannot !== undefined ? { cannot: choice.cannot } : { template: tpl?.name ?? choice.control.template, why: choice.why },
@@ -2435,6 +2435,14 @@ export class Workbench {
     const row = this.proposals.find((p) => hexOfId(p["msg"]) === hex);
     if (!row || this.openDecisions().some((d) => d["msg"] === row["msg"]) || this.decides.some((d) => d["answers"] === row["msg"] && this.counts(d))) return undefined;
     return (row["decider"] ?? "").trim().replaceAll("https://kton.dev/agent/", "") || undefined;
+  }
+
+  /** The name the claims this window read give a key (the label of their signer); undefined when none was read from it, or two names were. */
+  private nameOfKey(key: string | undefined): string | undefined {
+    const id = (key ?? "").trim().replace("https://kton.dev/agent/", "").toLowerCase();
+    if (!/^[0-9a-f]{16}$/.test(id)) return undefined;
+    const names = new Set([this.proposals, this.messages, this.decides, this.answers, ...this.since.map((x) => x.rows)].flat().filter((r) => signerKeyId(r["s"]) === id).map((r) => r["from"] || r["by"] || "").filter(Boolean));
+    return names.size === 1 ? [...names][0] : undefined;
   }
 
   /** How long the search for a claim by id may take before it says so (cross-scope reads can take a minute). */
@@ -2710,7 +2718,7 @@ export class Workbench {
       // the words for its fields' values: what the controls of its package that say its template label them (JSON Schema titles)
       const labels = ownTpl !== undefined && ownPkg !== undefined ? valueLabels(this.packages.controlsSaying(ownPkg, ownTpl)) : undefined;
       const decider = this.forAnother(hex);
-      const base = { id: `sha256:${hex}`, meta: withTitle, ...(decider ? { decider } : {}), fields, related, closers, withdrawals, answeredBy, ...(labels ? { labels } : {}), ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
+      const base = { id: `sha256:${hex}`, meta: withTitle, ...(decider ? { decider, ...(this.nameOfKey(decider) ? { deciderName: this.nameOfKey(decider) as string } : {}) } : {}), fields, related, closers, withdrawals, answeredBy, ...(labels ? { labels } : {}), ...(after ? { after, own: this.ownKeys() } : {}), signed: signed.map((x) => x.row), slots: nodes.map((n) => ({ label: n.label, ...(n.description ? { description: n.description } : {}) })) };
       // The package checks (claim-check entries) of this claim: the page is shown at once with "checking…" (or a fresh answer kept in memory);
       // each check then answers on its own and the page is drawn again. A check never blocks the page or an act.
       // (an e2e for this comes with a test package that declares a check, once the cockpit the harness pins knows the slot)

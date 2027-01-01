@@ -157,6 +157,8 @@ export interface ClaimView {
   readonly answeredBy?: readonly RelatedRow[];
   /** a proposal for another decider, with no decision known when the page was opened: whom it names */
   readonly decider?: string;
+  /** the name the claims this window read give that key; none known: the key is shown */
+  readonly deciderName?: string;
   readonly now: number;
   /** the files the claim signed (its subject and file fields), as the controller found them */
   readonly signed?: readonly SignedRow[];
@@ -284,7 +286,7 @@ export function claimPage(v: ClaimView, nonce: string): string {
       : "";
   const otherLines = byOthers.map((w) => `<div class="muted" data-testid="withdrawal-other">A withdrawal by ${esc(w.from ?? "an unknown signer")}, who is not its proposer${at(w.when)}: it stays as it was</div>`).join("");
   // withdrawn or closed is said above and says enough
-  const deciderLine = v.decider && !closedLine ? `<div class="for" data-testid="for-another">This is for <span class="mono">${esc(v.decider)}</span> to decide. When this page was opened, this window did not have that key and knew of no decision on it.</div>` : "";
+  const deciderLine = v.decider && !closedLine ? `<div class="for" data-testid="for-another">This is for ${v.deciderName ? `<b title="key ${esc(v.decider)}">${esc(v.deciderName)}</b>` : `<span class="mono">${esc(v.decider)}</span>`} to decide. When this page was opened, this window did not have that key and knew of no decision on it.</div>` : "";
   const bodyName = ["text", "outcome"].find((n) => first(n) !== undefined);
   const body = bodyName ? `<div class="box" data-testid="claim-body">${bodyName === "outcome" ? outcomeHtml(first(bodyName) ?? "", v.labels?.["outcome"]) : shortenHashes(first(bodyName) ?? "")}</div>` : "";
   // a hash that is one of the claim's signed files is a file, not an unreadable claim: it shows under Signed files only

@@ -5739,3 +5739,33 @@ test("the side bar's wait for another machine shows in the window's closable not
   n?.close();
   assert.equal(h.notices[0]?.closed, true);
 });
+
+test("the decider of a proposal is named where the claims this window read name that key, the key in the tooltip; two names, or none: the key", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const K = "ffff444455556666";
+  const by = (n: string, from: string) => ({ msg: iri(n), kind: "https://kton.dev/v/threads/opens", area: "qa", title: "m", text: "t", from, fromTier: "self", s: agentIri(K), when: "2026-11-18T09:00:00Z" });
+  for (const [what, messages, shown] of [
+    ["one name", [by("c", "<lead>"), by("d", "<lead>")], `<b title="key ${K}">&lt;lead&gt;</b>`],
+    ["two names", [by("c", "lead"), by("d", "other")], `<span class="mono">${K}</span>`],
+    ["nobody's claim", [], `<span class="mono">${K}</span>`],
+  ] as const) {
+    const t = new FakeTransport();
+    t.answers["N proposals"] = [{ msg: iri("a"), area: "qa", title: "T", text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: "2026-11-18T10:00:00Z", decider: agentIri(K) }];
+    t.answers["N decides"] = [];
+    t.answers["N messages"] = [...messages];
+    t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "T" })];
+    const { h, wb } = await setup({}, t);
+    await wb.openClaim(FIND_ROW("a", { title: "T" }));
+    assert.ok(h.panels.at(-1)?.html.includes(`This is for ${shown} to decide.`), what);
+    wb.stop();
+  }
+  // the page of a proposal this window decides: a record that is no decision names the decider too
+  const t = new FakeTransport();
+  t.answers["N proposals"] = [{ msg: iri("a"), area: "qa", title: "T", text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: "2026-11-18T10:00:00Z", decider: PKID }];
+  t.answers["N decides"] = [{ d: iri("8"), answers: iri("a"), outcome: "https://schema.org/AcceptAction", choice: "b", s: agentIri("9999444455556666"), by: "some-agent", byTier: "agent", when: "2026-11-18T11:00:00Z" }];
+  t.answers["N messages"] = [{ ...by("c", "the-person"), s: agentIri(PKID) }];
+  t.answers["N answers"] = [];
+  const { h, wb } = await setup({}, t);
+  wb.openDecision(iri("a"));
+  assert.match(h.panels.at(-1)?.html ?? "", /some-agent is not a person key, and not the-person or a key linked to it\./);
+});
