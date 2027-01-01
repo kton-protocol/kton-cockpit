@@ -84,6 +84,12 @@
 - **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
   thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
   not be read.
+- **A clock that steps back no longer hides an edit from check-in.** Under WSL the clock can step back by seconds, as
+  often as twice a minute. A run started just before such a step then seemed later than the next one, and check-in took a
+  result edited by hand between the two without a word. The recorder's library now also notes the time since the machine
+  started, which does not step, and check-in orders the runs by it. It counts for what is recorded from now on, once
+  `cockpit recorder install` has put the new library in place. The Positron story still orders by the clock. Checked by
+  `recorder/recordermod/clocksteps_test.go`.
 - **A refusal of a recorder command says all of it.** The command line printed only the inner reason, so what the recorder
   said around it was lost: which step was not checked in, that the files are written but not committed, what was brought
   before the failure, that `cockpit recorder record on` adds a missing template, and the branch of a colleague that has the
