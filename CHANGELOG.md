@@ -130,6 +130,14 @@
   an editor or `docker run -i` does, and nothing when at least one of several programs that write into the pipe was recorded. This needs the
   new shim: run `cockpit recorder install` after the update and open new terminals. Checked by
   `recorder/recordermod/pipelines_test.go` and `recorder/shimtest/shim_test.go`.
+- **A story on improve no longer names the reader as the one who signed somebody else's step.** The records improve
+  rebuilds in a folder are signed with that folder's key, so a colleague's story said *signed by* and the reader's own
+  name. Now the line says that it is this folder's record, rebuilt here, and above it stands whose step it is in improve.
+  `story --json` has `owner` for each step: `id`, `name`, `mine`, and `from`, which is `key` where the signature says it
+  (git) and `backend` where improve does; it is left out when nobody can say. In git `mine` is true for the key this
+  checkout signs with, not for a colleague's key that is trusted as well. `signerName` is as before. A check-out of
+  several steps names the same owner. The name needs an improve module that gives it (`StepWords.Owner`). Checked by
+  `recorder/recordermod/storyowner_test.go`.
 - **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
   older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
   deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this

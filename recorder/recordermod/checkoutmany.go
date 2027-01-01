@@ -1,6 +1,7 @@
 package recordermod
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -59,7 +60,8 @@ type manyAnswer struct {
 }
 
 // whose is whose a step is, as this repository's trust configuration names the key that verified it (a keyid
-// is not a person), else the key: signer's. Asked once per step.
+// is not a person), else the key: signer's. Of a record rebuilt here it is the backend's word, or "": its key is this
+// checkout's, whoever made the step. Asked once per step.
 type whose struct {
 	c     *cockpit.Cockpit
 	names map[string]string
@@ -70,7 +72,14 @@ func (w *whose) of(ctx context.Context, f *cockpit.Foton) string {
 		return n
 	}
 	n := signer(f)
-	if res, err := w.c.Ask(ctx, cockpit.AskRequest{Query: "record", Ref: f.ID}); err == nil && res != nil && res.SignerName != "" {
+	if publisherID(f.ID) != f.ID {
+		n = ""
+		if root, err := repoRoot(ctx, w.c); err == nil {
+			if sw, ok := stepWords(ctx, root, f.ID); ok && sw.Owner != nil {
+				n = cmp.Or(sw.Owner.Name, sw.Owner.ID)
+			}
+		}
+	} else if res, err := w.c.Ask(ctx, cockpit.AskRequest{Query: "record", Ref: f.ID}); err == nil && res != nil && res.SignerName != "" {
 		n = res.SignerName
 	}
 	w.names[f.ID] = n
