@@ -56,6 +56,10 @@
 
 ### Fixed
 
+- **A window no longer waits for slow queries at its start.** On a large registry the inbox waited for the query that looks
+  for the answers to your requests, up to 30 seconds for each key. It is now read in the background and its answers
+  appear when they are there; if it fails, it is asked again after ten minutes or on Refresh. Which lane an area or a
+  signer belongs to comes from one query instead of one for each.
 - **The answers to your requests are found in about a second in a large registry.** In a registry of a few thousand claims
   the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
   reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
