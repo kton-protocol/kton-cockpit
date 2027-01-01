@@ -79,11 +79,14 @@
   tools (`node_modules`, `renv`, `.venv`, `__pycache__`) are left out, and a deleted file is not listed. When it cannot
   be known, `notPartNote` says why. Nothing changes in git. Checked by `recorder/recordermod/notpart_test.go`.
 - **Check in in the recorder's extension signs the whole story or says what is missing.** In a git project it went on after
-  a step that failed, signed the later ones and ended with *kton: done*. A step that cannot be signed, because its result
-  was changed since or its command is not known, now stops the check-in before anything is signed, and the message names
-  it. When the cockpit refuses a step, the ones after it are not signed, and the terminal says how many were. The
-  question before the check-in also names changes by hand, which are not signed. Checked by
-  `recorder/positron/words.test.js` and `runsteps.test.js`.
+  a step that failed, signed the later ones and ended with *kton: done*; and a step with an input or a result that had
+  changed since was signed without that file. A step that cannot be signed, because one of its files is not as it was or
+  its command is not known, now stops the check-in before anything is signed, and the message names it and what to do. A
+  file that a correction in the story had ticked, or that came in through an R object, was signed with its new content;
+  now it counts as changed too. When the cockpit refuses a step, the ones after it are not signed, and the terminal says
+  how many were. The question before the check-in also names changes by hand, which are not signed. It needs the
+  `ktonwatch` of this version. Checked by `words.test.js` and `runsteps.test.js` in `recorder/positron` and by
+  `recorder/watch/draft_test.go`.
 - **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`

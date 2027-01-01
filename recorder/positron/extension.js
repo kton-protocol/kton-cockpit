@@ -1089,6 +1089,16 @@ async function publishPlan(story, file, steps) {
     // a correction that adds what the recorder never saw (a file, another command) comes back declared=hand from ktonwatch
     if (d.declared) { req.declared = d.declared; lines.push(d.edited ? `#   corrected by hand in the story editor: published as declared (${d.declared})` : `#   declared (${d.declared}): not recorded, so not reproducible from a recording`); }
     else if (d.edited) lines.push('#   narrowed in the story editor: only files the recorder saw');
+    // a file of the step that is not as the step met it (ktonwatch's now): the record would leave it out, and nobody
+    // would see that. Refused also when the person unticked it, as `cockpit recorder check-in` does
+    const lost = [...(d.inputs || []), ...(d.outputs || [])].filter((f) => f.now);
+    if (lost.length) {
+      const why = 'cannot be published: ' + lost.map((f) => `${f.path} (${f.note || f.now})`).join(', ');
+      lines.push('#   ' + why);
+      unsaid.push({ step: s.sentence || s.where || s.task, template: 'draft', why: why + (s.session === 'declared' ? '. Pick the files again in the story'
+        : '. Run the step again, then check in; to keep a change made by hand, make it in a script that writes a new file') });
+      continue;
+    }
     if (!req.outputs.length) { // the files it wrote are not there with these bytes any more: nothing to sign
       const why = 'cannot be published: ' + ((d.outputs || []).map((f) => `${f.path}${f.note ? ' (' + f.note + ')' : ''}`).join(', ') || 'no output');
       lines.push('#   ' + why);

@@ -106,13 +106,16 @@ const said = [];
 ext.setOut({ appendLine: (l) => said.push(l), append: () => {}, show: () => {} });
 
 // ---- a stand-in ktonwatch: the draft of the recorded step; session "gone" has none, "changed" wrote a file that is
-// different now, "nocmd" has no command, the cockpit refuses "refused"
+// different now, "newdata" read one, "halfgone" wrote two and one is gone, "tidy" left out a work file, "nocmd" has no command, the cockpit refuses "refused"
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/api/draft' && u.searchParams.get('session') !== 'gone') {
     const s = u.searchParams.get('session');
-    res.end(JSON.stringify({ cmd: s === 'nocmd' ? '' : s === 'refused' ? 'Rscript refuse-me.R' : 'Rscript qc.R', inputs: [{ path: 'qc.R', use: true }],
-      outputs: [s === 'changed' ? { path: 'pk.csv', use: false, note: 'changed since' } : { path: 'nm_data.csv', use: true }] }));
+    res.end(JSON.stringify({ cmd: s === 'nocmd' ? '' : s === 'refused' ? 'Rscript refuse-me.R' : 'Rscript qc.R', 
+      inputs: [{ path: 'qc.R', use: true }, ...(s === 'newdata' ? [{ path: 'pk.csv', use: false, note: 'changed since it was observed', now: 'changed' }] : [])],
+      outputs: [s === 'changed' ? { path: 'pk.csv', use: false, note: 'changed since', now: 'changed' } : { path: 'nm_data.csv', use: true },
+        ...(s === 'halfgone' ? [{ path: 'fit.txt', use: false, note: 'no longer there', now: 'gone' }] : []),
+        ...(s === 'tidy' ? [{ path: 'FDATA', use: false, note: 'a work file of the tool' }] : [])] }));
     return;
   }
   res.statusCode = 404; res.end('{}');
@@ -228,7 +231,9 @@ server.listen(0, '127.0.0.1', async () => {
     assert.strictEqual(terminals.length, 0, 'no terminal, nothing typed');
 
     // 7 git, a step that cannot be signed: none of the story is, also not the steps that could be
-    for (const [session, why] of [['changed', /clean: cannot be published: pk.csv \(changed since\)/], ['nocmd', /clean: cannot be published: no command was recorded/]]) {
+    for (const [session, why] of [['changed', /clean: cannot be published: pk.csv \(changed since\)\. Run the step again/],
+      ['newdata', /clean: cannot be published: pk.csv \(changed since it was observed\)/], ['halfgone', /clean: cannot be published: fit.txt \(no longer there\)/],
+      ['nocmd', /clean: cannot be published: no command was recorded/]]) {
       reset();
       r = await publishOf(gr, [step('s1', 'Rscript qc.R'), step(session, 'clean'), step('s1', 'Rscript fit.R')]);
       assert.strictEqual(r.ok, false);
@@ -237,6 +242,14 @@ server.listen(0, '127.0.0.1', async () => {
       assert.strictEqual(terminals.length, 0, session + ': nothing was started');
       assert.ok(!calls().some((a) => a[0] === 'publish'));
     }
+
+    // a file the recorder left out for another reason stops nothing
+    reset();
+    r = await publishOf(gr, [step('tidy', 'nmfe75 run.mod run.lst')]);
+    assert.deepStrictEqual(r, { ok: true, inTerminal: true });
+    const t7 = terminals.find((x) => x.name === 'kton cockpit');
+    for (let i = 0; i < 200 && !/kton: (done|stopped|not complete)/.test(t7.written); i++) await new Promise((ok) => setTimeout(ok, 25));
+    assert.match(t7.written, /kton: done/);
 
     // 8 git, the cockpit refuses a step: the ones after it are not signed, and the terminal does not say done
     reset();
