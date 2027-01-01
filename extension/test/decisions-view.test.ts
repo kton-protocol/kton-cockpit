@@ -64,11 +64,12 @@ const PROPOSALS = [
 ];
 
 /** decisions@1 (its controls and templates) and a lane package that brings the routes and lane queries */
-function packages(lane = true, member = false, thread = false, edit?: (path: string, b: Buffer) => Buffer): Fixture[] {
+function packages(lane = true, member = false, thread = false, edit?: (path: string, b: Buffer) => Buffer, lanes = false): Fixture[] {
   const dir = mkdtempSync(join(tmpdir(), "lane-"));
   mkdirSync(join(dir, "queries"));
   writeFileSync(join(dir, "queries", "routes.rq"), "SELECT ?lane ?session WHERE { }");
   writeFileSync(join(dir, "queries", "lane.rq"), "SELECT ?lane ?session ?state WHERE { }");
+  if (lanes) writeFileSync(join(dir, "queries", "lanes.rq"), "SELECT ?lane ?session ?key ?areas ?state WHERE { }");
   // member@1 revision 2: its keys query (PERSON bound)
   const mdir = mkdtempSync(join(tmpdir(), "member-"));
   mkdirSync(join(mdir, "queries"));
@@ -93,11 +94,11 @@ function packages(lane = true, member = false, thread = false, edit?: (path: str
 }
 
 /** a cockpit: named queries answer from `rows`; `routes` maps an area to sessions (AREA bound), `byKey` a key id to sessions (KEY bound) */
-function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; decided?: Array<Record<string, string>>; decidedFrom?: Record<string, Array<Record<string, string>>>; queries?: QueryInfo[]; noLane?: boolean; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean; templates?: TemplateInfo[]; edit?: (path: string, b: Buffer) => Buffer } = {}) {
+function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, string[]>; closed?: string[]; proposals?: Array<Record<string, string>>; decides?: Array<Record<string, string>>; decided?: Array<Record<string, string>>; decidedFrom?: Record<string, Array<Record<string, string>>>; queries?: QueryInfo[]; noLane?: boolean; /** the lane package brings its lanes query too, with these rows */ lanes?: Array<Record<string, string>>; messages?: Array<Record<string, string>>; personKeys?: Record<string, Array<Record<string, string>>> | "fail"; threadNeverAnswers?: boolean; templates?: TemplateInfo[]; edit?: (path: string, b: Buffer) => Buffer } = {}) {
   const state = { says: [] as SayRequest[], asked: [] as string[], keysBound: [] as string[] };
-  const fx = packages(!o.noLane, o.personKeys !== undefined, o.threadNeverAnswers, o.edit);
+  const fx = packages(!o.noLane, o.personKeys !== undefined, o.threadNeverAnswers, o.edit, o.lanes !== undefined);
   const TEMPLATES = o.templates ?? DECISIONS_TEMPLATES;
-  const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [], decided: o.decided ?? [], ...Object.fromEntries(Object.entries(o.decidedFrom ?? {}).map(([pkg, r]) => [`${pkg}/decided`, r])) };
+  const rows: Record<string, Array<Record<string, string>>> = { proposals: (o.proposals ?? PROPOSALS).map((r) => ({ type: PROPOSES, ...r })), decides: o.decides ?? [], decided: o.decided ?? [], messages: o.messages ?? [], ...Object.fromEntries(Object.entries(o.decidedFrom ?? {}).map(([pkg, r]) => [`${pkg}/decided`, r])) };
   const no = (): never => {
     throw new Error("not used");
   };
@@ -115,6 +116,10 @@ function cockpit(o: { routes?: Record<string, string[]>; byKey?: Record<string, 
       }
       // the thread query of a cockpit that does not answer (the parity window waited 13 s for it)
       if (req.name === "thread" && o.threadNeverAnswers) return new Promise(() => undefined);
+      if (req.name === "lanes") {
+        const vars = ["lane", "session", "key", "areas", "state"];
+        return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { results: { head: { vars }, results: { bindings: (o.lanes ?? []).map((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, { type: k === "lane" ? "uri" : "literal", value: v }]))) } } } } };
+      }
       if (req.name === "routes" || req.name === "lane") {
         const by = req.name === "routes" ? "AREA" : "KEY";
         const v = String(req.bindTerms?.[by]?.value ?? req.bind?.[by] ?? "");
@@ -371,6 +376,21 @@ test("Decisions view: Reject and Answer differently are acts on the decision, ea
   h.pickAnswer = undefined;
   assert.equal(await wb.decisionActions(`dv:${P1}`), undefined);
   assert.equal(h.dialogs.length, 3);
+});
+
+test("the lanes of every signer and every open area come from one ask where the lane package brings lanes; without it each is asked", async () => {
+  const messages = ["qa", "docs", "ops"].map((area, i) => ({ msg: iri("abc"[i] as string), kind: "https://kton.dev/v/threads/opens", area, title: area, text: "t", from: "helper", fromTier: "self", s: "https://kton.dev/agent/eeee000011112222", when: "2026-12-15T12:00:00Z" }));
+  const lane = (n: string, key: string, areas: string) => ({ lane: `urn:kton:lane:${n}`, session: n, key, areas, state: "open" });
+  const asks = (x: { c: { state: { asked: string[] } } }) => x.c.state.asked.filter((n) => ["lane", "lanes", "routes"].includes(n)).sort();
+  const one = await window({ messages, lanes: [lane("proposer-1", K1, "qa"), lane("proposer-2", K2, "docs")] }, ["proposer-1", "proposer-2"]);
+  await settle();
+  assert.deepEqual(asks(one), ["lanes"]);
+  const [d1] = decisionsTree(one.h);
+  assert.match(d1?.tooltip ?? "", /Open the lane's session: proposer-1$/);
+  assert.ok(one.h.logs.includes("lane routes: area docs -> proposer-2") && one.h.logs.includes("lane routes: area ops -> no lane"), one.h.logs.join("\n"));
+  const each = await window({ messages, byKey: { [K1]: ["proposer-1"] }, routes: { docs: ["proposer-2"] } }, ["proposer-1"]);
+  await settle();
+  assert.deepEqual(asks(each), ["lane", "lane", "routes", "routes", "routes"]);
 });
 
 test("Decisions view: Open the lane's session opens the proposer's lane (lane@1 lane by the signer's key), never the area's route; it opens that lane's terminal", async () => {

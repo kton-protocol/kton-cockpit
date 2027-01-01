@@ -9,6 +9,8 @@ Revision 5 adds the queries `open` (the messages still open, `AREA` optional) an
 one key's requests after a time), so a window reads what it shows rather than every message; templates, controls
 and the other queries are those of revision 4. Where decisions@1 is admitted too, both bring an `open`: ask them
 as `threads/open` and `decisions/open`.
+Revision 6 makes `answers-since` fast: the same rows and columns, but in a registry of a few thousand claims it took
+longer than the 30 s an ask may run, and now takes about a second. Everything else is that of revision 5.
 
 The one message model (ADR-035 section 1): a thread is opened in an area (`opens`), owned (`takes`, `hands`), talked on
 (`posts`), parked (`waits`, `resumes`) and ended (`closes`). Other packages' messages join a thread through a
