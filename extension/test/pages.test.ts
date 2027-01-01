@@ -167,3 +167,9 @@ test("sign dialog: Cancel gets the focus again until it holds (page focus, visib
   q.winOn["focus"]?.();
   assert.equal((q.document["activeElement"] as { id: string }).id, "iknow");
 });
+
+test("the conditions of an answer: Remove stands 8 px beside its condition", () => {
+  const html = decisionPage({ msg: "sha256:" + "1".repeat(64), title: "T", options: JSON.stringify([{ id: "a", label: "A" }]) }, N, { conditions: { when: ["before"] } });
+  assert.match(html, /#conds button\{margin-left:8px\}/);
+  assert.match(html, /x\.textContent='Remove'/);
+});
