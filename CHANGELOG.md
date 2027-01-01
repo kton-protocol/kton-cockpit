@@ -90,6 +90,10 @@
   a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. This
   needs the new shim: run `cockpit recorder install` after the update and open new terminals. What was recorded before
   stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
+  older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
+  deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
+  one is missing, says so and what to do; `record on` says it too. Checked by `recorder/recordermod/servicefolder_test.go`.
 - **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
   lane's terminal program before the view starts. A window closed in between left the lane stopped until someone started
   it. Now the host's sweep starts it again when the window's hold on the lane has lapsed, after about 2 to 3 minutes. A

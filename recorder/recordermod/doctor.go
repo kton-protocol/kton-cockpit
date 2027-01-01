@@ -45,6 +45,9 @@ type doctorEnv struct {
 	dir          string // where it was asked: the project folder is found upward from here
 	home         string
 	watchUp      func(url string) bool
+	// watches says what is wrong when the running ktonwatch does not keep the recordings of the project; "" when nothing
+	// is known to be
+	watches func(url, project string) string
 	// self is the program that runs (os.Executable, links resolved): the cockpit, whatever it is called
 	// (cockpit, cockpit-improve, cockpit-recorder-linux-amd64 as downloaded); "" when it cannot be told.
 	self     string
@@ -94,6 +97,13 @@ func realDoctorEnv() doctorEnv {
 			}
 			_, ok := cfg["web"]
 			return ok
+		},
+		watches: func(url, project string) string {
+			cache, err := traceCache()
+			if err != nil {
+				return ""
+			}
+			return serviceMisses(watch.WatchedIn(cache), serviceFolders, url, project)
 		},
 	}
 }
@@ -236,7 +246,13 @@ func doctor(e doctorEnv) doctorReport {
 	watch, from := watchURL(e)
 	switch {
 	case e.watchUp(watch):
-		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "works", Reason: "ktonwatch answers at " + watch + " (" + from + ")"})
+		c := doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "works", Reason: "ktonwatch answers at " + watch + " (" + from + ")"}
+		if e.watches != nil {
+			if says := e.watches(watch, p.Project); says != "" {
+				c.Verdict, c.Reason, c.Fix = "no", says, serviceMissesFix
+			}
+		}
+		add(c)
 	case inPath(e, "ktonwatch", prefix):
 		add(doctorCheck{Area: "install", Item: "ktonwatch", Verdict: "falls back", Reason: "installed, but no ktonwatch answers at " + watch + " (" + from + "): recordings are kept and shown once it runs", Fix: "ktonwatch serve"})
 	default:
