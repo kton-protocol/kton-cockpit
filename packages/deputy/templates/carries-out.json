@@ -2,7 +2,7 @@
   "name": "carries-out",
   "target": "claim",
   "predicate": "https://kton.dev/v/deputy/carries-out",
-  "note": "Done: the subject is a deputes (the decision is carried out) or a rewinds (it is undone). Counts only from a key that holds the role. ref names what shows it.",
+  "note": "Done: the subject is a deputes (the decision is carried out) or a rewinds (it is undone; due by the end of the day after the rewinds was signed). Counts only from a key that holds the role. ref names what shows it.",
   "fields": {
     "text": {"type": "string", "required": true},
     "ref": {"type": "string", "required": false},

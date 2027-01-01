@@ -2047,7 +2047,7 @@ every standing `composed-of`, and with `SPECTRUM` bound the composed spectra who
 
 kton-cockpit ships three packages for work that a role does for a person, each usable without the others and never built
 in: `deputy@1` (templates `holds`, `delegates`, `deputes`, `confirms`, `rewinds`, `carries-out`; queries `deputed`,
-`undelegated`, `outward`; controls `confirms`, `rewinds`), `briefing@1` (`item`, `briefs`, `calls`, `hears`; `latest`, `items`, `calling`,
+`undelegated`, `overdue`, `outward`; controls `confirms`, `rewinds`), `briefing@1` (`item`, `briefs`, `calls`, `hears`; `latest`, `items`, `calling`,
 `left-out`, `unbriefed`; control `hears`) and `risk@1` (`assesses`, `risk`; `verdicts`, `unsound`; no controls). Their sources are in
 `packages/<name>/`, whose READMEs are normative for fields and columns; the builds sealed with the package key
 `f0e3240cff7089ab` are in `packages/<name>@1/`: deputy@1 package `sha256:66255fb3c100ab2023aa31ddf53c9e0b21dbd6f1a938e2107f6578c9b0f7c657`, revision 1 `sha256:6c82e511dedee3990e1a2f80cf12f4ff3dd585d436af5dfcdf8e0beec586ae70`; briefing@1
@@ -2060,7 +2060,11 @@ signer). `deputed` MUST give the state by the latest word of that person: `waiti
 key the person gave the role carried the rewind out; in the same second a rewind wins. A word counts from the
 person's key or from a key linked to it by member@1 when it was signed (§8.11), and from no other. `undelegated` MUST find a
 decision whose delegation is not in view, was signed by another key than `PERSON` (when bound), was not in force when
-the decision was signed, or does not list its `kind`, and one whose signer did not hold the role then.
+the decision was signed, or does not list its `kind`, and one whose signer did not hold the role then. A rewind is to be
+carried out by the end of the day after it was signed. `overdue` MUST find each standing rewind that a key the person gave
+the role did not carry out by then, in the days of `ZONE` and as of `ASOF` as `unbriefed` reads them, with `state` `asked`
+when such a key signed a `calls` (briefing@1) about it for the person before then, and `late` otherwise. One that was asked
+about MUST stay a finding until it is carried out.
 
 **briefing@1.** A briefing holds the items its signer signed about its IRI no later than its `briefs`. An item that names
 another in `under` MUST NOT count as naming its claim. `unbriefed` MUST find a deputy decision that no briefing for its person
@@ -2075,7 +2079,8 @@ that answer. `calling` MUST return only the calls that `KEY` signed, and none wi
 
 > **Checked by:** `TestNeutralPackages_TheSealedBuildsAreTheSourcesSealedWithThePackageKey`,
 > `TestNeutralPackages_CarryNoNonNeutralIRIAndNoPersonName`, `TestNeutralPackages_DeputyBriefingRiskSignWithEveryTemplate`,
-> `TestNeutralPackages_DeputyDeputed`, `TestNeutralPackages_DeputyUndelegatedAndOutward`, `TestNeutralPackages_BriefingUnbriefed`,
+> `TestNeutralPackages_DeputyDeputed`, `TestNeutralPackages_DeputyUndelegatedAndOutward`, `TestNeutralPackages_DeputyOverdue`,
+> `TestNeutralPackages_BriefingUnbriefed`,
 > `TestNeutralPackages_BriefingLeftOutCallsLatestItems`, `TestNeutralPackages_RiskVerdictsAndUnsound`.
 
 ## 9 ask
