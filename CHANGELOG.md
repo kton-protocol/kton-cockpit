@@ -81,6 +81,11 @@
   the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
   reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
   threads@1: install `packages/threads@1` again in the registry the windows read.
+- **The editor's *Reproduce* starts a script with its arguments.** Without docker it ran `fit.R` where the recording says
+  `Rscript fit.R run1`, so a script that needs its arguments made nothing. It now starts in the same folder of the copy
+  too, and an argument that names a path in the project names the copy's, so it does not make the script write
+  over the original. *Recomputable with* has the arguments of a script started by `system("Rscript …")` as well. kton-recorder
+  0.7.6. Checked by `recorder/watch/recomputable_test.go` and `recorder/positron/noshell.test.js`.
 - **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
   thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
   not be read.

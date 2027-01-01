@@ -478,6 +478,36 @@ async function baseOnFile(uri) {
   vscode.window.showInformationMessage(`kton: ${r.said}`);
 }
 
+// an argument that names a path in the project names the copy's instead: a reproduction must not write over the
+// original. In doubt it is the copy's: only a name that goes on (/project-old, /else/project) is another path.
+const NAME = /[\p{L}\p{N}_.-]/u;
+function inCopy(arg, project, dir) {
+  const real = realPath(project);
+  // R reads ~ as the home folder, where the shell left it: --out=~/project/o.csv, or in quotes
+  const long = arg.replace(/(?<![\p{L}\p{N}_.\/~-])~(?=\/)/gu, () => home);
+  if (long !== arg) { const to = inCopy(long, project, dir); return to === long ? arg : to; }
+  for (const root of new Set([project, real])) {
+    let to = '', at = 0;
+    for (let i = arg.indexOf(root); i >= 0; i = arg.indexOf(root, i + root.length)) {
+      const before = arg.slice(at, i), after = arg[i + root.length];
+      const other = NAME.test(before.slice(-1)) && !/(^|[^\p{L}\p{N}_.-])-[A-Za-z]$/u.test(before); // -o/project/x is an option's
+      if (arg.startsWith(dir, i) || other || (after !== undefined && NAME.test(after))) continue;
+      to += before + dir; at = i + root.length;
+    }
+    arg = to + arg.slice(at);
+  }
+  // the project by another name: a link to it, or a path with ..
+  return arg.replace(/(?<![\p{L}\p{N}_.-])\/[^\s'"`(),;:=]+/gu, (p) => {
+    const r = realPath(p);
+    return p.startsWith(dir) ? p : r === real ? dir : r.startsWith(real + path.sep) && !r.startsWith(realPath(dir)) ? dir + r.slice(real.length) : p;
+  });
+}
+// realPath: p without links, also when its last parts do not exist yet
+function realPath(p) {
+  p = path.resolve(p);
+  try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(realPath(path.dirname(p)), path.basename(p)); }
+}
+
 async function reproduce(project, target, sum) {
   if (await reproduceInContainers(project, target, sum)) return;
   out.show(true);
@@ -508,7 +538,12 @@ async function reproduce(project, target, sum) {
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)}` }, async () => {
     if ((v.kind === 'scripts' || v.kind === 'scripts-with-gaps') && (v.scripts || []).length) {
       for (const s of v.scripts) {                       // the scripts you know, one after the other
-        const code = await run(recordedR('--no-save', '-q', '-f', rel(s.path)), dir, env);
+        const from = s.dir && inside(s.dir) ? s.dir : project;   // the folder it was started in, here in the copy
+        if (s.dir && !inside(s.dir)) { notes.push(`${rel(s.path)} was started in ${s.dir}, outside the project; here it starts in the copy`); out.appendLine('  note: ' + notes[notes.length - 1]); }
+        const cwd = path.join(dir, rel(from));
+        fs.mkdirSync(cwd, { recursive: true });
+        const args = (s.args || []).map((a) => inCopy(a, project, dir));
+        const code = await run(recordedR('--no-save', '-q', '-f', inside(s.path) ? path.relative(from, s.path) : s.path, ...(args.length ? ['--args', ...args] : [])), cwd, env);
         if (code !== 0) { out.appendLine(`  ${rel(s.path)} exited with ${code}`); break; }
       }
     } else {                                              // the steps as recorded, as one script
@@ -2216,4 +2251,4 @@ function activate(context) {
 }
 
 function deactivate() {}
-module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, recorderState, cliStory, openStory, storyOfFile, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
+module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, inCopy, publishedSteps, recorderState, cliStory, openStory, storyOfFile, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };

@@ -95,12 +95,13 @@ test('no shell, no interpreter: publish, local reproduction, recorder r', { time
       s2: { cmd: `${write} run1.lst "OFV 104.561 at 12:00"`, outputs: [{ path: 'run1.lst', use: true }] },
       s3: { cmd: `${write} piped.txt x | tee y`, outputs: [{ path: 'piped.txt', use: true }] },
     };
+    let scripts = [{ path: path.join(project, 'a.R') }];
     server = http.createServer((q, res) => {
       const u = new URL(q.url, 'http://x');
       if (u.pathname === '/api/story') return res.end(JSON.stringify({ repo: project, steps: ['s1', 's2', 's3'].map((s) => ({ session: s, task: 't', writes: ['x'] })) }));
       if (u.pathname === '/api/files') return res.end(JSON.stringify(files));
       if (u.pathname === '/api/draft') return res.end(JSON.stringify({ inputs: [], ...drafts[u.searchParams.get('session')] }));
-      if (u.pathname === '/api/recipe') return res.end(JSON.stringify({ sources: [], steps: [], verdict: { kind: 'scripts', scripts: [{ path: path.join(project, 'a.R') }] } }));
+      if (u.pathname === '/api/recipe') return res.end(JSON.stringify({ sources: [], steps: [], verdict: { kind: 'scripts', scripts } }));
       res.statusCode = 404; res.end('{}');
     });
     await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -155,9 +156,51 @@ test('no shell, no interpreter: publish, local reproduction, recorder r', { time
     assert.strictEqual(k[0].opts.env.KTON_TRACE_HASH, k[0].opts.cwd);
     assert.ok(said.some((l) => l.includes('recorder r -- --no-save -q -f a.R')), 'what recorder r said is shown: ' + said.join(''));
     noShell('recorder r');
+    // a script goes again with its arguments, in the folder it was started in; a name in the project is the copy's
+    scripts = [{ path: path.join(project, 'a.R'), dir: path.join(project, 'sub'), args: ['run 1', path.join(project, 'in.csv'), '--out=' + path.join(project, 'o'), `out='${project}/o.csv'`, `dirs=c("${project}", "${project}/b")`, project + '-old/x', '/else' + project] },
+      { path: path.join(project, 'a.R'), dir: '/elsewhere', args: [] }];
+    seen.length = 0;
+    await ext.reproduce(project, path.join(project, 'out.txt'), sha('hello world\n'));
+    const w = seen.filter((x) => x.file === cockpit && x.args[0] === 'recorder');
+    const copy = w[1].opts.cwd;
+    assert.ok(copy.startsWith(path.join(process.env.HOME, '.cache', 'kton-cockpit', 'repro')), copy);
+    assert.strictEqual(w[0].opts.cwd, path.join(copy, 'sub'));
+    assert.deepStrictEqual(w[0].args.slice(3), ['--no-save', '-q', '-f', path.join('..', 'a.R'), '--args', 'run 1', path.join(copy, 'in.csv'), '--out=' + path.join(copy, 'o'), `out='${copy}/o.csv'`, `dirs=c("${copy}", "${copy}/b")`, project + '-old/x', '/else' + project]);
+    assert.deepStrictEqual(w[1].args.slice(3), ['--no-save', '-q', '-f', 'a.R']);
+    assert.ok(said.some((l) => l.includes('a.R was started in /elsewhere, outside the project')), said.join(''));
     assert.deepStrictEqual(shown.errors, []);
   } finally {
     if (server) { server.close(); server.closeAllConnections(); } // an open server would keep a failed run alive
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// whatever form an argument has, one that names a path in the project never reaches the original
+test('an argument of a reproduced script names the copy, not the project', () => {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kton-incopy-')));
+  try {
+    const p = path.join(d, 'pro ject'), c = path.join(d, 'copy'), link = path.join(d, 'link');
+    for (const x of [p, c, p + '-old', path.join(d, 'else')]) fs.mkdirSync(x);
+    fs.symlinkSync(p, link);
+    const to = (a) => ext.inCopy(a, p, c);
+    for (const [form, want] of [
+      [(x) => x], [(x) => `${x}/o.csv`], [(x) => `--out=${x}/o.csv`], [(x) => `-o${x}/o.csv`], [(x) => `out='${x}/o.csv'`], [(x) => `out="${x}"`],
+      [(x) => `c('${x}/a','${x}/b')`], [(x) => `c(${x}/a, ${x}/b)`], [(x) => `a ${x}/b`], [(x) => `{"out":"${x}/o"}`], [(x) => `[${x}/o]`],
+      [(x) => `file://${x}/o.csv`], [(x) => `${x}/a:${x}/b`], [(x) => `<${x}|`],
+    ]) assert.strictEqual(to(form(p)), form(c));
+    assert.strictEqual(to(link), c);
+    const h = os.homedir(), hp = path.join(h, 'a project'); // ~ as R reads it; it need not exist
+    for (const form of [(x) => `${x}/o.csv`, (x) => `--out=${x}/o.csv`, (x) => `out='${x}/o.csv'`, (x) => `c("${x}/a", "${x}/b")`])
+      assert.strictEqual(ext.inCopy(form('~/a project'), hp, c), form(c));
+    for (const a of ['~/else/x', '~', 'a~/b', '/x/~/a project', '~user/a project/x']) assert.strictEqual(ext.inCopy(a, hp, c), a);
+    assert.strictEqual(to(`out='${link}/new/o.csv'`), `out='${c}/new/o.csv'`, 'a link to it, a folder not there yet');
+    assert.strictEqual(to(`${d}/else/../link/o`), `${c}/o`);
+    for (const a of [`${p}-old/x`, `${p}.bak`, `/else${p}`, `${d}/else/x`, 'a/b', '1/2', '', `${p}é/x`]) assert.strictEqual(to(a), a);
+    assert.strictEqual(ext.inCopy(`${link}/o`, link, c), `${c}/o`, 'the project opened by its link');
+    assert.strictEqual(ext.inCopy(`${p}/o`, link, c), `${c}/o`);
+    const inside = path.join(p, 'copy'); // the copy's folder lies in the project: named once
+    fs.mkdirSync(inside);
+    assert.strictEqual(ext.inCopy(`${p}/o`, p, inside), `${inside}/o`);
+    assert.strictEqual(ext.inCopy(`${link}/o`, link, inside), `${inside}/o`);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

@@ -851,6 +851,9 @@ func rScriptArg(cmdline, cwd string) string {
 	}
 	path := ""
 	for i := 1; i < len(f); i++ {
+		if f[i] == "--args" || prog == "Rscript" && path != "" {
+			break // the rest is the script's own: Rscript fit.R --file=in.csv
+		}
 		switch {
 		case f[i] == "-f" && i+1 < len(f):
 			path = f[i+1]

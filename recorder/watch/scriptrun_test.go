@@ -124,6 +124,9 @@ func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
 	if st := sv.Recipe(repo, two, ""); st == nil || st.Verdict.Command != "Rscript fit.R run1" {
 		t.Errorf("recomputable with %+v, want the command as typed", st)
 	}
+	if st := sv.Recipe(repo, two, ""); st == nil || len(st.Verdict.Scripts) != 1 || strings.Join(st.Verdict.Scripts[0].Args, " ") != "run1" || st.Verdict.Scripts[0].Dir != repo {
+		t.Errorf("a later line of the run: %+v, want its arguments and folder", st)
+	}
 	check("as recorded", "Rscript fit.R run1", "report.html two.csv ")
 	put(`{"key":"s1/1","outputs":["report.html"]}`)
 	check("corrected on line 1", "Rscript fit.R run1", "report.html ")
