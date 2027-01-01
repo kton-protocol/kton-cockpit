@@ -85,6 +85,7 @@ func TestNeutralPackages_ThreadsAnswersSince(t *testing.T) {
 	subject := publishOne(t, n.r).FotonID
 	mine := n.say(t, "", "opens", subject, map[string]string{"title": "mine", "area": "build"})
 	q := n.say(t, "", "posts", mine, map[string]string{"text": "and this?", "kind": "question"})
+	wait := n.say(t, "", "waits", mine, map[string]string{"on": "lead"})
 	old := n.say(t, "lead", "posts", mine, map[string]string{"text": "old answer", "kind": "answer"})
 	theirs := n.say(t, "lead", "opens", subject, map[string]string{"title": "theirs", "area": "docs"})
 	var since string
@@ -100,14 +101,22 @@ func TestNeutralPackages_ThreadsAnswersSince(t *testing.T) {
 	fresh := n.say(t, "lead", "posts", mine, map[string]string{"text": "new answer", "kind": "answer"})
 	n.say(t, "lead", "posts", mine, map[string]string{"text": "fyi", "kind": "info"}) // no answer
 	closesQ := n.say(t, "peer", "closes", q, map[string]string{"outcome": "answered", "text": "see above"})
+	closesWait := n.say(t, "lead", "closes", wait, map[string]string{"outcome": "here"})
+	closesMine := n.say(t, "lead", "closes", mine, map[string]string{"outcome": "done"})
+	closesOld := n.say(t, "peer", "closes", old, map[string]string{"outcome": "seen"})                        // about lead's message, not ME's
 	toThem := n.say(t, "", "posts", theirs, map[string]string{"text": "my answer to them", "kind": "answer"}) // not to ME
 
 	for _, me := range []string{strings.ToUpper(n.own), n.ownAgent} {
 		rows := n.ask(t, "answers-since", map[string]string{"ME": me, "SINCE": since}, nil)
-		want(t, "answers-since ME="+me, colOf(rows, "d"), sortedOf(iriOf(fresh), iriOf(closesQ)))
+		want(t, "answers-since ME="+me, colOf(rows, "d"), sortedOf(iriOf(fresh), iriOf(closesQ), iriOf(closesWait), iriOf(closesMine)))
 		newestFirst(t, "answers-since", rows, "when")
 		for _, r := range rows {
 			switch r["d"] {
+			case iriOf(closesWait), iriOf(closesMine):
+				about := map[string]string{iriOf(closesWait): iriOf(wait), iriOf(closesMine): iriOf(mine)}[r["d"]]
+				if r["answers"] != about || r["closes"] != about || r["thread"] != iriOf(mine) || r["area"] != "build" {
+					t.Errorf("answers-since: the closes of a wait or a root: %v", r)
+				}
 			case iriOf(fresh):
 				if r["answers"] != iriOf(mine) || r["closes"] != "" || r["thread"] != iriOf(mine) || r["area"] != "build" ||
 					r["text"] != "new answer" || r["fromTier"] != "leads" || r["kind"] != "https://kton.dev/v/threads/posts" {
@@ -121,9 +130,9 @@ func TestNeutralPackages_ThreadsAnswersSince(t *testing.T) {
 			}
 		}
 	}
-	// the time before the old answer brings it too; lead's requests bring only the reply to lead's thread
+	// the time before the old answer brings it too; lead's requests bring the reply to lead's thread and the closes about lead's post
 	want(t, "answers-since from the start", colOf(n.ask(t, "answers-since", map[string]string{"ME": n.own, "SINCE": "2000-01-01T00:00:00Z"}, nil), "d"),
-		sortedOf(iriOf(old), iriOf(fresh), iriOf(closesQ)))
-	want(t, "answers-since for lead", colOf(n.ask(t, "answers-since", map[string]string{"ME": n.lead, "SINCE": since}, nil), "d"), sortedOf(iriOf(toThem)))
+		sortedOf(iriOf(old), iriOf(fresh), iriOf(closesQ), iriOf(closesWait), iriOf(closesMine)))
+	want(t, "answers-since for lead", colOf(n.ask(t, "answers-since", map[string]string{"ME": n.lead, "SINCE": since}, nil), "d"), sortedOf(iriOf(toThem), iriOf(closesOld)))
 	want(t, "answers-since without SINCE", colOf(n.ask(t, "answers-since", map[string]string{"ME": n.own}, nil), "d"), nil)
 }

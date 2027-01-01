@@ -60,6 +60,10 @@
   older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
   deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
   one is missing, says so and what to do; `record on` says it too. Checked by `recorder/recordermod/servicefolder_test.go`.
+- **The answers to your requests are found in about a second in a large registry.** In a registry of a few thousand claims
+  the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
+  reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
+  threads@1: install `packages/threads@1` again in the registry the windows read.
 - **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
   thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
   not be read.
