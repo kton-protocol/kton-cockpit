@@ -61,8 +61,8 @@ the C compiler if there is one. To record:
   `cockpit recorder install --profile` adds a line that does this to your `~/.bashrc` (or `~/.zshrc`), with the
   cockpit that ran install; it replaces such a line an earlier install wrote.
   Programs it joins by a pipe (`cut a | sort > b`) are one step. The shell itself is not recorded, since it started
-  before: a file that its own commands write (`echo`, a `while read` loop) is seen only in a shell started after it
-  (`exec bash`).
+  before: a file that its own commands write (`echo`, a `while read` loop) is seen only in a shell started after it:
+  type `exec bash` in the terminal. Do not put that into `~/.bashrc`: the shell would start itself again and again.
 - **One program:** `cockpit recorder exec -- <cmd>` starts it recorded.
 - **R in a terminal:** `cockpit recorder r` in the project folder (`KTON_R=radian` for radian).
 
