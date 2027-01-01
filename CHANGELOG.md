@@ -62,6 +62,10 @@
   it. When the cockpit refuses a step, the ones after it are not signed, and the terminal says how many were. The
   question before the check-in also names changes by hand, which are not signed. Checked by
   `recorder/positron/words.test.js` and `runsteps.test.js`.
+- **The answers to your requests are found in about a second in a large registry.** In a registry of a few thousand claims
+  the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
+  reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
+  threads@1: install `packages/threads@1` again in the registry the windows read.
 - **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
   thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
   not be read.
