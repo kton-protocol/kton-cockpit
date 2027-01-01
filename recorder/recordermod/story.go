@@ -1,6 +1,7 @@
 package recordermod
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -37,6 +38,9 @@ type storyStep struct {
 	// SignerName is what this repository's trust configuration calls the key that verified the record (a keyid
 	// is not a person): "user-a (self)"; empty when no trusted key there has that keyid.
 	SignerName string `json:"signerName,omitempty"`
+	// Owner is whose step it is. A record the backend rebuilt here is signed by this checkout's key, whoever made the
+	// step: its owner is the backend's word, or not known.
+	Owner *storyOwner `json:"owner,omitempty"`
 	// BasedOn is the record's signed corpus.
 	BasedOn     []string     `json:"basedOn"`
 	Description []string     `json:"description"`
@@ -66,6 +70,46 @@ type storyStep struct {
 	Notes         []storyNote `json:"notes,omitempty"`
 	EarlierNotes  []storyNote `json:"earlierNotes,omitempty"`
 	SignedReviews []storyNote `json:"signedReviews,omitempty"`
+}
+
+type storyOwner struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	Mine bool   `json:"mine"`
+	From string `json:"from"` // key: who signed the record; backend: what the backend's step says, not signed
+}
+
+// ownerOf is whose step the record f is: the backend's word for a record rebuilt here, else who signed it; own is the
+// key this checkout signs with. rec may be nil.
+func ownerOf(f *cockpit.Foton, rec *cockpit.AskResult, w StepWords, own string) *storyOwner {
+	if w.Owner != nil && (w.Owner.ID != "" || w.Owner.Name != "") {
+		return &storyOwner{ID: w.Owner.ID, Name: w.Owner.Name, Mine: w.Owner.Mine, From: "backend"}
+	}
+	if rebuilt(f.ID, w) || signer(f) == "" {
+		return nil
+	}
+	o := &storyOwner{ID: signer(f), Mine: signer(f) == own, From: "key"}
+	if rec != nil {
+		o.Name = rec.SignerName // "user-a (self)": the key's name and its trust tier, where a colleague's key can be too
+		if at := strings.LastIndex(o.Name, " ("); at > 0 {
+			o.Name = o.Name[:at]
+		}
+	}
+	return o
+}
+
+// ownKey is the id of the key this checkout signs its steps with, "" when it has none.
+func ownKey(ctx context.Context, c *cockpit.Cockpit) string {
+	cfg, err := c.Config(ctx)
+	if err != nil || cfg.PlanktonKey == "" {
+		return ""
+	}
+	return cockpit.CheckKey(cfg, "fotons", cfg.Identity.SessionID, cfg.PlanktonKey).KeyID
+}
+
+// rebuilt says whether the record id was made here from a backend's step that was published as another foton.
+func rebuilt(id string, w StepWords) bool {
+	return publisherID(id) != id || w.Published != "" && w.Published != id
 }
 
 type storyInput struct {
@@ -172,8 +216,15 @@ func cmdStory(ctx context.Context, args []string) error {
 		if st.WordsFrom != "" {
 			from = "  (from the " + st.WordsFrom + ")"
 		}
+		if o := st.Owner; o != nil && o.From == "backend" {
+			fmt.Printf("      step of    %s  (from the step)\n", cmp.Or(o.Name, o.ID))
+		}
 		if st.SignerName != "" {
-			fmt.Printf("      signed by  %s\n", st.SignerName)
+			note := ""
+			if rebuilt(st.ID, StepWords{Published: st.Published}) {
+				note = "  (this folder's record of the step, rebuilt here)"
+			}
+			fmt.Printf("      signed by  %s%s\n", st.SignerName, note)
 		}
 		if shownID(st.ID) != st.ID {
 			fmt.Printf("      here as    %s  (rebuilt from the step)\n", cut(st.ID))
@@ -249,7 +300,11 @@ const (
 func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton, role string) storyStep {
 	st := storyStep{ID: f.ID, Role: role, Cmd: f.Cmd, Signer: f.SignerKeyID, BasedOn: append([]string{}, f.Corpus...),
 		Description: []string{}, Rationale: []string{}, Inputs: []storyInput{}}
-	if rec, err := c.Ask(ctx, cockpit.AskRequest{Query: "record", Ref: f.ID}); err == nil && rec != nil {
+	rec, err := c.Ask(ctx, cockpit.AskRequest{Query: "record", Ref: f.ID})
+	if err != nil {
+		rec = nil
+	}
+	if rec != nil {
 		st.SignerName = rec.SignerName
 	}
 	res, err := aboutRecord(ctx, c, f.ID)
@@ -283,7 +338,9 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	sn := notesOf(res)
 	st.Notes, st.EarlierNotes, st.SignedReviews = sn.Notes, sn.Earlier, sn.Reviews
 	// A backend that keeps the words on its step (improve) is read when there are no claims here.
-	if w, ok := stepWords(ctx, root, f.ID); ok {
+	w, ok := stepWords(ctx, root, f.ID)
+	st.Owner = ownerOf(f, rec, w, ownKey(ctx, c))
+	if ok {
 		if len(st.Description) == 0 && len(st.Rationale) == 0 && (w.Description != "" || w.Rationale != "") {
 			if w.Description != "" {
 				st.Description = append(st.Description, w.Description)
