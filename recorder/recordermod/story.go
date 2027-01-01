@@ -79,23 +79,32 @@ type storyOwner struct {
 	From string `json:"from"` // key: who signed the record; backend: what the backend's step says, not signed
 }
 
-// ownerOf is whose step the record f is: the backend's word for a record rebuilt here, else who signed it. rec may be nil.
-func ownerOf(f *cockpit.Foton, rec *cockpit.AskResult, w StepWords) *storyOwner {
+// ownerOf is whose step the record f is: the backend's word for a record rebuilt here, else who signed it; own is the
+// key this checkout signs with. rec may be nil.
+func ownerOf(f *cockpit.Foton, rec *cockpit.AskResult, w StepWords, own string) *storyOwner {
 	if w.Owner != nil && (w.Owner.ID != "" || w.Owner.Name != "") {
 		return &storyOwner{ID: w.Owner.ID, Name: w.Owner.Name, Mine: w.Owner.Mine, From: "backend"}
 	}
 	if rebuilt(f.ID, w) || signer(f) == "" {
 		return nil
 	}
-	o := &storyOwner{ID: signer(f), From: "key"}
-	if rec != nil && rec.SignerName != "" {
-		name, tier := rec.SignerName, "" // "user-a (self)": the key's name and the trust tier it is in
-		if at := strings.LastIndex(name, " ("); at > 0 {
-			name, tier = name[:at], strings.Trim(name[at:], " ()")
+	o := &storyOwner{ID: signer(f), Mine: signer(f) == own, From: "key"}
+	if rec != nil {
+		o.Name = rec.SignerName // "user-a (self)": the key's name and its trust tier, where a colleague's key can be too
+		if at := strings.LastIndex(o.Name, " ("); at > 0 {
+			o.Name = o.Name[:at]
 		}
-		o.Name, o.Mine = name, tier == "self"
 	}
 	return o
+}
+
+// ownKey is the id of the key this checkout signs its steps with, "" when it has none.
+func ownKey(ctx context.Context, c *cockpit.Cockpit) string {
+	cfg, err := c.Config(ctx)
+	if err != nil || cfg.PlanktonKey == "" {
+		return ""
+	}
+	return cockpit.CheckKey(cfg, "fotons", cfg.Identity.SessionID, cfg.PlanktonKey).KeyID
 }
 
 // rebuilt says whether the record id was made here from a backend's step that was published as another foton.
@@ -330,7 +339,7 @@ func step(ctx context.Context, c *cockpit.Cockpit, root string, f *cockpit.Foton
 	st.Notes, st.EarlierNotes, st.SignedReviews = sn.Notes, sn.Earlier, sn.Reviews
 	// A backend that keeps the words on its step (improve) is read when there are no claims here.
 	w, ok := stepWords(ctx, root, f.ID)
-	st.Owner = ownerOf(f, rec, w)
+	st.Owner = ownerOf(f, rec, w, ownKey(ctx, c))
 	if ok {
 		if len(st.Description) == 0 && len(st.Rationale) == 0 && (w.Description != "" || w.Rationale != "") {
 			if w.Description != "" {

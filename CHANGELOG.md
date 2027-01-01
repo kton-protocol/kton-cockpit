@@ -129,7 +129,8 @@
   rebuilds in a folder are signed with that folder's key, so a colleague's story said *signed by* and the reader's own
   name. Now the line says that it is this folder's record, rebuilt here, and above it stands whose step it is in improve.
   `story --json` has `owner` for each step: `id`, `name`, `mine`, and `from`, which is `key` where the signature says it
-  (git) and `backend` where improve does; it is left out when nobody can say. `signerName` is as before. A check-out of
+  (git) and `backend` where improve does; it is left out when nobody can say. In git `mine` is true for the key this
+  checkout signs with, not for a colleague's key that is trusted as well. `signerName` is as before. A check-out of
   several steps names the same owner. The name needs an improve module that gives it (`StepWords.Owner`). Checked by
   `recorder/recordermod/storyowner_test.go`.
 - **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
