@@ -800,3 +800,58 @@ func TestShim_ALongListOfFolders(t *testing.T) {
 		})
 	}
 }
+
+// A program that reads from a pipe says so, and whether the process that started it may be what writes into it.
+func TestShim_AProgramSaysWhetherItsStarterFeedsIt(t *testing.T) {
+	build(t)
+	for name, c := range map[string]struct {
+		argv []string
+		feed bool
+		want string
+	}{
+		"fed by what started it":      {[]string{opsPath(t), "read", "none"}, true, "r fd=0;fed=1"},
+		"fed by another program":      {[]string{"sh", "-c", "echo 1 | LD_PRELOAD=$SHIM " + opsPath(t) + " read none; :"}, false, "r fd=0"},
+		"the starter only reads, too": {[]string{"sh", "-c", "echo 1 | { LD_PRELOAD=$SHIM " + opsPath(t) + " read none; :; }"}, false, "r fd=0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := exec.Command(c.argv[0], c.argv[1:]...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "SHIM="+built.lib, "KTON_TRACE_LOG="+filepath.Join(dir, "log-%p"))
+			if c.feed {
+				cmd.Env = append(cmd.Env, "LD_PRELOAD="+built.lib)
+				w, err := cmd.StdinPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer w.Close()
+			}
+			if out, err := cmd.Output(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			logs, err := filepath.Glob(filepath.Join(dir, "log-*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, l := range logs {
+				b, err := os.ReadFile(l)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, line := range strings.Split(string(b), "\n") {
+					if strings.Contains(line, "\tends\tr\t") {
+						said := line[strings.LastIndex(line, "\t")+1:]
+						if at := strings.Index(said, ";of="); at >= 0 { // the process it got the pipe from, by its number
+							said = said[:at] + strings.TrimLeft(said[at+4:], "0123456789")
+						}
+						got = append(got, "r "+said)
+					}
+				}
+			}
+			if g := strings.Join(got, ","); g != c.want {
+				t.Errorf("says %q, want %q", g, c.want)
+			}
+		})
+	}
+}

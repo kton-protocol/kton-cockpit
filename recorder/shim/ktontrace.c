@@ -31,7 +31,9 @@
  *   ends      r|w       pipe:[inode]    fd=N;of=PID    right after the exec line a log begins with: the pipes this
  *                                       program got as stdin, stdout, stderr or on its command line, for a shell
  *                                       that is not recorded and so says none; of: the outermost of the
- *                                       processes above it that have the pipe as their own stdin, stdout or stderr
+ *                                       processes above it that have the pipe as their own stdin, stdout or stderr;
+ *                                       fed=1: the process that started it holds the end that writes into it, or
+ *                                       its handles cannot be read
  *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
  *
  * What a program looks up below /proc is not logged (a monitor does so every second).
@@ -70,7 +72,7 @@
 /* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
  * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
  * TestShimSourceID gives the value to put here after a change. */
-__attribute__((used)) static const char shim_source[] = "kton-shim-source:d04d6a765d761164db3ad3f8b04c4fc493ce11aec326110a0d61532c571bcb04";
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:f2379e18a8832145a592643cc22d3696464ab93445e2a19eac7d38d849935668";
 
 static int log_fd = -1;
 static dev_t log_dev;
@@ -215,15 +217,39 @@ static pid_t parent_of(pid_t pid) {
     const char *at = strrchr(st, ')'); /* the name before it can hold anything */
     return at && strlen(at) > 4 ? (pid_t)strtol(at + 4, NULL, 10) : 0;
 }
+/* whether process pid holds the end that writes into the pipe: an editor that sends a program its input */
+static int feeds(pid_t pid, const char *to) {
+    char dir[64], buf[4096];
+    snprintf(dir, sizeof dir, "/proc/%d/fd", (int)pid);
+    int d = (int)syscall(SYS_openat, AT_FDCWD, dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC), found = 0;
+    if (d < 0) return 1; /* an sshd, say: cannot tell */
+    for (long n; !found && (n = syscall(SYS_getdents64, d, buf, sizeof buf)) > 0;) {
+        for (long at = 0; !found && at < n;) { /* struct linux_dirent64: ino 8, off 8, reclen 2, type 1, name */
+            unsigned short len;
+            memcpy(&len, buf + at + 16, sizeof len);
+            const char *name = buf + at + 19;
+            char is[64];
+            struct stat st;
+            ssize_t k = name[0] == '.' ? -1 : readlinkat(d, name, is, sizeof is);
+            /* the link's own mode says how the handle was opened */
+            if (k == (ssize_t)strlen(to) && memcmp(is, to, (size_t)k) == 0 &&
+                syscall(SYS_newfstatat, d, name, &st, AT_SYMLINK_NOFOLLOW) == 0) found = (st.st_mode & S_IWUSR) != 0;
+            at += len;
+        }
+    }
+    syscall(SYS_close, d);
+    return found;
+}
 static void emit_ends(int fd) {
-    char to[64], extra[48];
+    char to[64], extra[64];
     unsigned long long ino;
     const char *mode = pipe_end(fd, to, &ino);
     if (!mode) return;
     pid_t of = 0; /* the outermost of the processes above that have it as their own */
     for (pid_t p = getppid(); p > 1 && has_pipe(p, to); p = parent_of(p)) of = p;
-    if (of) snprintf(extra, sizeof extra, "fd=%d;of=%d", fd, (int)of);
-    else snprintf(extra, sizeof extra, "fd=%d", fd);
+    int l = snprintf(extra, sizeof extra, "fd=%d", fd);
+    if (of) l += snprintf(extra + l, sizeof extra - (size_t)l, ";of=%d", (int)of);
+    if (*mode == 'r' && feeds(getppid(), to)) snprintf(extra + l, sizeof extra - (size_t)l, ";fed=1");
     write_line("ends", mode, to, 0, 0, 0, extra);
 }
 /* the handle an argument names, /dev/fd/63 as <(a) and >(a) are given; 0 when it names none */

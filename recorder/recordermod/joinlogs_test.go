@@ -73,8 +73,8 @@ func ev(ms, pid, ppid int, op, mode, path, extra string) string {
 	return fmt.Sprintf("%d\t%d\t%d\t%s\t%s\t%s\t1\t1\t1\t%s", 1_000_000_000_000+int64(ms)*1_000_000, pid, ppid, op, mode, path, extra)
 }
 
-// stepsOfLogs writes logs into a folder and says what steps they make: "command: reads > writes".
-func stepsOfLogs(t *testing.T, logs map[int][]string) []string {
+// writtenSteps writes logs into a folder and gives the steps they make.
+func writtenSteps(t *testing.T, logs map[int][]string) (out []*traceStep) {
 	t.Helper()
 	dir := t.TempDir()
 	var paths []string
@@ -93,18 +93,25 @@ func stepsOfLogs(t *testing.T, logs map[int][]string) []string {
 		paths = append(paths, p)
 	}
 	slices.Sort(paths)
-	var out []string
 	for _, l := range joinLogs(paths, nil) {
-		for _, s := range l.steps("/p") {
-			line := s.Command + ": " + pathsOf(s.Reads) + " > " + pathsOf(s.Writes)
-			if len(s.Mixed) > 0 {
-				line += " mixed " + strings.Join(s.Mixed, " ")
-			}
-			if len(s.quiet) > 0 {
-				line += " quiet"
-			}
-			out = append(out, line)
+		out = append(out, l.steps("/p")...)
+	}
+	return out
+}
+
+// stepsOfLogs is writtenSteps in words: "command: reads > writes".
+func stepsOfLogs(t *testing.T, logs map[int][]string) []string {
+	t.Helper()
+	var out []string
+	for _, s := range writtenSteps(t, logs) {
+		line := s.Command + ": " + pathsOf(s.Reads) + " > " + pathsOf(s.Writes)
+		if len(s.Mixed) > 0 {
+			line += " mixed " + strings.Join(s.Mixed, " ")
 		}
+		if len(s.quiet) > 0 {
+			line += " quiet"
+		}
+		out = append(out, line)
 	}
 	slices.Sort(out)
 	return out

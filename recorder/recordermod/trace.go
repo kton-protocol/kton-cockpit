@@ -70,6 +70,8 @@ type traceStep struct {
 
 	// quiet is when a program that logs nothing (pandoc is static) may have written files under the step
 	quiet []span
+	// unseen are the programs of it that got a pipe to read from, into which nothing recorded wrote
+	unseen []string
 
 	rootPID, rootPPID int
 }
@@ -566,6 +568,19 @@ func (l *logFile) steps(root string) []*traceStep {
 		info.ranIn = append(info.ranIn, c.first.Path)
 	}
 	steps := parseEvents(l.events(), marked, root, info)
+	parts := l.parts
+	if len(parts) == 0 {
+		parts = []*logFile{l}
+	}
+	for _, p := range parts {
+		if f := toolcall.SplitCmdline(p.first.Extra); p.unseen && !marked && l.kind != shellTyped && len(f) > 0 {
+			for _, s := range steps {
+				if name := filepath.Base(f[0]); !slices.Contains(s.unseen, name) {
+					s.unseen = append(s.unseen, name)
+				}
+			}
+		}
+	}
 	if l.pipe != nil {
 		roots := rootForms(root)
 		cmd, cwd := l.pipe.command(roots)

@@ -102,6 +102,13 @@
   `install --profile`. There the shell itself is not recorded, so what it does itself in a pipeline
   (`while read x; do echo $x; done > b`) is not seen. This needs the new shim: run `cockpit recorder install` after the
   update and open new terminals. What was recorded before stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **Check-in says when a program was given input through a pipe and what wrote into the pipe was not recorded.** In
+  `while read x; do echo $x | sort > b; done` the shell's own `echo` feeds `sort`, and a static program in a pipeline
+  records nothing; the step of `b` then lacked that input without a word about it. Now the step has a note that names the
+  program, in the list and in `--json`. It says nothing where the program that started this one feeds it itself, as an
+  editor does, and nothing when at least one of several programs that write into the pipe was recorded. This needs the
+  new shim: run `cockpit recorder install` after the update and open new terminals. Checked by
+  `recorder/recordermod/pipelines_test.go` and `recorder/shimtest/shim_test.go`.
 - **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
   older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
   deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this

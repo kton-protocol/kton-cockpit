@@ -34,6 +34,7 @@ type logFile struct {
 	typed    []*logFile         // the logs of the programs typed into this shell
 	console  bool               // it holds commands a person typed into R or Python
 	pipes    bool               // it says which pipes the processes it forked hold
+	unseen   bool               // it read from a pipe, and what wrote into it is in no log
 	ends     []gotEnd           // the pipes its first process got
 
 	parts []*logFile   // the logs of a pipeline typed into a shell; path and first are those of the first
@@ -183,7 +184,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 			for e, ok = r.next(); ok && e.Op == "ends"; e, ok = r.next() {
 				if end, ok := pipeEndOf(e); ok {
 					of, _ := strconv.Atoi(e.KV("of"))
-					l.ends = append(l.ends, gotEnd{end, of})
+					l.ends = append(l.ends, gotEnd{end, of, e.KV("fed") == "1"})
 				}
 			}
 			e = l.first
@@ -259,6 +260,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 	}
 
 	under := map[*logFile]bool{}
+	var holders []holder
 	var piped []*logFile
 	for _, l := range logs {
 		if l.kind == noShell || !could(l) {
@@ -268,6 +270,13 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 			var forks []*fork
 			if l.pipes {
 				forks = l.forks()
+				for _, f := range forks { // when one ended is not known: no later than its shell
+					h := holder{first: f.first.TS, until: l.lastWrite()}
+					for _, e := range f.ends {
+						h.ends = append(h.ends, gotEnd{pipeEnd: e})
+					}
+					holders = append(holders, h)
+				}
 			}
 			for _, f := range forks {
 				for _, c := range cs {
@@ -346,6 +355,12 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 			under[f.log] = true
 		}
 	}
+	for _, l := range logs {
+		if len(l.ends) > 0 {
+			holders = append(holders, holder{l.first.TS, l.lastWrite(), l, l.ends})
+		}
+	}
+	markUnseen(holders)
 	var wants func(l *logFile) bool
 	wants = func(l *logFile) bool {
 		if want(l) || len(l.lent) > 0 || slices.ContainsFunc(l.typed, want) || slices.ContainsFunc(l.parts, wants) {
