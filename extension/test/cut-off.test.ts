@@ -392,14 +392,14 @@ test("a conversation whose window is gone for good goes back to its terminal aft
   await look(1000);
   await look(180_000);
   assert.deepEqual(x.w.calls, ["new: end 700", "new: release", "new: handover", "new: close 700"]);
-  assert.deepEqual(x.now.status, ["s-a is back in its terminal: its conversation window stopped answering"]);
+  assert.deepEqual(x.now.status, ["s-a is back in its terminal: its window stopped answering"]);
   assert.ok(x.now.logs.includes("session s-a: the window of its conversation does not answer for 3 min: ending the conversation (process 700)"));
   assert.deepEqual(x.now.kept, x.now.status, "for a person who comes back");
   assert.deepEqual(x.w.said, [{ session: "s-a", to: "terminal" }]);
   // this window lay in the background meanwhile: the same words
   const z = await both({}, { ...here, presence: () => ({ present: false, since: clock - 300_000 }) });
   await z.now.ct.presenceLook();
-  assert.deepEqual([z.w.calls[0], z.now.status], ["new: end 700", ["s-a is back in its terminal: its conversation window stopped answering"]]);
+  assert.deepEqual([z.w.calls[0], z.now.status], ["new: end 700", ["s-a is back in its terminal: its window stopped answering"]]);
   assert.ok(z.now.logs.includes("session s-a: the window of its conversation does not answer, and no client here for 5 min: ending the conversation (process 700)"));
   // nobody was here, and the person comes back during the look
   let present = false;
@@ -410,7 +410,7 @@ test("a conversation whose window is gone for good goes back to its terminal aft
 
 test("another window ended a conversation whose window stopped answering: a window whose row said so tells why it does not any more", async () => {
   const gone = { presence: () => ({ present: false, since: 0 }), leftOpenMs: () => 1000, keepTakeWhileAway: true };
-  const says = "s-a is back in its terminal: its conversation window stopped answering";
+  const says = "s-a is back in its terminal: its window stopped answering";
   const x = await both({}, {}, gone);
   x.now.tick();
   await x.old.ct.presenceLook();

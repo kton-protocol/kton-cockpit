@@ -54,7 +54,7 @@ export interface TabExit {
 }
 
 /** Several sessions while nobody was here: their number, as the status bar cuts a long text; the rows say which. */
-export const manyStopped = (n: number): string => `${n} lanes are back in their terminals: their conversation windows stopped answering`;
+export const manyStopped = (n: number): string => `${n} lanes are back in their terminals: their windows stopped answering`;
 
 /** What ending a remembered process did: ended it, it was gone already, or the pid now runs something else (left alone). */
 export type Ended = "ended" | "gone" | "other";
@@ -727,7 +727,7 @@ export class OpenTabs {
     }
   }
   private sayStopped(session: string): void {
-    this.host.status(`${session} is back in its terminal: its conversation window stopped answering`, { untilFront: true, many: manyStopped });
+    this.host.status(`${session} is back in its terminal: its window stopped answering`, { untilFront: true, many: manyStopped });
   }
   private endedElsewhere(session: string): void {
     this.host.log(`session ${session}: another window ends its conversation and hands it back: nothing is handed back or released here`);

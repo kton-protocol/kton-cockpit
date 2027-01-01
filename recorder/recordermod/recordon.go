@@ -260,6 +260,15 @@ func cmdRecord(ctx context.Context, args []string) error {
 	if says, fix := notOwnSays(os.ReadFile, installPrefix(), runtime.GOARCH); says != "" && runtime.GOOS == "linux" {
 		a.Note = says + ". To put it right: " + fix + "; then open new terminals and restart the consoles"
 	}
+	if cache, err := traceCache(); err == nil {
+		url, _ := watchURL(realDoctorEnv())
+		if says := serviceMisses(watch.WatchedIn(cache), serviceFolders, url, filepath.Clean(cfg.RepoRoot)); says != "" {
+			if a.Note != "" {
+				a.Note += ". Also: "
+			}
+			a.Note += says + ". To put it right: " + serviceMissesFix
+		}
+	}
 	if o.json {
 		return printJSON(a)
 	}

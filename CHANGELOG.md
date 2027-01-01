@@ -44,6 +44,9 @@
   option with more than the list can show keeps its whole value.
 - **Two notices say what matters first**, because VS Code cuts long ones: *Waiting for the cockpit to open <session> on
   <machine>* and *Read only, for another to decide: <title>*.
+- **The workbench names a proposal's decider instead of showing the key**, when the name is certain; the key is in the
+  tooltip. The status bar text for a window that stopped answering is shorter, and Remove stands apart from its condition
+  on the decision page.
 - **On improve, the recorder shows the id a step was published under.** A folder set up from improve holds records
   rebuilt from the steps, each with an id nobody else has, and check-in, check-out, status, restore and the story showed
   those. Now they show the published id, which its publisher and everybody else use, in text and in `--json`. In `--json`
@@ -56,6 +59,14 @@
 
 ### Fixed
 
+- **A window no longer waits for slow queries at its start.** On a large registry the inbox waited for the query that looks
+  for the answers to your requests, up to 30 seconds for each key. It is now read in the background and its answers
+  appear when they are there; if it fails, it is asked again after ten minutes or on Refresh. Which lane an area or a
+  signer belongs to comes from one query instead of one for each.
+- **The answers to your requests are found in about a second in a large registry.** In a registry of a few thousand claims
+  the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
+  reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
+  threads@1: install `packages/threads@1` again in the registry the windows read.
 - **`cockpit recorder checkout --list` finds newer versions in a registry of more than 1000 records.** The second
   thousand was asked for in a way the core refuses, so versions there were missing and the list said the records could
   not be read.
@@ -74,6 +85,15 @@
   that repository's files. Now the folder's own store says which files it does not hold as they are here. Folders of
   tools (`node_modules`, `renv`, `.venv`, `__pycache__`) are left out, and a deleted file is not listed. When it cannot
   be known, `notPartNote` says why. Nothing changes in git. Checked by `recorder/recordermod/notpart_test.go`.
+- **Check in in the recorder's extension signs the whole story or says what is missing.** In a git project it went on after
+  a step that failed, signed the later ones and ended with *kton: done*; and a step with an input or a result that had
+  changed since was signed without that file. A step that cannot be signed, because one of its files is not as it was or
+  its command is not known, now stops the check-in before anything is signed, and the message names it and what to do. A
+  file that a correction in the story had ticked, or that came in through an R object, was signed with its new content;
+  now it counts as changed too. When the cockpit refuses a step, the ones after it are not signed, and the terminal says
+  how many were. The question before the check-in also names changes by hand, which are not signed. It needs the
+  `ktonwatch` of this version. Checked by `words.test.js` and `runsteps.test.js` in `recorder/positron` and by
+  `recorder/watch/draft_test.go`.
 - **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`
@@ -82,6 +102,10 @@
   a terminal's own output goes into (`exec > >(tee log)`) joins nothing. A redirect is still not in the command. This
   needs the new shim: run `cockpit recorder install` after the update and open new terminals. What was recorded before
   stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
+  older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
+  deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
+  one is missing, says so and what to do; `record on` says it too. Checked by `recorder/recordermod/servicefolder_test.go`.
 - **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
   lane's terminal program before the view starts. A window closed in between left the lane stopped until someone started
   it. Now the host's sweep starts it again when the window's hold on the lane has lapsed, after about 2 to 3 minutes. A
@@ -113,10 +137,15 @@
   opens the page for reading only. The page says whose it is too.
 - **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
   the new cockpit; it keeps running the old program until it is started again.
+- **A push over SSH no longer hangs for two minutes on an address that does not answer.** A host such as Bitbucket has
+  several addresses. When one did not answer, ssh waited longer than the two minutes the cockpit gives a push, so the push
+  was ended (`signal: killed`) before the next address was tried. Now ssh goes on after 10 seconds, and after 8 where
+  the cockpit reads other registries unattended. An ssh command you set yourself, in `GIT_SSH_COMMAND` or git's
+  `core.sshCommand`, is used as it is. Checked by `TestRemoteGit_SSHLeavesAnAddressThatDoesNotAnswer`.
 - **A command that runs in an image works in a git worktree.** `publish` with an image, `recorder reproduce --sign` and
-  what else runs a step in one failed there with *error mounting tmpfs … /work/.git: not a directory*: in a worktree `.git` is a file, not a folder.
-  The command sees that file empty now, as it sees the folder in a clone. A submodule has such a file too. Checked by
-  `TestContainer_PublishRunsInAWorktree`.
+  what else runs a step in one failed there with *error mounting tmpfs … /work/.git: not a directory*: in a worktree
+  `.git` is a file, not a folder. The command sees that file empty now, as it sees the folder in a clone. A submodule has
+  such a file too. Checked by `TestContainer_PublishRunsInAWorktree`.
 
 ## v0.5.48 — 2026-12-28
 

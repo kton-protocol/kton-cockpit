@@ -5472,6 +5472,69 @@ test("threads/answers-since: asked with ME (the window's key id) and SINCE (now 
   assert.deepEqual(two.asked.filter((q) => q.name === "answers-since").map((q) => q.bindTerms?.["ME"]?.value).sort(), [AKID, PKID].sort());
 });
 
+/** setImmediate a few times: what the window asks after its poll has run */
+const afterPoll = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+
+test("threads/answers-since is never waited for: the inbox and the packages are there while it runs, it takes one background place, and its rows are drawn when they come", async () => {
+  const t = openThreadsTransport();
+  t.answers["N threads/open"] = [OPENS("a", PKID, { title: "My question" }), OPENS("g", HELPER, { title: "Root" })];
+  t.answers["N answers-since"] = [SINCE_ROW("b", "a", HELPER, { text: "Here is how" })];
+  const ask = t.ask.bind(t);
+  const held: Array<() => void> = [];
+  const opts: unknown[] = [];
+  t.ask = (async (req: AskRequest, o?: unknown) => {
+    if (req.name === "answers-since") (opts.push(o), await new Promise<void>((go) => held.push(go)));
+    // the request is the person key's
+    if (req.name === "answers-since" && req.bindTerms?.["ME"]?.value !== PKID) return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: [] } } };
+    return ask(req);
+  }) as typeof t.ask;
+  const { h, wb } = await setup({}, t);
+  await afterPoll();
+  assert.ok(openIn(h.trees["inbox"]).some((n) => (n as TreeNode).label === "Root"), "the inbox is shown");
+  assert.match(h.status.get("poll") ?? "", /open$/);
+  assert.equal(held.length, 1, "one key after the other, and no second reading beside the first");
+  assert.deepEqual(opts, [{ background: true }]);
+  const answers = () => (h.trees["home"] ?? []).find((n) => n.id === "answers")?.children?.map((c) => c.label) ?? [];
+  assert.deepEqual(answers(), ["No answers waiting. Answers to requests you signed show here."]);
+  await wb.refresh();
+  await afterPoll();
+  assert.equal(held.length, 1, "a reading due meanwhile waits for the running one");
+  for (let i = 0; i < 2; i++) (held[i]?.(), await afterPoll());
+  assert.deepEqual(answers(), ["Here is how (qa-decider)"], "drawn without another poll");
+  assert.equal(held.length, 3, "the one due meanwhile follows");
+  for (let i = 2; i < 4; i++) (held[i]?.(), await afterPoll());
+  assert.equal(held.length, 4, "once, not for ever");
+});
+
+test("threads/answers-since that fails is not asked for the other key, nor at the next polls, but when the person refreshes; its answers come from the open threads meanwhile", async () => {
+  const t = openThreadsTransport();
+  t.answers["N threads/open"] = [POST("b", "a", HELPER, { title: "Here is how", postKind: "answer", answers: iri("a") }), OPENS("a", PKID, { title: "My question" })];
+  const ask = t.ask.bind(t);
+  let asks = 0;
+  let broken = true;
+  t.ask = (async (req: AskRequest) => {
+    if (req.name === "answers-since" && (asks++, broken)) return { ok: false, refusal: { code: "timeout", reason: "the query ran longer than its timeout (30s)" } };
+    return ask(req);
+  }) as typeof t.ask;
+  const { h, wb } = await setup({}, t);
+  await afterPoll();
+  const answers = () => (h.trees["home"] ?? []).find((n) => n.id === "answers")?.children?.map((c) => c.label) ?? [];
+  assert.equal(asks, 1);
+  assert.deepEqual(answers(), ["Here is how (qa-decider)"]);
+  await wb.refresh();
+  await afterPoll();
+  assert.equal(asks, 1, "not at each poll");
+  broken = false;
+  void wb.refreshNow();
+  await wb.refresh();
+  await afterPoll();
+  assert.ok(asks >= 3, `both keys after Refresh: ${asks}`);
+  const n = asks;
+  await wb.refresh();
+  await afterPoll();
+  assert.equal(asks, n + 2, "once it answered, every poll asks again");
+});
+
 test("threads/open fallback: a package without the open threads keeps its messages and answers and the window's own filter; a cut answer is one workbench problem, gone when whole", async () => {
   const t = new FakeTransport();
   t.truncated.add("N messages");
@@ -5738,4 +5801,85 @@ test("the side bar's wait for another machine shows in the window's closable not
   assert.deepEqual(h.notices, [{ text: "waiting", closed: false }]);
   n?.close();
   assert.equal(h.notices[0]?.closed, true);
+});
+
+test("the decider of a proposal is named where the claims this window read name that key, the key in the tooltip; two names, or none: the key", async () => {
+  const { FIND_QUERY } = await import("../src/ui/claim.js");
+  const K = "ffff444455556666";
+  const by = (n: string, from: string) => ({ msg: iri(n), kind: "https://kton.dev/v/threads/opens", area: "qa", title: "m", text: "t", from, fromTier: "self", s: agentIri(K), when: "2026-11-18T09:00:00Z" });
+  for (const [what, messages, shown] of [
+    ["one name", [by("c", "<lead>"), by("d", "<lead>")], `<b title="key ${K}">&lt;lead&gt;</b>`],
+    ["two names", [by("c", "lead"), by("d", "other")], `<span class="mono">${K}</span>`],
+    ["nobody's claim", [], `<span class="mono">${K}</span>`],
+    ["another key of that name", [by("c", "lead"), { ...by("d", "lead"), s: agentIri(HELPER), fromTier: "leads" }], `<span class="mono">${K}</span>`],
+  ] as const) {
+    const t = new FakeTransport();
+    t.answers["N proposals"] = [{ msg: iri("a"), area: "qa", title: "T", text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: "2026-11-18T10:00:00Z", decider: agentIri(K) }];
+    t.answers["N decides"] = [];
+    t.answers["N messages"] = [...messages];
+    t.answers[FIND_QUERY] = [FIND_ROW("a", { title: "T" })];
+    const { h, wb } = await setup({}, t);
+    await wb.openClaim(FIND_ROW("a", { title: "T" }));
+    assert.ok(h.panels.at(-1)?.html.includes(`This is for ${shown} to decide.`), what);
+    wb.stop();
+  }
+  // the page of a proposal this window decides: a record that is no decision names the decider too
+  const t = new FakeTransport();
+  t.answers["N proposals"] = [{ msg: iri("a"), area: "qa", title: "T", text: "t", why: "w", options: OPTIONS, from: "x", fromTier: "self", when: "2026-11-18T10:00:00Z", decider: PKID }];
+  t.answers["N decides"] = [{ d: iri("8"), answers: iri("a"), outcome: "https://schema.org/AcceptAction", choice: "b", s: agentIri("9999444455556666"), by: "some-agent", byTier: "agent", when: "2026-11-18T11:00:00Z" }];
+  t.answers["N messages"] = [{ ...by("c", "the-person"), s: agentIri(PKID) }];
+  t.answers["N answers"] = [];
+  const { h, wb } = await setup({}, t);
+  wb.openDecision(iri("a"));
+  assert.match(h.panels.at(-1)?.html ?? "", /some-agent is not a person key, and not the-person or a key linked to it\./);
+  assert.ok(h.panels.at(-1)?.html.includes(`not withdrawn; the-person = key ${PKID}"`), "its key in the tooltip");
+});
+
+test("threads/answers-since: an answer on a thread that was closed waits no more at the next poll, also while answers-since still runs or answers from before", async () => {
+  const t = openThreadsTransport();
+  const open = [OPENS("a", PKID, { title: "My question" }), OPENS("c", PKID, { title: "Another" })];
+  const before = [SINCE_ROW("b", "a", HELPER, { text: "Here is how" }), SINCE_ROW("d", "c", HELPER, { text: "Still open" })];
+  t.answers["N threads/open"] = open;
+  const ask = t.ask.bind(t);
+  let hold = false;
+  let rows: Array<Record<string, string>> = before;
+  const held: Array<() => void> = [];
+  t.ask = (async (req: AskRequest) => {
+    if (req.name !== "answers-since") return ask(req);
+    const mine = req.bindTerms?.["ME"]?.value === PKID ? rows : [];
+    if (hold) await new Promise<void>((go) => held.push(go));
+    return { ok: true, value: { query: "sparql", ref: "", raw: "", sparql: { rows: mine } } };
+  }) as typeof t.ask;
+  const { h, wb } = await setup({}, t);
+  const answers = () => (h.trees["home"] ?? []).find((n) => n.id === "answers")?.children?.map((c) => c.label) ?? [];
+  await afterPoll();
+  assert.equal(answers().length, 2);
+  hold = true;
+  await wb.refresh(); // a reading from before the close starts
+  await afterPoll();
+  t.answers["N threads/open"] = open.slice(1);
+  rows = [...before, SINCE_ROW("e", "a", PKID, { closes: iri("a"), kind: `${TH}closes`, when: ago(1000) })];
+  await wb.refresh();
+  await afterPoll();
+  assert.deepEqual(answers(), ["Still open (qa-decider)"], "at the poll that no longer finds it open");
+  for (let i = 0; i < 4; i++) {
+    held[i]?.();
+    await afterPoll();
+    assert.deepEqual(answers(), ["Still open (qa-decider)"], `after answer ${i + 1}`);
+  }
+  assert.equal(held.length, 4);
+});
+
+test("threads/answers-since: an old thread the open list no longer reaches (it is cut at its limit) keeps its waiting answer with the next answers-since", async () => {
+  const t = openThreadsTransport();
+  t.answers["N threads/open"] = [OPENS("c", HELPER, { title: "Newer" }), OPENS("a", PKID, { title: "My question" })];
+  t.answers["N answers-since"] = [SINCE_ROW("b", "a", HELPER, { text: "Here is how" })];
+  const { h, wb } = await setup({}, t, PERSON_ONLY);
+  await afterPoll();
+  const answers = () => (h.trees["home"] ?? []).find((n) => n.id === "answers")?.children?.map((c) => c.label) ?? [];
+  assert.deepEqual(answers(), ["Here is how"]);
+  t.answers["N threads/open"] = [OPENS("c", HELPER, { title: "Newer" })];
+  await wb.refresh();
+  await afterPoll();
+  assert.deepEqual(answers(), ["Here is how"], "no closes came with it: it still waits");
 });

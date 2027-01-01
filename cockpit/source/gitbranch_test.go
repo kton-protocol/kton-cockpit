@@ -160,7 +160,7 @@ func TestNonInteractive_TurnsPromptsOff(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Chdir(t.TempDir())
 	env := strings.Join(nonInteractiveEnv(nil), "\n")
-	if !strings.Contains(env, "GIT_TERMINAL_PROMPT=0") || !strings.Contains(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes") {
+	if !strings.Contains(env, "GIT_TERMINAL_PROMPT=0") || !strings.Contains(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=8") {
 		t.Fatalf("want prompts off and ssh in batch mode: %q", env)
 	}
 	t.Setenv("GIT_SSH_COMMAND", "my-ssh")

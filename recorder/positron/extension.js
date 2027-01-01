@@ -330,13 +330,13 @@ async function openObservations() {
 }
 
 // ------------------------------------------------------------------ publish: the verb, by hand, visibly
-async function publish(repo, text, onProgress = () => {}) {
+async function publish(repo, text, onProgress = () => {}, hand = []) {
   const calls = (text.match(/^cockpit publish /gm) || []).length;
   const direct = (text.match(/^cockpit say /gm) || []).length; // words about steps already in kton
   if (!calls && !direct) return { ok: true, nothing: true };
   const says = (text.match(/^cockpit claim /gm) || []).length;
   const ok = await vscode.window.showWarningMessage(
-    `Run ${calls} × cockpit publish${says ? ` and ${says} × cockpit say (description, rationale)` : ''} in ${repo}? That signs, commits and pushes.`, { modal: true }, 'Run');
+    `Run ${calls} × cockpit publish${says ? ` and ${says} × cockpit say (description, rationale)` : ''} in ${repo}? That signs, commits and pushes.${hand.length ? `\n\nNot signed: ${hand.join('; ')}. What you wrote about a change by hand stays on this machine.` : ''}`, { modal: true }, 'Run');
   if (ok !== 'Run') return { ok: false, cancelled: true };
   const cockpit = bin('cockpit');
   const improve = repoMode(repo) === 'improve';
@@ -357,9 +357,9 @@ async function publish(repo, text, onProgress = () => {}) {
   const withHeading = inPublish && (await verbs.has(cockpit, 'publish.heading'));
   const gitSteps = verbs.commands(verbs.groupLines(text, inPublish, withHeading), cockpit)
     .map((x) => (x.kind === 'model-claims' ? modelClaims : x)).filter(Boolean);
-  // the person sees each call and what it says in the "kton cockpit" terminal; as when its lines were typed into
-  // bash, a line that fails does not stop the ones after it (a claim about a foton not made is not run)
-  stepsTerminal('kton cockpit', repo, gitSteps, false, onProgress);
+  // the person sees each call and what it says in the "kton cockpit" terminal. A step that is not published ends it:
+  // the ones after it rest on it, and a part of a story would be signed. Words that fail do not
+  stepsTerminal('kton cockpit', repo, gitSteps, 'publish', onProgress);
   return { ok: true, inTerminal: true }; // the terminal runs on its own; the story looks again
 }
 
@@ -376,7 +376,7 @@ async function publishImprove(repo, steps, onProgress = () => {}) {
 
 // stepsTerminal runs the steps (runsteps.js: each an execFile of the cockpit, no shell) in a terminal of that name
 // this extension drives: it shows each call and what it says; closing it stops the call that runs. With
-// stopOnFailure the first failing step ends it. The answer: runsteps' {ok, code, at, n} or {closed}.
+// stopOnFailure the first failing step ends it ('publish': the first step not published). The answer: runsteps' {ok, code, at, n} or {closed}.
 function stepsTerminal(name, repo, steps, stopOnFailure, onProgress = () => {}) {
   for (const t of vscode.window.terminals) if (t.name === name) t.dispose();
   let finish;
@@ -1054,9 +1054,10 @@ async function wordsForPublished(repo, s, allowed, unsaid) {
   return out.length ? [`# ${s.where}: ${s.sentence} (already in kton: words only)`, ...out] : [];
 }
 
-// publishPlan: the lines handed to publish() and the words that cannot be signed (unsaid; see words.js).
+// publishPlan: the lines handed to publish(), what cannot be signed (unsaid; see words.js: nothing is published then)
+// and the changes by hand, which are not recorded and so not signed (hand: their sentences).
 async function publishPlan(story, file, steps) {
-  const unsaid = [];
+  const unsaid = [], hand = [];
   const lines = [`# Story of ${path.relative(story.repo, file.path)}`];
   // a step's description and rationale become signed claims about its foton (templates
   // "describes" and "rationale", as cockpit init writes them) where the repository allows
@@ -1068,6 +1069,7 @@ async function publishPlan(story, file, steps) {
       continue;
     }
     if (s.hand) { // not recorded, nothing to publish: the person's words stay with the story
+      hand.push(s.sentence || s.where || 'a change by hand');
       lines.push(`# ${s.sentence}`);
       lines.push(...noteLines(s.note));
       continue;
@@ -1087,8 +1089,25 @@ async function publishPlan(story, file, steps) {
     // a correction that adds what the recorder never saw (a file, another command) comes back declared=hand from ktonwatch
     if (d.declared) { req.declared = d.declared; lines.push(d.edited ? `#   corrected by hand in the story editor: published as declared (${d.declared})` : `#   declared (${d.declared}): not recorded, so not reproducible from a recording`); }
     else if (d.edited) lines.push('#   narrowed in the story editor: only files the recorder saw');
+    // a file of the step that is not as the step met it (ktonwatch's now): the record would leave it out, and nobody
+    // would see that. Refused also when the person unticked it, as `cockpit recorder check-in` does
+    const lost = [...(d.inputs || []), ...(d.outputs || [])].filter((f) => f.now);
+    if (lost.length) {
+      const why = 'cannot be published: ' + lost.map((f) => `${f.path} (${f.note || f.now})`).join(', ');
+      lines.push('#   ' + why);
+      unsaid.push({ step: s.sentence || s.where || s.task, template: 'draft', why: why + (s.session === 'declared' ? '. Pick the files again in the story'
+        : '. Run the step again, then check in; to keep a change made by hand, make it in a script that writes a new file') });
+      continue;
+    }
     if (!req.outputs.length) { // the files it wrote are not there with these bytes any more: nothing to sign
-      lines.push('#   cannot be published: ' + ((d.outputs || []).map((f) => `${f.path}${f.note ? ' (' + f.note + ')' : ''}`).join(', ') || 'no output'));
+      const why = 'cannot be published: ' + ((d.outputs || []).map((f) => `${f.path}${f.note ? ' (' + f.note + ')' : ''}`).join(', ') || 'no output');
+      lines.push('#   ' + why);
+      unsaid.push({ step: s.sentence || s.where || s.task, template: 'draft', why });
+      continue;
+    }
+    if (!String(req.cmd || '').trim()) { // publish refuses it, after the steps before it were signed
+      lines.push('#   cannot be published: no command was recorded');
+      unsaid.push({ step: s.sentence || s.where || s.task, template: 'draft', why: 'cannot be published: no command was recorded for it (correct the step in the story and give its command)' });
       continue;
     }
     // improve mode with a cockpit-improve that takes the parent in the request (cockpit-improve-backend 0e4e17e): it
@@ -1127,11 +1146,11 @@ async function publishPlan(story, file, steps) {
     if (parentAllowed) lines.push(...(await parentStepLines(story.repo, d.derived_from, ps && ps.id)));
     if (repoMode(story.repo) !== 'improve') lines.push('cockpit model-claims');
   }
-  return { text: lines.join('\n'), unsaid };
+  return { text: lines.join('\n'), unsaid, hand };
 }
 const publishText = async (story, file, steps) => (await publishPlan(story, file, steps)).text;
 
-// storyPublish: the story's Publish. Words that cannot be signed refuse it before anything runs (the story shows
+// storyPublish: the story's Publish. A step or words that cannot be signed refuse it before anything runs (the story shows
 // the reason, "Publish stopped: …"); otherwise publish() runs the lines and its refusal comes back the same way.
 async function storyPublish(story, file, steps, onProgress) {
   const plan = await publishPlan(story, file, steps);
@@ -1141,7 +1160,7 @@ async function storyPublish(story, file, steps, onProgress) {
     vscode.window.showErrorMessage('kton: ' + error);
     return { ok: false, error };
   }
-  return publish(story.repo, plan.text, onProgress);
+  return publish(story.repo, plan.text, onProgress, plan.hand);
 }
 
 // cliStory: `cockpit recorder story <file> --json` in the file's cockpit repository, when it names a step; else null.

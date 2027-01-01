@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/testrepo"
 )
@@ -366,5 +368,89 @@ func TestInKtonDir(t *testing.T) {
 		if got := inKtonDir(p); got != want {
 			t.Errorf("inKtonDir(%q) = %v, want %v", p, got, want)
 		}
+	}
+}
+
+// now says which file keeps a step from being signed. A file that was never to be signed (a work file of the tool, a
+// file outside the repository) has none, also when it is gone: a run that cleans up behind it stays publishable.
+func TestDraft_NowNamesOnlyFilesTheRecordNeeds(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "106.tab"), "other")
+	s := NewSession("x", dir, &Classifier{Project: dir})
+	t1 := &Task{ID: "1", Inputs: []*Input{{Path: filepath.Join(dir, "106.tab"), SHA256: sha("tab"), Class: ClassProject}}}
+	t2 := &Task{ID: "2", Uses: []VarUse{{Name: "d", Task: "1"}},
+		Inputs: []*Input{{Path: filepath.Join(dir, "FCON"), SHA256: sha("f"), Class: ClassProject, Rewritten: true},
+			{Path: filepath.Join(t.TempDir(), "lib.R"), SHA256: sha("l"), Class: ClassProject}},
+		Outputs: []*Output{{Path: filepath.Join(dir, "fig.png"), SHA256: sha("png"), Class: ClassProject}}}
+	s.Tasks = []*Task{t1, t2}
+	c := NewChecker()
+	d := MakeDraft(s, c.Annotate([]*Task{t2})[0])
+	d.compare(c)
+	got := map[string]string{}
+	for _, f := range append(d.Inputs, d.Outputs...) {
+		if f.Use {
+			t.Errorf("%s is not as the step met it, and used", f.Path)
+		}
+		got[filepath.Base(f.Path)] = f.Now + "|" + f.Note
+	}
+	for p, want := range map[string]string{"FCON": "|a work file of the tool", "lib.R": "|not in the repo", "106.tab": "changed|changed since", "fig.png": "gone|no longer there"} {
+		if !strings.HasPrefix(got[p], want) {
+			t.Errorf("%s: %q, want %q", p, got[p], want)
+		}
+	}
+}
+
+// A correction saved while the input was as read does not bring it back after it changed.
+func TestAPI_ACorrectionDoesNotBringBackAChangedFile(t *testing.T) {
+	repo, dir, store := editsRepo(t), t.TempDir(), t.TempDir()
+	pk, rep := filepath.Join(repo, "data", "pk.csv"), filepath.Join(repo, "report.html")
+	b := (&logb{}).ev(100, "ENV", "-", "/usr/lib/R", "project="+repo).
+		ev(100, "open", "r", pk, "sha256="+sha("id,conc\n1,2\n")).
+		ev(100, "open", "w", rep, "new=1").
+		ev(100, "closew", "w", rep, "sha256="+sha("<p>report</p>")).
+		task(1, "ok", "render")
+	writeFile(t, filepath.Join(dir, "s1.tsv"), "#ktontrace v1\thash="+repo+"\n"+strings.Join(b.lines, "\n")+"\n")
+	sv := &Service{Dir: dir, Store: store, Idle: time.Hour, NewClassifier: func() *Classifier { return &Classifier{} }}
+	sv.Edits = OpenEdits(filepath.Join(store, "edits"))
+	sv.Poll(time.Now())
+	h := sv.Handler()
+	draft := func() (d Draft) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/draft?session=s1&task=1", nil))
+		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || len(d.Inputs) != 1 {
+			t.Fatalf("%v %s", err, w.Body)
+		}
+		return d
+	}
+	ins, outs, cmd := []string{"data/pk.csv"}, []string{"report.html"}, "quarto render"
+	if err := sv.Edits.PutStep("s1/1", StepEdit{Inputs: &ins, Outputs: &outs, Cmd: &cmd}); err != nil {
+		t.Fatal(err)
+	}
+	if d := draft(); !d.Edited || !d.Inputs[0].Use || d.Inputs[0].Now != "" {
+		t.Errorf("as read: %+v", d)
+	}
+	writeFile(t, pk, "id,conc\n1,2\n3,4\n")
+	if err := os.Remove(rep); err != nil {
+		t.Fatal(err)
+	}
+	if d := draft(); !d.Edited || d.Inputs[0].Use || d.Inputs[0].Now != NowChanged || d.Outputs[0].Use || d.Outputs[0].Now != NowGone {
+		t.Errorf("changed since: %+v", d)
+	}
+	// without a correction, a file the step read through an object of an earlier command is compared too
+	if err := sv.Edits.PutStep("s1/1", StepEdit{}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, pk, "id,conc\n1,2\n")
+	derived := filepath.Join(repo, "data", "derived.csv")
+	sv.With("s1", func(s *Session) {
+		s.Tasks[0].Uses = []VarUse{{Name: "d", Task: "0"}}
+		s.Tasks = append(s.Tasks, &Task{ID: "0", Inputs: []*Input{{Path: derived, SHA256: sha("old"), Class: ClassProject}}})
+	})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/draft?session=s1&task=1", nil))
+	var d Draft
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Edited || len(d.Inputs) != 2 || !d.Inputs[0].Use || d.Inputs[1].Use || d.Inputs[1].Now != NowChanged {
+		t.Errorf("through an object: %v %s", err, w.Body)
 	}
 }
