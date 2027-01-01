@@ -118,9 +118,6 @@
   `install --profile`. There the shell itself is not recorded, so what it does itself in a pipeline
   (`while read x; do echo $x; done > b`) is not seen. This needs the new shim: run `cockpit recorder install` after the
   update and open new terminals. What was recorded before stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
-- **`cockpit recorder story` asks improve about each step once.** It asked twice, each time with several requests to the
-  server; the story of one file with four steps took about 25 seconds in a trial run. Checked by
-  `recorder/recordermod/storyasks_test.go`.
 - **Check-in says when a program was started with a pipe as its input and what wrote into it was not recorded.** In
   `while read x; do echo $x | sort > b; done` the shell's own `echo` feeds `sort`, and a static program in a pipeline
   records nothing; the step of `b` then lacked that input without a word about it. Now the step has a note that names the
@@ -131,6 +128,9 @@
   the commands. A command that reads data standing among the commands themselves gets no note. This needs the new
   shim: run `cockpit recorder install` after the update and open new terminals. Checked by
   `recorder/recordermod/pipelines_test.go` and `recorder/shimtest/shim_test.go`.
+- **`cockpit recorder story` asks improve about each step once.** It asked twice, each time with several requests to the
+  server; the story of one file with four steps took about 25 seconds in a trial run. Checked by
+  `recorder/recordermod/storyasks_test.go`.
 - **A story on improve no longer names the reader as the one who signed somebody else's step.** The records improve
   rebuilds in a folder are signed with that folder's key, so a colleague's story said *signed by* and the reader's own
   name. Now the line says that it is this folder's record, rebuilt here, and above it stands whose step it is in improve.
