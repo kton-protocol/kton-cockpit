@@ -992,8 +992,9 @@ async function planFor(story) {
     if (!d) continue;
     const req = { inputs: (d.inputs || []).filter((f) => f.use).map((f) => f.path), outputs: (d.outputs || []).filter((f) => f.use).map((f) => f.path), cmd: d.cmd };
     if (!req.outputs.length) continue;
-    keys.push(s.session + '/' + s.task);
-    drafts.push(req);
+    // the lines of a script that wrote files have one draft, the run's: asked once, said of each
+    const at = drafts.findIndex((x) => JSON.stringify(x) === JSON.stringify(req));
+    keys.push([s.session + '/' + s.task, at < 0 ? drafts.push(req) - 1 : at]);
   }
   if (!drafts.length) return {};
   const env = process.env;
@@ -1004,7 +1005,8 @@ async function planFor(story) {
     if (err) return resolve({ error: (String(stderr || '').trim().split('\n').pop() || err.message) });
     try {
       const out = {};
-      JSON.parse(stdout).forEach((x, i) => { out[keys[i]] = x; });
+      const plans = JSON.parse(stdout);
+      for (const [key, i] of keys) if (plans[i]) out[key] = plans[i];
       resolve(out);
     } catch (e) { resolve({ error: 'no preview: ' + e.message }); }
   }));
@@ -1057,7 +1059,7 @@ async function wordsForPublished(repo, s, allowed, unsaid) {
 // publishPlan: the lines handed to publish(), what cannot be signed (unsaid; see words.js: nothing is published then)
 // and the changes by hand, which are not recorded and so not signed (hand: their sentences).
 async function publishPlan(story, file, steps) {
-  const unsaid = [], hand = [];
+  const unsaid = [], hand = [], sent = new Set();
   const lines = [`# Story of ${path.relative(story.repo, file.path)}`];
   // a step's description and rationale become signed claims about its foton (templates
   // "describes" and "rationale", as cockpit init writes them) where the repository allows
@@ -1080,6 +1082,10 @@ async function publishPlan(story, file, steps) {
       unsaid.push({ step: s.sentence || s.where || s.task, template: 'draft', why: `its draft could not be read from ktonwatch (${why || 'no answer'}), so it cannot be published` });
       continue;
     }
+    // a later line of a script run that is in these lines already: its draft is the run's
+    const same = JSON.stringify([s.session, d.cmd, d.inputs, d.outputs]);
+    if (sent.has(same) && !s.note) continue;
+    sent.add(same);
     lines.push(`# ${s.where}: ${s.sentence}`);
     lines.push(...noteLines(s.note));
     for (const n of d.notes || []) lines.push(`#   note: ${n}`); // e.g. a sourced script that is not self-contained
@@ -1974,7 +1980,7 @@ function workflowReproductions(repo, rel) {
       if (!r || !Array.isArray(r.steps)) continue; // a single-foton report of `reproduce <file>`, not a workflow
       r.tree = r.tree || n.replace(/\.json$/, '');
       r.decisions = readDecisions(repo, r.tree);
-      if (!r.target || r.target === rel || r.all) out.push({ r, at: fs.statSync(path.join(reproDir(repo), n)).mtimeMs });
+      if (storystate.reproductionsFor([r], rel).length) out.push({ r, at: fs.statSync(path.join(reproDir(repo), n)).mtimeMs });
     } catch (e) { /* not ours */ }
   }
   return out.sort((a, b) => b.at - a.at).map((x) => x.r);

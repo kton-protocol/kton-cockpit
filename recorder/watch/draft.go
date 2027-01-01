@@ -3,6 +3,7 @@ package watch
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
@@ -255,7 +256,56 @@ func pyNotes(o Origin) []string {
 	return nil
 }
 
+// scriptRun is t, or, where the session is one run of an R script whose lines each have a marker (the R profile that
+// `cockpit recorder env` sets), the whole run as one task: a line of it is no step anybody can run again.
+func scriptRun(s *Session, t *Task, repo string) *Task {
+	if s.Script == "" || len(s.Tasks) == 0 || len(s.Tasks[0].Commands) == 0 {
+		return t
+	}
+	c := s.Tasks[0].Commands[0]
+	if rScriptArg(c.Cmdline, c.Cwd) == "" {
+		return t // the script ran under another program
+	}
+	run := *t
+	run.run = c.Cmdline
+	if d, err := filepath.Rel(repo, c.Cwd); err == nil && d != "." && filepath.IsLocal(d) {
+		run.run = "cd " + toolcall.ShellJoin([]string{filepath.ToSlash(d)}) + " && " + c.Cmdline
+	}
+	run.Uses = nil // objects of its own earlier lines
+	run.Inputs, run.Outputs, run.Commands, run.Network, run.Unrecorded, run.ModelOrigins = nil, nil, nil, nil, nil, nil
+	read, wrote := map[string]bool{}, map[string]bool{}
+	var outs []*Output
+	for _, x := range s.Tasks {
+		for _, in := range x.Inputs {
+			if k := in.Path + "\x00" + in.SHA256; !wrote[in.Path] && !read[k] {
+				read[k] = true
+				run.Inputs = append(run.Inputs, in)
+			}
+		}
+		gone := func(p string) { outs = slices.DeleteFunc(outs, func(o *Output) bool { return o.Path == p }) }
+		for _, op := range x.Ops {
+			if op.Op == "d" {
+				gone(op.Path)
+			}
+		}
+		for _, o := range x.Outputs {
+			gone(o.Path)
+			wrote[o.Path] = true
+			outs = append(outs, o)
+		}
+		run.Commands = append(run.Commands, x.Commands...)
+		run.Network = append(run.Network, x.Network...)
+		run.Unrecorded = append(run.Unrecorded, x.Unrecorded...)
+		run.ModelOrigins = append(run.ModelOrigins, x.ModelOrigins...)
+	}
+	run.Outputs = outs
+	return &run
+}
+
 func draftCmd(t *Task, repo string) string {
+	if t.run != "" {
+		return t.run
+	}
 	rel := func(p string) string {
 		if r, err := filepath.Rel(repo, p); err == nil && !strings.HasPrefix(r, "..") {
 			return r

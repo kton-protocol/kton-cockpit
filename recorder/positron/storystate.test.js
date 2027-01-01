@@ -32,6 +32,18 @@ const WHY = "Pre-dose concentrations are kept and flagged, as the data order ask
   const below = ss.fromCheckIn([{ session: 's1', task: 't1', writes: ['nm_data.csv'] }], '/p/work', '/p', ci, made);
   assert.deepStrictEqual(below.done, { 's1/t1': true });
   assert.deepStrictEqual(ss.fromCheckIn(steps, '/p', '/p', { checkedIn: [] }, {}), { done: {}, plan: {} });
+  // a step the story took from kton's record (nobody recorded it here, or the story starts behind it) is in kton,
+  // also when check-in's list does not reach up to it
+  const held = ss.fromCheckIn([{ session: 'kton', task: ID, writes: ['a.csv'], published: { foton: ID, cmd: 'Rscript qc.R' } }, steps[1]], '/p', '/p', { checkedIn: [] }, {});
+  assert.deepStrictEqual(held, { done: { ['kton/' + ID]: true }, plan: { ['kton/' + ID]: { action: 'exists', text: `checked in as ${short(ID)} (Rscript qc.R)`, foton: ID } } });
+  // a reproduction stands under the files it is about: one step run again (no target), a lineage, everything
+  const made1 = { tree: 'one', steps: [{ outputs: [{ path: 'compare.csv' }] }] };
+  const line = { tree: 'line', target: 'fit.csv', steps: [{ outputs: [{ path: 'compare.csv' }] }] };
+  const every = { tree: 'every', target: 'all', steps: [] };
+  const trees = (rel) => ss.reproductionsFor([made1, line, every], rel).map((r) => r.tree).join();
+  assert.strictEqual(trees('compare.csv'), 'one,every');
+  assert.strictEqual(trees('fit.csv'), 'line,every');
+  assert.strictEqual(trees('summary.csv'), 'every');
   // merged with improve's preview: a step improve's preview calls new is in kton when the CLI says it is checked in
   const merged = ss.mergePlan({ 's1/t1': { action: 'root', text: 'new root step' }, 's2/t1': { action: 'child', text: 'x' } }, r);
   assert.strictEqual(merged['s1/t1'].action, 'exists');
@@ -79,6 +91,7 @@ fs.writeFileSync(cockpit, `#!/bin/sh
 case "$*" in
   "version --json") echo '{"features":["improve.backend","improve.login","recorder.story","recorder.checkin"]}';;
   "improve whoami --json") echo '{"signedIn":true}';;
+  *"fit.R a"*) [ "$(printf %s "$*" | grep -o '"cmd"' | wc -l)" -eq 2 ] && echo '[{"action":"root","text":"plan 1 of 2"},{"action":"root","text":"plan 2 of 2"}]';;
   "improve plan --json"*) echo '[{"action":"root","text":"new root step"}]';;
   "recorder check-in nm_data.csv --json") echo '${JSON.stringify({ file: 'nm_data.csv', new: [], checkedIn: [{ id: ID, command: 'Rscript qc.R', path: 'nm_data.csv' }] })}';;
   "recorder story nm_data.csv --json") echo '${storyJSON('nm_data.csv', ID, 'Rscript qc.R', DESC, WHY).replace(/'/g, "'\\''")}';;
@@ -95,6 +108,10 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/api/config') return send({ web: '' });
   if (u.pathname === '/api/story' && u.searchParams.get('path').endsWith('nm_data.csv')) {
     return send({ repo, target: { path: path.join(repo, 'nm_data.csv') }, gaps: [], steps: [{ session: 's1', task: 't1', where: 'terminal', sentence: 'Rscript qc.R', writes: ['nm_data.csv'], hashes: [sha('nm_data.csv\n')], in_hashes: [], on_path: true }] });
+  }
+  if (u.pathname === '/api/draft' && u.searchParams.get('session') !== 's1') {
+    const r = u.searchParams.get('session') === 'run';
+    return send({ cmd: r ? 'Rscript fit.R a' : 'Rscript fit.R b', inputs: [{ path: 'fit.R', use: true }], outputs: [{ path: 'x.csv', use: true }] });
   }
   if (u.pathname === '/api/draft') return send({ cmd: 'Rscript qc.R', inputs: [], outputs: [{ path: 'nm_data.csv', use: true }] });
   if (u.pathname === '/api/notes' || u.pathname === '/api/edits') return send({});
@@ -127,6 +144,13 @@ server.listen(0, '127.0.0.1', async () => {
     const html = await until(() => (q.webview.html.includes('nmfe75') ? q.webview.html : null), 'the story of run1.lst');
     assert.ok(html.includes('run1 - base: 1-cmt oral') && html.includes(short(RUN)), html);
     assert.ok(!html.includes('No story for'), 'it opens');
+    // two lines of one script run wrote files: ktonwatch gives each the run's draft; improve is asked about the run
+    // once and both lines show its answer, and the run is published once
+    const both = { repo, steps: ['3', '4', '5'].map((t) => ({ session: t === '5' ? 'other' : 'run', task: t, where: 'script fit.R', sentence: 'line ' + t, writes: [t + '.csv'] })) };
+    const plans = await ext.planFor(both);
+    assert.deepStrictEqual(Object.fromEntries(Object.entries(plans).map(([k, v]) => [k, v.text])), { 'run/3': 'plan 1 of 2', 'run/4': 'plan 1 of 2', 'other/5': 'plan 2 of 2' });
+    const text = await ext.publishText(both, { path: path.join(repo, '4.csv') }, both.steps.map((s) => ({ ...s, note: null })));
+    assert.strictEqual(text.split('\n').filter((l) => l.startsWith('cockpit publish ')).length, 2, text);
     console.log('storystate: ok');
   } catch (e) {
     console.error(e);
