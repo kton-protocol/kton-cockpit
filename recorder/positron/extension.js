@@ -666,17 +666,30 @@ class Tree {
 }
 
 // the recorded version of a file open in the editor or picked in the explorer
-async function recordedFile(uri) {
+async function recordedFile(uri, said = (m) => vscode.window.showWarningMessage(m)) {
   const file = uri ? uri.fsPath : (vscode.window.activeTextEditor && vscode.window.activeTextEditor.document.uri.fsPath);
   if (!file) return null;
   if (!(await ensureService())) return null;
   const projects = await getJSON(viewerUrl() + 'api/projects').catch(() => []);
   const p = (projects || []).map((x) => x.path).filter((x) => file.startsWith(x + '/')).sort((a, b) => b.length - a.length)[0];
-  if (!p) { vscode.window.showWarningMessage('kton: no observations for ' + file); return null; }
+  if (!p) { said('kton: no observations for ' + file); return null; }
   const files = await getJSON(`${viewerUrl()}api/files?project=${encodeURIComponent(p)}`, 10000).catch(() => []);
   const f = (files || []).find((x) => x.path === file && x.produced_by);
-  if (!f) { vscode.window.showWarningMessage('kton: no recorded step wrote ' + path.basename(file)); return null; }
+  if (!f) { said('kton: no recorded step wrote ' + path.basename(file)); return null; }
   return { project: p, file: f };
+}
+
+// storyOfFile: "Story of this file". A file nothing here recorded (a colleague's, checked out) may still have a story in
+// kton: openStory then shows that one.
+async function storyOfFile(context, uri) {
+  let why = '';
+  const r = await recordedFile(uri, (m) => { why = m; });
+  if (r) return openStory(context, r.project, r.file);
+  if (!why) return;
+  const file = uri ? uri.fsPath : vscode.window.activeTextEditor.document.uri.fsPath;
+  const repo = cockpitRepoOf(file);
+  if (!repo) { vscode.window.showWarningMessage(why); return; }
+  return openStory(context, repo, { path: file, sha256: await sha256File(file) });
 }
 
 // ------------------------------------------------------------------ what kton already has
@@ -718,9 +731,8 @@ const recordInputs = async (repo, id) => {
 // result. Same output bytes from other inputs (a changed script whose change did not reach this
 // file) are told apart: "same" (the result is in kton, this run of it is not).
 async function publishedSteps(story, fresh) {
-  const ps = await publishedStepsOwn(story, fresh);
-  // what the CLI story and check-in say (the same published state as `cockpit recorder story` in the terminal)
-  const cli = await recorderState(story);
+  // the second: what the CLI story and check-in say (the same published state as `cockpit recorder story` in the terminal)
+  const [ps, cli] = await Promise.all([publishedStepsOwn(story, fresh), recorderState(story)]);
   Object.assign(ps.done, cli.done);
   for (const k of Object.keys(cli.done)) delete ps.same[k];
   ps.plan = cli;
@@ -738,11 +750,14 @@ async function recorderState(story) {
   const ci = await verbs.checkIn(cockpit, story.repo, rel, process.env);
   if (ci.error) { if (out) out.appendLine(`kton: cockpit recorder check-in ${rel} --json: ${ci.error}`); return none; }
   const made = {};
-  await Promise.all((ci.checkedIn || []).map(async (c) => {
-    const st = await verbs.story(cockpit, story.repo, c.path, process.env);
-    const m = !st.error && (st.steps || []).find((x) => x.role === 'made' && x.id === c.id);
-    if (m) made[c.id] = m;
-  }));
+  const ask = async (p) => {
+    const st = await verbs.story(cockpit, story.repo, p, process.env);
+    for (const x of (!st.error && st.steps) || []) if (x.role !== 'read') made[x.id] = x;
+  };
+  // the file's own story holds the steps behind it too, and on improve each story takes seconds; a step it lacks is asked for
+  const inKton = ci.checkedIn || [];
+  if (inKton.some((c) => c.path === rel)) await ask(rel);
+  await Promise.all(inKton.filter((c) => !made[c.id]).map((c) => ask(c.path)));
   return storystate.fromCheckIn(story.steps, where.project, story.repo, ci, made);
 }
 
@@ -1206,8 +1221,9 @@ async function openStory(context, project, file) {
       // no recording of it here (a run a `cockpit improve` call published, a colleague's check-out): the story kton
       // holds, as `cockpit recorder story` shows it in the terminal
       const cli = await cliStory(file.path);
-      w.html = cli ? storystate.cliStoryHtml(cli, `ktonwatch has no recording of it (${e.message})`)
-        : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${path.basename(file.path)}: ${String(e.message).replace(/</g, '&lt;')}</body>`;
+      const none = /^404\b/.test(e.message); // ktonwatch answered that it has none; anything else is a fault to name
+      w.html = cli ? storystate.cliStoryHtml(cli, none ? '' : `ktonwatch did not give its recording (${e.message})`)
+        : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${storystate.esc(path.basename(file.path))}: ${none ? 'no step recorded here wrote it, and kton has none that made or read it as it is now' : storystate.esc(e.message)}</body>`;
       return;
     }
     // notes are kept per line of the story: session/task, or hand/<file>@<hash>
@@ -2160,10 +2176,7 @@ function activate(context) {
       if (r) reproduce(r.project, r.file.path, r.file.sha256);
     }),
     vscode.commands.registerCommand('kton.newRun', (uri) => newRun(uri)),
-    vscode.commands.registerCommand('kton.storyFile', async (uri) => {
-      const r = await recordedFile(uri);
-      if (r) openStory(context, r.project, r.file);
-    }));
+    vscode.commands.registerCommand('kton.storyFile', (uri) => storyOfFile(context, uri)));
   const tree = new Tree();
   const view = vscode.window.createTreeView('kton.files', { treeDataProvider: tree, showCollapseAll: true });
   context.subscriptions.push(view, view.onDidChangeVisibility((e) => { if (e.visible) tree.refresh(); }),
@@ -2195,4 +2208,4 @@ function activate(context) {
 }
 
 function deactivate() {}
-module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, recorderState, cliStory, openStory, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };
+module.exports = { activate, deactivate, _test: { planFor, improveSignIn, improveSignOut, refreshSignin, improveReady, listenUI, findBytes, copyIntoProject, ktonIntent, parseDoctor, parseDoctorJSON, cockpitRepoOf, reproduce, publishedSteps, recorderState, cliStory, openStory, storyOfFile, publishText, publishPlan, storyPublish, publish, Tree, uiDo, storyInfo, setActiveStory: (id) => { activeStory = id; }, reproduceWorkflow, workflowReproductions, jsonLines, rerunStep, acceptFinding, findingFiles, readDecisions, setOut: (o) => { out = o; } } };

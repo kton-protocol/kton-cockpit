@@ -79,6 +79,7 @@ function cliStoryHtml(s, why) {
   const steps = (s && s.steps) || [];
   const rows = steps.map((st) => `<section class="step">
   <h3>${esc(roleLabel[st.role] || 'read by')} <code>${esc(st.cmd || '')}</code> <span class="muted">${esc(short(st.id))}</span></h3>
+  ${st.owner && !st.owner.mine && (st.owner.name || st.owner.id) ? `<div class="pub"><span class="nl">Step of</span> ${esc(st.owner.name || st.owner.id)}</div>` : ''}
   ${(st.description || []).map((d) => `<div class="pub"><span class="nl">Description</span> ${esc(d)}</div>`).join('')}
   ${(st.rationale || []).map((d) => `<div class="pub"><span class="nl">Rationale</span> ${esc(d)}</div>`).join('')}
   <ul>${(st.inputs || []).map((i) => `<li>in <code>${esc(i.path)}</code>${i.used ? ` used ${esc(short(i.used))}` : ''}${i.hereHash && i.hereHash === i.hash ? ' (same here)' : i.hereHash ? ' (differs here)' : ' (not here)'}</li>`).join('')}</ul>
@@ -91,4 +92,4 @@ ${rows || '<p>No published step made or read it as it is now.</p>'}
 </body></html>`;
 }
 
-module.exports = { fromCheckIn, reproductionsFor, mergePlan, cliStoryHtml };
+module.exports = { fromCheckIn, reproductionsFor, mergePlan, cliStoryHtml, esc };

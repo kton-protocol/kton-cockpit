@@ -74,6 +74,7 @@ func TestTheStoryAsksAboutSeveralStepsAtOnce(t *testing.T) {
 		mu.Unlock()
 		select {
 		case <-full:
+			time.Sleep(20 * time.Millisecond) // one more would be asked about now
 		case <-time.After(5 * time.Second):
 		}
 		mu.Lock()

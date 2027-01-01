@@ -151,6 +151,12 @@
   checkout signs with, not for a colleague's key that is trusted as well. `signerName` is as before. A check-out of
   several steps names the same owner. The name needs an improve module that gives it (`StepWords.Owner`). Checked by
   `recorder/recordermod/storyowner_test.go`.
+- **The editor's story opens for a file a colleague recorded, and on improve sooner.** *kton: Story of this file* said
+  *no recorded step wrote …* for a file that came with a check-out, though kton had its story. It shows that story now,
+  with whose step each one is. On improve the editor no longer waits for one answer before it asks for the next, and it
+  asks once for the story of a file and the steps behind it, where it asked for each step's file. The table of a
+  reproduction in improve names the files and the reproduction's step when one step was run again; both places were
+  empty. kton-recorder 0.7.5. Checked by `recorder/positron/storystate.test.js`.
 - **Check in, in the editor's story, signs a script run as the run.** In a terminal set up with `recorder env` each
   line of an R script is marked. The editor took the last line for the step: for `Rscript summary.R` it would have
   signed `write.csv(…)` as the command, without the files earlier lines read, and on improve it said *no tool for
