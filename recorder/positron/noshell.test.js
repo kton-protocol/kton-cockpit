@@ -189,6 +189,10 @@ test('an argument of a reproduced script names the copy, not the project', () =>
       [(x) => `file://${x}/o.csv`], [(x) => `${x}/a:${x}/b`], [(x) => `<${x}|`],
     ]) assert.strictEqual(to(form(p)), form(c));
     assert.strictEqual(to(link), c);
+    const h = os.homedir(), hp = path.join(h, 'a project'); // ~ as R reads it; it need not exist
+    for (const form of [(x) => `${x}/o.csv`, (x) => `--out=${x}/o.csv`, (x) => `out='${x}/o.csv'`, (x) => `c("${x}/a", "${x}/b")`])
+      assert.strictEqual(ext.inCopy(form('~/a project'), hp, c), form(c));
+    for (const a of ['~/else/x', '~', 'a~/b', '/x/~/a project', '~user/a project/x']) assert.strictEqual(ext.inCopy(a, hp, c), a);
     assert.strictEqual(to(`out='${link}/new/o.csv'`), `out='${c}/new/o.csv'`, 'a link to it, a folder not there yet');
     assert.strictEqual(to(`${d}/else/../link/o`), `${c}/o`);
     for (const a of [`${p}-old/x`, `${p}.bak`, `/else${p}`, `${d}/else/x`, 'a/b', '1/2', '', `${p}é/x`]) assert.strictEqual(to(a), a);

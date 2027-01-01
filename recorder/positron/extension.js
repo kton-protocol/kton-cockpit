@@ -483,6 +483,9 @@ async function baseOnFile(uri) {
 const NAME = /[\p{L}\p{N}_.-]/u;
 function inCopy(arg, project, dir) {
   const real = realPath(project);
+  // R reads ~ as the home folder, where the shell left it: --out=~/project/o.csv, or in quotes
+  const long = arg.replace(/(?<![\p{L}\p{N}_.\/~-])~(?=\/)/gu, () => home);
+  if (long !== arg) { const to = inCopy(long, project, dir); return to === long ? arg : to; }
   for (const root of new Set([project, real])) {
     let to = '', at = 0;
     for (let i = arg.indexOf(root); i >= 0; i = arg.indexOf(root, i + root.length)) {
