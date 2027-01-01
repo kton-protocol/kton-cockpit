@@ -478,6 +478,16 @@ async function baseOnFile(uri) {
   vscode.window.showInformationMessage(`kton: ${r.said}`);
 }
 
+// an argument that names the project names the copy instead: a reproduction never writes into the project
+function inCopy(arg, project, dir) {
+  let to = '', at = 0;
+  for (let i = arg.indexOf(project); i >= 0; i = arg.indexOf(project, i + project.length)) {
+    const before = arg[i - 1], after = arg[i + project.length];
+    if ((i === 0 || '=:,;'.includes(before)) && (after === undefined || '/\\:,;'.includes(after))) { to += arg.slice(at, i) + dir; at = i + project.length; }
+  }
+  return to + arg.slice(at);
+}
+
 async function reproduce(project, target, sum) {
   if (await reproduceInContainers(project, target, sum)) return;
   out.show(true);
@@ -508,7 +518,12 @@ async function reproduce(project, target, sum) {
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `kton: reproducing ${path.basename(target)}` }, async () => {
     if ((v.kind === 'scripts' || v.kind === 'scripts-with-gaps') && (v.scripts || []).length) {
       for (const s of v.scripts) {                       // the scripts you know, one after the other
-        const code = await run(recordedR('--no-save', '-q', '-f', rel(s.path)), dir, env);
+        const from = s.dir && inside(s.dir) ? s.dir : project;   // the folder it was started in, here in the copy
+        if (s.dir && !inside(s.dir)) { notes.push(`${rel(s.path)} was started in ${s.dir}, outside the project; here it starts in the copy`); out.appendLine('  note: ' + notes[notes.length - 1]); }
+        const cwd = path.join(dir, rel(from));
+        fs.mkdirSync(cwd, { recursive: true });
+        const args = (s.args || []).map((a) => inCopy(a, project, dir));
+        const code = await run(recordedR('--no-save', '-q', '-f', inside(s.path) ? path.relative(from, s.path) : s.path, ...(args.length ? ['--args', ...args] : [])), cwd, env);
         if (code !== 0) { out.appendLine(`  ${rel(s.path)} exited with ${code}`); break; }
       }
     } else {                                              // the steps as recorded, as one script

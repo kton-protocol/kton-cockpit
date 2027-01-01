@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,10 +46,11 @@ func (sv *Service) projectTasks(check *Checker, project string) []*Task {
 		if s.Project != project {
 			continue
 		}
-		typed := ""
+		typed, ran := "", []Command(nil)
 		if len(s.Tasks) > 0 {
 			typed = scriptRun(s, s.Tasks[0], project).run
 			if typed != "" {
+				ran = s.Tasks[0].Commands[:1]
 				at := s.Tasks[0].Commands[0].Cwd
 				if d, err := filepath.Rel(project, at); err != nil || !filepath.IsLocal(d) { // its relative names hold there only
 					typed = "cd " + toolcall.ShellJoin([]string{at}) + " && " + typed
@@ -56,7 +58,7 @@ func (sv *Service) projectTasks(check *Checker, project string) []*Task {
 			}
 		}
 		for _, t := range sv.annotated(check, s, f.View(s)) {
-			t.Session, t.typed = id, typed
+			t.Session, t.typed, t.ran = id, typed, ran
 			all = append(all, t)
 		}
 	}
@@ -144,8 +146,11 @@ type ScriptRun struct {
 	SHA256 string `json:"sha256"` // as it was read when it ran
 	Now    string `json:"now"`
 	Step   int    `json:"step"` // 1-based index in Steps
-	typed  string // the command line, "" when it is not known
-	of     string // the session
+	// how the script was started, when a command line did it: its arguments, and the folder they are read from
+	Args  []string `json:"args,omitempty"`
+	Dir   string   `json:"dir,omitempty"`
+	typed string   // the command line, "" when it is not known
+	of    string   // the session
 }
 
 // scriptOf: the R script a step ran, if it ran one.
@@ -194,6 +199,8 @@ func verdictOf(r *Recipe, rel func(string) string) Verdict {
 				continue
 			}
 			v.Scripts = append(v.Scripts, ScriptRun{Path: in.Path, SHA256: in.SHA256, Now: in.Now, Step: i + 1, typed: t.typed, of: t.Session})
+			run := &v.Scripts[len(v.Scripts)-1]
+			run.Args, run.Dir = startedWith(t, in.Path)
 		} else {
 			v.Interactive++
 		}
@@ -223,7 +230,7 @@ func verdictOf(r *Recipe, rel func(string) string) Verdict {
 	}
 	var cmds []string
 	for _, s := range v.Scripts {
-		cmds = append(cmds, cmp.Or(s.typed, "Rscript "+rel(s.Path)))
+		cmds = append(cmds, cmp.Or(s.typed, s.line(rel)))
 		switch s.Now {
 		case NowChanged:
 			v.Notes = append(v.Notes, rel(s.Path)+" has changed since the run: run today, it computes something else")
@@ -235,6 +242,43 @@ func verdictOf(r *Recipe, rel func(string) string) Verdict {
 		v.Command = oneAfterTheOther(cmds)
 	}
 	return v
+}
+
+// startedWith is how t's command line started script: the arguments after it, and the folder. Nothing for source("x.R").
+func startedWith(t *Task, script string) (args []string, dir string) {
+	cmds := t.Commands
+	if t.ran != nil {
+		cmds = t.ran
+	}
+	for _, c := range cmds {
+		if rScriptArg(c.Cmdline, c.Cwd) != script {
+			continue
+		}
+		f := toolcall.SplitCmdline(c.Cmdline)
+		at := slices.Index(f, "--args") // R -f x.R --args a b
+		if filepath.Base(f[0]) == "Rscript" {
+			at = slices.IndexFunc(f, func(a string) bool {
+				return !strings.HasPrefix(a, "-") && strings.HasSuffix(strings.ToLower(a), ".r")
+			})
+		}
+		if at >= 0 {
+			args = f[at+1:]
+		}
+		return args, c.Cwd
+	}
+	return nil, ""
+}
+
+// line is the shell line of a run nobody typed in a shell: system("Rscript x.R a") from a session.
+func (s ScriptRun) line(rel func(string) string) string {
+	if len(s.Args) == 0 {
+		return "Rscript " + rel(s.Path)
+	}
+	l := toolcall.ShellJoin(append([]string{"Rscript", s.Path}, s.Args...))
+	if d := rel(s.Dir); d != "." { // the arguments are read from there
+		return "cd " + toolcall.ShellJoin([]string{d}) + " && " + l
+	}
+	return toolcall.ShellJoin(append([]string{"Rscript", rel(s.Path)}, s.Args...))
 }
 
 // oneAfterTheOther is one shell line that runs cmds. One that changes the folder, or has more lines (a here-document), is

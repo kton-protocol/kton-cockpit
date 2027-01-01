@@ -95,12 +95,13 @@ test('no shell, no interpreter: publish, local reproduction, recorder r', { time
       s2: { cmd: `${write} run1.lst "OFV 104.561 at 12:00"`, outputs: [{ path: 'run1.lst', use: true }] },
       s3: { cmd: `${write} piped.txt x | tee y`, outputs: [{ path: 'piped.txt', use: true }] },
     };
+    let scripts = [{ path: path.join(project, 'a.R') }];
     server = http.createServer((q, res) => {
       const u = new URL(q.url, 'http://x');
       if (u.pathname === '/api/story') return res.end(JSON.stringify({ repo: project, steps: ['s1', 's2', 's3'].map((s) => ({ session: s, task: 't', writes: ['x'] })) }));
       if (u.pathname === '/api/files') return res.end(JSON.stringify(files));
       if (u.pathname === '/api/draft') return res.end(JSON.stringify({ inputs: [], ...drafts[u.searchParams.get('session')] }));
-      if (u.pathname === '/api/recipe') return res.end(JSON.stringify({ sources: [], steps: [], verdict: { kind: 'scripts', scripts: [{ path: path.join(project, 'a.R') }] } }));
+      if (u.pathname === '/api/recipe') return res.end(JSON.stringify({ sources: [], steps: [], verdict: { kind: 'scripts', scripts } }));
       res.statusCode = 404; res.end('{}');
     });
     await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -155,6 +156,18 @@ test('no shell, no interpreter: publish, local reproduction, recorder r', { time
     assert.strictEqual(k[0].opts.env.KTON_TRACE_HASH, k[0].opts.cwd);
     assert.ok(said.some((l) => l.includes('recorder r -- --no-save -q -f a.R')), 'what recorder r said is shown: ' + said.join(''));
     noShell('recorder r');
+    // a script goes again with its arguments, in the folder it was started in; a name in the project is the copy's
+    scripts = [{ path: path.join(project, 'a.R'), dir: path.join(project, 'sub'), args: ['run 1', path.join(project, 'in.csv'), '--out=' + path.join(project, 'o'), project + '-old/x', '/else' + project] },
+      { path: path.join(project, 'a.R'), dir: '/elsewhere', args: [] }];
+    seen.length = 0;
+    await ext.reproduce(project, path.join(project, 'out.txt'), sha('hello world\n'));
+    const w = seen.filter((x) => x.file === cockpit && x.args[0] === 'recorder');
+    const copy = w[1].opts.cwd;
+    assert.ok(copy.startsWith(path.join(process.env.HOME, '.cache', 'kton-cockpit', 'repro')), copy);
+    assert.strictEqual(w[0].opts.cwd, path.join(copy, 'sub'));
+    assert.deepStrictEqual(w[0].args.slice(3), ['--no-save', '-q', '-f', path.join('..', 'a.R'), '--args', 'run 1', path.join(copy, 'in.csv'), '--out=' + path.join(copy, 'o'), project + '-old/x', '/else' + project]);
+    assert.deepStrictEqual(w[1].args.slice(3), ['--no-save', '-q', '-f', 'a.R']);
+    assert.ok(said.some((l) => l.includes('a.R was started in /elsewhere, outside the project')), said.join(''));
     assert.deepStrictEqual(shown.errors, []);
   } finally {
     if (server) { server.close(); server.closeAllConnections(); } // an open server would keep a failed run alive
