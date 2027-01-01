@@ -8,8 +8,8 @@ package cockpit
 // never in a repository (ADR-016). When Keygen runs inside a repository it also copies the public
 // halves into tier self (.kton/keys/self/) and, when the checkout has no identity yet, binds it.
 //
-// Keygen needs no repository: with no configuration found, the keys are made and `init` binds them
-// later.
+// Keygen needs no repository: with no configuration found it only makes the keys. Called again with the
+// same name after `init`, it keeps them and binds the checkout to them.
 //
 // The key generation itself is this package's, because the kernel's is `package main` in cmd/plankton
 // and cannot be imported. Step 4 of the build refactor asks kton for an exported key-generation
@@ -157,7 +157,7 @@ func Keygen(ctx context.Context, req KeygenRequest) (*KeygenResult, error) {
 		return res, err
 	}
 	if !bound {
-		return res, nil // no repository here: the keys are made, and `init` binds them later
+		return res, nil // no repository here: the keys are made; a keygen with this name after `init` binds them
 	}
 	idFile := config.Rel("local/" + config.IdentityFile)
 	if cfg.Identity.SessionID != "" && cfg.Identity.SessionID != name {

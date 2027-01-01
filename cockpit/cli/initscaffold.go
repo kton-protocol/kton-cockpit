@@ -2,8 +2,8 @@ package cli
 
 // initscaffold.go is what `init` sets up beyond the configuration, so that the three verbs work in
 // the repository it was run in: the .kton/ tree (ADR-016), the claim templates the configuration
-// allows, .kton/.gitignore and .kton/.gitattributes, and the signing identity when the machine's key folder holds exactly one.
-// It writes nothing that exists already.
+// allows, .kton/.gitignore and .kton/.gitattributes. It writes nothing that exists already, and it chooses no signing
+// identity: `keygen <name>` binds one, new or from the machine's key folder.
 
 import (
 	"embed"
@@ -23,9 +23,8 @@ import (
 //go:embed skeleton/templates/*.json skeleton/gitignore skeleton/gitattributes
 var skeletonTemplates embed.FS
 
-// scaffold makes the .kton/ tree, writes the allowed templates that are missing and .kton/.gitignore,
-// and binds an identity when ~/.kton-keys holds exactly one. It returns what a person should know or
-// do next.
+// scaffold makes the .kton/ tree and writes the allowed templates that are missing and .kton/.gitignore.
+// It returns what a person should know or do next.
 func scaffold(root string, raw *config.Raw) ([]string, error) {
 	var notes []string
 	lay := config.Layout(root, *raw)
@@ -76,21 +75,16 @@ func scaffold(root string, raw *config.Raw) ([]string, error) {
 	if _, err := os.Stat(config.IdentityPath(root)); err == nil {
 		return notes, nil // this checkout signs already
 	}
-	ring := cockpit.KeysDir()
-	ids := cockpit.Identities(ring)
-	switch len(ids) {
-	case 1:
-		pubs, err := cockpit.BindIdentity(root, ids[0], ring)
-		if err != nil {
-			return nil, err
-		}
-		notes = append(notes, fmt.Sprintf("signing as %s (%s), trusted in tier self", ids[0], filepath.Join(ring, ids[0]+".key")))
-		notes = append(notes, fmt.Sprintf("public keys %s — commit them, a peer verifies with them", strings.Join(pubs, ", ")))
+	// Who signs here is the person's choice, also when the keyring holds one key: it may be another party's.
+	switch ids := cockpit.Identities(cockpit.KeysDir()); len(ids) {
 	case 0:
 		notes = append(notes, "no signing identity yet: run `cockpit keygen <name>` — it binds itself here and trusts itself in tier self")
+	case 1:
+		notes = append(notes, fmt.Sprintf("no signing identity yet: run `cockpit keygen %s` to sign as %s, whose keys are in %s, or `cockpit keygen <name>` to make a new one",
+			ids[0], ids[0], cockpit.KeysDir()))
 	default:
-		notes = append(notes, fmt.Sprintf("several identities in %s (%s): run `cockpit keygen <name>` with the one this checkout signs with",
-			ring, strings.Join(ids, ", ")))
+		notes = append(notes, fmt.Sprintf("no signing identity yet: run `cockpit keygen <name>` with one of %s, whose keys are in %s, or with a new name",
+			strings.Join(ids, ", "), cockpit.KeysDir()))
 	}
 	return notes, nil
 }

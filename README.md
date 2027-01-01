@@ -153,7 +153,8 @@ directory, `~/.cache` on Linux, for federation sources) and to temporary directo
 again. `run new --from sha256:…` goes to the network for the
 record's files; asking does not.
 
-`init` and `keygen` work in either order. Without git, `init` sets up local mode (no commits, no
+Run `init` first. A `keygen` before it only makes the keys; run it again with the same name after `init`, and the
+checkout signs with them. Without git, `init` sets up local mode (no commits, no
 permalinks; [ADR-004](docs/decisions/adr-004-running-without-git.md)).
 
 **Agent keys.** A listener or a lane signs with a key of its own through `say --as <name>` (SPEC §8.7), which no
