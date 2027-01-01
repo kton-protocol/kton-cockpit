@@ -96,6 +96,16 @@ func (e *Edits) Step(key string) (StepEdit, bool) {
 	return v, ok
 }
 
+// newest is the last made edit of the steps with these keys.
+func (e *Edits) newest(keys []string) (ed StepEdit, ok bool) {
+	for _, k := range keys {
+		if x, has := e.Step(k); has && (!ok || x.When > ed.When) {
+			ed, ok = x, true
+		}
+	}
+	return ed, ok
+}
+
 // Steps is every step edit whose key starts with one of the prefixes (all without a prefix).
 func (e *Edits) Steps(prefixes ...string) map[string]StepEdit {
 	e.mu.Lock()

@@ -32,6 +32,8 @@ type Task struct {
 	Network    []Net       `json:"network,omitempty"`
 	EnvFiles   int         `json:"environment_files"`
 	PIDs       []int       `json:"pids"`
+
+	run string // scriptRun: the command of the script run this task stands for
 }
 
 // Input is one version of a file a task read.

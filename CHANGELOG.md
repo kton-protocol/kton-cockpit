@@ -139,6 +139,9 @@
   the commands. A command that reads data standing among the commands themselves gets no note. This needs the new
   shim: run `cockpit recorder install` after the update and open new terminals. Checked by
   `recorder/recordermod/pipelines_test.go` and `recorder/shimtest/shim_test.go`.
+- **`cockpit recorder story` asks improve about each step once.** It asked twice, each time with several requests to the
+  server; the story of one file with four steps took about 25 seconds in a trial run. Checked by
+  `recorder/recordermod/storyasks_test.go`.
 - **A story on improve no longer names the reader as the one who signed somebody else's step.** The records improve
   rebuilds in a folder are signed with that folder's key, so a colleague's story said *signed by* and the reader's own
   name. Now the line says that it is this folder's record, rebuilt here, and above it stands whose step it is in improve.
@@ -147,6 +150,15 @@
   checkout signs with, not for a colleague's key that is trusted as well. `signerName` is as before. A check-out of
   several steps names the same owner. The name needs an improve module that gives it (`StepWords.Owner`). Checked by
   `recorder/recordermod/storyowner_test.go`.
+- **Check in, in the editor's story, signs a script run as the run.** In a terminal set up with `recorder env` each
+  line of an R script is marked. The editor took the last line for the step: for `Rscript summary.R` it would have
+  signed `write.csv(…)` as the command, without the files earlier lines read, and on improve it said *no tool for
+  write.csv(…)*. Now the draft of any line of such a run is the whole run: the command as typed, with its arguments,
+  and all it read and wrote; it is published once. A correction made on one of its lines holds for the run. `cockpit
+  recorder check-in` did this already. In the same view, a step taken from kton's own record counts as checked in, so
+  *Check in (1 new step)* no longer stands over a file that has none, and a single step reproduced in improve is shown
+  with the files it made, not with every file. What was checked in from the editor earlier stays as it was signed.
+  Checked by `recorder/watch/scriptrun_test.go` and `recorder/positron/storystate.test.js`.
 - **`cockpit recorder doctor` no longer says *works* for a `ktonwatch` that does not keep this folder's recordings.** An
   older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
   deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
