@@ -446,3 +446,55 @@ func TestACheckedOutStepIsAlsoLookedAtInAFolderBelow(t *testing.T) {
 		t.Errorf("with a mark, status says:\n%s", out)
 	}
 }
+
+// A step stands once for each folder, whatever its number of results and however status came to know of it.
+func TestAStepStandsOnceForEachFolder(t *testing.T) {
+	r := ownRepo(t)
+	for p, s := range map[string]string{"run.mod": "mod\n", "run.lst": "lst\n", "run.ext": "ext\n"} {
+		r.Write(t, p, s)
+	}
+	run := author(t, r, []string{"run.mod"}, []string{"run.lst", "run.ext"}, "nmfe75 run.mod run.lst")
+	steps := func() []statusStep {
+		t.Helper()
+		ans, err := status(context.Background(), openHere(t, r), r.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ans.Steps
+	}
+	if got := steps(); len(got) != 1 {
+		t.Errorf("two results, status %s", mustJSON(t, got))
+	}
+	if err := writeMarks(r.Root, []mark{{affected: affected{Path: "run.mod", Step: run}, Cause: run}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := steps(); len(got) != 1 {
+		t.Errorf("with a mark, status %s", mustJSON(t, got))
+	}
+}
+
+// Work in a folder below read a file that a step of the whole project writes there: restore can bring that one back.
+func TestRestoreIsOfferedForAFileItsStepWritesInTheFolder(t *testing.T) {
+	r := ownRepo(t)
+	for p, s := range map[string]string{"raw.csv": "0\n", "models/pk.csv": "1\n", "models/run.lst": "lst\n"} {
+		r.Write(t, p, s)
+	}
+	author(t, r, []string{"raw.csv"}, []string{"models/pk.csv"}, "sh data.sh")
+	res, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{Cmd: "nmfe75 run.mod run.lst", Base: "models",
+		Inputs: []string{"pk.csv"}, Outputs: []string{"run.lst"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := openCheckInState(r.Root)
+	st.ranIn(res.FotonID, "models")
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(r.Root, "models/pk.csv")); err != nil {
+		t.Fatal(err)
+	}
+	got := statusHere(t)[res.FotonID]
+	if len(got.Inputs) != 1 || got.Inputs[0].Restore != "cockpit recorder restore models/pk.csv" {
+		t.Errorf("status %s", mustJSON(t, got))
+	}
+}
