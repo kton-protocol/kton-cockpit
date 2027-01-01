@@ -113,6 +113,10 @@
   opens the page for reading only. The page says whose it is too.
 - **The lanes page says to stop and start the listener after an update** (5.6.1). It said that the running listener uses
   the new cockpit; it keeps running the old program until it is started again.
+- **A command that runs in an image works in a git worktree.** `publish` with an image, `recorder reproduce --sign` and
+  what else runs a step in one failed there with *error mounting tmpfs … /work/.git: not a directory*: in a worktree `.git` is a file, not a folder.
+  The command sees that file empty now, as it sees the folder in a clone. A submodule has such a file too. Checked by
+  `TestContainer_PublishRunsInAWorktree`.
 
 ## v0.5.48 — 2026-12-28
 
