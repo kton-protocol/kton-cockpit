@@ -375,3 +375,74 @@ func TestAFolderOfAnotherStoreIsNotAskedOfGit(t *testing.T) {
 		t.Errorf("the store is not told of the removed file:\n%s", out)
 	}
 }
+
+// The same work in two folders is one record: status looks at both folders.
+func TestTheSameWorkInTwoFoldersIsLookedAtInBoth(t *testing.T) {
+	r := ownRepo(t)
+	for _, d := range []string{"a", "b"} {
+		for p, s := range map[string]string{"run.mod": "mod\n", "pk.csv": "1\n", "run.lst": "lst\n"} {
+			r.Write(t, d+"/"+p, s)
+		}
+		res, err := cockpit.New(cockpit.Start{}).Publish(context.Background(), cockpit.PublishRequest{Cmd: "nmfe75 run.mod run.lst", Base: d,
+			Inputs: []string{"run.mod", "pk.csv"}, Outputs: []string{"run.lst"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := openCheckInState(r.Root)
+		st.ranIn(res.FotonID, d)
+		if err := st.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"a", "b"} {
+		r.Write(t, d+"/pk.csv", "2\n")
+		out := capture(t, func() error { return cmdStatus(context.Background(), nil) })
+		if !strings.Contains(out, "inputs changed") || !strings.Contains(out, "  changed: "+d+"/pk.csv") {
+			t.Errorf("new data in %s, status says:\n%s", d, out)
+		}
+		r.Write(t, d+"/pk.csv", "1\n")
+	}
+}
+
+// A version that is checked out here and also ran in a folder below: the check-out does not hide the folder.
+func TestACheckedOutStepIsAlsoLookedAtInAFolderBelow(t *testing.T) {
+	r, _, _, run := selectRepo(t)
+	c := openHere(t, r)
+	if err := checkout(context.Background(), c, run, &opts{}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := fotonOf(context.Background(), c, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range f.Files {
+		b, err := os.ReadFile(filepath.Join(r.Root, x.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Write(t, "b/"+x.Path, string(b))
+	}
+	st := openCheckInState(r.Root)
+	st.ranIn(run, "b")
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	r.Write(t, "b/models/run.mod", "other\n")
+	out := capture(t, func() error { return cmdStatus(context.Background(), nil) })
+	if strings.Count(out, "inputs changed") != 1 || !strings.Contains(out, "  changed: b/models/run.mod") {
+		t.Errorf("status says:\n%s", out)
+	}
+	r.Write(t, "models/run.mod", "other\n")
+	out = capture(t, func() error { return cmdStatus(context.Background(), nil) })
+	if strings.Count(out, "inputs changed") != 2 || !strings.Contains(out, "  changed: models/run.mod") {
+		t.Errorf("both changed, status says:\n%s", out)
+	}
+	// a mark of select names the file of the check-out, not the one below
+	if err := writeMarks(r.Root, []mark{{affected: affected{Path: "models/run.mod", Step: run, Here: "sha256:1", Brings: "sha256:2"}, Cause: run}}); err != nil {
+		t.Fatal(err)
+	}
+	out = capture(t, func() error { return cmdStatus(context.Background(), nil) })
+	if strings.Count(out, "kept as is by") != 1 {
+		t.Errorf("with a mark, status says:\n%s", out)
+	}
+}
