@@ -7,10 +7,11 @@ and the features `improve.backend`, `improve.login`, `improve.publish.parent`, `
 
 **Before you use data that is confidential:** on improve, a check-in stores every recorded step behind the result that
 is not there yet: the script, every file of the folder it read, back to the raw data, and every file it wrote. No file
-can be left out. Starting `cockpit improve nmfe75` does the same for every recorded step behind its dataset, before you
-check in, and stores the control stream, the dataset and the results of the run. `cockpit recorder record off` does not
-stop this: steps recorded before it are still checked in. A file read from outside the folder is not stored, and the
-step does not name it.
+can be left out, also not with `.gitignore`. Starting `cockpit improve nmfe75` does the same for every recorded step
+behind its dataset, before you check in, and stores the control stream, the dataset and the results of the run.
+`cockpit recorder record off` does not stop this: steps recorded before it are still checked in. A file read from
+outside the folder is not stored and not listed as an input. But its path is kept when it stands in the command, and
+what a step made from it is stored like any other result.
 
 ## What you get from the person running the beta
 
