@@ -56,12 +56,6 @@
 
 ### Fixed
 
-- **Check in in the recorder's extension signs the whole story or says what is missing.** In a git project it went on after
-  a step that failed, signed the later ones and ended with *kton: done*. A step that cannot be signed, because its result
-  was changed since or its command is not known, now stops the check-in before anything is signed, and the message names
-  it. When the cockpit refuses a step, the ones after it are not signed, and the terminal says how many were. The
-  question before the check-in also names changes by hand, which are not signed. Checked by
-  `recorder/positron/words.test.js` and `runsteps.test.js`.
 - **The answers to your requests are found in about a second in a large registry.** In a registry of a few thousand claims
   the query `answers-since` of threads@1 ran into the limit of 30 seconds. Every window asks it once for each key when it
   reads the inbox, so after a reload the other views waited for it. Its rows are the same. It is revision 6 of
@@ -84,6 +78,12 @@
   that repository's files. Now the folder's own store says which files it does not hold as they are here. Folders of
   tools (`node_modules`, `renv`, `.venv`, `__pycache__`) are left out, and a deleted file is not listed. When it cannot
   be known, `notPartNote` says why. Nothing changes in git. Checked by `recorder/recordermod/notpart_test.go`.
+- **Check in in the recorder's extension signs the whole story or says what is missing.** In a git project it went on after
+  a step that failed, signed the later ones and ended with *kton: done*. A step that cannot be signed, because its result
+  was changed since or its command is not known, now stops the check-in before anything is signed, and the message names
+  it. When the cockpit refuses a step, the ones after it are not signed, and the terminal says how many were. The
+  question before the check-in also names changes by hand, which are not signed. Checked by
+  `recorder/positron/words.test.js` and `runsteps.test.js`.
 - **Programs joined by a pipe in a terminal are one step.** `sort a | uniq > b` typed into a recorded terminal was two
   steps: one that read `a` and made nothing, one that made `b` from nothing, so check-in of `b` left out `a`. Now it is
   one step, `sort a | uniq`, with both files. The same holds for `tee`, for `<(…)` and `>(…)`, for `{ …; }` and `( … )`
