@@ -531,11 +531,11 @@ func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, p
 		if err != nil || f == nil || strings.TrimSpace(f.Cmd) == strings.TrimSpace(s.Command) {
 			continue
 		}
-		if !readAll(s, f.Files) {
-			continue
-		}
-		if slices.ContainsFunc(f.Files, func(file cockpit.FotonFile) bool {
-			return file.Role != cockpit.RoleIn && sameHash(file.Hash, hash) && namesPath(s, file.Path, path)
+		// it names all its files from one folder: the project's, or the one s ran in
+		if slices.ContainsFunc([]string{"", s.Cwd}, func(from string) bool {
+			return readAll(s, f.Files, from) && slices.ContainsFunc(f.Files, func(file cockpit.FotonFile) bool {
+				return file.Role != cockpit.RoleIn && sameHash(file.Hash, hash) && namesPath(from, file.Path, path)
+			})
 		}) {
 			ids = append(ids, id)
 		}
@@ -543,21 +543,22 @@ func publishedElsewhere(ctx context.Context, c *cockpit.Cockpit, s *traceStep, p
 	return ids
 }
 
-// namesPath says whether named, a file of a published step, is path: from the project's folder, or from the one s ran in.
-func namesPath(s *traceStep, named, path string) bool {
-	return named == path || filepath.ToSlash(filepath.Join(s.Cwd, named)) == path
+// namesPath says whether named, a file of a published step that names its files from the folder from, is path.
+func namesPath(from, named, path string) bool {
+	return filepath.ToSlash(filepath.Join(from, named)) == path
 }
 
-// readAll says whether the recorded step read every input of a published step, by path and hash: a foton names
-// its files by both, so a step on another input path (a renamed copy, the same bytes) is another step.
-func readAll(s *traceStep, files []cockpit.FotonFile) bool {
+// readAll says whether the recorded step read every input of a published step that names its files from the folder from,
+// by path and hash: a foton names its files by both, so a step on another input path (a renamed copy, the same bytes) is
+// another step.
+func readAll(s *traceStep, files []cockpit.FotonFile, from string) bool {
 	for _, file := range files {
 		if file.Role != cockpit.RoleIn {
 			continue
 		}
 		read := false
 		for _, in := range s.Reads {
-			if namesPath(s, file.Path, in.Path) && sameHash(in.Hash, file.Hash) {
+			if namesPath(from, file.Path, in.Path) && sameHash(in.Hash, file.Hash) {
 				read = true
 				break
 			}
