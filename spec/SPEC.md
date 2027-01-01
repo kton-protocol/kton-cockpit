@@ -2895,9 +2895,10 @@ not pin.
 
 The mount MUST NOT expose the trust base. The configured keys, the substrate binaries, the
 registries, `.git` and the configuration itself MUST be masked, because the repository is where they
-live and the cockpit executes them **on the host** immediately afterwards.
+live and the cockpit executes them **on the host** immediately afterwards. In a git worktree, where `.git` is a file,
+that file is masked.
 
-> **Checked by:** `TestContainer_TheTrustBaseIsNotInTheRoom`, `TestContainer_TheDefaultRunHasNoNetwork`,
+> **Checked by:** `TestContainer_TheTrustBaseIsNotInTheRoom`, `TestContainer_PublishRunsInAWorktree`, `TestContainer_TheDefaultRunHasNoNetwork`,
 > `TestContainer_WithNetworkAllowedTheSameCommandReachesOut`, `TestContainer_OutputsAreOwnedByTheInvokingUser`.
 
 A failed run MUST fail the publish and leave no commit.

@@ -14,6 +14,7 @@ package cockpit
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -328,6 +329,38 @@ func TestContainer_TheTrustBaseIsNotInTheRoom(t *testing.T) {
 		if !strings.Contains(saw, want) {
 			t.Errorf("expected the container to see %q, got:\n%s", want, saw)
 		}
+	}
+}
+
+// A worktree of a clone has a file .git, which names a folder elsewhere. A publish runs its command there too, and
+// the command sees that file empty.
+func TestContainer_PublishRunsInAWorktree(t *testing.T) {
+	r := executingRepo(t, false)
+	r.Write(t, "data/in.csv", "x\n")
+	// the same shape as a worktree's: the git folder outside, .git a file that names it
+	if out, err := exec.Command("git", "-C", r.Root, "init", "-q", "--separate-git-dir", filepath.Join(t.TempDir(), "git")).CombinedOutput(); err != nil {
+		t.Fatalf("git init --separate-git-dir: %v\n%s", err, out)
+	}
+	before := readFile(t, filepath.Join(r.Root, ".git")) // fails when .git is a folder
+	result, out, err := Publish(context.Background(), nil, PublishRequest{
+		Inputs:  []string{"data/in.csv"},
+		Outputs: []string{"data/out.csv"},
+		Cmd:     `echo "git: $(wc -c < .git)" > data/out.csv; echo planted > .git 2>/dev/null || true`,
+	})
+	if err != nil {
+		t.Fatalf("Publish returned a Go error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("publish failed: %s", errText(result))
+	}
+	if !strings.HasPrefix(out.FotonID, "sha256:") {
+		t.Errorf("no record: %q", out.FotonID)
+	}
+	if saw := strings.TrimSpace(readFile(t, filepath.Join(r.Root, "data", "out.csv"))); saw != "git: 0" {
+		t.Errorf("the container saw %q, want an empty .git", saw)
+	}
+	if after := readFile(t, filepath.Join(r.Root, ".git")); after != before {
+		t.Errorf("the container changed .git on the host: %q", after)
 	}
 }
 

@@ -74,18 +74,24 @@ func (Executor) Run(ctx context.Context, s executor.Step) (executor.Result, erro
 }
 
 // maskArgs empties what the step hides by mounting fresh tmpfs over each directory and an empty
-// read-only bind over each file. The command sees empty places; anything it writes there lands in a
-// tmpfs that vanishes with the container. Why the core hides what it hides is internal/container.
+// read-only bind over each file. A path in Hide can be a file too: in a git worktree or a submodule
+// .git is one. The command sees empty places; anything it writes there lands in a tmpfs that vanishes
+// with the container. Why the core hides what it hides is internal/container.
 func maskArgs(s executor.Step) []string {
 	var args []string
+	files := s.HideFiles
 	for _, rel := range s.Hide {
 		if rel == "" {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(s.Root, rel)); err == nil && !fi.IsDir() {
+			files = append(files[:len(files):len(files)], rel)
 			continue
 		}
 		args = append(args, "--tmpfs", path.Join(workdir, filepath.ToSlash(rel)))
 	}
 	// A single file cannot be tmpfs-mounted; an empty read-only bind over it is the equivalent.
-	for _, rel := range s.HideFiles {
+	for _, rel := range files {
 		if rel == "" {
 			continue
 		}

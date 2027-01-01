@@ -45,6 +45,9 @@
   option with more than the list can show keeps its whole value.
 - **Two notices say what matters first**, because VS Code cuts long ones: *Waiting for the cockpit to open <session> on
   <machine>* and *Read only, for another to decide: <title>*.
+- **The workbench names a proposal's decider instead of showing the key**, when the name is certain; the key is in the
+  tooltip. The status bar text for a window that stopped answering is shorter, and Remove stands apart from its condition
+  on the decision page.
 - **On improve, the recorder shows the id a step was published under.** A folder set up from improve holds records
   rebuilt from the steps, each with an id nobody else has, and check-in, check-out, status, restore and the story showed
   those. Now they show the published id, which its publisher and everybody else use, in text and in `--json`. In `--json`
@@ -148,6 +151,10 @@
   was ended (`signal: killed`) before the next address was tried. Now ssh goes on after 10 seconds, and after 8 where
   the cockpit reads other registries unattended. An ssh command you set yourself, in `GIT_SSH_COMMAND` or git's
   `core.sshCommand`, is used as it is. Checked by `TestRemoteGit_SSHLeavesAnAddressThatDoesNotAnswer`.
+- **A command that runs in an image works in a git worktree.** `publish` with an image, `recorder reproduce --sign` and
+  what else runs a step in one failed there with *error mounting tmpfs … /work/.git: not a directory*: in a worktree
+  `.git` is a file, not a folder. The command sees that file empty now, as it sees the folder in a clone. A submodule has
+  such a file too. Checked by `TestContainer_PublishRunsInAWorktree`.
 
 ## v0.5.48 — 2026-12-28
 
