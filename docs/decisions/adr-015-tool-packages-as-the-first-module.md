@@ -29,8 +29,8 @@ code can land. It changes no verb and leaves SPEC §6 untouched.
   publish. A repo that runs R and NONMEM needs two. PR #98 lets a caller name the class per publish
   (`--environment`), but nothing yet ties a program to its class. The open request of 11.11.
   (`repo.improve.tools.nmfe75.environment`) asks exactly for that.
-- **Qualification happens outside the cockpit.** jam-r 1.0.0 was qualified L1 on git and improve on
-  30.09. (spectrum `e0669ff3…`), with improvego and the plankton CLI. Nothing in the cockpit signs
+- **Qualification happens outside the cockpit.** An R tool package was qualified L1 on git and improve on
+  30.09. (spectrum `e0669ff3…`), with the improve library and the plankton CLI. Nothing in the cockpit signs
   `qualifies-as`, so ADR-010 rule 4 cannot be applied: no reuse crosses environments, or else it
   would cross unqualified (the tool shim, ADR-014, defers it as "not yet").
 - **Licences are hidden configuration.** NONMEM needs a licence file in the environment. It must
@@ -203,7 +203,7 @@ consumer's, as ADR-010 says.
 | T3 | hidden configuration as a read-only mount; the licence tests | T2 |
 | T4 | `qualifies-as` template; `tool qualify` (members → fotons → `SpectrumCheck` → claim) | T2 |
 | T5 | reuse gate in the shim and `ask` | T4 |
-| T6 | jam-r through T2–T4 on git, compared with 30.09. (same spectrum, L1) | T4, the jam-r package (P4) |
+| T6 | the R tool package through T2–T4 on git, compared with 30.09. (same spectrum, L1) | T4, that package (P4) |
 
 ## Decided in review (MH, 18.11.)
 

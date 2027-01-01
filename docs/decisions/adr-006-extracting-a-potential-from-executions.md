@@ -11,10 +11,10 @@ tags: [potentials, rays, packages, extraction, federation]
 
 ## Status
 
-Proposed (2026-09-30), on `jam-beta`. Steps 1 to 5 are built and pass in
-`acceptance/raute-zwei-backends` (`EXTRAKTION.md`, `KREUZ.md`, `REVIEW.md`):
+Proposed (2026-09-30), on `jam-beta`. Steps 1 to 5 are built and passed in
+an internal acceptance test on both backends, which is not in this repository:
 
-- improvego has `ProposeRay`/`ExtractRay` and the commands `ray.propose`/`ray.extract` in two new
+- The improve library has `ProposeRay`/`ExtractRay` and the commands `ray.propose`/`ray.extract` in two new
   sealed groups.
 - The cockpit has `ask {query: "ray"}` and `publish {kind: "ray"}` (SPEC §7.6, SPEC §9.7).
 
@@ -29,7 +29,7 @@ The usual direction is potential → realisation: a ray with holes is bound and 
 direction is at least as common in practice. Somebody ran an analysis step by step, and now it
 should become something another person can run on their own data: a `kton-package/1` ray.
 
-improvego already does this for improve workflows by hand. `LoadWorkflow` reads a workflow back,
+The improve library already does this for improve workflows by hand. `LoadWorkflow` reads a workflow back,
 `ParameterizeStep` turns a slot or a command-line value into a hole, and `ExportPackage` writes the
 package (`cmd/diamondtest`). On the git side there is only what the registry holds: signed fotons,
 connected by content hashes.
@@ -88,7 +88,7 @@ value becomes a parameter, because a rule guessed it.
   once, like the ray identity does.
 - **Adapters** turn a backend's records into those executions:
   - the cockpit's fotons: working directory, command line, repo-relative paths;
-  - improvego's steps: descriptor, variables, references.
+  - improve's steps: descriptor, variables, references.
 - **Cockpit, without a fourth verb:**
   - `ask {query: "ray", ref: <endpoint>}` returns the proposal. It only reads, and it contains
     verified executions only.
@@ -99,7 +99,7 @@ value becomes a parameter, because a rule guessed it.
 
 A package step's `protocol.command.args` has the form existing packages already use: the image as
 the first line, then `<command-file>`, then arguments and `<param>` placeholders. The interpreter
-does not appear; the tool supplies it, and jam-r's `tool.json` states `--entrypoint Rscript`.
+does not appear; the tool supplies it, and the R tool's `tool.json` states `--entrypoint Rscript`.
 
 The command line is part of the protocol, and the protocol is part of identity. So both adapters
 write this form:
@@ -157,7 +157,7 @@ step identity.
 | step | content |
 |---|---|
 | 1 | `ktonpkg.Propose` / `ktonpkg.Extract`, unit tests on synthetic executions shaped like the Raute — **done** |
-| 2 | prototype in `acceptance/raute-zwei-backends`: run the Raute twice on the git side, extract with explicit choices, compare with the original package, realise the extracted package and hold it against its spectrum — **done** |
+| 2 | prototype in that internal test: run the Raute twice on the git side, extract with explicit choices, compare with the original package, realise the extracted package and hold it against its spectrum — **done** |
 | 3 | across backends: extract on one side, install and run on the other — **done** |
-| 4 | improvego on `Propose`/`Extract` instead of hand-written `ParameterizeStep` — **done** (`ProposeRay`/`ExtractRay`, starting from improve steps) |
+| 4 | the improve library on `Propose`/`Extract` instead of hand-written `ParameterizeStep` — **done** (`ProposeRay`/`ExtractRay`, starting from improve steps) |
 | 5 | cockpit `ask ray` and `publish kind:ray` — **done**; recording through step identity still waits for ADR-005 S5 |

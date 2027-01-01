@@ -1124,7 +1124,7 @@ differing signed bytes.
 - Publishing one's own work again is not a co-signature.
 
 > **Checked by:** `TestAuthor_CoSignsWorkTheRegistryAlreadyHolds`,
-> `TestAuthor_RepublishingOwnWorkIsNotACoSignature`, `acceptance/raute-scope`.
+> `TestAuthor_RepublishingOwnWorkIsNotACoSignature`.
 
 ### 7.8 Publishing relative to a base *(optional)*
 

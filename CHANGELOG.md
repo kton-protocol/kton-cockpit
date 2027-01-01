@@ -55,6 +55,12 @@
   rebuilt record gets no parent in improve. Nothing changes in git. Checked by
   `recorder/recordermod/publishedids_test.go`.
 
+### Removed
+
+- **Three old acceptance tests** (`raute-zwei-backends`, `raute-scope`, `workflow-bedienung`): they needed files that
+  are not in this repository, so nobody else could run them. The decision records that named them say so. The example
+  template `reviewed` of `uat/participant-skeleton` has an `example.org` predicate.
+
 ### Fixed
 
 - **A window no longer waits for slow queries at its start.** On a large registry the inbox waited for the query that looks
@@ -3176,7 +3182,7 @@ step 4 done). ktonpkg v0.11.0. Reviewed by kton-review.
 - **listen@1, a kton-neutral package with the listener's two templates, and `examples/13-listen`**
   (cockpit-runtime 962b1a4b, kton-review P1 on #363). The listener brings no templates (ADR-026, SPEC §12.7);
   until now the only package that brought `listen-rule` and `listen-ran` was cockpit-runtime's workgroup@1,
-  under scinteco predicates. listen@1 brings both under `https://kton.dev/v/listen/listen-rule` and
+  under predicates that are not kton's. listen@1 brings both under `https://kton.dev/v/listen/listen-rule` and
   `https://kton.dev/v/listen/listen-ran`, with the fields the listener reads, A1's included (`listen-ran`
   takes either target and declares `action` and `joined`, states `succeeded`, `queued`, `failed`). It is
   shipped built and sealed in `examples/13-listen/listen@1/` (package

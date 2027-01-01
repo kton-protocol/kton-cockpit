@@ -1,7 +1,7 @@
 {
   "name": "reviewed",
   "target": "either",
-  "predicate": "https://scinteco.com/ns/qualification/v1#reviewed",
+  "predicate": "https://example.org/q/reviewed",
   "fields": {
     "outcome": {"type": "enum", "required": true, "values": ["accepted", "rejected"]},
     "befund":  {"type": "string", "required": true}

@@ -274,7 +274,7 @@ anchoring path changes, not as a habit. Verified once on 2026-09-03: logIndex 26
 
 Nothing in the default suite skips. If a test cannot run it fails, because a suite that quietly degrades to
 skips is how this one previously spent months reporting success while exercising none of the
-handlers: it pointed at a hand-made local clone by absolute path (`/mnt/c/dev/planktonReproduce/…`)
+handlers: it pointed at a hand-made local clone by absolute path
 that had been reorganized away.
 
 ### Examples

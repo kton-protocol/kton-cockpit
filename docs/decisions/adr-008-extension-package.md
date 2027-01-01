@@ -22,10 +22,10 @@ The cockpit has three verbs as a library (ADR-005 S1). What happens *behind* a v
 in, though: the binding check, commit and push, permalinks and the container all assume git on
 GitHub and Docker. improve does the same jobs differently. It binds to a server folder, persists
 through its own check-in, locates by entity version id, and executes on its run server. Today improve
-can only be reached through improvego commands next to the cockpit; the acceptance scenario shows
+can only be reached through the improve library's commands next to the cockpit; the acceptance scenario shows
 every such step as a gap.
 
-improvego is not public, and neither is ktonpkg. The public cockpit must not depend on them.
+The improve library is not public, and neither is ktonpkg. The public cockpit must not depend on them.
 
 ## Decision
 
@@ -64,9 +64,9 @@ func Register(mode string, f Factory) // called from an extension's init()
 - The `cockpit` binary links these. Its behaviour does not change; the tests stay as they are and
   also run the conformance suite.
 
-### 3 improve as an extension (private, next to improvego)
+### 3 improve as an extension (private, next to the improve library)
 
-- A separate module implements `cockpit/backend` with improvego:
+- A separate module implements `cockpit/backend` with the improve library:
   - **Binder**: the server-side configuration in the improve root folder (ADR-005, "The guard in improve mode").
   - **Store**: improve's check-in, and the register as files in improve.
   - **Locator**: `improve://<host>/<entityVersionId>`, content-hash checked on fetch.
@@ -87,11 +87,11 @@ func Register(mode string, f Factory) // called from an extension's init()
 | E2 | today's git and local code moves behind them as `cockpit/backend/github` and `cockpit/backend/local` — **done**; the container follows in E4 as `executor/docker`, when the improve run server needs the same interface | no |
 | E3 | the core selects by `repo.mode`; an unknown mode refuses (SPEC §5.5) — **done** | no, except a clearer refusal |
 | E4 | improve extension module and `cockpit-improve` binary; SPEC §5 gains an improve clause | new |
-| E5 | the acceptance scenario runs its improve side through `cockpit-improve` instead of improvego commands, which closes the S4 gaps there | — |
+| E5 | the acceptance scenario runs its improve side through `cockpit-improve` instead of the improve library's commands, which closes the S4 gaps there | — |
 
 ## Open questions
 
-1. Where does the improve extension live: in improvego (which has no remote yet), or in a private
-   repository of its own that depends on the public cockpit and on improvego?
-2. Should improvego get a remote (private, under gitmick), so the extension can require it like
+1. Where does the improve extension live: in the improve library (which has no remote yet), or in a private
+   repository of its own that depends on the public cockpit and on the improve library?
+2. Should the improve library get a remote (private), so the extension can require it like
    ktonpkg, without `replace`?
