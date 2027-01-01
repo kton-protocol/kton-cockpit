@@ -231,8 +231,36 @@ type StoryReader interface {
 	Story(ctx context.Context, repoRoot, id string) (StepWords, error)
 }
 
+// wordsKept is the context key of the answers askOnce keeps, by record.
+type wordsKept struct{}
+
+// askOnce is ctx for one command that needs a record's words more than once: stepWords asks the backend for them once,
+// also when it did not answer. Not for use by several goroutines.
+func askOnce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, wordsKept{}, map[string]*StepWords{})
+}
+
 // stepWords asks the registered Resolver for a record's words, when it can read them.
 func stepWords(ctx context.Context, root, id string) (StepWords, bool) {
+	kept, _ := ctx.Value(wordsKept{}).(map[string]*StepWords)
+	if w, ok := kept[id]; ok {
+		if w == nil {
+			return StepWords{}, false
+		}
+		return *w, true
+	}
+	w, ok := readWords(ctx, root, id)
+	switch {
+	case kept == nil:
+	case ok:
+		kept[id] = &w
+	default:
+		kept[id] = nil
+	}
+	return w, ok
+}
+
+func readWords(ctx context.Context, root, id string) (StepWords, bool) {
 	sr, ok := currentResolver().(StoryReader)
 	if !ok {
 		return StepWords{}, false
