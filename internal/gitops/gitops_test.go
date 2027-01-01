@@ -659,3 +659,62 @@ func TestKernelTransient(t *testing.T) {
 		}
 	}
 }
+
+// A git that talks to the remote gives each address of the host 10 s to answer, so a push reaches the next address
+// before pushWait ends it. An ssh command somebody chose, in the environment or in the repository's configuration, stays.
+func TestRemoteGit_SSHLeavesAnAddressThatDoesNotAnswer(t *testing.T) {
+	bin, root := t.TempDir(), t.TempDir()
+	said := filepath.Join(bin, "said")
+	// an ssh that writes down how it was called
+	for _, name := range []string{"ssh", "own-ssh"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho \"${0##*/} $*\" >> '"+said+"'\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := filepath.Join(bin, "gitconfig")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	unset := func(name string) {
+		t.Setenv(name, "") // put back after the test; git takes an empty one for a command
+		_ = os.Unsetenv(name)
+	}
+	unset("GIT_SSH")
+	unset("GIT_SSH_COMMAND")
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := run(context.Background(), root, "git", args...); err != nil {
+			t.Fatal(out, err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--allow-empty", "-m", "one")
+	git("remote", "add", "origin", "ssh://git@host.invalid/repo.git")
+	called := func() string {
+		t.Helper()
+		_ = os.Remove(said)
+		if err := push(context.Background(), Git{Root: root, Commit: true, Push: true}); err == nil {
+			t.Fatal("the push reached a host that does not exist")
+		}
+		b, err := os.ReadFile(said)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := called(); !strings.HasPrefix(got, "ssh ") || !strings.Contains(got, "ConnectTimeout=10") {
+		t.Errorf("ssh was called as %q, want a ConnectTimeout of 10", got)
+	}
+	t.Setenv("GIT_SSH_COMMAND", "own-ssh -i key")
+	if got := called(); !strings.HasPrefix(got, "own-ssh -i key") || strings.Contains(got, "ConnectTimeout") {
+		t.Errorf("the ssh command of the environment is not kept: %q", got)
+	}
+	unset("GIT_SSH_COMMAND")
+	git("config", "core.sshCommand", "own-ssh -i deploy")
+	if got := called(); !strings.HasPrefix(got, "own-ssh -i deploy") || strings.Contains(got, "ConnectTimeout") {
+		t.Errorf("the repository's own ssh command is not kept: %q", got)
+	}
+}
