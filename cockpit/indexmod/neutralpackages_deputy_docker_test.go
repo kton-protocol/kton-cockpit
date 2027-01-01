@@ -263,6 +263,63 @@ func TestNeutralPackages_DeputyOverdue(t *testing.T) {
 	}
 }
 
+// deputy@1's overdue at its edges: due itself is late; the first carries-out and the first calls count, not the last; a
+// rewind said after ASOF moves no day; in the same second a rewind outdoes a confirms; a key linked to the person's counts.
+func TestNeutralPackages_DeputyOverdueEdges(t *testing.T) {
+	t.Setenv("COCKPIT_INDEX_DIR", t.TempDir())
+	n := newDeputyRepo(t, oxigraphImage)
+	type m = map[string]string
+	root := n.say(t, "lead", "opens", publishOne(t, n.r).FotonID, m{"title": "q", "area": "build"})
+	const start, noon, late = "2026-01-01T00:00:00Z", "2026-03-02T12:00:00Z", "2026-03-05T12:00:00Z"
+	n.at(t, "", start, "deputy", "holds", n.peerAg, m{"role": deputyRole})
+	del := n.at(t, "", start, "deputy", "delegates", deputyRole, m{"may": "fix"})
+	// lead is a second key of the person
+	leadAg := "https://kton.dev/agent/" + n.lead
+	n.at(t, "", start, "member", "key", leadAg, m{"person": n.own})
+	n.at(t, "lead", start, "member", "key", leadAg, m{"person": n.own})
+	d := m{}
+	rewind := func(who, when, title string) string {
+		if d[title] == "" {
+			d[title] = n.deputy(t, "peer", "2026-03-01T00:00:00Z", root, del, title)
+		}
+		return n.at(t, who, when, "deputy", "rewinds", d[title], m{"text": "back", "thread": root, "to": n.peer})
+	}
+	twice := rewind("", noon, "done twice")
+	first := rewind("", noon, "said again later")
+	rewind("", late, "said again later")
+	told := rewind("", noon, "told twice")
+	for _, when := range []string{noon, late} {
+		n.at(t, "peer", when, "deputy", "carries-out", twice, m{"text": "done"})
+		n.at(t, "peer", when, "briefing", "calls", told, m{"for": n.ownAgent, "title": "t", "why": "y", "otherwise": "z"})
+	}
+	rewind("", noon, "same second")
+	n.at(t, "", noon, "deputy", "confirms", d["same second"], nil)
+	rewind("lead", noon, "linked key")
+
+	titles := byTitleOf(n.ask(t, "deputed", nil, nil))
+	find := func(asof string) m {
+		got := m{}
+		for _, r := range n.ask(t, "overdue", m{"ASOF": asof}, nil) {
+			got[titles[r["d"]]] = r["state"]
+			if titles[r["d"]] == "said again later" && r["claim"] != "https://kton.dev/o/"+strings.TrimPrefix(first, "sha256:") {
+				t.Errorf("as of %s the rewind is %s, want the first, %s", asof, r["claim"], first)
+			}
+		}
+		return got
+	}
+	if got := find("2026-03-03T23:59:59Z"); len(got) != 0 {
+		t.Errorf("overdue a second before the day ends: %v", got)
+	}
+	exp := m{"said again later": "late", "told twice": "asked", "same second": "late", "linked key": "late"}
+	if got := find("2026-03-04T00:00:00Z"); !sameJSON(t, got, exp) {
+		t.Errorf("overdue at the moment it is due:\n got  %v\n want %v", got, exp)
+	}
+	delete(exp, "said again later") // its later word is not due yet
+	if got := find("2026-03-06T00:00:00Z"); !sameJSON(t, got, exp) {
+		t.Errorf("overdue after the second words:\n got  %v\n want %v", got, exp)
+	}
+}
+
 // byTitleOf is each deputed row's title under its claim.
 func byTitleOf(rows []map[string]string) map[string]string {
 	out := map[string]string{}
