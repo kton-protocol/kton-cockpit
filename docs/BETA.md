@@ -60,8 +60,9 @@ the C compiler if there is one. To record:
 - **A shell:** `eval "$(cockpit recorder env)"` records the programs that shell starts.
   `cockpit recorder install --profile` adds a line that does this to your `~/.bashrc` (or `~/.zshrc`), with the
   cockpit that ran install; it replaces such a line an earlier install wrote.
-  That shell itself is not recorded, since it started before. So programs it joins by a pipe (`cut a | sort > b`) are
-  separate steps, and `b` is signed without `a`. For pipes, start a new shell after it: `exec bash`.
+  Programs it joins by a pipe (`cut a | sort > b`) are one step. The shell itself is not recorded, since it started
+  before: a file that its own commands write (`echo`, a `while read` loop) is seen only in a shell started after it
+  (`exec bash`).
 - **One program:** `cockpit recorder exec -- <cmd>` starts it recorded.
 - **R in a terminal:** `cockpit recorder r` in the project folder (`KTON_R=radian` for radian).
 

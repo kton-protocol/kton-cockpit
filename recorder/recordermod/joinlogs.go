@@ -34,6 +34,7 @@ type logFile struct {
 	typed    []*logFile         // the logs of the programs typed into this shell
 	console  bool               // it holds commands a person typed into R or Python
 	pipes    bool               // it says which pipes the processes it forked hold
+	ends     []gotEnd           // the pipes its first process got
 
 	parts []*logFile   // the logs of a pipeline typed into a shell; path and first are those of the first
 	pipe  *pipeline    // that pipeline
@@ -176,8 +177,15 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 			continue
 		}
 		l := &logFile{path: p}
-		if e, ok := newLogReader(fh).next(); ok {
+		r := newLogReader(fh)
+		if e, ok := r.next(); ok {
 			l.first = e
+			for e, ok = r.next(); ok && e.Op == "ends"; e, ok = r.next() {
+				if end, ok := pipeEndOf(e); ok {
+					l.ends = append(l.ends, gotEnd{end, e.KV("parent") == "1"})
+				}
+			}
+			e = l.first
 			if e.Op == "exec" {
 				l.kind = shellKindOf(e.Extra)
 				byPID[e.PID] = append(byPID[e.PID], l)
@@ -291,7 +299,7 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 					return nil
 				})
 			}
-			for _, p := range pipelines(forks, l.first.PID) {
+			for _, p := range pipelines(forks, func(string, []*fork) int { return l.first.PID }) {
 				if slices.ContainsFunc(p.forks, func(f *fork) bool { return f.log != nil && !tree(f.log, map[*logFile]bool{}) }) {
 					continue // a person works in one of them
 				}
@@ -319,6 +327,22 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 			for _, c := range found[m] {
 				m.children[c.at.line] = append(m.children[c.at.line], c.log)
 			}
+		}
+	}
+	// what a shell that is not recorded joined by pipes: its programs say themselves which ones they got
+	typed := map[*logFile]bool{}
+	for _, l := range logs {
+		for _, c := range l.typed {
+			typed[c] = true
+		}
+	}
+	for _, p := range unsaidPipelines(slices.DeleteFunc(slices.Clone(logs), func(l *logFile) bool { return under[l] || typed[l] })) {
+		if slices.ContainsFunc(p.forks, func(f *fork) bool { return !tree(f.log, map[*logFile]bool{}) }) {
+			continue // a person works in one of them
+		}
+		piped = append(piped, p.asLog(nil))
+		for _, f := range p.forks {
+			under[f.log] = true
 		}
 	}
 	var wants func(l *logFile) bool

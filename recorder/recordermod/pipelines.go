@@ -1,6 +1,7 @@
 package recordermod
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +15,8 @@ import (
 
 // `sort a | uniq > b` typed into a shell is one command, but each program logs into a file of its own, and only the
 // shell started both: read alone, uniq made b from nothing. The shell's log says which end of which pipe each process
-// it forked holds, so the ones a pipe connects are read as one step.
+// it forked holds, so the ones a pipe connects are read as one step. A shell in which recording was switched on
+// (`eval "$(cockpit recorder env)"`) has no log; there each program's log says which pipes it got.
 
 // fork is a process the shell forked that holds a pipe. What it did before it became its program, or instead of
 // becoming one (a while loop), is in the shell's log.
@@ -23,8 +25,9 @@ type fork struct {
 	lines     map[int]bool // its lines in the shell's log
 	last      int          // the last of them
 	ends      []pipeEnd
-	spawnedAt int64  // when it was to become a program; 0 when it never was
-	cmdline   string // that program, as the shell's log names it
+	lent      []pipeEnd // those of them that the process it was forked by has as its own stdin, stdout or stderr
+	spawnedAt int64     // when it was to become a program; 0 when it never was
+	cmdline   string    // that program, as the shell's log names it
 	cwd       string
 	log       *logFile // the program's own log, nil when it has none
 }
@@ -33,6 +36,17 @@ type pipeEnd struct {
 	pipe   string
 	fd     int
 	writes bool
+}
+
+func pipeEndOf(e watch.Event) (pipeEnd, bool) {
+	fd, err := strconv.Atoi(e.KV("fd"))
+	return pipeEnd{e.Path, fd, e.Mode == "w"}, err == nil
+}
+
+// gotEnd is an end a program had when it began.
+type gotEnd struct {
+	pipeEnd
+	lent bool // the process that started it has the pipe as its own stdin, stdout or stderr
 }
 
 // named says whether the end is one a command line names, as <(…) and >(…) are given: /dev/fd/63.
@@ -63,8 +77,8 @@ func (l *logFile) forks() []*fork {
 				f = &fork{first: e, lines: map[int]bool{}}
 				now[e.PID], out = f, append(out, f)
 			}
-			if fd, err := strconv.Atoi(e.KV("fd")); err == nil {
-				f.ends = append(f.ends, pipeEnd{e.Path, fd, e.Mode == "w"})
+			if end, ok := pipeEndOf(e); ok {
+				f.ends = append(f.ends, end)
 			}
 		}
 		if f == nil {
@@ -83,8 +97,9 @@ type pipeline struct{ forks []*fork }
 
 // pipelines puts together the forks that a pipe connects: one writes into it, another reads from it. A pipe with one end
 // here is none of a command's: the shell's own output, `x=$(cmd)`. Nor is one of which two processes that the shell itself
-// (process shell) forked hold the same end: in `a | b` one does, and `exec 3> >(tee log)` lends its pipe to every command.
-func pipelines(forks []*fork, shell int) []pipeline {
+// forked hold the same end: in `a | b` one does, and `exec 3> >(tee log)` lends its pipe to every command. shellOf
+// says which process the shell is, given the processes that hold a pipe.
+func pipelines(forks []*fork, shellOf func(pipe string, fs []*fork) int) []pipeline {
 	group := map[*fork]int{}
 	for i, f := range forks {
 		group[f] = i
@@ -98,12 +113,17 @@ func pipelines(forks []*fork, shell int) []pipeline {
 		}
 	}
 	for id, fs := range byPipe {
+		shell := shellOf(id, fs)
 		holds := func(writes bool) (all, own int) {
 			for _, f := range fs {
-				if slices.ContainsFunc(f.ends, func(e pipeEnd) bool { return e.pipe == id && e.writes == writes }) {
+				end := func(e pipeEnd) bool { return e.pipe == id && e.writes == writes }
+				if slices.ContainsFunc(f.ends, end) {
 					all++
 					if f.first.PPID == shell {
 						own++
+						if slices.ContainsFunc(f.lent, end) { // the shell itself has it too
+							own++
+						}
 					}
 				}
 			}
@@ -134,6 +154,70 @@ func pipelines(forks []*fork, shell int) []pipeline {
 		out[i].forks = append(out[i].forks, f)
 	}
 	return slices.DeleteFunc(out, func(p pipeline) bool { return len(p.forks) < 2 })
+}
+
+// unsaidPipelines are the pipelines of programs whose shell has no log, by the pipes each of them got.
+func unsaidPipelines(logs []*logFile) []pipeline {
+	byPipe := map[string][]*logFile{}
+	for _, l := range logs {
+		for _, e := range l.ends {
+			if !slices.Contains(byPipe[e.pipe], l) {
+				byPipe[e.pipe] = append(byPipe[e.pipe], l)
+			}
+		}
+	}
+	// A pipe's number comes again, at the latest after a restart of the machine: only programs that ran at the same
+	// time, or one right after the other, have the same pipe.
+	forks := map[*logFile]*fork{}
+	var out []*fork
+	for id, ls := range byPipe {
+		if len(ls) < 2 {
+			continue
+		}
+		slices.SortFunc(ls, func(a, b *logFile) int { return cmp.Compare(a.first.TS, b.first.TS) })
+		var until int64
+		n := 0
+		for i, l := range ls {
+			if i > 0 && l.first.TS > until+quietSlack {
+				n++
+			}
+			if fi, err := os.Stat(l.path); err == nil {
+				until = max(until, fi.ModTime().UnixNano())
+			}
+			f := forks[l]
+			if f == nil {
+				f = &fork{first: l.first, log: l}
+				forks[l], out = f, append(out, f)
+			}
+			for _, e := range l.ends {
+				if e.pipe == id {
+					e.pipe += "#" + strconv.Itoa(n)
+					f.ends = append(f.ends, e.pipeEnd)
+					if e.lent {
+						f.lent = append(f.lent, e.pipeEnd)
+					}
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b *fork) int {
+		return cmp.Or(cmp.Compare(a.first.TS, b.first.TS), cmp.Compare(a.first.PID, b.first.PID))
+	})
+	// the shell is the process that started programs at both ends; what started only the ones at one end is a part of it
+	// that it forked, ( a; b ) | c
+	return pipelines(out, func(pipe string, fs []*fork) int {
+		startedBy := func(pid int, writes bool) bool {
+			return slices.ContainsFunc(fs, func(f *fork) bool {
+				return f.first.PPID == pid && slices.ContainsFunc(f.ends, func(e pipeEnd) bool { return e.pipe == pipe && e.writes == writes })
+			})
+		}
+		for _, f := range fs {
+			if pid := f.first.PPID; startedBy(pid, true) && startedBy(pid, false) {
+				return pid
+			}
+		}
+		return 0
+	})
 }
 
 // asLog is the pipeline as one log: that of the first program, with the others beside it. shell is the

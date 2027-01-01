@@ -6,8 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A log name with %p, as the documented settings have it: bash's children log into files of their own, and the command
@@ -79,6 +81,13 @@ func stepsOfLogs(t *testing.T, logs map[int][]string) []string {
 	for pid, lines := range logs {
 		p := filepath.Join(dir, fmt.Sprintf("terminal-%d.tsv", pid))
 		if err := os.WriteFile(p, []byte("#ktontrace v3\thash=/p\n"+strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// as old as its last line, which the log of a real run is
+		ts, _, _ := strings.Cut(lines[len(lines)-1], "\t")
+		if ns, err := strconv.ParseInt(ts, 10, 64); err != nil {
+			t.Fatal(err)
+		} else if err := os.Chtimes(p, time.Unix(0, ns), time.Unix(0, ns)); err != nil {
 			t.Fatal(err)
 		}
 		paths = append(paths, p)
