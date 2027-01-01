@@ -182,7 +182,8 @@ func joinLogs(paths []string, wanted map[string]bool) []*logFile {
 			l.first = e
 			for e, ok = r.next(); ok && e.Op == "ends"; e, ok = r.next() {
 				if end, ok := pipeEndOf(e); ok {
-					l.ends = append(l.ends, gotEnd{end, e.KV("parent") == "1"})
+					of, _ := strconv.Atoi(e.KV("of"))
+					l.ends = append(l.ends, gotEnd{end, of})
 				}
 			}
 			e = l.first

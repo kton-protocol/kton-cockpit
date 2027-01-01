@@ -25,9 +25,9 @@ type fork struct {
 	lines     map[int]bool // its lines in the shell's log
 	last      int          // the last of them
 	ends      []pipeEnd
-	lent      []pipeEnd // those of them that the process it was forked by has as its own stdin, stdout or stderr
-	spawnedAt int64     // when it was to become a program; 0 when it never was
-	cmdline   string    // that program, as the shell's log names it
+	of        map[pipeEnd]int // the outermost process above that has the end's pipe as its own stdin, stdout or stderr
+	spawnedAt int64           // when it was to become a program; 0 when it never was
+	cmdline   string          // that program, as the shell's log names it
 	cwd       string
 	log       *logFile // the program's own log, nil when it has none
 }
@@ -46,7 +46,7 @@ func pipeEndOf(e watch.Event) (pipeEnd, bool) {
 // gotEnd is an end a program had when it began.
 type gotEnd struct {
 	pipeEnd
-	lent bool // the process that started it has the pipe as its own stdin, stdout or stderr
+	of int // the outermost process above that has the pipe as its own stdin, stdout or stderr; 0: none
 }
 
 // named says whether the end is one a command line names, as <(…) and >(…) are given: /dev/fd/63.
@@ -121,9 +121,9 @@ func pipelines(forks []*fork, shellOf func(pipe string, fs []*fork) int) []pipel
 					all++
 					if f.first.PPID == shell {
 						own++
-						if slices.ContainsFunc(f.lent, end) { // the shell itself has it too
-							own++
-						}
+					}
+					if slices.ContainsFunc(f.ends, func(e pipeEnd) bool { return end(e) && shell != 0 && f.of[e] == shell }) { // the shell itself has it too
+						own += 2
 					}
 				}
 			}
@@ -193,8 +193,11 @@ func unsaidPipelines(logs []*logFile) []pipeline {
 				if e.pipe == id {
 					e.pipe += "#" + strconv.Itoa(n)
 					f.ends = append(f.ends, e.pipeEnd)
-					if e.lent {
-						f.lent = append(f.lent, e.pipeEnd)
+					if e.of != 0 {
+						if f.of == nil {
+							f.of = map[pipeEnd]int{}
+						}
+						f.of[e.pipeEnd] = e.of
 					}
 				}
 			}
@@ -214,6 +217,11 @@ func unsaidPipelines(logs []*logFile) []pipeline {
 		for _, f := range fs {
 			if pid := f.first.PPID; startedBy(pid, true) && startedBy(pid, false) {
 				return pid
+			}
+			for _, e := range f.ends { // the shell's own, and only a part of it that it forked wrote there
+				if of := f.of[e]; of != 0 && e.pipe == pipe && startedBy(of, !e.writes) {
+					return of
+				}
 			}
 		}
 		return 0

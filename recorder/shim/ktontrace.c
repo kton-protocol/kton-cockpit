@@ -28,10 +28,10 @@
  *                                       pipe as stdin, stdout or stderr, or (N > 2) its command line names it
  *                                       (/dev/fd/63); not one that the other has as its own stdin, stdout or
  *                                       stderr; before its first event, and before its spawn when it changed
- *   ends      r|w       pipe:[inode]    fd=N;parent=1  right after the exec line a log begins with: the pipes this
+ *   ends      r|w       pipe:[inode]    fd=N;of=PID    right after the exec line a log begins with: the pipes this
  *                                       program got as stdin, stdout, stderr or on its command line, for a shell
- *                                       that is not recorded and so says none; parent=1: the process that started
- *                                       it has the pipe as its own stdin, stdout or stderr
+ *                                       that is not recorded and so says none; of: the outermost of the
+ *                                       processes above it that have the pipe as their own stdin, stdout or stderr
  *   agent     -         $KTON_AGENT     -  (after exec, when an assistant's session set it)
  *
  * What a program looks up below /proc is not logged (a monitor does so every second).
@@ -70,7 +70,7 @@
 /* Which source this library was built from: the sha256 of this file with the 64 digits below written as zeros.
  * `cockpit recorder install`, doctor and record on read it, so an old installed shim is told from the cockpit's own.
  * TestShimSourceID gives the value to put here after a change. */
-__attribute__((used)) static const char shim_source[] = "kton-shim-source:b42be402acab86448880d7a4d3f87acfe41d6c80a1f982dc2c68702e15f24b20";
+__attribute__((used)) static const char shim_source[] = "kton-shim-source:d04d6a765d761164db3ad3f8b04c4fc493ce11aec326110a0d61532c571bcb04";
 
 static int log_fd = -1;
 static dev_t log_dev;
@@ -202,12 +202,28 @@ static void emit_pipe(int fd) {
     snprintf(extra, sizeof extra, "fd=%d", fd);
     write_line("pipe", mode, to, 0, 0, 0, extra);
 }
+/* the process that started pid, 0 when unknown */
+static pid_t parent_of(pid_t pid) {
+    char path[64], st[512];
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = syscall(SYS_read, fd, st, sizeof st - 1);
+    syscall(SYS_close, fd);
+    if (n <= 0) return 0;
+    st[n] = 0;
+    const char *at = strrchr(st, ')'); /* the name before it can hold anything */
+    return at && strlen(at) > 4 ? (pid_t)strtol(at + 4, NULL, 10) : 0;
+}
 static void emit_ends(int fd) {
     char to[64], extra[48];
     unsigned long long ino;
     const char *mode = pipe_end(fd, to, &ino);
     if (!mode) return;
-    snprintf(extra, sizeof extra, "fd=%d%s", fd, has_pipe(getppid(), to) ? ";parent=1" : "");
+    pid_t of = 0; /* the outermost of the processes above that have it as their own */
+    for (pid_t p = getppid(); p > 1 && has_pipe(p, to); p = parent_of(p)) of = p;
+    if (of) snprintf(extra, sizeof extra, "fd=%d;of=%d", fd, (int)of);
+    else snprintf(extra, sizeof extra, "fd=%d", fd);
     write_line("ends", mode, to, 0, 0, 0, extra);
 }
 /* the handle an argument names, /dev/fd/63 as <(a) and >(a) are given; 0 when it names none */
