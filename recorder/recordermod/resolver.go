@@ -197,10 +197,19 @@ type StepWords struct {
 	Rationale   string
 	BasedOn     string
 	Published   string
+	// Owner is whose step it is in the backend (improve: who made it); nil when the backend cannot say.
+	Owner *StepOwner
 	// Reproductions are the reruns of this step the backend keeps (improve: its reproduce child steps).
 	Reproductions []Reproduction
 	// Reviews are the rounds of the backend's own review of this step (improve: its review), in any order.
 	Reviews []ReviewWord
+}
+
+// StepOwner is the person a backend's step belongs to. Mine: it is the account signed in here.
+type StepOwner struct {
+	ID   string
+	Name string
+	Mine bool
 }
 
 // Reproduction is one rerun of a step and what it gave, in reproduce's words.
