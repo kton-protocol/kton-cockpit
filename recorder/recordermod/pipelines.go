@@ -246,7 +246,8 @@ func (l *logFile) lastWrite() int64 {
 
 // markUnseen marks the logs whose first process got a pipe to read from into which none of hs wrote: a program that
 // logs nothing did, or a shell's own echo. A program whose starter sends it its input (an editor) is not marked: most
-// of them have such a pipe and read nothing from it.
+// of them have such a pipe and read nothing from it. Nor is one that got its pipe from a shell that reads its commands
+// there (`bash -s <<EOF`, `curl … | bash`): what came through it are the commands, and only the shell's own step lacks them.
 func markUnseen(hs []holder) {
 	byPipe := map[string][]holder{}
 	for _, h := range hs {
@@ -264,8 +265,10 @@ func markUnseen(hs []holder) {
 				n++
 			}
 			written := slices.ContainsFunc(hs[:n], func(h holder) bool { return h.ends[0].writes })
+			told := func(h holder) bool { return h.log != nil && h.log.kind == shellTyped && h.ends[0].fd == 0 }
+			commands := slices.ContainsFunc(hs[:n], told)
 			for _, h := range hs[:n] {
-				if h.log != nil && !written && !h.ends[0].fed {
+				if h.log != nil && !written && !h.ends[0].fed && (!commands || told(h)) {
 					h.log.unseen = true
 				}
 			}

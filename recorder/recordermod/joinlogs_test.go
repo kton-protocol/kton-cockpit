@@ -376,7 +376,7 @@ func TestATerminalThatWentIntoTheProjectCounts(t *testing.T) {
 func TestShellKindOf(t *testing.T) {
 	for line, want := range map[string]shellKind{
 		"bash": shellTyped, "-bash": shellTyped, "/bin/bash -l -i": shellTyped, "bash --rcfile /x/rc": shellTyped, "bash --init-file /x/i.sh -i": shellTyped,
-		"zsh": shellTyped, "bash -O extglob": shellTyped, "bash -c ls": shellRuns, "bash -lc ls": shellRuns, "bash -eo pipefail -c ls": shellRuns,
+		"zsh": shellTyped, "bash -O extglob": shellTyped, "sh -s": shellTyped, "bash -s -e a b": shellTyped, "bash -s -c ls": shellRuns, "bash -c ls": shellRuns, "bash -lc ls": shellRuns, "bash -eo pipefail -c ls": shellRuns,
 		"sh run.sh": shellRuns, "bash -e run.sh": shellRuns, "bash -o pipefail run.sh a": shellRuns, "/usr/bin/env bash run.sh": shellRuns, "/usr/bin/env -S A=1 bash": shellTyped,
 		"R": noShell, "env": noShell, "": noShell, "node bash": noShell,
 	} {
