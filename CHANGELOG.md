@@ -118,6 +118,11 @@
   `install --profile`. There the shell itself is not recorded, so what it does itself in a pipeline
   (`while read x; do echo $x; done > b`) is not seen. This needs the new shim: run `cockpit recorder install` after the
   update and open new terminals. What was recorded before stays as it was. Checked by `recorder/recordermod/pipelines_test.go`.
+- **The same bytes under the same file name in two folders are two steps again.** When one command had written `a/x.csv`
+  and another `b/x.csv` with the same content from the same inputs, and the step of `a/x.csv` was published by another
+  way than a check-in (`cockpit improve run`), check-in of `b/x.csv` showed it as checked in and published nothing: its
+  own step was left out without a word. Check-in compared the file's name only; now it compares its path, and names only
+  the step that wrote this file. Checked by `recorder/recordermod/samebytes_test.go`.
 - **Check-in says when a program was started with a pipe as its input and what wrote into it was not recorded.** In
   `while read x; do echo $x | sort > b; done` the shell's own `echo` feeds `sort`, and a static program in a pipeline
   records nothing; the step of `b` then lacked that input without a word about it. Now the step has a note that names the
