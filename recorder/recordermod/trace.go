@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 	"github.com/kton-protocol/kton-cockpit/recorder/watch"
@@ -54,6 +55,8 @@ type traceStep struct {
 	Command string      `json:"command"`
 	Cwd     string      `json:"cwd,omitempty"` // relative to the checkout; "" for the checkout itself
 	Start   int64       `json:"-"`
+	up      int64       // when it started, since the boot; 0 when not known
+	boot    uint64      // which boot
 	Agent   string      `json:"-"` // KTON_AGENT of a process of the step (an assistant's session)
 	Reads   []traceFile `json:"-"`
 	Writes  []traceFile `json:"-"`
@@ -163,6 +166,32 @@ func logInfoOf(log string) logInfo {
 	return l
 }
 
+// clockStep is how far a wall clock that is being corrected steps at once. A larger change is another matter: the clock
+// was set, or a container counts the time since the boot from somewhere else.
+const clockStep = int64(time.Minute)
+
+// straighten puts the starts of the steps of one boot in the order the steps were started in. The wall clock can step
+// back between two of them (under WSL by seconds, every half a minute), and the later one then seems to come first.
+func straighten(steps []*traceStep) {
+	boots := map[uint64][]*traceStep{}
+	for _, s := range steps {
+		if s.boot != 0 && s.up != 0 {
+			boots[s.boot] = append(boots[s.boot], s)
+		}
+	}
+	for _, of := range boots {
+		sort.SliceStable(of, func(i, j int) bool { return of[i].up < of[j].up })
+		var last, off int64 // the start before, and the wall clock less the time since the boot there
+		for i, s := range of {
+			at := s.Start - s.up
+			if i > 0 && s.Start <= last && max(at-off, off-at) <= clockStep {
+				s.Start = last + 1
+			}
+			last, off = s.Start, at
+		}
+	}
+}
+
 // readTrace reads every trace log of the folder into steps, oldest first: the folder's own (.kton/local/trace*.tsv)
 // and the shared ones the recorder writes for every recorded folder (sharedTraceDirs), of which only the steps that
 // touched a file of this checkout count. A step started after the folder's PAUSED was written is left out of the
@@ -196,6 +225,7 @@ func readTrace(root string) ([]*traceStep, error) {
 		seen[s.ID] = true
 		all = append(all, s)
 	}
+	straighten(all)
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Start < all[j].Start })
 	nameUnhashedReads(all)
 	return all, nil
@@ -424,7 +454,12 @@ type stepState struct {
 }
 
 func newStepState(e watch.Event) *stepState {
-	return &stepState{s: &traceStep{Start: e.TS, rootPID: e.PID, rootPPID: e.PPID,
+	var up int64
+	var boot uint64
+	if e.Op == "exec" {
+		up, boot = e.Mtime, e.Ino
+	}
+	return &stepState{s: &traceStep{Start: e.TS, up: up, boot: boot, rootPID: e.PID, rootPPID: e.PPID,
 		ID: "trace/" + strconv.FormatInt(e.TS, 10) + "-" + strconv.Itoa(e.PID)},
 		reads: map[string]string{}, writes: map[string]string{}, seen: map[string]int64{}, later: map[string]watch.Event{}, left: map[string]fileStat{}, writtenHere: map[string]bool{},
 		mixed: map[string]bool{}, writers: map[writer]int64{}, now: map[string]known{}, unseen: map[int]started{}, toolWork: map[string]bool{}}
