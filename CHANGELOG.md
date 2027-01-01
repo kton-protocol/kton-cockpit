@@ -103,6 +103,9 @@
   older one that still runs read the list of recorded folders at its start; a folder added later is not in it, and it
   deletes what is recorded there. Doctor asked only whether it answers. Now it asks which folders it has and, when this
   one is missing, says so and what to do; `record on` says it too. Checked by `recorder/recordermod/servicefolder_test.go`.
+- **A check-out that stops at a file it cannot fetch names `restore`.** A check-out brings a step with the steps it rests
+  on, so it stops when one of those read a file that was kept out with `--hash-only`. When the files the step itself read
+  can be had, the message now names the command that brings only them. Checked by `recorder/recordermod/review_test.go`.
 - **A lane no longer stays stopped when its conversation window is closed right away.** *Open conversation* ends the
   lane's terminal program before the view starts. A window closed in between left the lane stopped until someone started
   it. Now the host's sweep starts it again when the window's hold on the lane has lapsed, after about 2 to 3 minutes. A

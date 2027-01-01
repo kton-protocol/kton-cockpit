@@ -1326,9 +1326,31 @@ func refuseFirst(ctx context.Context, c *cockpit.Cockpit, p *plan, keep map[stri
 			if h, ok := here(path); ok && sameHash(h, pl.file.Hash) {
 				continue // here already with the recorded bytes: nothing to fetch
 			}
-			return fmt.Errorf("recorder "+verb+": %s of %s (%s) has no place it can be fetched from (no locator), and is not here; nothing was written",
-				path, short(fid), f.Cmd)
+			return fmt.Errorf("recorder "+verb+": %s of %s (%s) has no place it can be fetched from (no locator), and is not here; nothing was written%s",
+				path, short(fid), f.Cmd, onlyItsInputs(p.root, verb, here))
 		}
 	}
 	return nil
+}
+
+// onlyItsInputs is what to run when a check-out stops at a file further back (one kept out with --hash-only), and the
+// files its own step read can be had; else "".
+func onlyItsInputs(f *cockpit.Foton, verb string, here func(string) (string, bool)) string {
+	if verb != "checkout" {
+		return ""
+	}
+	reads := 0
+	for _, in := range f.Files {
+		if in.Role != cockpit.RoleIn || strings.HasPrefix(in.Path, ".kton/") || isCorpus(f, in.Path) {
+			continue
+		}
+		reads++
+		if h, ok := here(in.Path); len(in.Locators) == 0 && !(ok && sameHash(h, in.Hash)) {
+			return ""
+		}
+	}
+	if reads == 0 {
+		return ""
+	}
+	return ". A check-out brings a step with the steps it rests on; to bring only what this one read: cockpit recorder restore " + shownID(f.ID)
 }
