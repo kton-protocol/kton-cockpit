@@ -3,6 +3,7 @@ package watch
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
 	pk, rep, two := filepath.Join(repo, "data", "pk.csv"), filepath.Join(repo, "report.html"), filepath.Join(repo, "two.csv")
 	writeFile(t, two, "2\n")
 	writeFile(t, filepath.Join(repo, "fit.R"), "x\n")
-	b := (&logb{}).ev(100, "exec", "q", repo, "Rscript fit.R").
+	b := (&logb{}).ev(100, "exec", "q", repo, "Rscript fit.R run1").
 		ev(100, "ENV", "-", "/usr/lib/R", "project="+repo).
 		ev(100, "open", "r", filepath.Join(repo, "fit.R"), "sha256="+sha("x\n")).
 		ev(100, "open", "r", pk, "sha256="+sha("id,conc\n1,2\n")).
@@ -120,13 +121,16 @@ func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
 			}
 		}
 	}
-	check("as recorded", "Rscript fit.R", "report.html two.csv ")
+	if st := sv.Recipe(repo, two, ""); st == nil || st.Verdict.Command != "Rscript fit.R run1" {
+		t.Errorf("recomputable with %+v, want the command as typed", st)
+	}
+	check("as recorded", "Rscript fit.R run1", "report.html two.csv ")
 	put(`{"key":"s1/1","outputs":["report.html"]}`)
-	check("corrected on line 1", "Rscript fit.R", "report.html ")
+	check("corrected on line 1", "Rscript fit.R run1", "report.html ")
 	put(`{"key":"s1/2","cmd":"Rscript fit.R again"}`)
 	check("then on line 2", "Rscript fit.R again", "report.html two.csv ")
 	put(`{"key":"s1/2"}`)
-	check("back to the recording", "Rscript fit.R", "report.html two.csv ")
+	check("back to the recording", "Rscript fit.R run1", "report.html two.csv ")
 
 	// two kept from before a run was one step: the newest counts, whichever line it is on
 	for _, newest := range []string{"1", "2"} {
@@ -140,5 +144,29 @@ func TestAPI_ACorrectionOfAScriptRunHoldsForEveryLine(t *testing.T) {
 			}
 		}
 		check("two old ones", "Rscript fit.R on "+newest, "report.html two.csv ")
+	}
+}
+
+// The command line of a run as the story names it works from the project, also when it was typed outside of it.
+func TestTheTypedCommandWorksFromTheProject(t *testing.T) {
+	top := t.TempDir()
+	repo, away, dir := filepath.Join(top, "p"), filepath.Join(top, "my notes"), filepath.Join(top, "logs")
+	for _, d := range []string{repo, away, dir} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(repo, "fit.R"), "x\n")
+	out := filepath.Join(repo, "a.csv")
+	b := (&logb{}).ev(100, "exec", "q", away, "Rscript ../p/fit.R run1").
+		ev(100, "ENV", "-", "/usr/lib/R", "project="+repo).
+		ev(100, "open", "r", filepath.Join(repo, "fit.R"), "sha256="+sha("x\n")).
+		ev(100, "open", "w", out, "new=1").ev(100, "closew", "w", out, "sha256=a").task(1, "ok", "one")
+	writeFile(t, filepath.Join(dir, "s1.tsv"), "#ktontrace v1\thash="+repo+"\n"+strings.Join(b.lines, "\n")+"\n")
+	sv := &Service{Dir: dir, Store: t.TempDir(), Idle: time.Hour, NewClassifier: func() *Classifier { return &Classifier{} }}
+	sv.Poll(time.Now())
+	r := sv.Recipe(repo, out, "")
+	if want := "cd '" + away + "' && Rscript ../p/fit.R run1"; r == nil || r.Verdict.Command != want {
+		t.Errorf("got %+v, want %q", r, want)
 	}
 }

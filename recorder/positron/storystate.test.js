@@ -164,6 +164,13 @@ server.listen(0, '127.0.0.1', async () => {
       await until(() => panels[n].webview.html.includes(want), f);
       assert.ok(!/404|http:/.test(panels[n].webview.html), f + ': said in words: ' + panels[n].webview.html);
     }
+    // asked again for a file that had no story: the same tab looks again, and shows what there is now
+    const old = panels.find((x) => x.webview.html.includes('No story for notes.txt')), tabs = panels.length;
+    fs.writeFileSync(cockpit, fs.readFileSync(cockpit, 'utf8').replace('"recorder story run1.lst --json")', '"recorder story notes.txt --json"|"recorder story run1.lst --json")'), { mode: 0o755 });
+    await ext.storyOfFile({ extensionPath: dir }, { fsPath: path.join(repo, 'notes.txt'), toString: () => '' });
+    assert.ok(panels.length === tabs && /Putting the story together/.test(old.webview.html), 'the old tab looks again: ' + old.webview.html);
+    old.handlers.forEach((h) => h({ type: 'ready' }));
+    await until(() => old.webview.html.includes('nmfe75'), 'the story notes.txt has now');
     fs.writeFileSync(path.join(dir, 'outside.txt'), 'x');
     await ext.storyOfFile({ extensionPath: dir }, { fsPath: path.join(dir, 'outside.txt'), toString: () => '' });
     assert.ok(/no observations for/.test(shown.warnings.pop()), 'a file in no kton folder: said as before');

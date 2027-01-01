@@ -3,6 +3,8 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -118,6 +120,48 @@ func TestAddPublished_OnlyAStepsWritesNameARecordAndEachOnce(t *testing.T) {
 	for i, want := range []string{"sha256:qc", ""} {
 		if got := strings.Join(st.Steps[i].CheckedIn, ","); got != want {
 			t.Errorf("step %s/%s: checked in %q, want %q", st.Steps[i].Session, st.Steps[i].Task, got, want)
+		}
+	}
+}
+
+// A run based on another reads kton's own note of it. The story takes that as what it says, no input; puts the run it is
+// based on first, though neither made a file of the other; and names both in what computes the result again.
+func TestAddPublished_ABasedOnRunComesAfterTheOtherAndItsNoteIsNoInput(t *testing.T) {
+	repo := t.TempDir()
+	note := `{"corpus": ["sha256:run1"]}`
+	if err := os.Mkdir(filepath.Join(repo, "corpus"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "corpus", "a-12.json"), note)
+	writeFile(t, filepath.Join(repo, "corpus", "b-13.json"), note)
+	writeFile(t, filepath.Join(repo, "corpus", "list-1.json"), `{"words": 3}`)
+	in := func(path, hash string) map[string]string {
+		return map[string]string{"path": path, "hash": "sha256:" + hash}
+	}
+	recs := map[string]map[string]any{
+		"sha256:run1": {"id": "sha256:run1", "cmd": "nmfe75 run1.mod run1.lst", "inputs": []map[string]string{in("run1.mod", "m1")}, "outputs": []map[string]string{in("run1.lst", "l1")}},
+		"sha256:run2": {"id": "sha256:run2", "cmd": "nmfe75 run2.mod run2.lst", "inputs": []map[string]string{in("corpus/a-12.json", sha(note)),
+			in("corpus/b-13.json", "other"), in("corpus/list-1.json", sha(`{"words": 3}`)), in("run2.mod", "m2")}, "outputs": []map[string]string{in("run2.lst", "l2")}},
+	}
+	for _, order := range [][]string{{"sha256:run1", "sha256:run2"}, {"sha256:run2", "sha256:run1"}} {
+		pl := NewPlacer(func(_ context.Context, _ string, q map[string]string) ([]byte, error) {
+			if q["query"] == "record" {
+				return json.Marshal(map[string]any{"record": recs[q["ref"]]})
+			}
+			return json.Marshal(map[string]any{"records": []map[string]string{{"id": order[0]}, {"id": order[1]}}})
+		})
+		st := &Story{Repo: repo, Target: FileVersion{SHA256: "cmp"}, Verdict: Verdict{Kind: "scripts", Command: "Rscript compare.R run1 run2"},
+			Steps: []StoryStep{{Session: "s", Task: "1", When: 1000, Hashes: []string{"cmp"}}}}
+		pl.addPublished(context.Background(), st)
+		if len(st.Steps) != 3 || st.Steps[0].Published.Foton != "sha256:run1" || st.Steps[1].Published.Foton != "sha256:run2" {
+			t.Fatalf("%v: run1 first: %+v", order, st.Steps)
+		}
+		run2 := st.Steps[1]
+		if got := strings.Join(run2.Reads, " "); got != "corpus/b-13.json corpus/list-1.json run2.mod" || strings.Join(run2.Published.BasedOn, " ") != "sha256:run1" {
+			t.Errorf("run2 reads %q, based on %q", got, run2.Published.BasedOn)
+		}
+		if want := "nmfe75 run1.mod run1.lst && nmfe75 run2.mod run2.lst && Rscript compare.R run1 run2"; st.Verdict.Command != want {
+			t.Errorf("recomputable with %q, want %q", st.Verdict.Command, want)
 		}
 	}
 }

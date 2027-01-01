@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/kton-protocol/kton-cockpit/cockpit"
+	"github.com/kton-protocol/kton-cockpit/cockpit/toolcall"
 )
 
 // story says where a file came from: the steps that made it or read it as it is now, each with what it
@@ -200,7 +201,7 @@ func cmdStory(ctx context.Context, args []string) error {
 	s.NotRead = notRead()
 	s.PublishedAs = publishedAs(ctx, root, s.Steps)
 	if len(s.Steps) == 0 {
-		s.Says = notKnownLine(s.Path, s.Hash)
+		s.Says = cmp.Or(notCheckedInLine(root, s.Path, s.Hash), notKnownLine(s.Path, s.Hash))
 	}
 	if o.json {
 		return printJSON(s)
@@ -233,11 +234,11 @@ func cmdStory(ctx context.Context, args []string) error {
 			fmt.Printf("      step of    %s  (from the step)\n", cmp.Or(o.Name, o.ID))
 		}
 		if st.SignerName != "" {
-			note := ""
+			said := "signed by "
 			if rebuilt(st.ID, StepWords{Published: st.Published}) {
-				note = "  (this folder's record of the step, rebuilt here)"
+				said = "record here rebuilt and signed by"
 			}
-			fmt.Printf("      signed by  %s%s\n", st.SignerName, note)
+			fmt.Printf("      %s %s\n", said, st.SignerName)
 		}
 		if shownID(st.ID) != st.ID {
 			fmt.Printf("      here as    %s  (rebuilt from the step)\n", cut(st.ID))
@@ -554,6 +555,23 @@ func isHashArg(a string) bool {
 		}
 	}
 	return true
+}
+
+// notCheckedInLine is for a file that a step recorded here made and that is not checked in: the story tells what is in
+// kton, and there is nothing yet. "" when no recorded step made these bytes.
+func notCheckedInLine(root, path, hash string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return ""
+	}
+	steps, err := readTrace(root)
+	if err != nil {
+		return ""
+	}
+	by := madeBy(steps, root, path, hash)
+	if by == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s (%s): made here by %s, and not checked in yet: cockpit recorder check-in %s", path, short(hash), by.Command, toolcall.ShellJoin([]string{path}))
 }
 
 // notKnownLine says that no step made or read these bytes: the file is not known here, by its content.

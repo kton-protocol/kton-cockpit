@@ -792,6 +792,7 @@ async function publishedStepsOwn(story, fresh) {
 
 // ------------------------------------------------------------------ the story, as an editor tab
 const stories = new Map(); // path@sha → panel
+const notRecorded = new Map(); // path@sha → look again: its tab shows that there is no story, or kton's, which a check-in or check-out since can have changed
 // what an assistant may ask about the stories open in this window (kton_current_story): per story its
 // file, the story as shown, the step whose note has the focus, and how to show it again
 const storyInfo = new Map(); // path@sha → {project, file, story(), focus, refresh}
@@ -1195,22 +1196,28 @@ async function cliStory(file) {
 
 async function openStory(context, project, file) {
   const id = file.path + '@' + file.sha256;
-  if (stories.has(id)) { stories.get(id).reveal(); return; }
+  if (stories.has(id)) {
+    stories.get(id).reveal();
+    const again = notRecorded.get(id);
+    if (again) { notRecorded.delete(id); again(); }
+    return;
+  }
   if (!(await ensureService())) return;
   const media = vscode.Uri.file(path.join(context.extensionPath, 'media'));
   const p = vscode.window.createWebviewPanel('ktonStory', 'Story: ' + path.basename(file.path), vscode.ViewColumn.Active,
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
   p.iconPath = vscode.Uri.joinPath(media, 'kton.svg');
   stories.set(id, p);
-  p.onDidDispose(() => stories.delete(id));
+  p.onDidDispose(() => { stories.delete(id); notRecorded.delete(id); });
   const nonce = crypto.randomBytes(16).toString('hex');
   const w = p.webview;
-  w.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${w.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="${w.asWebviewUri(vscode.Uri.joinPath(media, 'story.css'))}"></head>
 <body><div id="root"><main><p class="muted">Putting the story together …</p></main></div>
 <script nonce="${nonce}" src="${w.asWebviewUri(vscode.Uri.joinPath(media, 'story.js'))}"></script></body></html>`;
+  w.html = page;
   let story = null;
   let busy = null; // 'publish' | 'reproduce' while one runs
   const send = async () => {
@@ -1224,6 +1231,7 @@ async function openStory(context, project, file) {
       const none = /^404\b/.test(e.message); // ktonwatch answered that it has none; anything else is a fault to name
       w.html = cli ? storystate.cliStoryHtml(cli, none ? '' : `ktonwatch did not give its recording (${e.message})`)
         : `<!doctype html><body style="font-family:sans-serif;padding:20px">No story for ${storystate.esc(path.basename(file.path))}: ${none ? 'no step recorded here wrote it, and kton has none that made or read it as it is now' : storystate.esc(e.message)}</body>`;
+      notRecorded.set(id, () => { w.html = page; }); // the page says 'ready', and the story is asked for again
       return;
     }
     // notes are kept per line of the story: session/task, or hand/<file>@<hash>

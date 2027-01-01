@@ -274,6 +274,14 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	}
 	need(path, h)
 	if len(fresh) == 0 && len(a.CheckedIn) == 0 {
+		if by := lastWriter(steps, path); by != nil {
+			var mtime int64
+			if fi, err := os.Stat(filepath.Join(root, path)); err == nil {
+				mtime = fi.ModTime().UnixNano()
+			}
+			return nil, fmt.Errorf("recorder check-in: %s: no recorded step made it as it is now: %s wrote it, and it was changed after that by nothing recorded here (an edit by hand%s?); "+
+				"to keep the change, make it in a script that reads %s as it was written and writes a new file, and check that one in; to drop it, run %s again and check in", path, by.Command, orQuiet(steps, mtime), path, by.Command)
+		}
 		return nil, fmt.Errorf("recorder check-in: %s: no recorded step made it as it is now (was it run here with recording on?)", path)
 	}
 	// the files the repository keeps out: known by hash, never committed
@@ -365,6 +373,16 @@ func planCheckIn(ctx context.Context, c *cockpit.Cockpit, root, path string) (*c
 	a.NotPart, a.NotPartNote = notPart(ctx, c, root, a)
 	a.Says = fmt.Sprintf("%s comes from %s: %d new, %d already checked in.", path, plural(len(a.New)+len(a.CheckedIn), "step"), len(a.New), len(a.CheckedIn))
 	return a, nil
+}
+
+// lastWriter is the latest step that wrote path, whatever it wrote; nil when none did.
+func lastWriter(steps []*traceStep, path string) *traceStep {
+	for _, s := range slices.Backward(steps) {
+		if _, ok := s.write(path); ok {
+			return s
+		}
+	}
+	return nil
 }
 
 // madeBefore is the latest step before s that wrote f as s read it, nil when there is none.
