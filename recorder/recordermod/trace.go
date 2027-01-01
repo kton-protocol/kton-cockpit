@@ -573,7 +573,7 @@ func (l *logFile) steps(root string) []*traceStep {
 		parts = []*logFile{l}
 	}
 	for _, p := range parts {
-		if !p.unseen || l.kind == shellTyped {
+		if !p.unseen {
 			continue
 		}
 		p.starts() // finds out whether it is a console: what a person types there is recorded

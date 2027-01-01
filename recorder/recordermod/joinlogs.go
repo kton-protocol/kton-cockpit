@@ -48,7 +48,7 @@ type shellKind int
 const (
 	noShell    shellKind = iota
 	shellRuns            // sh -c "…", or a script
-	shellTyped           // a person types into it
+	shellTyped           // a person types into it, or it reads its commands from a pipe or a file
 )
 
 // shellKindOf says what kind of shell a command line starts.
@@ -68,6 +68,7 @@ func shellKindOf(cmdline string) shellKind {
 	default:
 		return noShell
 	}
+	reads := false // -s: what follows the options are the arguments of the commands it reads
 	for i := 1; i < len(f); i++ {
 		a := f[i]
 		switch {
@@ -78,9 +79,12 @@ func shellKindOf(cmdline string) shellKind {
 			if a[0] == '-' && strings.Contains(a, "c") {
 				return shellRuns
 			}
+			reads = reads || strings.Contains(a, "s")
 			if last := a[len(a)-1]; last == 'o' || last == 'O' { // -o pipefail, -O extglob
 				i++
 			}
+		case reads:
+			return shellTyped
 		default:
 			return shellRuns
 		}
